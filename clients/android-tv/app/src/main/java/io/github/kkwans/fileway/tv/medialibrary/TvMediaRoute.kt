@@ -330,7 +330,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                         TvMediaHome(TvMediaHomeState(session.owner,
                             featured = featured.map { tvCard(it, art) },
                             continuing = watching.items.map {
-                                TvMediaContinueItem(it.id, tvCard(it.card, art), remainingLabel = it.progressLabel(),
+                                TvMediaContinueItem(it.id, tvCard(it.card.copy(title = it.displayTitle), art), remainingLabel = it.progressLabel(),
                                     progress = it.progress, removing = watching.removing == it.id)
                             },
                             continueLoading = watching.loading, continueError = watching.error, continueHasMore = watching.hasMore,

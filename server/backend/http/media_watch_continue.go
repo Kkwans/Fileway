@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
@@ -19,11 +20,12 @@ import (
 const continueEndpoint = "/api/media-library/v1/home/rows/continue"
 
 type catalogContinueItem struct {
-	Card       catalogCard          `json:"card"`
-	Variant    mediaVariantResponse `json:"variant"`
-	Revision   string               `json:"revision"`
-	PositionMs int64                `json:"positionMs"`
-	DurationMs *int64               `json:"durationMs"`
+	Card         catalogCard          `json:"card"`
+	Variant      mediaVariantResponse `json:"variant"`
+	DisplayTitle string               `json:"displayTitle"`
+	Revision     string               `json:"revision"`
+	PositionMs   int64                `json:"positionMs"`
+	DurationMs   *int64               `json:"durationMs"`
 }
 
 func validContinueRevision(value string) bool {
@@ -98,10 +100,20 @@ func (v *catalogView) projectContinue(ctx context.Context, candidate medialibrar
 		if err != nil || !current {
 			return nil, err
 		}
+		displayTitle := card.Title
+		if seriesTitle, episodeNumber, ok, err := v.d.store.MediaLibrary.ContinueEpisodeIdentity(ctx, candidate.LibraryID, candidate.ItemID); err != nil {
+			return nil, err
+		} else if ok {
+			parts := []string{strings.TrimSpace(seriesTitle), "第 " + strconv.Itoa(episodeNumber) + " 集"}
+			if title := strings.TrimSpace(card.Title); title != "" {
+				parts = append(parts, title)
+			}
+			displayTitle = strings.Join(parts, " · ")
+		}
 		// Metadata may change while the exact-source checkpoint stays valid.
 		// Publish only the card revision that was used to build the snapshot.
 		return &catalogContinueItem{
-			Card: card, Variant: variantResponse(evidence, medialibrary.PlaybackVariant{}, info),
+			Card: card, Variant: variantResponse(evidence, medialibrary.PlaybackVariant{}, info), DisplayTitle: displayTitle,
 			Revision: revision, PositionMs: candidate.PositionMs, DurationMs: candidate.DurationMs,
 		}, nil
 	}

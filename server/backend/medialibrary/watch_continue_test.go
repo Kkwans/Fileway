@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+func TestContinueEpisodeIdentityUsesSeriesAndEpisodeOrder(t *testing.T) {
+	store := openTestStore(t)
+	library := createLibrary(t, store, 7, "Continue identity")
+	connection := fixtureProvider(t, store, 7, false, "user", "continue-identity")
+	series := fixtureRefreshSeries(t, store, library, connection, "测试剧", 55, nil)
+	var episodeID string
+	if err := store.db.QueryRow(`SELECT ep.episode_id FROM episode_position ep JOIN episode_order eo ON eo.id=ep.order_id WHERE eo.library_id=? AND eo.series_id=? ORDER BY ep.episode_number LIMIT 1`, library.ID, series.ID).Scan(&episodeID); err != nil {
+		t.Fatal(err)
+	}
+	var seasonID string
+	if err := store.db.QueryRow(`SELECT parent_id FROM library_item WHERE id=?`, episodeID).Scan(&seasonID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE item_structure SET series_id=?,season_id=? WHERE library_id=? AND item_id=?`, series.ID, seasonID, library.ID, episodeID); err != nil {
+		t.Fatal(err)
+	}
+	title, number, ok, err := store.ContinueEpisodeIdentity(t.Context(), library.ID, episodeID)
+	if err != nil || !ok || title != "测试剧" || number != 1 {
+		t.Fatalf("episode identity = %q %d %v %v", title, number, ok, err)
+	}
+	if _, _, ok, err := store.ContinueEpisodeIdentity(t.Context(), library.ID, series.ID); err != nil || ok {
+		t.Fatalf("series should not have episode identity: %v %v", ok, err)
+	}
+}
+
 func TestWatchContinueUpgradeAndIndexedPagination(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "catalog.db")

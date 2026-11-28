@@ -320,7 +320,7 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
             is PhoneMediaAction.Play -> if (intent.kind == MediaTargetKind.CONTINUE) {
                 watching.items.firstOrNull { it.id == intent.id && watching.removing != it.id }?.let {
-                    onPlayback(it.variant, intent.fromStart, it, it.card.title)
+                    onPlayback(it.variant, intent.fromStart, it, it.displayTitle)
                 }
             } else source(intent.id, intent.fromStart, playDirect = true)
             is PhoneMediaAction.RemoveContinue -> watching.items.firstOrNull { it.id == intent.id }?.let(watch::remove)
@@ -486,7 +486,7 @@ internal fun PhoneMediaRoute(
                 updatedSeries = MediaSection(home?.rows?.firstOrNull { it.id == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }
                     ?.items.orEmpty().map(::poster)),
                 continuing = MediaSection(watching.items.map { entry ->
-                    MediaContinue(entry.id, poster(entry.card), entry.progressLabel(), entry.progress,
+                    MediaContinue(entry.id, poster(entry.card.copy(title = entry.displayTitle)), entry.progressLabel(), entry.progress,
                         removing = watching.removing == entry.id,
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))

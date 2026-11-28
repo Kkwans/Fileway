@@ -166,7 +166,7 @@ data class MediaCatalogHomeRow(
 )
 class MediaCatalogContinue internal constructor(
     val card: MediaCatalogCard, val variant: MediaCatalogVariant, internal val revision: String,
-    val positionMs: Long, val durationMs: Long?,
+    val positionMs: Long, val durationMs: Long?, val displayTitle: String,
 ) {
     val id: String get() = "${card.ref.libraryId}/${card.ref.itemId}/${variant.variantId}"
     val progress: Float? get() = durationMs?.let { positionMs.toFloat() / it }
@@ -476,7 +476,8 @@ private fun parseRow(row: JSONObject, scope: MediaSessionScope, deviceSession: S
             val duration = entry.optionalIntegerValue("durationMs")
             require(!variant.weakIdentity && card.actions.can(MediaCatalogAction.RESUME) &&
                 position <= MAX_WATCH_MEDIA_MS && (duration == null || duration in position..MAX_WATCH_MEDIA_MS))
-            MediaCatalogContinue(card, variant, checkpoint, position, duration)
+            val displayTitle = if (entry.has("displayTitle")) entry.textValue("displayTitle") else card.title
+            MediaCatalogContinue(card, variant, checkpoint, position, duration, displayTitle)
         }.also { entries -> require(entries.map { it.id }.distinct().size == entries.size) }
     }
     return MediaCatalogHomeRow(id, kind, state, items, next, hasMore, revision, continuing)

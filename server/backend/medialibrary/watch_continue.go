@@ -71,6 +71,25 @@ func (store *Store) ListContinueCandidates(ctx context.Context, viewer uint, onl
 	return result, rows.Err()
 }
 
+func (store *Store) ContinueEpisodeIdentity(ctx context.Context, libraryID, itemID string) (string, int, bool, error) {
+	var title string
+	var number int
+	err := store.db.QueryRowContext(ctx, `SELECT series.title,ep.episode_number
+FROM item_structure st
+JOIN episode_order eo ON eo.library_id=st.library_id AND eo.series_id=st.series_id AND eo.scheme='local'
+JOIN episode_position ep ON ep.library_id=eo.library_id AND ep.order_id=eo.id AND ep.episode_id=st.item_id
+JOIN library_item series ON series.library_id=st.library_id AND series.id=st.series_id
+WHERE st.library_id=? AND st.item_id=? AND st.superseded_by IS NULL
+ORDER BY ep.season_number,ep.episode_number LIMIT 1`, libraryID, itemID).Scan(&title, &number)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, err
+	}
+	return title, number, true, nil
+}
+
 func (c ContinueCandidate) UpdatedAt() int64 { return c.updatedAt }
 
 func (record watchRecord) candidate(access *PlaybackAccess) ContinueCandidate {
