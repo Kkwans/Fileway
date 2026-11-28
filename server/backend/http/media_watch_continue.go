@@ -126,7 +126,7 @@ func (v *catalogView) projectContinue(ctx context.Context, candidate medialibrar
 }
 
 func (v *catalogView) continueSeriesArtwork(ctx context.Context, libraryID, itemID string, card *catalogCard) {
-	if card.Artwork != nil || card.Backdrop != nil {
+	if card.Artwork != nil && card.Backdrop != nil {
 		return
 	}
 	episode, err := v.d.store.MediaLibrary.GetItemDetail(ctx, v.d.user.ID, libraryID, itemID)
@@ -145,7 +145,9 @@ func (v *catalogView) continueSeriesArtwork(ctx context.Context, libraryID, item
 	if err != nil || match == nil {
 		return
 	}
-	card.Artwork = tmdbCatalogArtwork(libraryID, series.Item.ID, series.Item.Revision, match, mediaprovider.Poster)
+	if card.Artwork == nil {
+		card.Artwork = tmdbCatalogArtwork(libraryID, series.Item.ID, series.Item.Revision, match, mediaprovider.Poster)
+	}
 	card.Backdrop = tmdbCatalogArtwork(libraryID, series.Item.ID, series.Item.Revision, match, mediaprovider.Backdrop)
 }
 
