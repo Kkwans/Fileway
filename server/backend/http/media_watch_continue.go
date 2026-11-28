@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
+	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 	"github.com/Kkwans/nas-file-browser/backend/mediascan"
 	"github.com/gorilla/mux"
 )
@@ -86,6 +87,7 @@ func (v *catalogView) projectContinue(ctx context.Context, candidate medialibrar
 		if card.classificationIncomplete {
 			return nil, errCatalogWorkPending
 		}
+		v.continueSeriesArtwork(ctx, candidate.LibraryID, candidate.ItemID, &card)
 		card.CanActions["resume"], card.CanActions["startOver"], card.CanActions["removeFromContinue"] = true, true, true
 		delete(card.ActionReasons, "resume")
 		delete(card.ActionReasons, "startOver")
@@ -121,6 +123,30 @@ func (v *catalogView) projectContinue(ctx context.Context, candidate medialibrar
 		return nil, errCatalogWorkPending
 	}
 	return nil, ctx.Err()
+}
+
+func (v *catalogView) continueSeriesArtwork(ctx context.Context, libraryID, itemID string, card *catalogCard) {
+	if card.Artwork != nil || card.Backdrop != nil {
+		return
+	}
+	episode, err := v.d.store.MediaLibrary.GetItemDetail(ctx, v.d.user.ID, libraryID, itemID)
+	if err != nil || episode.Item.Kind != "episode" {
+		return
+	}
+	season, err := v.d.store.MediaLibrary.GetItemDetail(ctx, v.d.user.ID, libraryID, episode.Item.ParentID)
+	if err != nil || season.Item.Kind != "season" {
+		return
+	}
+	series, err := v.d.store.MediaLibrary.GetItemDetail(ctx, v.d.user.ID, libraryID, season.Item.ParentID)
+	if err != nil || series.Item.Kind != "series" {
+		return
+	}
+	match, err := v.d.store.MediaLibrary.VisibleProviderMatch(ctx, v.d.user.ID, libraryID, series.Item.ID, series.Item.Revision)
+	if err != nil || match == nil {
+		return
+	}
+	card.Artwork = tmdbCatalogArtwork(libraryID, series.Item.ID, series.Item.Revision, match, mediaprovider.Poster)
+	card.Backdrop = tmdbCatalogArtwork(libraryID, series.Item.ID, series.Item.Revision, match, mediaprovider.Backdrop)
 }
 
 func (v *catalogView) continueRow(ctx context.Context, snapshot catalogSnapshot, token string) (catalogHomeRow, error) {
