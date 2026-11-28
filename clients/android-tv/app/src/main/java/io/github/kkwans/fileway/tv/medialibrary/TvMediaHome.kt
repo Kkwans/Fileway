@@ -314,7 +314,8 @@ private fun MediaContinueCard(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvMediaReturnFocus(entry.id, "continue")
             .semantics { contentDescription = "继续观看 ${entry.item.title} ${entry.episodeLabel.orEmpty()}" },
             enabled = entry.item.canPlay && !entry.removing) {
-            MediaArtwork(entry.item.backdrop ?: entry.item.poster, imageLoader, Modifier.fillMaxSize())
+            MediaArtwork(entry.item.backdrop ?: entry.item.poster, imageLoader, Modifier.fillMaxSize(),
+                fallbackIcon = Art.drawable.fileway_ic_play_arrow)
             MediaProgress(entry.progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(7.dp))
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
