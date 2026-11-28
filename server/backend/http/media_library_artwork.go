@@ -210,17 +210,22 @@ func sanitizedArtwork(raw []byte) ([]byte, string, error) {
 	return output.Bytes(), contentType, nil
 }
 
+func acquireArtworkPermit(ctx context.Context, permits chan struct{}) error {
+	select {
+	case permits <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func mediaArtworkHandler(permits chan struct{}) handleFunc {
 	flights := newPreviewCoordinator()
 	return mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-		select {
-		case permits <- struct{}{}:
-			defer func() { <-permits }()
-		case <-r.Context().Done():
-			return mediaAccessError(r.Context().Err())
-		default:
-			return http.StatusServiceUnavailable, fs.ErrPermission
+		if err := acquireArtworkPermit(r.Context(), permits); err != nil {
+			return mediaAccessError(err)
 		}
+		defer func() { <-permits }()
 		library, err := itemLibrary(r, d)
 		if err != nil {
 			return mediaAccessError(err)
