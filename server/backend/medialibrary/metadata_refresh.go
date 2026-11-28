@@ -71,9 +71,10 @@ func (store *Store) MetadataRefreshLibraryPreview(ctx context.Context, actor uin
 	EXISTS(SELECT 1 FROM item_field f WHERE f.library_id=pm.library_id AND f.item_id=pm.item_id AND f.explicit_clear=1),
 	EXISTS(SELECT 1 FROM item_field f WHERE f.library_id=pm.library_id AND f.item_id=pm.item_id AND f.source='nfo')
 	FROM item_provider_match pm
+	JOIN library l ON l.id=pm.library_id
 	JOIN library_item i ON i.library_id=pm.library_id AND i.id=pm.item_id
 	JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id AND st.superseded_by IS NULL
-	WHERE pm.library_id=?`, libraryID)
+	WHERE pm.library_id=? AND `+libraryContentKindFence+``, libraryID)
 	if err != nil {
 		return nil, err
 	}
@@ -112,8 +113,10 @@ func (store *Store) MetadataRefreshLibraryPreview(ctx context.Context, actor uin
 	fieldRows, err := tx.QueryContext(ctx, `SELECT f.field,f.locked,f.explicit_clear,f.source FROM item_field f
 	WHERE f.library_id=? AND EXISTS (
 		SELECT 1 FROM item_provider_match pm
-		JOIN item_structure st ON st.library_id=pm.library_id AND st.item_id=pm.item_id AND st.superseded_by IS NULL
-		WHERE pm.library_id=f.library_id AND pm.item_id=f.item_id)`, libraryID)
+		JOIN library l ON l.id=pm.library_id
+		JOIN library_item i ON i.library_id=pm.library_id AND i.id=pm.item_id
+		JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id AND st.superseded_by IS NULL
+		WHERE pm.library_id=f.library_id AND pm.item_id=f.item_id AND `+libraryContentKindFence+`)`, libraryID)
 	if err != nil {
 		return nil, err
 	}

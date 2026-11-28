@@ -183,6 +183,36 @@ VALUES(?,?,?,'tmdb','series',55,'zh-CN',?,?,?)`, library.ID, series.ID, connecti
 	}
 }
 
+func TestMetadataRefreshExcludesSeriesFromMovieLibrary(t *testing.T) {
+	store := openTestStore(t)
+	ctx := t.Context()
+	library := createLibrary(t, store, 7, "电影库刷新")
+	if _, err := store.SetLibraryContentKind(ctx, 7, library.ID, library.Revision, LibraryContentKindMovie); err != nil {
+		t.Fatal(err)
+	}
+	connection := fixtureProvider(t, store, 7, false, "user", "movie-refresh-connection")
+	policy, err := store.SetLibraryMetadataPolicy(ctx, 7, library.ID, "movie-refresh-policy", 0,
+		LibraryMetadataPolicy{Mode: MetadataOnlineFirst, ConnectionID: connection.ID, Language: "zh-CN", Region: "CN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureRefreshSeries(t, store, library, connection, "误入电影库的剧", 55, nil)
+	preview, err := store.MetadataRefreshLibraryPreview(ctx, 7, library.ID, "zh-CN", MetadataOnlineFirst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.MatchedItems != 0 || preview.LanguageMismatchItems != 0 || preview.EpisodeMetadataItems != 0 || preview.CanRefresh {
+		t.Fatalf("cross-type series entered refresh preview: %+v", preview)
+	}
+	job, err := store.EnqueueMetadataRefreshJob(ctx, 7, "movie-refresh-enqueue", library.ID, policy.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Total != 0 || job.Pending != 0 || job.Status != "completed" {
+		t.Fatalf("cross-type series entered refresh job: %+v", job)
+	}
+}
+
 func TestMetadataRefreshIncludesSeriesWithPartialEpisodeMetadata(t *testing.T) {
 	store := openTestStore(t)
 	ctx := t.Context()

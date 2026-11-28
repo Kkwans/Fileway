@@ -103,9 +103,10 @@ VALUES(?,?,?,?,?,?,?)`, id, authority.ConnectionID, authority.ConnectionRevision
 		result, err := tx.ExecContext(ctx, `INSERT INTO metadata_refresh_target(job_id,library_id,item_id,item_revision,structure_revision,operation_id)
 SELECT ?,pm.library_id,pm.item_id,i.revision,st.structure_revision,? || '_' || pm.item_id
 FROM item_provider_match pm
-JOIN library_item i ON i.library_id=pm.library_id AND i.id=pm.item_id
+JOIN library l ON l.id=pm.library_id
+	JOIN library_item i ON i.library_id=pm.library_id AND i.id=pm.item_id
 JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id AND st.superseded_by IS NULL
-WHERE pm.library_id=? AND (pm.language<>? OR (pm.entity_kind='series' AND (`+metadataRefreshSeasonMissing+` OR `+metadataRefreshEpisodeMissing+`)))`,
+WHERE pm.library_id=? AND `+libraryContentKindFence+` AND (pm.language<>? OR (pm.entity_kind='series' AND (`+metadataRefreshSeasonMissing+` OR `+metadataRefreshEpisodeMissing+`)))`,
 			id, id, libraryID, policy.Language)
 		if err != nil {
 			return job, err
