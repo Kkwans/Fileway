@@ -76,6 +76,13 @@ class MediaPosterPresentationTest {
     }
 
     @Test
+    fun episodePlaybackTitleIncludesSeriesNumberAndName() {
+        assertEquals("不良执念清除师 · 第 1 集 · 一永一家三口惨遭车祸",
+            phoneMediaEpisodePlaybackTitle("不良执念清除师", 1, "一永一家三口惨遭车祸"))
+        assertEquals("第 2 集", phoneMediaEpisodePlaybackTitle("", 2, " "))
+    }
+
+    @Test
     fun posterRatingShowsItsSource() {
         assertEquals("豆瓣 8.1", mediaPosterRatingLabel(MediaRating("r", "豆瓣", "8.1")))
     }

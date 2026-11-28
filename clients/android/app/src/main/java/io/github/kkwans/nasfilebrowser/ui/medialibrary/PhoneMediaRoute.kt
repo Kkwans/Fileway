@@ -112,7 +112,9 @@ internal fun PhoneMediaRoute(
     fun playbackTitle(id: String?): String? = when {
         id == null -> null
         libraryId != null && detailId != null && key(repository.catalogRef(libraryId, detailId)) == id -> route.detail?.card?.title
-        else -> route.episodes.firstOrNull { key(it.ref) == id }?.card?.title
+        else -> route.episodes.firstOrNull { key(it.ref) == id }?.let {
+            phoneMediaEpisodePlaybackTitle(route.detail?.card?.title.orEmpty(), it.episodeNumber, it.card.title)
+        }
     }
     DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
     LaunchedEffect(route) {
@@ -648,6 +650,10 @@ private fun sourceRecoveryLabel(action: String?): String? = when (action) {
     "permission" -> "检查权限"
     else -> null
 }
+
+internal fun phoneMediaEpisodePlaybackTitle(seriesTitle: String, episodeNumber: Long, episodeTitle: String): String =
+    listOfNotNull(seriesTitle.trim().takeIf(String::isNotEmpty), "第 $episodeNumber 集", episodeTitle.trim().takeIf(String::isNotEmpty))
+        .joinToString(" · ")
 
 internal fun phoneMediaRefreshOnResume(previous: Lifecycle.State?, current: Lifecycle.State): Boolean =
     current == Lifecycle.State.RESUMED && previous != null && previous != Lifecycle.State.RESUMED
