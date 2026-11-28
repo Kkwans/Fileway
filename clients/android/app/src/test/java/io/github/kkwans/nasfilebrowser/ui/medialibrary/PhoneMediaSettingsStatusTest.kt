@@ -35,6 +35,13 @@ class PhoneMediaSettingsStatusTest {
     }
 
     @Test
+    fun policySaveLabelDistinguishesUnchangedPendingAndDirtyStates() {
+        assertEquals("已保存", mediaPolicySaveLabel(dirty = false, pending = false))
+        assertEquals("保存设置", mediaPolicySaveLabel(dirty = true, pending = false))
+        assertEquals("确认上次保存", mediaPolicySaveLabel(dirty = false, pending = true))
+    }
+
+    @Test
     fun configuredProviderDistinguishesSavedFromVerified() {
         assertEquals("已保存，尚需检测", providerConnectionState(MediaProviderConnectionState.CONFIGURED))
         assertEquals("已保存，连接正常", providerConnectionState(MediaProviderConnectionState.CONFIGURED, checked = true))

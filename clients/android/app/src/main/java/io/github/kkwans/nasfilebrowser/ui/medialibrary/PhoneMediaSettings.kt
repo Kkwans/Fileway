@@ -414,6 +414,12 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
     )
 }
 
+internal fun mediaPolicySaveLabel(dirty: Boolean, pending: Boolean): String = when {
+    pending -> "确认上次保存"
+    dirty -> "保存设置"
+    else -> "已保存"
+}
+
 internal fun providerConnectionState(state: MediaProviderConnectionState, checked: Boolean = false): String = when (state) {
     MediaProviderConnectionState.CONFIGURED -> if (checked) "已保存，连接正常" else "已保存，尚需检测"
     MediaProviderConnectionState.MISSING -> "尚未保存密钥"
@@ -525,6 +531,7 @@ internal fun PhoneMediaPolicySettings(repository: MediaLibraryRepository, librar
     BackHandler(enabled = (busy || libraryRefreshBusy) && policy != null) { }
     MediaSettingsPage("资料优先级", { if (!busy && !libraryRefreshBusy) onBack() }, footer = {
         Button(onClick = {
+            if (!dirty && pending == null) return@Button
             val original = policy ?: return@Button
             val movieMinimum = movieMinutes ?: return@Button
             val seriesMinimum = seriesMinutes ?: return@Button
@@ -545,8 +552,8 @@ internal fun PhoneMediaPolicySettings(repository: MediaLibraryRepository, librar
                     }
                 } finally { busy = false }
             }
-        }, enabled = !busy && !libraryRefreshBusy && (valid || pending != null), modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(16.dp).heightIn(min = 48.dp),
-            shape = MaterialTheme.shapes.medium) { Text(if (pending != null) "确认上次保存" else "保存设置", style = PhoneMediaType.action) }
+        }, enabled = !busy && !libraryRefreshBusy && (dirty || pending != null) && (valid || pending != null), modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(16.dp).heightIn(min = 48.dp),
+            shape = MaterialTheme.shapes.medium) { Text(mediaPolicySaveLabel(dirty, pending != null), style = PhoneMediaType.action) }
     }) {
         MediaSettingsGroup("资料来源", "决定本地资料与 TMDB 的使用顺序") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
