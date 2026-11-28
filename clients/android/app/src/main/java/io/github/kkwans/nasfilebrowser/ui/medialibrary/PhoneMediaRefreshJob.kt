@@ -119,11 +119,12 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
         pending = null
         scope.launch { repository.forgetResolvedOperation(operation) }
     }
+    val visibleJob = job?.takeIf { mediaRefreshShowsJob(preview?.languageMismatchItems, it.status) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FilewaySpace.small)) {
         if (busy) MediaLoading("正在处理资料刷新")
         if (dirty) Text("请先保存资料设置，再开始刷新。", style = PhoneMediaType.secondary,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        job?.let { current ->
+        visibleJob?.let { current ->
             Text(refreshJobStatusLabel(current), style = PhoneMediaType.itemTitle)
             Text("共 ${current.total} 条；已刷新 ${current.refreshed}，已是目标资料 ${current.alreadyCurrent}，保留 ${current.preserved}，失败 ${current.failed}，待处理 ${current.pending}。",
                 style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -153,11 +154,11 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
             }
             TextButton(onClick = ::refreshProgress, enabled = enabled && !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("刷新进度", style = PhoneMediaType.action) }
         } ?: run {
-            if (preview != null) Button(onClick = ::start, enabled = enabled && !dirty && preview.canRefresh && preview.languageMismatchItems > 0 && !busy,
+            if (preview != null && preview.languageMismatchItems > 0) Button(onClick = ::start, enabled = enabled && !dirty && preview.canRefresh && !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("开始刷新资料", style = PhoneMediaType.action) }
             if (preview?.languageMismatchItems == 0) Text("没有需要刷新的条目。", style = PhoneMediaType.secondary)
         }
-        error?.let { message ->
+        error?.takeIf { job == null || mediaRefreshShowsJob(preview?.languageMismatchItems, job?.status) }?.let { message ->
             if (preview == null && pending == null && job == null) Text(message, style = PhoneMediaType.secondary,
                 color = MaterialTheme.colorScheme.error)
             else MediaProblemCard(MediaProblem("资料刷新未完成", message, "重试"), {
@@ -187,6 +188,9 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
         dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("取消") } },
     )
 }
+
+internal fun mediaRefreshShowsJob(languageMismatchItems: Int?, status: String?): Boolean =
+    languageMismatchItems == null || languageMismatchItems > 0 || status in setOf("queued", "running", "interrupted")
 
 internal fun refreshJobFailureReason(code: String): String = when (code) {
     "catalog_unavailable" -> "媒体目录暂时不可用，请重试。"

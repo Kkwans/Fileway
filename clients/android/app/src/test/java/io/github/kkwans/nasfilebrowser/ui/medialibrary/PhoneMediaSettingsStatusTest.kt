@@ -5,6 +5,8 @@ import io.github.kkwans.nasfilebrowser.data.MediaFailure
 import io.github.kkwans.nasfilebrowser.data.MediaFailureKind
 import io.github.kkwans.nasfilebrowser.data.MediaProviderConnectionState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhoneMediaSettingsStatusTest {
@@ -41,6 +43,14 @@ class PhoneMediaSettingsStatusTest {
         assertEquals("已保存", mediaPolicySaveLabel(dirty = false, pending = false))
         assertEquals("保存设置", mediaPolicySaveLabel(dirty = true, pending = false))
         assertEquals("确认上次保存", mediaPolicySaveLabel(dirty = false, pending = true))
+    }
+
+    @Test
+    fun completedPreviewHidesObsoleteFailedRefreshJob() {
+        assertFalse(mediaRefreshShowsJob(languageMismatchItems = 0, status = "failed"))
+        assertTrue(mediaRefreshShowsJob(languageMismatchItems = 1, status = "failed"))
+        assertTrue(mediaRefreshShowsJob(languageMismatchItems = null, status = "failed"))
+        assertTrue(mediaRefreshShowsJob(languageMismatchItems = 0, status = "running"))
     }
 
     @Test
