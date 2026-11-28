@@ -53,6 +53,13 @@ class VideoPresentationTest {
         assertEquals(ActiveVideoOutput.HDR, activeVideoOutput(output(staticHdr = false), screen, true))
         assertEquals(ActiveVideoOutput.HLG, activeVideoOutput(output(transfer = C.COLOR_TRANSFER_HLG), screen, true))
     }
+    @Test fun workTitleWithoutExtensionUsesContentTypeForContainer() {
+        assertEquals("AVI", videoPresentation("娼", ActiveVideoOutput.SDR, "video/x-msvideo"))
+        assertEquals("MKV", videoPresentation("娼", ActiveVideoOutput.UNKNOWN, "video/x-matroska"))
+        assertEquals("MP4", videoPresentation("官方片名", ActiveVideoOutput.SDR, "video/mp4"))
+        assertEquals("—", videoPresentation("娼", ActiveVideoOutput.SDR, "application/octet-stream"))
+    }
+
     @Test fun unknownOutputShowsContainerWithoutGuessingFromFilename() {
         assertEquals("MKV", videoPresentation("Dolby Vision HDR10 demo.mkv", ActiveVideoOutput.UNKNOWN))
         assertEquals("MP4", videoPresentation("HDR10+ demo.mp4", ActiveVideoOutput.UNKNOWN))

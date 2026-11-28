@@ -50,11 +50,25 @@ fun activeVideoOutput(output: RenderedVideoOutput?, display: HdrDisplayInfo, fir
     }
 }
 
-fun videoContainer(name: String): String = name.substringAfterLast('.', "").uppercase(Locale.ROOT)
-    .takeIf { it.length in 1..8 && it.all { character -> character.isLetterOrDigit() } } ?: "—"
+fun videoContainer(name: String, mime: String? = null): String {
+    val extension = name.substringAfterLast('.', "").uppercase(Locale.ROOT)
+        .takeIf { it.length in 1..8 && it.all { character -> character.isLetterOrDigit() } }
+    if (extension != null) return extension
+    return when (mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)) {
+        "video/x-matroska" -> "MKV"
+        "video/mp4", "video/isom", "video/iso2" -> "MP4"
+        "video/avi", "video/x-msvideo", "video/msvideo" -> "AVI"
+        "video/quicktime" -> "MOV"
+        "video/webm" -> "WEBM"
+        "video/mp2t", "video/mp2t-demuxed" -> "TS"
+        "video/x-flv" -> "FLV"
+        "video/x-ms-wmv" -> "WMV"
+        else -> "—"
+    }
+}
 
-fun videoPresentation(name: String, output: ActiveVideoOutput): String = when (output) {
-    ActiveVideoOutput.UNKNOWN, ActiveVideoOutput.SDR -> videoContainer(name)
+fun videoPresentation(name: String, output: ActiveVideoOutput, mime: String? = null): String = when (output) {
+    ActiveVideoOutput.UNKNOWN, ActiveVideoOutput.SDR -> videoContainer(name, mime)
     else -> output.label
 }
 

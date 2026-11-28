@@ -74,7 +74,7 @@ import kotlinx.coroutines.CancellationException
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             PlayerInformationField("文件大小", if (metadata.size > 0) readableSize(metadata.size) else if (failed) "未获取 · 重试" else "—",
                 Modifier.weight(1f).clickable(enabled = failed, role = Role.Button) { attempt++ })
-            PlayerInformationField("视频格式", videoPresentation(file.name, output), Modifier.weight(1f))
+            PlayerInformationField("视频格式", videoPresentation(file.name, output, file.type), Modifier.weight(1f))
         }
     }
 }
