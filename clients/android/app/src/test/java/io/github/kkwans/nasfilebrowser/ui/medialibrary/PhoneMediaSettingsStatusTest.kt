@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
+import io.github.kkwans.nasfilebrowser.data.MediaProviderConnectionState
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -31,6 +32,14 @@ class PhoneMediaSettingsStatusTest {
         val status = mediaSettingsStatus(2, MediaCatalogHomeState.SOURCE_OFFLINE)
         assertEquals(MediaSettingsStatusKind.WARNING, status.kind)
         assertEquals("已收录资料仍可浏览。", status.message)
+    }
+
+    @Test
+    fun configuredProviderDistinguishesSavedFromVerified() {
+        assertEquals("已保存，尚需检测", providerConnectionState(MediaProviderConnectionState.CONFIGURED))
+        assertEquals("已保存，连接正常", providerConnectionState(MediaProviderConnectionState.CONFIGURED, checked = true))
+        assertEquals("尚未保存密钥", providerConnectionState(MediaProviderConnectionState.MISSING, checked = true))
+        assertEquals("状态未知", providerConnectionState(MediaProviderConnectionState.UNKNOWN, checked = true))
     }
 
     @Test

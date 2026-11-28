@@ -198,6 +198,7 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
     var confirmUnknownSave by remember(repository) { mutableStateOf(false) }
     var actionError by remember(repository) { mutableStateOf<String?>(null) }
     var feedback by remember(repository) { mutableStateOf<String?>(null) }
+    var checkedConnectionId by remember(repository) { mutableStateOf<String?>(null) }
     var feedbackRevision by remember(repository) { mutableIntStateOf(0) }
     var actionJob by remember(repository) { mutableStateOf<Job?>(null) }
 
@@ -254,6 +255,7 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
             val submittedRevision = keyRevision
             val target = selected
             saving = true
+            checkedConnectionId = null
             actionError = null
             feedback = null
             actionJob = scope.launch {
@@ -301,19 +303,25 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
         if (!canCheck) return@check
         val target = selected
         checking = true
+        checkedConnectionId = null
         actionError = null
         feedback = null
         actionJob = scope.launch {
             try {
                 when (val result = repository.checkProviderConnection(target.id)) {
                     is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                        feedback = if (result.value.revision != target.revision) {
-                            connections = null
-                            connectionsLoading = true
-                            connectionsRefresh++
-                            "TMDB 连接正常，连接配置已变化，正在刷新。"
-                        } else "TMDB 连接正常。"
-                        feedbackRevision++
+                        if (!result.value.reachable) {
+                            actionError = "TMDB 暂时无法访问，请检查服务器网络后重试。"
+                        } else {
+                            checkedConnectionId = target.id
+                            feedback = if (result.value.revision != target.revision) {
+                                connections = null
+                                connectionsLoading = true
+                                connectionsRefresh++
+                                "TMDB 连接正常，连接配置已变化，正在刷新。"
+                            } else "TMDB 连接正常。"
+                            feedbackRevision++
+                        }
                     }
                     is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                         actionError = if (result.error.status == 422) "TMDB 拒绝了已保存的密钥，请检查或更换后再检测。"
@@ -373,11 +381,11 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
                     TextButton(onClick = { connectionsRefresh++ }, enabled = !saving && !checking, modifier = Modifier.heightIn(min = 48.dp)) { Text("重新读取", style = PhoneMediaType.action) }
                 }
                 connections != null && personal.isEmpty() -> Text("当前账号尚未保存个人连接。", Modifier.padding(16.dp), style = PhoneMediaType.body)
-                personal.size == 1 -> Text("个人连接 · ${providerConnectionState(personal.single().state)}", Modifier.padding(16.dp), style = PhoneMediaType.body)
+                personal.size == 1 -> Text("个人连接 · ${providerConnectionState(personal.single().state, checkedConnectionId == personal.single().id)}", Modifier.padding(16.dp), style = PhoneMediaType.body)
                 personal.size > 1 -> {
                     Text("选择要更新或检测的个人连接", Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp), style = PhoneMediaType.body)
                     personal.forEachIndexed { index, item ->
-                        FilewaySelectionRow("个人连接 ${index + 1}（${item.id.takeLast(6)}）", subtitle = providerConnectionState(item.state),
+                        FilewaySelectionRow("个人连接 ${index + 1}（${item.id.takeLast(6)}）", subtitle = providerConnectionState(item.state, checkedConnectionId == item.id),
                             selected = selectedId == item.id, enabled = !saving && !checking, onClick = { selectedId = item.id })
                     }
                 }
@@ -406,8 +414,8 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
     )
 }
 
-private fun providerConnectionState(state: MediaProviderConnectionState): String = when (state) {
-    MediaProviderConnectionState.CONFIGURED -> "已保存，尚需检测"
+internal fun providerConnectionState(state: MediaProviderConnectionState, checked: Boolean = false): String = when (state) {
+    MediaProviderConnectionState.CONFIGURED -> if (checked) "已保存，连接正常" else "已保存，尚需检测"
     MediaProviderConnectionState.MISSING -> "尚未保存密钥"
     MediaProviderConnectionState.UNKNOWN -> "状态未知"
 }
