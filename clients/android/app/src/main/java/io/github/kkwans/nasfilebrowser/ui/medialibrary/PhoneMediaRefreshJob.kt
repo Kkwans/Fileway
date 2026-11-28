@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
+import io.github.kkwans.nasfilebrowser.data.MediaFailure
 import io.github.kkwans.nasfilebrowser.data.MediaFailureKind
 import io.github.kkwans.nasfilebrowser.data.MediaMetadataRefreshJob
 import io.github.kkwans.nasfilebrowser.data.MediaMetadataRefreshJobResult
@@ -35,7 +36,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, libraryId: String,
-    preview: MediaMetadataRefreshLibraryPreview?, dirty: Boolean, enabled: Boolean) {
+    preview: MediaMetadataRefreshLibraryPreview?, dirty: Boolean, enabled: Boolean, onPreview: () -> Unit) {
     val scope = rememberCoroutineScope()
     var job by remember(repository, libraryId) { mutableStateOf<MediaMetadataRefreshJob?>(null) }
     var pending by remember(repository, libraryId) { mutableStateOf<MediaOperation?>(null) }
@@ -97,7 +98,7 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
                     }
                     is MediaWriteResult.Failure -> if (result.scope == repository.scope) {
                         pending = result.operation.takeIf { result.error.mutationMayHaveCommitted }
-                        error = providerProblem(result.error)
+                        error = mediaRefreshFailureMessage(result.error)
                     }
                 }
             } finally { busy = false }
@@ -109,28 +110,39 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
         val operation = pending ?: repository.newOperation()
         submit { if (pending != null) repository.retryOperation(operation) else repository.enqueueMetadataRefreshJob(operation, libraryId, currentPreview.policyRevision) }
     }
+    LaunchedEffect(repository, libraryId, pending?.id) {
+        val operation = pending ?: return@LaunchedEffect
+        if (!busy && enabled) submit { repository.retryOperation(operation) }
+    }
+    fun discardPending() {
+        val operation = pending ?: return
+        pending = null
+        scope.launch { repository.forgetResolvedOperation(operation) }
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FilewaySpace.small)) {
         if (busy) MediaLoading("正在处理资料刷新")
-        pending?.let {
-            MediaProblemCard(MediaProblem("刷新操作待确认", "确认上次操作，避免重复提交。", "确认"), {
-                submit { repository.retryOperation(it) }
-            })
-        }
         if (dirty) Text("请先保存资料设置，再开始刷新。", style = PhoneMediaType.secondary,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         job?.let { current ->
             Text(refreshJobStatusLabel(current), style = PhoneMediaType.itemTitle)
             Text("共 ${current.total} 条；已刷新 ${current.refreshed}，已是目标资料 ${current.alreadyCurrent}，保留 ${current.preserved}，失败 ${current.failed}，待处理 ${current.pending}。",
                 style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            current.failureCode.takeIf(String::isNotBlank)?.let { Text("原因：$it", style = PhoneMediaType.secondary,
+            current.failureCode.takeIf(String::isNotBlank)?.let { Text("原因：${refreshJobFailureReason(it)}", style = PhoneMediaType.secondary,
                 color = MaterialTheme.colorScheme.error) }
             when {
                 current.status in setOf("queued", "running") -> Button(onClick = {
                     submit { repository.cancelMetadataRefreshJob(repository.newOperation(), libraryId, current.jobId, current.generation) }
                 }, enabled = enabled && !busy && pending == null, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("取消刷新", style = PhoneMediaType.action) }
                 current.status in setOf("failed", "canceled") || current.status == "completed" && current.failed > 0 -> Button(onClick = {
-                    submit { repository.retryMetadataRefreshJob(repository.newOperation(), libraryId, current.jobId, current.generation) }
-                }, enabled = enabled && !busy && pending == null, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("重试刷新", style = PhoneMediaType.action) }
+                    discardPending()
+                    when {
+                        preview == null -> onPreview()
+                        !dirty -> submit { repository.enqueueMetadataRefreshJob(repository.newOperation(), libraryId, preview.policyRevision) }
+                        else -> Unit
+                    }
+                }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (preview == null) "重新预览" else "重试刷新", style = PhoneMediaType.action)
+                }
                 current.refreshed > 0 && current.undone == 0L -> TextButton(onClick = { confirmUndo = true },
                     enabled = enabled && !busy && pending == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("撤销本次刷新", style = PhoneMediaType.action) }
                 current.undone > 0 -> Text("本次刷新已撤销。", style = PhoneMediaType.body)
@@ -150,6 +162,14 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
                 color = MaterialTheme.colorScheme.error)
             else MediaProblemCard(MediaProblem("资料刷新未完成", message, "重试"), {
                 when {
+                    job?.status in setOf("failed", "canceled") -> {
+                        discardPending()
+                        when {
+                            preview == null -> onPreview()
+                            !dirty -> submit { repository.enqueueMetadataRefreshJob(repository.newOperation(), libraryId, preview.policyRevision) }
+                            else -> Unit
+                        }
+                    }
                     pending != null -> submit { repository.retryOperation(requireNotNull(pending)) }
                     job != null -> refreshProgress()
                     else -> start()
@@ -167,6 +187,18 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
         dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("取消") } },
     )
 }
+
+internal fun refreshJobFailureReason(code: String): String = when (code) {
+    "catalog_unavailable" -> "媒体目录暂时不可用，请重试。"
+    "provider_unavailable", "provider_unauthorized" -> "TMDB 暂时不可用，请重试。"
+    "source_changed" -> "片源已变化，请重新扫描。"
+    "rate_limited" -> "TMDB 请求过多，请稍后重试。"
+    "" -> "刷新失败，请重试。"
+    else -> "刷新失败，请重试。"
+}
+
+internal fun mediaRefreshFailureMessage(error: MediaFailure): String =
+    if (error.mutationMayHaveCommitted) "暂未确认资料刷新结果，请重试。" else providerProblem(error)
 
 internal fun refreshJobStatusLabel(job: MediaMetadataRefreshJob): String = when (job.status) {
     "queued" -> "等待刷新"

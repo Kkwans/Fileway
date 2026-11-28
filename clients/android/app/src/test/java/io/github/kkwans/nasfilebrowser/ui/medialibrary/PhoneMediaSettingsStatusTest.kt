@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
+import io.github.kkwans.nasfilebrowser.data.MediaFailure
+import io.github.kkwans.nasfilebrowser.data.MediaFailureKind
 import io.github.kkwans.nasfilebrowser.data.MediaProviderConnectionState
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -39,6 +41,20 @@ class PhoneMediaSettingsStatusTest {
         assertEquals("已保存", mediaPolicySaveLabel(dirty = false, pending = false))
         assertEquals("保存设置", mediaPolicySaveLabel(dirty = true, pending = false))
         assertEquals("确认上次保存", mediaPolicySaveLabel(dirty = false, pending = true))
+    }
+
+    @Test
+    fun refreshFailureReasonsUseActionableUserLanguage() {
+        assertEquals("媒体目录暂时不可用，请重试。", refreshJobFailureReason("catalog_unavailable"))
+        assertEquals("TMDB 暂时不可用，请重试。", refreshJobFailureReason("provider_unavailable"))
+        assertEquals("片源已变化，请重新扫描。", refreshJobFailureReason("source_changed"))
+        assertEquals("刷新失败，请重试。", refreshJobFailureReason(""))
+    }
+
+    @Test
+    fun uncertainMetadataRefreshUsesPlainRetryMessage() {
+        val failure = MediaFailure(MediaFailureKind.NETWORK, mutationMayHaveCommitted = true)
+        assertEquals("暂未确认资料刷新结果，请重试。", mediaRefreshFailureMessage(failure))
     }
 
     @Test

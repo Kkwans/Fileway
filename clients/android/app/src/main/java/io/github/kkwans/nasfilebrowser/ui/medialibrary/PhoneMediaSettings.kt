@@ -651,7 +651,7 @@ internal fun PhoneMediaPolicySettings(repository: MediaLibraryRepository, librar
                 }
             }
             PhoneMediaRefreshJobSection(repository, libraryId, libraryRefreshPreview?.takeIf { !dirty && it.policyRevision == currentPolicy?.revision }, dirty,
-                enabled = !busy && !libraryRefreshBusy && pending == null)
+                enabled = !busy && !libraryRefreshBusy && pending == null, onPreview = ::previewLibraryRefresh)
         }
         if (mode != MediaProviderPolicyMode.LOCAL_ONLY) MediaSettingsGroup("TMDB 连接") {
             when {
