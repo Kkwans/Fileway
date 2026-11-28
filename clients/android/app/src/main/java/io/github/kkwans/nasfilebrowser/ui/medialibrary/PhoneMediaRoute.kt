@@ -63,6 +63,11 @@ internal fun PhoneMediaRoute(
     val watch = remember(repository, scope) { ContinueWatching(repository, scope) }
     val watching by watch.state.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    var previousLifecycle by remember { mutableStateOf(lifecycle) }
+    LaunchedEffect(lifecycle) {
+        if (phoneMediaRefreshOnResume(previousLifecycle, lifecycle)) route.refreshHome()
+        previousLifecycle = lifecycle
+    }
     val binding = remember(session, repository) { MediaArtworkBinding(session, repository) }
     var filter by rememberSaveable(session.owner) { mutableStateOf("all") }
     var selectedLibrary by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
@@ -643,6 +648,9 @@ private fun sourceRecoveryLabel(action: String?): String? = when (action) {
     "permission" -> "检查权限"
     else -> null
 }
+
+internal fun phoneMediaRefreshOnResume(previous: Lifecycle.State?, current: Lifecycle.State): Boolean =
+    current == Lifecycle.State.RESUMED && previous != null && previous != Lifecycle.State.RESUMED
 
 internal fun phoneMediaPosterTitle(title: String, kind: MediaItemKind, unmatched: Boolean = false): String {
     val value = title.trim()

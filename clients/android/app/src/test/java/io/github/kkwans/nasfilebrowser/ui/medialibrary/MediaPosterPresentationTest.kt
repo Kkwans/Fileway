@@ -1,8 +1,11 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.lifecycle.Lifecycle
 import io.github.kkwans.nasfilebrowser.data.MediaItemKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaPosterPresentationTest {
@@ -61,6 +64,15 @@ class MediaPosterPresentationTest {
             MediaItemKind.VIDEO,
             unmatched = false,
         ))
+    }
+
+    @Test
+    fun mediaHomeRefreshesOnlyWhenReturningToResumedState() {
+        assertFalse(phoneMediaRefreshOnResume(null, Lifecycle.State.RESUMED))
+        assertFalse(phoneMediaRefreshOnResume(Lifecycle.State.RESUMED, Lifecycle.State.RESUMED))
+        assertTrue(phoneMediaRefreshOnResume(Lifecycle.State.STARTED, Lifecycle.State.RESUMED))
+        assertTrue(phoneMediaRefreshOnResume(Lifecycle.State.CREATED, Lifecycle.State.RESUMED))
+        assertFalse(phoneMediaRefreshOnResume(Lifecycle.State.RESUMED, Lifecycle.State.STARTED))
     }
 
     @Test
