@@ -33,6 +33,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeader
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeaderStyle
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSpace
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
+import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewayTextStyle
 import kotlinx.coroutines.delay
@@ -188,7 +189,7 @@ internal fun phoneMediaGridSpec(width: Dp): PhoneMediaGridSpec {
                 .fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp)) }
             if (item.poster == null) Box(Modifier.align(Alignment.CenterEnd).padding(18.dp).size(48.dp)
                 .background(colors.surface.copy(alpha = .52f), CircleShape), contentAlignment = Alignment.Center) {
-                FilewayIcon(R.drawable.ic_video, null, Modifier.size(24.dp), tint = colors.onSurfaceVariant.copy(alpha = .58f))
+                FilewayIcon(Art.drawable.fileway_ic_play_arrow, null, Modifier.size(26.dp), tint = colors.onSurfaceVariant.copy(alpha = .58f))
             }
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
