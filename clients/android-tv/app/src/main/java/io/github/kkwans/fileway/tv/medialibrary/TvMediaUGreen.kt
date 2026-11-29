@@ -9,8 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -102,24 +106,20 @@ import kotlinx.coroutines.launch
             if (editing || connection?.configured != true) formFocus.requestFocus() else focus.requestFocus()
         }
     }
-    BackHandler(enabled = interactive) {
+    fun goBack() {
         when {
+            editing -> { editing = false; error = null }
             detail != null -> { detail = null; error = null }
             selected != null -> { selected = null; videos = emptyList() }
             else -> onBack()
         }
     }
+    BackHandler(enabled = interactive) { goBack() }
 
     TvMediaTheme {
         Column(Modifier.fillMaxSize().padding(32.dp).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                MediaAction("返回", {
-                    when {
-                        detail != null -> { detail = null; error = null }
-                        selected != null -> { selected = null; videos = emptyList() }
-                        else -> onBack()
-                    }
-                }, Modifier.focusRequester(focus), icon = Art.drawable.fileway_ic_arrow_back)
+                MediaAction("返回", ::goBack, Modifier.focusRequester(focus), icon = Art.drawable.fileway_ic_arrow_back)
                 Text(when {
                     detail != null -> detail!!.video.name
                     selected != null -> selected!!.name
@@ -170,7 +170,7 @@ import kotlinx.coroutines.launch
                         }
                     }
                 }
-                else -> TvUGreenConnectionForm(connection, busy, error, formFocus,
+                else -> TvUGreenConnectionForm(connection, busy, error, Modifier.weight(1f), formFocus,
                     onSave = { host, port, username, password, insecure ->
                         busy = true; error = null
                         scope.launch {
@@ -197,6 +197,7 @@ import kotlinx.coroutines.launch
     connection: UGreenConnection?,
     busy: Boolean,
     error: String?,
+    modifier: Modifier,
     focus: FocusRequester,
     onSave: (String, Int, String, String, Boolean) -> Unit,
     onCancel: () -> Unit,
@@ -208,7 +209,8 @@ import kotlinx.coroutines.launch
     var insecure by remember(connection) { mutableStateOf(connection?.insecureSkipVerify ?: true) }
     val valid = host.isNotBlank() && username.isNotBlank() &&
         (password.isNotBlank() || connection?.configured == true) && port.toIntOrNull() in 1..65535
-    Column(Modifier.fillMaxWidth().padding(end = 480.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("连接绿联影视源", style = MediaType.sectionTitle)
         Text("密码只保存在 Fileway 服务端的加密凭据中。", style = MediaType.secondary)
         TvField("NAS 地址", host, { host = it }, Modifier.focusRequester(focus))
