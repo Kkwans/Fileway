@@ -18,6 +18,7 @@ import (
 	"github.com/Kkwans/nas-file-browser/backend/tasks"
 	"github.com/Kkwans/nas-file-browser/backend/transfers"
 	"github.com/Kkwans/nas-file-browser/backend/trash"
+	"github.com/Kkwans/nas-file-browser/backend/ugreen"
 	"github.com/Kkwans/nas-file-browser/backend/uploads"
 	"github.com/Kkwans/nas-file-browser/backend/users"
 )
@@ -30,6 +31,7 @@ type Storage struct {
 	MediaArtworkCache  diskcache.Interface
 	MediaProviderVault *mediaprovider.CredentialVault
 	TMDBHTTPClient     *http.Client
+	UGreen             ugreen.ConfigStore
 	Devices            *deviceauth.Service
 	Users              users.Store
 	Share              *share.Storage

@@ -70,6 +70,7 @@ func NewStorage(db *storm.DB) (*storage.Storage, error) {
 		Transfers: transferStore,
 		Trash:     trashStore,
 		Uploads:   uploadStore,
+		UGreen:    ugreenBackend{db: db},
 	}, nil
 }
 

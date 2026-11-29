@@ -104,12 +104,14 @@ func NewHandler(
 		})
 	})
 	index, static := getStaticHandlers(store, server, assetsFs)
+	ugreenMedia := &ugreenService{}
 
 	monkey := func(fn handleFunc, prefix string) http.Handler {
 		return handle(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 			d.taskRuntime = taskRuntime
 			d.fileCache = fileCache
 			d.mediaAssets = mediaAssets
+			d.ugreen = ugreenMedia
 			return fn(w, r, d)
 		}, prefix, store, server)
 	}
@@ -134,6 +136,13 @@ func NewHandler(
 	api.Handle("/media-library/v1/provider-connections/{connectionId}", monkey(mediaProviderConnectionHandler, "")).Methods("PUT", "DELETE")
 	api.Handle("/media-library/v1/provider-connections/{connectionId}/check", monkey(mediaProviderCheckHandler(providerSlots, providerStarts.C), "")).Methods("POST")
 	api.Handle("/media-library/v1/provider-connections/{connectionId}/grants", monkey(mediaProviderGrantsHandler, "")).Methods("GET", "PUT", "DELETE")
+	api.Handle("/media-library/v1/ugreen/connection", monkey(mediaUGreenConnectionHandler, "")).Methods("GET", "PUT")
+	api.Handle("/media-library/v1/ugreen/check", monkey(mediaUGreenCheckHandler, "")).Methods("POST")
+	api.Handle("/media-library/v1/ugreen/libraries", monkey(mediaUGreenLibrariesHandler, "")).Methods("GET")
+	api.Handle("/media-library/v1/ugreen/home", monkey(mediaUGreenHomeHandler, "")).Methods("GET")
+	api.Handle("/media-library/v1/ugreen/libraries/{libraryId}/items", monkey(mediaUGreenItemsHandler, "")).Methods("GET")
+	api.Handle("/media-library/v1/ugreen/libraries/{libraryId}/items/{videoId}", monkey(mediaUGreenDetailHandler, "")).Methods("GET")
+	api.Handle("/media-library/v1/ugreen/search", monkey(mediaUGreenSearchHandler, "")).Methods("GET")
 	api.Handle("/media-library/v1/libraries/{id}/metadata-policy", monkey(mediaLibraryMetadataPolicyHandler, "")).Methods("GET", "PUT")
 	api.Handle("/media-library/v1/home", monkey(mediaCatalogHomeHandler, "")).Methods("GET")
 	api.Handle("/media-library/v1/home/rows/{rowId}", monkey(mediaCatalogHomeRowHandler, "")).Methods("GET")

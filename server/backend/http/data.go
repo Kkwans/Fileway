@@ -25,6 +25,7 @@ type data struct {
 	taskRuntime *tasks.Runtime
 	fileCache   FileCache
 	mediaAssets *mediaAssetService
+	ugreen      *ugreenService
 	*runner.Runner
 	settings      *settings.Settings
 	server        *settings.Server
