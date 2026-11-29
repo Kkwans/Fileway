@@ -164,6 +164,31 @@ func TestDecryptPasswordAcceptsPKCS1PEM(t *testing.T) {
 	}
 }
 
+func TestDoJSONRecoversAfterTransientNetworkFailure(t *testing.T) {
+	var calls atomic.Int32
+	cfg := testConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			panic(http.ErrAbortHandler)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"ok": true}})
+	}))
+	client, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.token = "signed-token"
+	client.tokenAt = time.Now()
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := client.DoJSON(context.Background(), http.MethodGet, "probe", nil, nil, &out); err == nil {
+		t.Fatal("expected transient failure")
+	}
+	if err := client.DoJSON(context.Background(), http.MethodGet, "probe", nil, nil, &out); err != nil || !out.OK {
+		t.Fatalf("retry did not recover: %#v %v", out, err)
+	}
+}
+
 func TestErrorRedactsPasswordAndToken(t *testing.T) {
 	cfg := testConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
