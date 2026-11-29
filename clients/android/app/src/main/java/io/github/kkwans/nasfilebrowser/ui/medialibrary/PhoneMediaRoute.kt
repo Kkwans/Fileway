@@ -583,7 +583,7 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String): PhoneMe
     return PhoneMediaDetailState(scope, id, item?.item?.revision?.toString().orEmpty(),
         title = card?.let { phoneMediaPosterTitle(it.title, it.structureKind, it.matchState == MediaCatalogMatchState.UNMATCHED) }
             ?: item?.item?.title.orEmpty(),
-        originalTitle = card?.originalTitle, metadata = card?.let(::summary).orEmpty(),
+        originalTitle = card?.originalTitle, metadata = card?.let { summary(it, item) }.orEmpty(),
         backdrop = card?.backdrop?.let { MediaArtwork(catalog = it) },
         poster = card?.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
         overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = playable, canSelectSources = playable,
@@ -691,15 +691,16 @@ internal fun phoneMediaPosterTitle(title: String, kind: MediaItemKind, unmatched
 }
 
 internal fun poster(card: MediaCatalogCard): MediaPoster = MediaPoster(
-    id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED), subtitle = summary(card),
+    id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED), subtitle = summary(card, null),
     poster = card.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
     backdrop = card.backdrop?.let { MediaArtwork(catalog = it) },
     primaryRating = card.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) },
     availability = availability(card),
 )
 
-private fun summary(card: MediaCatalogCard) = listOfNotNull(
+private fun summary(card: MediaCatalogCard, detail: MediaItemDetail?) = listOfNotNull(
     card.year?.toString(),
+    detail?.fields?.get("genre")?.values?.take(3)?.joinToString(" / "),
     card.episodes?.collected?.let { "已收录 $it 集" },
     card.duration?.seconds?.takeIf { it >= 60 }?.let { "${(it / 60).toInt()} 分钟" },
     "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW },

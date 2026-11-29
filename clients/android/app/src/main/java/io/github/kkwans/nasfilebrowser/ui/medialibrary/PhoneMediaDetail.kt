@@ -119,6 +119,20 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                         }
                     }
                 }
+                item(key = "overview") {
+                    Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PhoneDetailHeading("剧情简介")
+                        val overview = state.overview?.takeIf(String::isNotBlank)
+                        var overflows by remember(overview) { mutableStateOf(false) }
+                        Text(overview ?: "暂无简介", style = PhoneDetailType.body,
+                            color = if (overview == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
+                            maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow })
+                        if (overflows || expanded) PhoneDetailAction(if (expanded) "收起简介" else "展开简介",
+                            if (expanded) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more,
+                            { expanded = !expanded })
+                    }
+                }
                 state.playProblem?.let { problem -> item(key = "play-problem") {
                     MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("playback")) }, Modifier.padding(horizontal = inset))
                 } }
@@ -159,20 +173,6 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                         state.collections.forEach { label ->
                             Text(label, style = PhoneDetailType.body, color = MaterialTheme.colorScheme.onBackground)
                         }
-                    }
-                }
-                item(key = "overview") {
-                    Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PhoneDetailHeading("剧情简介")
-                        val overview = state.overview?.takeIf(String::isNotBlank)
-                        var overflows by remember(overview) { mutableStateOf(false) }
-                        Text(overview ?: "暂无简介", style = PhoneDetailType.body,
-                            color = if (overview == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
-                            maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow })
-                        if (overflows || expanded) PhoneDetailAction(if (expanded) "收起简介" else "展开简介",
-                            if (expanded) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more,
-                            { expanded = !expanded })
                     }
                 }
                 if (hasEpisodeSection) {
