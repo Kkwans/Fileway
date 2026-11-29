@@ -113,7 +113,7 @@ func (s *ugreenService) playback(id string, viewer uint, device string) (ugreenP
 	return value, true
 }
 
-var mediaUGreenArtworkHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenArtworkHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	service := ugreenServiceFrom(d)
 	artwork, ok := service.artwork(mux.Vars(r)["artworkId"])
 	if !ok {
@@ -157,7 +157,7 @@ func ugreenImageType(raw []byte) string {
 	return "application/octet-stream"
 }
 
-var mediaUGreenPlaybackHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenPlaybackHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	libraryID, err := strconv.ParseInt(mux.Vars(r)["libraryId"], 10, 64)
 	if err != nil || libraryID <= 0 {
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "绿联媒体库编号无效", false)
@@ -208,7 +208,7 @@ var mediaUGreenPlaybackHandler = mediaLibraryRead(func(w http.ResponseWriter, r 
 	}{URL: "/api/media-library/v1/ugreen/streams/" + lease, ExpiresAt: expires})
 })
 
-var mediaUGreenStreamHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenStreamHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	service := ugreenServiceFrom(d)
 	playback, ok := service.playback(mux.Vars(r)["lease"], d.user.ID, d.deviceSession)
 	if !ok {

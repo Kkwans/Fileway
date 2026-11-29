@@ -80,6 +80,17 @@ func (s *ugreenService) clientFor(ctx context.Context, d *data) (*ugreen.Client,
 	return client, nil
 }
 
+func ugreenRead(fn handleFunc) handleFunc {
+	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+		w.Header().Set("Cache-Control", "no-store")
+		admin, err := providerAdmin(d)
+		if err != nil || !admin {
+			return writeCatalogError(w, http.StatusForbidden, "forbidden", "当前账号无权访问绿联影视源", false)
+		}
+		return fn(w, r, d)
+	})
+}
+
 func ugreenConfigRead(fn handleFunc) handleFunc {
 	return providerConfig(withAdmin(fn))
 }
@@ -243,7 +254,7 @@ func (s *ugreenService) ugreenDetail(value ugreen.MovieDetail) ugreenDetailView 
 	return ugreenDetailView{Video: s.videoView(value.Video), Actors: actors, Files: files, Progress: value.PlayStatus.CurrentPlayTime}
 }
 
-var mediaUGreenLibrariesHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenLibrariesHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	client, err := ugreenServiceFrom(d).clientFor(r.Context(), d)
 	if err != nil {
 		return ugreenError(w, err)
@@ -257,7 +268,7 @@ var mediaUGreenLibrariesHandler = mediaLibraryRead(func(w http.ResponseWriter, r
 	}{Items: libraries})
 })
 
-var mediaUGreenHomeHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenHomeHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	client, err := ugreenServiceFrom(d).clientFor(r.Context(), d)
 	if err != nil {
 		return ugreenError(w, err)
@@ -275,7 +286,7 @@ var mediaUGreenHomeHandler = mediaLibraryRead(func(w http.ResponseWriter, r *htt
 	}{Items: items})
 })
 
-var mediaUGreenItemsHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenItemsHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	libraryID, err := strconv.ParseInt(mux.Vars(r)["libraryId"], 10, 64)
 	if err != nil || libraryID <= 0 {
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "绿联媒体库编号无效", false)
@@ -303,7 +314,7 @@ var mediaUGreenItemsHandler = mediaLibraryRead(func(w http.ResponseWriter, r *ht
 	}{Items: items, Total: wall.Total, HasMore: !wall.IsLastPage})
 })
 
-var mediaUGreenSearchHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenSearchHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	keyword := strings.TrimSpace(r.URL.Query().Get("q"))
 	if keyword == "" || len(keyword) > 200 {
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "请输入有效的搜索关键词", false)
@@ -334,7 +345,7 @@ var mediaUGreenSearchHandler = mediaLibraryRead(func(w http.ResponseWriter, r *h
 	}{Movies: movies, TV: tv})
 })
 
-var mediaUGreenDetailHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+var mediaUGreenDetailHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	libraryID, err := strconv.ParseInt(mux.Vars(r)["libraryId"], 10, 64)
 	if err != nil || libraryID <= 0 {
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "绿联媒体库编号无效", false)

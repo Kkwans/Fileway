@@ -10,6 +10,14 @@ import (
 	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 )
 
+func TestUGreenBrowseRequiresAdministrator(t *testing.T) {
+	fixture := newMediaScanHTTPFixture(t)
+	response := fixture.call(t, fixture.viewer.ID, http.MethodGet, "/api/media-library/v1/ugreen/libraries", nil)
+	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), `"code":"forbidden"`) {
+		t.Fatalf("non-admin accessed GreenLink libraries: %d %s", response.Code, response.Body)
+	}
+}
+
 func TestUGreenPlaybackLeaseIsBoundToViewerAndDevice(t *testing.T) {
 	service := &ugreenService{}
 	lease, _, err := service.createPlayback(7, "device-a", "/volume1/private.mkv", 9, 3)
