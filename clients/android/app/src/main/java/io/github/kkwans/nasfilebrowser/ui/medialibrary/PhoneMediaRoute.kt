@@ -57,6 +57,7 @@ internal fun PhoneMediaRoute(
     currentSourceId: () -> String?,
     onHandoff: ((MediaCatalogRef, String) -> Unit)?,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, String?) -> Unit,
+    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val route = remember(session, repository, scope) { PhoneMediaRouteState(session, repository, scope) }
@@ -78,6 +79,7 @@ internal fun PhoneMediaRoute(
     var parentLibrary by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var parentSeason by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var managing by rememberSaveable(session.owner) { mutableStateOf(false) }
+    var ugreenOpen by rememberSaveable(session.owner) { mutableStateOf(false) }
     var managingLibraryId by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var createLibrary by rememberSaveable(session.owner) { mutableStateOf(false) }
     var settings by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
@@ -200,7 +202,8 @@ internal fun PhoneMediaRoute(
     }
 
     BackHandler {
-        if (creditsPage || collectionPage != null && detailId == null || personPage != null && detailId == null || searching && detailId == null) back()
+        if (ugreenOpen) ugreenOpen = false
+        else if (creditsPage || collectionPage != null && detailId == null || personPage != null && detailId == null || searching && detailId == null) back()
         else if (settings != null) closeSettings()
         else if (reviewItemId != null) back()
         else if (managing) { managing = false; managingLibraryId = null }
@@ -398,7 +401,11 @@ internal fun PhoneMediaRoute(
     CompositionLocalProvider(LocalMediaArtworkBinding provides binding) {
         val safe = Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
-        if (settings != null) {
+        if (ugreenOpen) {
+            Column(subpage) {
+                PhoneMediaUGreenScreen(session, repository, imageLoader, { ugreenOpen = false }, onUGreenPlayback)
+            }
+        } else if (settings != null) {
             Column(subpage) {
                 if (settings == "provider") PhoneMediaProviderSettings(repository, ::closeSettings)
                 else PhoneMediaSettings(::closeSettings, { openLibraryManager(null) }, { settings = "provider" },
@@ -419,6 +426,7 @@ internal fun PhoneMediaRoute(
                             managing = false; managingLibraryId = null; settings = null; selectedLibrary = id; mediaTab = "libraries"
                             route.chooseLibrary(id); route.refreshHome()
                         },
+                        onUGreen = { managing = false; managingLibraryId = null; settings = null; ugreenOpen = true },
                         createInitially = createLibrary, initiallySelectedLibraryId = managingLibraryId)
                 }
             }

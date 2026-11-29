@@ -323,9 +323,12 @@ private fun MediaCatalogDestination(model: ClientModel) {
     if (repository != null) {
         PhoneMediaRoute(session, repository, model.previewImageLoader, onExit,
             currentSourceId = model::currentCatalogSourceId,
-            onHandoff = LocalMediaTvHandoff.current) { variant, fromStart, checkpoint, workTitle ->
-            model.openCatalogVideo(repository, variant, fromStart, checkpoint, workTitle)
-        }
+            onHandoff = LocalMediaTvHandoff.current,
+            onPlayback = { variant, fromStart, checkpoint, workTitle ->
+                model.openCatalogVideo(repository, variant, fromStart, checkpoint, workTitle)
+            },
+            onUGreenPlayback = { video, file -> model.openUGreenVideo(repository, video, file) }
+        )
     } else Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
         FilewayTopAppBar("影视中心", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = onExit)
         if (result == null) MediaLoading("正在打开影视中心")

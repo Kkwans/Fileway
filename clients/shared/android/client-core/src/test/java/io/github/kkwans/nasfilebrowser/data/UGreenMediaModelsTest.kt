@@ -1,0 +1,50 @@
+package io.github.kkwans.nasfilebrowser.data
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class UGreenMediaModelsTest {
+    @Test
+    fun videoParserMapsArtworkAndDurationWithoutSourcePath() {
+        val row = JSONObject()
+            .put("id", 9)
+            .put("categoryId", "category")
+            .put("name", "Example")
+            .put("year", 2024)
+            .put("score", 7.5)
+            .put("type", 1)
+            .put("duration", 7200)
+            .put("introduction", "Summary")
+            .put("tagline", "Tag")
+            .put("libraryId", 3)
+            .put("clarity", 4)
+            .put("poster", JSONObject().put("id", "poster").put("url", "/api/media-library/v1/ugreen/artwork/poster"))
+            .put("backdrop", JSONObject().put("id", "backdrop").put("url", "/api/media-library/v1/ugreen/artwork/backdrop"))
+            .put("filePath", "/volume1/private.mkv")
+        val video = parseUGreenVideo(row)
+        assertEquals(9, video.id)
+        assertEquals(7_200_000, video.durationMs)
+        assertEquals("poster", video.poster?.id)
+        assertFalse(video.toString().contains("/volume1/private.mkv"))
+    }
+
+    @Test
+    fun detailParserKeepsFilesAndProgress() {
+        val row = JSONObject()
+            .put("video", JSONObject().put("id", 9).put("categoryId", "category").put("name", "Example")
+                .put("year", 2024).put("score", 7.5).put("type", 1).put("duration", 7200)
+                .put("libraryId", 3).put("clarity", 4))
+            .put("actors", org.json.JSONArray().put(JSONObject().put("id", 1).put("name", "Actor")))
+            .put("files", org.json.JSONArray().put(JSONObject().put("id", 4).put("name", "Example.mkv")
+                .put("size", 1234).put("duration", 7200).put("clarity", 4).put("episode", 1)))
+            .put("progressMs", 120_000)
+        val detail = parseUGreenDetail(row)
+        assertEquals(1, detail.files.size)
+        assertEquals(4, detail.files.first().id)
+        assertEquals(120_000, detail.progressMs)
+        assertNull(detail.video.poster)
+    }
+}

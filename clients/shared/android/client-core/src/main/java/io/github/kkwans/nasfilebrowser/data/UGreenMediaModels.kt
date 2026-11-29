@@ -1,0 +1,165 @@
+package io.github.kkwans.nasfilebrowser.data
+
+import org.json.JSONObject
+
+data class UGreenConnection(
+    val configured: Boolean,
+    val host: String,
+    val port: Int,
+    val username: String,
+    val revision: Long,
+)
+
+data class UGreenArtwork(val id: String, val url: String)
+
+data class UGreenLibrary(
+    val id: Long,
+    val name: String,
+    val videoCount: Long,
+    val status: Int,
+    val canView: Boolean,
+)
+
+data class UGreenLibraryPreview(
+    val id: Long,
+    val name: String,
+    val videoCount: Long,
+    val posters: List<UGreenArtwork>,
+    val backdrops: List<UGreenArtwork>,
+)
+
+data class UGreenVideo(
+    val id: Long,
+    val categoryId: String,
+    val name: String,
+    val year: Int,
+    val score: Double,
+    val type: Int,
+    val durationMs: Long,
+    val introduction: String,
+    val tagline: String,
+    val libraryId: Long,
+    val clarity: Int,
+    val poster: UGreenArtwork?,
+    val backdrop: UGreenArtwork?,
+)
+
+data class UGreenVideoPage(
+    val items: List<UGreenVideo>,
+    val total: Long,
+    val hasMore: Boolean,
+)
+
+data class UGreenFile(
+    val id: Long,
+    val name: String,
+    val size: Long,
+    val durationMs: Long,
+    val clarity: Int,
+    val clarityShow: String,
+    val episode: Int,
+)
+
+data class UGreenActor(
+    val id: Long,
+    val name: String,
+    val role: String,
+    val department: String,
+)
+
+data class UGreenDetail(
+    val video: UGreenVideo,
+    val actors: List<UGreenActor>,
+    val files: List<UGreenFile>,
+    val progressMs: Long,
+)
+
+data class UGreenPlayback(val url: String, val expiresAt: String)
+
+internal fun parseUGreenConnection(row: JSONObject): UGreenConnection = UGreenConnection(
+    configured = row.ugreenBoolean("configured"),
+    host = row.ugreenOptionalText("host").orEmpty(),
+    port = row.ugreenLong("port", 9443).toInt(),
+    username = row.ugreenOptionalText("username").orEmpty(),
+    revision = row.ugreenLong("revision", 0),
+)
+
+internal fun parseUGreenArtwork(row: JSONObject): UGreenArtwork = UGreenArtwork(
+    id = row.ugreenText("id"),
+    url = row.ugreenText("url"),
+)
+
+internal fun parseUGreenLibrary(row: JSONObject): UGreenLibrary = UGreenLibrary(
+    id = row.ugreenLong("media_lib_set_id"),
+    name = row.ugreenText("media_name"),
+    videoCount = row.ugreenLong("video_count"),
+    status = row.ugreenLong("scan_status").toInt(),
+    canView = row.ugreenBoolean("could_view"),
+)
+
+internal fun parseUGreenLibraryPreview(row: JSONObject): UGreenLibraryPreview = UGreenLibraryPreview(
+    id = row.ugreenLong("id"),
+    name = row.ugreenText("name"),
+    videoCount = row.ugreenLong("videoCount"),
+    posters = row.optJSONArray("posters")?.ugreenArtworkList().orEmpty(),
+    backdrops = row.optJSONArray("backdrops")?.ugreenArtworkList().orEmpty(),
+)
+
+internal fun parseUGreenVideo(row: JSONObject): UGreenVideo = UGreenVideo(
+    id = row.ugreenLong("id"),
+    categoryId = row.ugreenText("categoryId"),
+    name = row.ugreenText("name"),
+    year = row.ugreenLong("year").toInt(),
+    score = row.ugreenDouble("score"),
+    type = row.ugreenLong("type").toInt(),
+    durationMs = row.ugreenLong("duration") * 1000,
+    introduction = row.ugreenOptionalText("introduction").orEmpty(),
+    tagline = row.ugreenOptionalText("tagline").orEmpty(),
+    libraryId = row.ugreenLong("libraryId"),
+    clarity = row.ugreenLong("clarity").toInt(),
+    poster = row.optJSONObject("poster")?.let(::parseUGreenArtwork),
+    backdrop = row.optJSONObject("backdrop")?.let(::parseUGreenArtwork),
+)
+
+internal fun parseUGreenVideoPage(row: JSONObject): UGreenVideoPage = UGreenVideoPage(
+    items = row.getJSONArray("items").ugreenVideoList(),
+    total = row.ugreenLong("total"),
+    hasMore = row.ugreenBoolean("hasMore"),
+)
+
+internal fun parseUGreenDetail(row: JSONObject): UGreenDetail = UGreenDetail(
+    video = parseUGreenVideo(row.getJSONObject("video")),
+    actors = row.getJSONArray("actors").ugreenActorList(),
+    files = row.getJSONArray("files").ugreenFileList(),
+    progressMs = row.ugreenLong("progressMs"),
+)
+
+internal fun parseUGreenPlayback(row: JSONObject): UGreenPlayback = UGreenPlayback(
+    url = row.ugreenText("url"),
+    expiresAt = row.ugreenOptionalText("expiresAt").orEmpty(),
+)
+
+private fun JSONObject.ugreenText(key: String): String = optString(key).also { require(it.isNotBlank()) }
+private fun JSONObject.ugreenOptionalText(key: String): String? = optString(key).takeIf { it.isNotBlank() && it != "null" }
+private fun JSONObject.ugreenLong(key: String, fallback: Long = 0): Long = optLong(key, fallback)
+private fun JSONObject.ugreenBoolean(key: String): Boolean = optBoolean(key, false)
+private fun JSONObject.ugreenDouble(key: String): Double = optDouble(key, 0.0)
+
+private fun org.json.JSONArray.ugreenArtworkList(): List<UGreenArtwork> =
+    (0 until length()).map { parseUGreenArtwork(getJSONObject(it)) }
+
+private fun org.json.JSONArray.ugreenVideoList(): List<UGreenVideo> =
+    (0 until length()).map { parseUGreenVideo(getJSONObject(it)) }
+
+private fun org.json.JSONArray.ugreenActorList(): List<UGreenActor> =
+    (0 until length()).map { index ->
+        val row = getJSONObject(index)
+        UGreenActor(row.ugreenLong("id"), row.ugreenText("name"), row.ugreenOptionalText("role").orEmpty(), row.ugreenOptionalText("department").orEmpty())
+    }
+
+private fun org.json.JSONArray.ugreenFileList(): List<UGreenFile> =
+    (0 until length()).map { index ->
+        val row = getJSONObject(index)
+        UGreenFile(row.ugreenLong("id"), row.ugreenText("name"), row.ugreenLong("size"), row.ugreenLong("duration") * 1000,
+            row.ugreenLong("clarity").toInt(), row.ugreenOptionalText("clarityShow").orEmpty(), row.ugreenLong("episode").toInt())
+    }

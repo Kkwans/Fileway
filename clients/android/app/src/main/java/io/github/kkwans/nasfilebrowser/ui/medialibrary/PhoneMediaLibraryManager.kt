@@ -50,6 +50,7 @@ import kotlin.coroutines.coroutineContext
     onProvider: () -> Unit,
     onReviewItem: (MediaCatalogRef) -> Unit,
     onBrowse: (String) -> Unit,
+    onUGreen: () -> Unit,
     createInitially: Boolean = false,
     initiallySelectedLibraryId: String? = null,
 ) {
@@ -615,6 +616,12 @@ import kotlin.coroutines.coroutineContext
                         }
                         if (libraries.isEmpty() && !loading && error == null) item(key = "empty") {
                             FilewayEmptyState(R.drawable.ic_library, "还没有媒体库", "创建媒体库后再选择已有影视目录。")
+                        }
+                        item(key = "ugreen-source") {
+                            MediaSettingsGroup("外部影视源") {
+                                MediaSettingsAction("绿联影视源", "连接绿联 NAS 的影视中心", R.drawable.ic_library,
+                                    enabled = !busy, action = onUGreen)
+                            }
                         }
                         items(libraries, key = { it.id }) { library ->
                             MediaLibraryRow(library, enabled = !busy,

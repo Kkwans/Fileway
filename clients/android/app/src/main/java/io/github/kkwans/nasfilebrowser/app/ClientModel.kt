@@ -748,6 +748,49 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    internal fun openUGreenVideo(repository: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile) {
+        val bound = context ?: return
+        if (catalogRepository?.first !== bound || catalogRepository?.second !== repository) return
+        operation?.cancel()
+        val request = ++mediaRequest
+        pendingMediaOpen = null
+        pendingOpenFromPlayer = false
+        documents.close()
+        endPlayback()
+        val display = ResourceRef("", "/@ugreen/${video.libraryId}/${video.id}", video.name, false, "video/x-matroska", file.size)
+        mutable.value = mutable.value.copy(selected = display, image = null, mediaQueue = null,
+            busy = true, stage = "正在打开绿联片源", error = null, progressStatus = null)
+        operation = viewModelScope.launch {
+            var acquired: PreviewLease? = null
+            try {
+                mediaClosing?.join()
+                val playback = when (val result = repository.ugreenPlayback(video.libraryId, video.id, file.id)) {
+                    is MediaReadResult.Success -> result.value
+                    is MediaReadResult.Failure -> {
+                        if (sessionCurrent(bound) && mediaRequest == request) mutable.value = mutable.value.copy(
+                            busy = false, stage = "", error = "绿联片源暂不可用，请重试。")
+                        return@launch
+                    }
+                }
+                val asset = bound.api.assetLease(playback.url)
+                acquired = asset
+                currentCoroutineContext().ensureActive()
+                if (!sessionCurrent(bound) || mediaRequest != request) return@launch
+                temporaryMedia = TemporaryMediaBinding(bound, display, asset)
+                player.open(asset.url, 0, autoplay = foreground,
+                    videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                acquired = null
+                mutable.value = mutable.value.copy(busy = false, stage = "")
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (sessionCurrent(bound) && mediaRequest == request) mutable.value = mutable.value.copy(
+                    busy = false, stage = "", error = "无法打开绿联片源，请重试。")
+            } finally {
+                acquired?.release()
+            }
+        }
+    }
+
     fun closeTemporaryContent() {
         val previous = temporaryMedia ?: return
         temporaryMedia = null
