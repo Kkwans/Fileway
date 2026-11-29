@@ -3,6 +3,7 @@ package io.github.kkwans.fileway.tv.medialibrary
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -354,8 +355,8 @@ import kotlinx.coroutines.launch
         if (detail.actors.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("演职人员", style = MediaType.sectionTitle)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    items(detail.actors.take(8), key = { it.id }) { actor ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    detail.actors.take(8).forEach { actor ->
                         Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(96.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
                                 contentAlignment = Alignment.Center) {
