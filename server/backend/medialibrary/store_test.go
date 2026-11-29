@@ -63,6 +63,40 @@ func TestOpenReopensCatalogAndEscapesFilesystemPath(t *testing.T) {
 	}
 }
 
+func TestSchema25AddsItemArchiveColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	store, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", databaseURL(path, "rw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 24"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	var version int
+	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 25 {
+		t.Fatalf("schema version = %d, %v", version, err)
+	}
+	var archived int
+	if err := store.db.QueryRow("SELECT count(archived_at) FROM library_item").Scan(&archived); err != nil {
+		t.Fatalf("archived item column missing: %v", err)
+	}
+}
+
 func TestFutureAndForeignCatalogsAreNotModified(t *testing.T) {
 	for _, test := range []struct {
 		name  string

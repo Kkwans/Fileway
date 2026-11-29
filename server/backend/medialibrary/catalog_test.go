@@ -51,6 +51,24 @@ func catalogItem(t *testing.T, store *Store, actor uint, libraryID, title string
 	return item
 }
 
+func TestCatalogListExcludesArchivedItems(t *testing.T) {
+	store := openTestStore(t)
+	ctx := t.Context()
+	library := createLibrary(t, store, 7, "Archive filter")
+	binding := createBoundSource(t, store, library)
+	movie := catalogItem(t, store, 7, library.ID, "Movie")
+	if _, err := store.AttachCatalogFile(ctx, 7, library.ID, movie.ID, movie.Revision, observeFile(t, store, binding, "movie.mkv").ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE library_item SET archived_at=1 WHERE library_id=? AND id=?`, library.ID, movie.ID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.ListCatalogItems(ctx, 7, library.ID, CatalogListOptions{})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("archived items remained visible: %+v %v", page, err)
+	}
+}
+
 func TestCatalogListHonorsLibraryContentKind(t *testing.T) {
 	store := openTestStore(t)
 	ctx := t.Context()

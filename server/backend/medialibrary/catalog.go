@@ -249,7 +249,7 @@ WHERE e.library_id = ? AND e.item_id = ? AND v.source_file_id = ? ORDER BY e.id,
 	return link, nil
 }
 
-const libraryContentKindFence = `(l.content_kind='mixed' OR (l.content_kind='movie' AND i.kind IN ('movie','video')) OR (l.content_kind='series' AND (i.kind='series' OR EXISTS(SELECT 1 FROM library_item parent WHERE parent.library_id=i.library_id AND parent.id=i.parent_id AND parent.kind IN ('series','season')))))`
+const libraryContentKindFence = `(i.archived_at IS NULL AND (l.content_kind='mixed' OR (l.content_kind='movie' AND i.kind IN ('movie','video')) OR (l.content_kind='series' AND (i.kind='series' OR EXISTS(SELECT 1 FROM library_item parent WHERE parent.library_id=i.library_id AND parent.id=i.parent_id AND parent.kind IN ('series','season'))))))`
 
 const catalogSelection = `SELECT i.id, i.library_id, i.kind, COALESCE(i.parent_id, ''),
 COALESCE((SELECT CASE WHEN f.explicit_clear=1 THEN '' ELSE json_extract(f.value_json,'$[0]') END FROM item_field f WHERE f.library_id=i.library_id AND f.item_id=i.id AND f.field='title' AND f.source!='legacy' AND (f.source!='filename' OR EXISTS(SELECT 1 FROM library_source fb WHERE fb.binding_id=f.source_binding_id AND fb.library_id=f.library_id AND fb.proof_epoch=f.source_binding_epoch AND fb.proof_epoch>0 AND fb.active_proof_version=1)) AND (f.input_id IS NULL OR EXISTS(SELECT 1 FROM metadata_input mi JOIN library_source ls ON ls.binding_id=mi.binding_id AND ls.library_id=mi.library_id WHERE mi.id=f.input_id AND mi.binding_epoch=ls.proof_epoch AND ls.proof_epoch>0 AND ls.active_proof_version=1))),'') AS title, i.revision, i.created_at,

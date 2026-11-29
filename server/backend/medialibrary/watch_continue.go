@@ -36,6 +36,7 @@ w.native_stamp,w.session_id,w.file_revision,w.identity_epoch,w.edition_revision,
 w.sequence,w.position_ms,w.duration_ms,w.completed,w.updated_at
 FROM user_watch_progress w JOIN library l ON l.id=w.library_id
 JOIN item_structure i ON i.library_id=w.library_id AND i.item_id=w.item_id AND i.superseded_by IS NULL
+JOIN library_item li ON li.library_id=w.library_id AND li.id=w.item_id AND li.archived_at IS NULL
 JOIN edition e ON e.library_id=w.library_id AND e.id=w.edition_id AND e.item_id=w.item_id AND e.mapping_revision=w.edition_revision
 JOIN variant v ON v.library_id=w.library_id AND v.id=w.variant_id AND v.edition_id=w.edition_id AND v.source_file_id=w.source_file_id AND v.mapping_revision=w.mapping_revision
 JOIN source_file f ON f.id=w.source_file_id AND f.revision=w.file_revision AND f.identity_epoch=w.identity_epoch AND f.identity_kind='native'

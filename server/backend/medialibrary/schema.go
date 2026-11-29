@@ -79,6 +79,38 @@ func migrateMissingReasonColumns(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+func migrateItemArchiveColumn(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(library_item)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, primary int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primary); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		found = found || name == "archived_at"
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !found {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE library_item ADD COLUMN archived_at INTEGER CHECK(archived_at >= 0)`); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS library_item_active ON library_item(library_id,id) WHERE archived_at IS NULL`)
+	return err
+}
+
 // Duration thresholds are library policy. A skipped target remains in the job
 // manifest so the owner can see why no provider request was made.
 const schemaV22 = `
