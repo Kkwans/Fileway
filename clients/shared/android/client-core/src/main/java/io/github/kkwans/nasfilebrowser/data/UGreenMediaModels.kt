@@ -8,6 +8,7 @@ data class UGreenConnection(
     val port: Int,
     val username: String,
     val revision: Long,
+    val insecureSkipVerify: Boolean = true,
 )
 
 data class UGreenArtwork(val id: String, val url: String)
@@ -99,6 +100,7 @@ internal fun parseUGreenConnection(row: JSONObject): UGreenConnection = UGreenCo
     port = row.ugreenLong("port", 9443).toInt(),
     username = row.ugreenOptionalText("username").orEmpty(),
     revision = row.ugreenLong("revision", 0),
+    insecureSkipVerify = if (row.has("insecureSkipVerify")) row.ugreenBoolean("insecureSkipVerify") else true,
 )
 
 internal fun parseUGreenArtwork(row: JSONObject): UGreenArtwork = UGreenArtwork(

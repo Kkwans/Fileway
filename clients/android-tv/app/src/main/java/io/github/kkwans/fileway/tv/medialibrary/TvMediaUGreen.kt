@@ -40,6 +40,8 @@ import io.github.kkwans.nasfilebrowser.data.UGreenVideo
 import io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel
 import io.github.kkwans.nasfilebrowser.data.ugreenRoleLabel
 import io.github.kkwans.fileway.tv.LocalTvInteractive
+import io.github.kkwans.fileway.tv.TvField
+import io.github.kkwans.fileway.tv.TvOptionRow
 import kotlinx.coroutines.launch
 
 @Composable internal fun TvMediaUGreenScreen(
@@ -53,12 +55,15 @@ import kotlinx.coroutines.launch
     val scope = rememberCoroutineScope()
     val interactive = LocalTvInteractive.current
     val focus = remember { FocusRequester() }
+    val formFocus = remember { FocusRequester() }
     var connection by remember { mutableStateOf<UGreenConnection?>(null) }
+    var editing by remember { mutableStateOf(false) }
     var libraries by remember { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
     var selected by remember { mutableStateOf<UGreenLibrary?>(null) }
     var videos by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
     var detail by remember { mutableStateOf<UGreenDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun loadLibraries() {
@@ -92,7 +97,11 @@ import kotlinx.coroutines.launch
         loading = false
         if (connection?.configured == true) loadLibraries()
     }
-    LaunchedEffect(interactive) { if (interactive) focus.requestFocus() }
+    LaunchedEffect(interactive, editing, connection?.configured) {
+        if (interactive && connection != null) {
+            if (editing || connection?.configured != true) formFocus.requestFocus() else focus.requestFocus()
+        }
+    }
     BackHandler(enabled = interactive) {
         when {
             detail != null -> { detail = null; error = null }
@@ -143,8 +152,13 @@ import kotlinx.coroutines.launch
                         }
                     }
                 }
-                connection?.configured == true -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                connection == null && loading -> MediaStatus("正在读取绿联连接配置")
+                connection?.configured == true && !editing -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("已连接 · ${connection!!.username} · ${connection!!.host}:${connection!!.port}", style = MediaType.secondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MediaAction("刷新", ::loadLibraries)
+                        MediaAction("重新配置", { editing = true })
+                    }
                     if (loading) MediaStatus("正在读取媒体库")
                     else if (error != null) MediaStatus(error!!, ::loadLibraries)
                     else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -156,12 +170,58 @@ import kotlinx.coroutines.launch
                         }
                     }
                 }
-                else -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    MediaStatus("请先在手机端配置绿联影视源。")
-                    MediaAction("返回", onBack)
-                }
+                else -> TvUGreenConnectionForm(connection, busy, error, formFocus,
+                    onSave = { host, port, username, password, insecure ->
+                        busy = true; error = null
+                        scope.launch {
+                            when (val result = repository.saveUGreenConnection(host, port, username, password, connection?.revision ?: 0, insecure)) {
+                                is MediaReadResult.Success -> {
+                                    connection = result.value
+                                    when (val checked = repository.checkUGreenConnection()) {
+                                        is MediaReadResult.Success -> if (checked.value) { editing = false; loadLibraries() }
+                                            else error = "连接已保存，但绿联检查失败，请确认 NAS 服务已启动。"
+                                        is MediaReadResult.Failure -> error = "连接已保存，但暂时无法检查绿联服务，请稍后重试。"
+                                    }
+                                }
+                                is MediaReadResult.Failure -> error = "无法保存绿联连接，请检查地址、账号和密码。"
+                            }
+                            busy = false
+                        }
+                    }, onCancel = { editing = false; error = null })
             }
         }
+    }
+}
+
+@Composable private fun TvUGreenConnectionForm(
+    connection: UGreenConnection?,
+    busy: Boolean,
+    error: String?,
+    focus: FocusRequester,
+    onSave: (String, Int, String, String, Boolean) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var host by remember(connection) { mutableStateOf(connection?.host.orEmpty()) }
+    var port by remember(connection) { mutableStateOf((connection?.port ?: 9443).toString()) }
+    var username by remember(connection) { mutableStateOf(connection?.username.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var insecure by remember(connection) { mutableStateOf(connection?.insecureSkipVerify ?: true) }
+    val valid = host.isNotBlank() && username.isNotBlank() &&
+        (password.isNotBlank() || connection?.configured == true) && port.toIntOrNull() in 1..65535
+    Column(Modifier.fillMaxWidth().padding(end = 480.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("连接绿联影视源", style = MediaType.sectionTitle)
+        Text("密码只保存在 Fileway 服务端的加密凭据中。", style = MediaType.secondary)
+        TvField("NAS 地址", host, { host = it }, Modifier.focusRequester(focus))
+        TvField("端口", port, { port = it })
+        TvField("账号", username, { username = it })
+        TvField("密码", password, { password = it }, password = true)
+        TvOptionRow("允许自签名 NAS 证书", { insecure = !insecure }, selected = insecure)
+        error?.let { MediaStatus(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MediaAction("保存并检查", { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) }, enabled = !busy && valid, primary = true)
+            MediaAction("取消", onCancel, enabled = !busy)
+        }
+        if (busy) MediaStatus("正在连接绿联")
     }
 }
 
