@@ -142,9 +142,6 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            PhoneDetailAction(if (state.favorite) "已收藏" else "收藏", Art.drawable.fileway_ic_bookmark,
-                                { onAction(PhoneMediaAction.Favorite(state.id, !state.favorite, state.userStateRevision)) },
-                                Modifier.semantics { selected = state.favorite }, enabled = !state.userStateBusy)
                             PhoneDetailAction(if (state.watched) "已看过" else "标记已看", Art.drawable.fileway_ic_check,
                                 { onAction(PhoneMediaAction.Watched(state.id, !state.watched, state.userStateRevision)) },
                                 Modifier.semantics { selected = state.watched }, enabled = !state.userStateBusy)
@@ -331,7 +328,10 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
     onAction: (PhoneMediaAction) -> Unit, modifier: Modifier, overArtwork: Boolean) {
     Box(modifier) {
         if (collapsed) FilewayTopAppBar(state.title, leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回",
-            onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = { DetailMoreMenu(state, menu, onMenu, onAction) })
+            onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
+                DetailFavoriteButton(state, onAction)
+                DetailMoreMenu(state, menu, onMenu, onAction)
+            })
         else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val ink = if (overArtwork) Color.White else MaterialTheme.colorScheme.onBackground
@@ -340,9 +340,21 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
                     FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(24.dp), tint = ink)
                 }
                 Spacer(Modifier.weight(1f))
+                DetailFavoriteButton(state, onAction)
                 DetailMoreMenu(state, menu, onMenu, onAction)
             }
         }
+    }
+}
+
+@Composable
+private fun DetailFavoriteButton(state: PhoneMediaDetailState, onAction: (PhoneMediaAction) -> Unit) {
+    if (!state.canChangeUserState) return
+    val tint = if (state.favorite) MaterialTheme.colorScheme.primary else LocalContentColor.current
+    IconButton({ onAction(PhoneMediaAction.Favorite(state.id, !state.favorite, state.userStateRevision)) },
+        Modifier.size(48.dp).semantics { selected = state.favorite }, enabled = !state.userStateBusy) {
+        FilewayIcon(Art.drawable.fileway_ic_bookmark, if (state.favorite) "取消收藏" else "收藏",
+            Modifier.size(24.dp), tint = tint)
     }
 }
 
