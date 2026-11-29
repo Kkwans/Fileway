@@ -153,13 +153,17 @@ internal fun phoneMediaGridSpec(width: Dp): PhoneMediaGridSpec {
     }
 }
 
-@Composable internal fun MediaSearchEntry(onClick: () -> Unit, modifier: Modifier = Modifier) {
+@Composable internal fun MediaSearchEntry(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "搜索影片、剧集、人物",
+) {
     Surface(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilewayIcon(R.drawable.ic_search, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("搜索影片、剧集、人物", Modifier.weight(1f), style = PhoneMediaType.body,
+            Text(placeholder, Modifier.weight(1f), style = PhoneMediaType.body,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -43,6 +43,19 @@ class UGreenMediaModelsTest {
     }
 
     @Test
+    fun searchParserSeparatesMoviesAndTv() {
+        val movie = JSONObject().put("id", 1).put("categoryId", "m").put("name", "Movie")
+            .put("year", 2024).put("score", 7.0).put("type", 1).put("duration", 7200)
+            .put("libraryId", 1).put("clarity", 4)
+        val row = JSONObject().put("movies", org.json.JSONArray().put(movie))
+            .put("tv", org.json.JSONArray())
+        val result = parseUGreenSearchResult(row)
+        assertEquals(1, result.movies.size)
+        assertEquals("Movie", result.movies.first().name)
+        assertEquals(0, result.tv.size)
+    }
+
+    @Test
     fun detailParserKeepsFilesAndProgress() {
         val row = JSONObject()
             .put("video", JSONObject().put("id", 9).put("categoryId", "category").put("name", "Example")

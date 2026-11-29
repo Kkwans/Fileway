@@ -51,6 +51,11 @@ data class UGreenVideoPage(
     val hasMore: Boolean,
 )
 
+data class UGreenSearchResult(
+    val movies: List<UGreenVideo>,
+    val tv: List<UGreenVideo>,
+)
+
 data class UGreenFile(
     val id: Long,
     val name: String,
@@ -144,6 +149,11 @@ internal fun parseUGreenVideoPage(row: JSONObject): UGreenVideoPage = UGreenVide
     items = row.getJSONArray("items").ugreenVideoList(),
     total = row.ugreenLong("total"),
     hasMore = row.ugreenBoolean("hasMore"),
+)
+
+internal fun parseUGreenSearchResult(row: JSONObject): UGreenSearchResult = UGreenSearchResult(
+    movies = row.optJSONArray("movies")?.ugreenVideoList().orEmpty(),
+    tv = row.optJSONArray("tv")?.ugreenVideoList().orEmpty(),
 )
 
 internal fun parseUGreenDetail(row: JSONObject): UGreenDetail = UGreenDetail(

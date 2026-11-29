@@ -71,6 +71,12 @@ import kotlinx.coroutines.launch
     var selected by remember { mutableStateOf<UGreenLibrary?>(null) }
     var videos by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
     var detail by remember { mutableStateOf<UGreenDetail?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var pendingVideo by remember { mutableStateOf<UGreenVideo?>(null) }
+    var detailError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -79,7 +85,7 @@ import kotlinx.coroutines.launch
         loading = true; error = null
         scope.launch {
             when (val result = repository.ugreenLibraries()) {
-                is MediaReadResult.Success -> { libraries = result.value; selected = null; videos = emptyList(); detail = null }
+                is MediaReadResult.Success -> { libraries = result.value; selected = null; videos = emptyList(); detail = null; searching = false; results = emptyList(); detailError = null }
                 is MediaReadResult.Failure -> error = "无法读取绿联媒体库，请重试。"
             }
             loading = false
@@ -97,6 +103,29 @@ import kotlinx.coroutines.launch
         }
     }
 
+    fun openVideo(video: UGreenVideo) {
+        pendingVideo = video; detailError = null; detail = null; loading = true; error = null
+        scope.launch {
+            when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
+                is MediaReadResult.Success -> { detail = result.value; detailError = null }
+                is MediaReadResult.Failure -> detailError = "无法读取影片详情，请重试。"
+            }
+            loading = false
+        }
+    }
+
+    fun searchVideos() {
+        if (query.isBlank() || searchLoading) return
+        searchLoading = true; error = null
+        scope.launch {
+            when (val result = repository.ugreenSearch(query)) {
+                is MediaReadResult.Success -> { results = result.value.movies + result.value.tv; error = null }
+                is MediaReadResult.Failure -> error = "搜索失败，请稍后重试。"
+            }
+            searchLoading = false
+        }
+    }
+
     LaunchedEffect(repository) {
         loading = true
         when (val result = repository.ugreenConnection()) {
@@ -106,13 +135,19 @@ import kotlinx.coroutines.launch
         loading = false
         if (connection?.configured == true) loadLibraries()
     }
-    LaunchedEffect(interactive, editing, connection?.configured) {
+    LaunchedEffect(interactive, editing, searching, connection?.configured) {
         if (interactive && connection != null) {
-            if (editing || connection?.configured != true) formFocus.requestFocus() else focus.requestFocus()
+            if (editing || searching || connection?.configured != true) formFocus.requestFocus() else focus.requestFocus()
         }
     }
     LaunchedEffect(interactive, selected?.id, videos.size, detail == null) {
         if (interactive && selected != null && detail == null && videos.isNotEmpty()) {
+            withFrameNanos { }
+            contentFocus.requestFocus()
+        }
+    }
+    LaunchedEffect(interactive, searching, results.size, detail == null) {
+        if (interactive && searching && detail == null && results.isNotEmpty()) {
             withFrameNanos { }
             contentFocus.requestFocus()
         }
@@ -126,8 +161,9 @@ import kotlinx.coroutines.launch
     fun goBack() {
         when {
             editing -> { editing = false; error = null }
-            detail != null -> { detail = null; error = null }
-            selected != null -> { selected = null; videos = emptyList() }
+            detail != null -> { detail = null; detailError = null }
+            searching -> { searching = false; results = emptyList(); error = null; detailError = null }
+            selected != null -> { selected = null; videos = emptyList(); detailError = null }
             else -> onBack()
         }
     }
@@ -139,27 +175,46 @@ import kotlinx.coroutines.launch
                 MediaAction("返回", ::goBack, Modifier.focusRequester(focus), icon = Art.drawable.fileway_ic_arrow_back)
                 Text(when {
                     detail != null -> detail!!.video.name
+                    searching -> "搜索绿联影视"
                     selected != null -> selected!!.name
                     else -> "绿联影视源"
                 }, style = MediaType.pageTitle)
             }
             when {
                 detail != null -> TvUGreenDetail(detail!!, imageLoader, artworkRequests, detailFocus, onPlayback)
+                searching -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvField("片名", query, { query = it }, Modifier.width(520.dp).focusRequester(formFocus))
+                        MediaAction("搜索", ::searchVideos, enabled = !searchLoading && query.isNotBlank(), primary = true)
+                    }
+                    when {
+                        searchLoading || loading -> MediaStatus(if (searchLoading) "正在搜索绿联影视" else "正在读取影片详情")
+                        error != null -> MediaStatus(error!!, ::searchVideos)
+                        detailError != null -> MediaStatus(detailError!!, { pendingVideo?.let(::openVideo) })
+                        results.isEmpty() -> MediaStatus(if (query.isBlank()) "输入片名搜索绿联媒体库" else "没有找到相关影片")
+                        else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            itemsIndexed(results, key = { _, video -> video.id }) { index, video ->
+                                Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MediaSurface({ openVideo(video) },
+                                        Modifier.height(225.dp).then(if (index == 0) Modifier.focusRequester(contentFocus) else Modifier)) {
+                                        MediaArtwork(video.poster?.let { artworkRequests.forEndpoint(it.url) }, imageLoader,
+                                            Modifier.fillMaxSize(), fallbackTitle = video.name)
+                                    }
+                                    Text(video.name, style = MediaType.itemTitle, maxLines = 1)
+                                    Text(video.year.toString(), style = MediaType.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
                 selected != null -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (loading) MediaStatus("正在读取绿联影片")
+                    else if (detailError != null) MediaStatus(detailError!!, { pendingVideo?.let(::openVideo) })
                     else if (error != null) MediaStatus(error!!, { selected?.let(::loadVideos) })
                     else LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
                             Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MediaSurface({ detail = null; loading = true; error = null
-                                    scope.launch {
-                                        when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
-                                            is MediaReadResult.Success -> { detail = result.value; error = null }
-                                            is MediaReadResult.Failure -> error = "无法读取影片详情，请重试。"
-                                        }
-                                        loading = false
-                                    }
-                                }, Modifier.height(225.dp).then(if (index == 0) Modifier.focusRequester(contentFocus) else Modifier)) {
+                                MediaSurface({ openVideo(video) }, Modifier.height(225.dp).then(if (index == 0) Modifier.focusRequester(contentFocus) else Modifier)) {
                                     MediaArtwork(video.poster?.let { artworkRequests.forEndpoint(it.url) }, imageLoader,
                                         Modifier.fillMaxSize(), fallbackTitle = video.name)
                                 }
@@ -173,6 +228,7 @@ import kotlinx.coroutines.launch
                 connection?.configured == true && !editing -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("已连接 · ${connection!!.username} · ${connection!!.host}:${connection!!.port}", style = MediaType.secondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MediaAction("搜索", { selected = null; videos = emptyList(); results = emptyList(); searching = true; error = null }, primary = true)
                         MediaAction("刷新", ::loadLibraries)
                         MediaAction("重新配置", { editing = true })
                     }

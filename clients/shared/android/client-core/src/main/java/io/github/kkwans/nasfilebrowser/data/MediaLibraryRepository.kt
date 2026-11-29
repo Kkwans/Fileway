@@ -379,6 +379,13 @@ class MediaLibraryRepository(
         parseUGreenVideoPage(context.api.request("GET", "/api/media-library/v1/ugreen/libraries/$libraryId/items?page=$page&limit=$limit"))
     }
 
+    suspend fun ugreenSearch(query: String, page: Int = 1, limit: Int = 50): MediaReadResult<UGreenSearchResult> = catalogRead(null) {
+        val keyword = query.trim()
+        require(keyword.isNotEmpty() && keyword.length <= 200 && page > 0 && limit in 1..100)
+        val encoded = URLEncoder.encode(keyword, "UTF-8")
+        parseUGreenSearchResult(context.api.request("GET", "/api/media-library/v1/ugreen/search?q=$encoded&page=$page&limit=$limit"))
+    }
+
     suspend fun ugreenDetail(libraryId: Long, videoId: Long): MediaReadResult<UGreenDetail> = catalogRead(null) {
         require(libraryId > 0 && videoId > 0)
         parseUGreenDetail(context.api.request("GET", "/api/media-library/v1/ugreen/libraries/$libraryId/items/$videoId"))

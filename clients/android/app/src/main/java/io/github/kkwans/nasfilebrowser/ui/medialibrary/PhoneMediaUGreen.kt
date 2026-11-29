@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,13 @@ import kotlinx.coroutines.launch
     var selectedLibrary by remember { mutableStateOf<UGreenLibrary?>(null) }
     var videos by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
     var detail by remember { mutableStateOf<UGreenDetail?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var searched by remember { mutableStateOf(false) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var pendingVideo by remember { mutableStateOf<UGreenVideo?>(null) }
+    var detailError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -80,6 +88,38 @@ import kotlinx.coroutines.launch
         }
     }
 
+    fun openVideo(video: UGreenVideo) {
+        pendingVideo = video; detailError = null; detail = null; loading = true
+        scope.launch {
+            when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
+                is MediaReadResult.Success -> { detail = result.value; detailError = null }
+                is MediaReadResult.Failure -> detailError = "无法读取影片详情，请重试。"
+            }
+            loading = false
+        }
+    }
+
+    fun searchVideos() {
+        if (query.isBlank() || searchLoading) return
+        searchLoading = true; error = null
+        scope.launch {
+            when (val result = repository.ugreenSearch(query)) {
+                is MediaReadResult.Success -> { results = result.value.movies + result.value.tv; searched = true; error = null }
+                is MediaReadResult.Failure -> error = "搜索失败，请稍后重试。"
+            }
+            searchLoading = false
+        }
+    }
+
+    fun goBack() {
+        when {
+            detail != null -> { detail = null; detailError = null }
+            searching -> { searching = false; searched = false; results = emptyList(); error = null; detailError = null }
+            selectedLibrary != null -> { selectedLibrary = null; videos = emptyList() }
+            else -> onBack()
+        }
+    }
+
     LaunchedEffect(repository, refresh) {
         loading = true; error = null
         when (val result = repository.ugreenConnection()) {
@@ -89,15 +129,44 @@ import kotlinx.coroutines.launch
         loading = false
         if (connection?.configured == true) loadLibraries()
     }
+    BackHandler { goBack() }
 
     when {
-        detail != null -> UGreenDetailContent(detail!!, imageLoader, loading, busy, error,
-            onBack = { detail = null; error = null }, onPlayback = onPlayback)
+        detail != null -> UGreenDetailContent(detail!!, imageLoader, loading, busy, detailError,
+            onBack = ::goBack, onPlayback = onPlayback)
+        searching -> Column(Modifier.fillMaxSize()) {
+            FilewayTopAppBar("搜索绿联影视", leadingIcon = R.drawable.ic_arrow_back,
+                leadingDescription = "返回", onLeadingClick = ::goBack)
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(query, { query = it }, label = { Text("片名") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(onClick = ::searchVideos, enabled = !searchLoading && query.isNotBlank()) { Text("搜索") }
+                }
+                if (searchLoading || loading) MediaLoading(if (searchLoading) "正在搜索绿联影视" else "正在读取影片详情")
+                error?.let { MediaProblemCard(MediaProblem("无法搜索", it, "重试"), ::searchVideos) }
+                detailError?.let { MediaProblemCard(MediaProblem("无法打开影片", it, "重试"), { pendingVideo?.let(::openVideo) }) }
+            }
+            when {
+                searchLoading || loading -> Unit
+                results.isEmpty() && error == null && detailError == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (searched) "没有找到相关影片" else "输入片名搜索绿联媒体库")
+                }
+                else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    gridItems(results, key = { it.id }) { video ->
+                        MediaPosterCard(ugreenPoster(video), imageLoader) { openVideo(video) }
+                    }
+                }
+            }
+        }
         selectedLibrary != null -> Column(Modifier.fillMaxSize()) {
             FilewayTopAppBar(selectedLibrary!!.name, leadingIcon = R.drawable.ic_arrow_back,
-                leadingDescription = "返回", onLeadingClick = { selectedLibrary = null; videos = emptyList() })
+                leadingDescription = "返回", onLeadingClick = ::goBack)
             when {
                 loading -> MediaLoading("正在读取绿联影片", Modifier.weight(1f))
+                detailError != null -> MediaProblemCard(MediaProblem("无法打开影片", detailError!!, "重试"),
+                    { pendingVideo?.let(::openVideo) }, Modifier.padding(16.dp))
                 error != null -> MediaProblemCard(MediaProblem("无法读取影片", error!!, "重试"), {
                     scope.launch {
                         loading = true
@@ -112,16 +181,7 @@ import kotlinx.coroutines.launch
                 else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     gridItems(videos, key = { it.id }) { video ->
-                        MediaPosterCard(ugreenPoster(video), imageLoader) {
-                            detail = null; loading = true; error = null
-                            scope.launch {
-                                when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
-                                    is MediaReadResult.Success -> { detail = result.value; error = null }
-                                    is MediaReadResult.Failure -> error = "无法读取影片详情，请重试。"
-                                }
-                                loading = false
-                            }
-                        }
+                        MediaPosterCard(ugreenPoster(video), imageLoader) { openVideo(video) }
                     }
                 }
             }
@@ -130,6 +190,7 @@ import kotlinx.coroutines.launch
             FilewayTopAppBar("绿联影视源", leadingIcon = R.drawable.ic_arrow_back,
                 leadingDescription = "返回", onLeadingClick = onBack)
             LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { MediaSearchEntry(onClick = { query = ""; searched = false; results = emptyList(); searching = true; error = null; detailError = null }, placeholder = "搜索绿联电影和剧集") }
                 item {
                     MediaSettingsGroup("连接状态") {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
