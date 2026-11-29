@@ -5,9 +5,55 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 )
+
+func TestUGreenPlaybackLeaseIsBoundToViewerAndDevice(t *testing.T) {
+	service := &ugreenService{}
+	lease, _, err := service.createPlayback(7, "device-a", "/volume1/private.mkv", 9, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := service.playback(lease, 7, "device-a"); !ok {
+		t.Fatal("owner could not use lease")
+	}
+	if _, ok := service.playback(lease, 8, "device-a"); ok {
+		t.Fatal("another viewer used lease")
+	}
+	if _, ok := service.playback(lease, 7, "device-b"); ok {
+		t.Fatal("another device used lease")
+	}
+	service.mu.Lock()
+	value := service.playbacks[lease]
+	value.ExpiresAt = time.Now().Add(-time.Second)
+	service.playbacks[lease] = value
+	service.mu.Unlock()
+	if _, ok := service.playback(lease, 7, "device-a"); ok {
+		t.Fatal("expired lease remained valid")
+	}
+}
+
+func TestUGREENArtworkReferenceDoesNotExposePath(t *testing.T) {
+	service := &ugreenService{}
+	view := service.artworkView("https://nas.example/private/poster.webp", 9)
+	if view == nil || strings.Contains(view.ID, "poster") || strings.Contains(view.URL, "nas.example") {
+		t.Fatalf("artwork reference leaked source: %#v", view)
+	}
+	stored, ok := service.artwork(view.ID)
+	if !ok || stored.Path != "https://nas.example/private/poster.webp" {
+		t.Fatal("artwork reference did not resolve")
+	}
+}
+
+func TestUGreenImageTypeDetectsWebP(t *testing.T) {
+	raw := append([]byte("RIFF"), make([]byte, 4)...)
+	raw = append(raw, []byte("WEBP")...)
+	if got := ugreenImageType(raw); got != "image/webp" {
+		t.Fatalf("unexpected type: %s", got)
+	}
+}
 
 func TestUGreenConnectionStoresOnlySealedCredential(t *testing.T) {
 	fixture := newMediaScanHTTPFixture(t)

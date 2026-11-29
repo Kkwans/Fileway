@@ -7,16 +7,34 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
 	"github.com/Kkwans/nas-file-browser/backend/ugreen"
 	"github.com/gorilla/mux"
 )
 
+type ugreenArtwork struct {
+	Path      string
+	VideoID   int64
+	ExpiresAt time.Time
+}
+
+type ugreenPlayback struct {
+	Path      string
+	VideoID   int64
+	LibraryID int64
+	Viewer    uint
+	Device    string
+	ExpiresAt time.Time
+}
+
 type ugreenService struct {
-	mu       sync.Mutex
-	revision int64
-	client   *ugreen.Client
+	mu        sync.Mutex
+	revision  int64
+	client    *ugreen.Client
+	artworks  map[string]ugreenArtwork
+	playbacks map[string]ugreenPlayback
 }
 
 func (s *ugreenService) reset() {
@@ -26,6 +44,8 @@ func (s *ugreenService) reset() {
 	s.mu.Lock()
 	s.revision = 0
 	s.client = nil
+	s.artworks = nil
+	s.playbacks = nil
 	s.mu.Unlock()
 }
 
@@ -162,22 +182,29 @@ var mediaUGreenCheckHandler = ugreenConfigRead(func(w http.ResponseWriter, r *ht
 	}{OK: true, Libraries: libraries})
 })
 
-type ugreenVideoView struct {
-	ID           int64   `json:"id"`
-	CategoryID   string  `json:"categoryId"`
-	Name         string  `json:"name"`
-	Year         int     `json:"year"`
-	Score        float64 `json:"score"`
-	Type         int     `json:"type"`
-	Duration     int64   `json:"duration"`
-	Introduction string  `json:"introduction"`
-	Tagline      string  `json:"tagline"`
-	LibraryID    int64   `json:"libraryId"`
-	Clarity      int     `json:"clarity"`
+type ugreenArtworkView struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
 }
 
-func ugreenVideo(value ugreen.Video) ugreenVideoView {
-	return ugreenVideoView{ID: value.ID, CategoryID: value.CategoryID, Name: value.Name, Year: value.Year, Score: value.Score, Type: value.Type, Duration: value.Duration, Introduction: value.Introduction, Tagline: value.Tagline, LibraryID: value.LibraryID, Clarity: value.Clarity}
+type ugreenVideoView struct {
+	ID           int64              `json:"id"`
+	CategoryID   string             `json:"categoryId"`
+	Name         string             `json:"name"`
+	Year         int                `json:"year"`
+	Score        float64            `json:"score"`
+	Type         int                `json:"type"`
+	Duration     int64              `json:"duration"`
+	Introduction string             `json:"introduction"`
+	Tagline      string             `json:"tagline"`
+	LibraryID    int64              `json:"libraryId"`
+	Clarity      int                `json:"clarity"`
+	Poster       *ugreenArtworkView `json:"poster,omitempty"`
+	Backdrop     *ugreenArtworkView `json:"backdrop,omitempty"`
+}
+
+func (s *ugreenService) videoView(value ugreen.Video) ugreenVideoView {
+	return ugreenVideoView{ID: value.ID, CategoryID: value.CategoryID, Name: value.Name, Year: value.Year, Score: value.Score, Type: value.Type, Duration: value.Duration, Introduction: value.Introduction, Tagline: value.Tagline, LibraryID: value.LibraryID, Clarity: value.Clarity, Poster: s.artworkView(value.PosterPath, value.ID), Backdrop: s.artworkView(value.BackdropPath, value.ID)}
 }
 
 type ugreenFileView struct {
@@ -204,7 +231,7 @@ type ugreenDetailView struct {
 	Progress int64             `json:"progressMs"`
 }
 
-func ugreenDetail(value ugreen.MovieDetail) ugreenDetailView {
+func (s *ugreenService) ugreenDetail(value ugreen.MovieDetail) ugreenDetailView {
 	actors := make([]ugreenActorView, 0, len(value.Actors))
 	for _, actor := range value.Actors {
 		actors = append(actors, ugreenActorView{ID: actor.ID, Name: actor.Name, Role: actor.Role, Department: actor.Department})
@@ -213,7 +240,7 @@ func ugreenDetail(value ugreen.MovieDetail) ugreenDetailView {
 	for _, file := range value.Files {
 		files = append(files, ugreenFileView{ID: file.FileID, Name: file.Name, Size: file.Size, Duration: file.Duration, Clarity: file.Clarity, ClarityShow: file.ClarityShow, Episode: file.Episode})
 	}
-	return ugreenDetailView{Video: ugreenVideo(value.Video), Actors: actors, Files: files, Progress: value.PlayStatus.CurrentPlayTime}
+	return ugreenDetailView{Video: s.videoView(value.Video), Actors: actors, Files: files, Progress: value.PlayStatus.CurrentPlayTime}
 }
 
 var mediaUGreenLibrariesHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -239,9 +266,13 @@ var mediaUGreenHomeHandler = mediaLibraryRead(func(w http.ResponseWriter, r *htt
 	if err != nil {
 		return ugreenError(w, err)
 	}
+	items := make([]ugreenLibraryPreviewView, 0, len(libraries))
+	for _, library := range libraries {
+		items = append(items, ugreenServiceFrom(d).libraryPreviewView(library))
+	}
 	return renderJSON(w, r, struct {
-		Items []ugreen.LibraryPreview `json:"items"`
-	}{Items: libraries})
+		Items []ugreenLibraryPreviewView `json:"items"`
+	}{Items: items})
 })
 
 var mediaUGreenItemsHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -263,7 +294,7 @@ var mediaUGreenItemsHandler = mediaLibraryRead(func(w http.ResponseWriter, r *ht
 	}
 	items := make([]ugreenVideoView, 0, len(wall.Videos))
 	for _, video := range wall.Videos {
-		items = append(items, ugreenVideo(video))
+		items = append(items, ugreenServiceFrom(d).videoView(video))
 	}
 	return renderJSON(w, r, struct {
 		Items   []ugreenVideoView `json:"items"`
@@ -291,11 +322,11 @@ var mediaUGreenSearchHandler = mediaLibraryRead(func(w http.ResponseWriter, r *h
 	}
 	movies := make([]ugreenVideoView, 0, len(result.Movies.Videos))
 	for _, video := range result.Movies.Videos {
-		movies = append(movies, ugreenVideo(video))
+		movies = append(movies, ugreenServiceFrom(d).videoView(video))
 	}
 	tv := make([]ugreenVideoView, 0, len(result.TV.Videos))
 	for _, video := range result.TV.Videos {
-		tv = append(tv, ugreenVideo(video))
+		tv = append(tv, ugreenServiceFrom(d).videoView(video))
 	}
 	return renderJSON(w, r, struct {
 		Movies []ugreenVideoView `json:"movies"`
@@ -320,7 +351,7 @@ var mediaUGreenDetailHandler = mediaLibraryRead(func(w http.ResponseWriter, r *h
 	if err != nil {
 		return ugreenError(w, err)
 	}
-	return renderJSON(w, r, ugreenDetail(detail))
+	return renderJSON(w, r, ugreenServiceFrom(d).ugreenDetail(detail))
 })
 
 func ugreenPage(r *http.Request) (int, int, error) {

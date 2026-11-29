@@ -89,9 +89,12 @@ func (c *Client) OriginalFile(ctx context.Context, path string, videoID, library
 }
 
 func (c *Client) Image(ctx context.Context, imagePath string, videoID int64, size int) (*http.Response, error) {
-	if strings.TrimSpace(imagePath) == "" || len(imagePath) > 2048 || videoID <= 0 || size < 1 || size > 4 {
+	if strings.TrimSpace(imagePath) == "" || len(imagePath) > 2048 || videoID < 0 || size < 1 || size > 4 {
 		return nil, &APIError{Code: 422, Op: "getImaStream"}
 	}
-	query := url.Values{"app_name": {"web"}, "name": {imagePath}, "size": {strconv.Itoa(size)}, "id": {strconv.FormatInt(videoID, 10)}}
+	query := url.Values{"app_name": {"web"}, "name": {imagePath}, "size": {strconv.Itoa(size)}}
+	if videoID > 0 {
+		query.Set("id", strconv.FormatInt(videoID, 10))
+	}
 	return c.DoStream(ctx, http.MethodGet, "v2/video/getImaStream", query, nil)
 }
