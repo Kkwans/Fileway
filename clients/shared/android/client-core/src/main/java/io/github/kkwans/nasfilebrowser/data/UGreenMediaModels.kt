@@ -71,6 +71,7 @@ data class UGreenActor(
     val name: String,
     val role: String,
     val department: String,
+    val avatar: UGreenArtwork? = null,
 )
 
 data class UGreenDetail(
@@ -191,7 +192,8 @@ private fun org.json.JSONArray.ugreenVideoList(): List<UGreenVideo> =
 private fun org.json.JSONArray.ugreenActorList(): List<UGreenActor> =
     (0 until length()).map { index ->
         val row = getJSONObject(index)
-        UGreenActor(row.ugreenLong("id"), row.ugreenText("name"), row.ugreenOptionalText("role").orEmpty(), row.ugreenOptionalText("department").orEmpty())
+        UGreenActor(row.ugreenLong("id"), row.ugreenText("name"), row.ugreenOptionalText("role").orEmpty(), row.ugreenOptionalText("department").orEmpty(),
+            row.optJSONObject("avatar")?.let(::parseUGreenArtwork))
     }
 
 private fun org.json.JSONArray.ugreenFileList(): List<UGreenFile> =

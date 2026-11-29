@@ -229,10 +229,11 @@ type ugreenFileView struct {
 }
 
 type ugreenActorView struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Role       string `json:"role"`
-	Department string `json:"department"`
+	ID         int64              `json:"id"`
+	Name       string             `json:"name"`
+	Role       string             `json:"role"`
+	Department string             `json:"department"`
+	Avatar     *ugreenArtworkView `json:"avatar,omitempty"`
 }
 
 type ugreenDetailView struct {
@@ -245,7 +246,7 @@ type ugreenDetailView struct {
 func (s *ugreenService) ugreenDetail(value ugreen.MovieDetail) ugreenDetailView {
 	actors := make([]ugreenActorView, 0, len(value.Actors))
 	for _, actor := range value.Actors {
-		actors = append(actors, ugreenActorView{ID: actor.ID, Name: actor.Name, Role: actor.Role, Department: actor.Department})
+		actors = append(actors, ugreenActorView{ID: actor.ID, Name: actor.Name, Role: actor.Role, Department: actor.Department, Avatar: s.artworkView(actor.AvatarURL, 0)})
 	}
 	files := make([]ugreenFileView, 0, len(value.Files))
 	for _, file := range value.Files {

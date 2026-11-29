@@ -1,6 +1,7 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -30,9 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import io.github.kkwans.fileway.design.R as Art
@@ -346,9 +351,25 @@ import kotlinx.coroutines.launch
                 Modifier.fillMaxWidth(), icon = Art.drawable.fileway_ic_play_arrow)
         }
         if (detail.actors.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("演职人员", style = MediaType.sectionTitle)
-                detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${ugreenActorRole(actor)}", style = MediaType.secondary) }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    items(detail.actors.take(8), key = { it.id }) { actor ->
+                        Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(96.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
+                                contentAlignment = Alignment.Center) {
+                                val avatar = actor.avatar
+                                if (avatar != null) {
+                                    MediaArtwork(artworkRequests.forEndpoint(avatar.url), imageLoader, Modifier.fillMaxSize())
+                                } else {
+                                    Text(actor.name.take(1), style = MediaType.sectionTitle)
+                                }
+                            }
+                            Text(actor.name, style = MediaType.itemTitle, maxLines = 1)
+                            Text(ugreenActorRole(actor), style = MediaType.secondary, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     }
