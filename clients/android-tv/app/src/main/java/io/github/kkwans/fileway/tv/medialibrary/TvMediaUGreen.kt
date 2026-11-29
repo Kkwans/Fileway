@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -116,10 +117,10 @@ import kotlinx.coroutines.launch
             contentFocus.requestFocus()
         }
     }
-    LaunchedEffect(interactive, detail?.video?.id) {
-        if (interactive && detail != null) {
+    LaunchedEffect(interactive, detail?.video?.id, detail?.files?.size) {
+        if (interactive && detail != null && detail!!.files.isEmpty()) {
             withFrameNanos { }
-            detailFocus.requestFocus()
+            focus.requestFocus()
         }
     }
     fun goBack() {
@@ -251,7 +252,15 @@ import kotlinx.coroutines.launch
     onPlayback: (UGreenVideo, UGreenFile) -> Unit,
 ) {
     val video = detail.video
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(detail.video.id, focus) {
+        if (detail.files.isNotEmpty()) {
+            listState.scrollToItem(2)
+            withFrameNanos { }
+            focus.requestFocus()
+        }
+    }
+    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(300.dp)) {
                 MediaBackdrop(video.backdrop?.let { artworkRequests.forEndpoint(it.url) }, imageLoader, Modifier.fillMaxSize())
