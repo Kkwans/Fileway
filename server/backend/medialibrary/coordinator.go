@@ -169,6 +169,12 @@ func (c *ScanCoordinator) GetObservationRevision(ctx context.Context, actor uint
 	})
 }
 
+func (c *ScanCoordinator) FilteredNonMediaVersions(ctx context.Context, actor uint, binding SourceBindingRef) (map[string]string, error) {
+	return coordinatedCall(ctx, c, func(ctx context.Context, store *Store) (map[string]string, error) {
+		return store.FilteredNonMediaVersions(ctx, actor, binding)
+	})
+}
+
 func (c *ScanCoordinator) CommitScanObservation(ctx context.Context, actor uint, lease ScanLease, input ScanObservation, checkpoint ScanCheckpoint) (*ScanCommit, error) {
 	return coordinatedCall(ctx, c, func(ctx context.Context, store *Store) (*ScanCommit, error) {
 		return store.CommitScanObservation(ctx, actor, lease, input, checkpoint)

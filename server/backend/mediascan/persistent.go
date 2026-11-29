@@ -236,6 +236,10 @@ func (s *persistentSink) LookupRevision(ctx context.Context, key []byte) (medial
 	return s.coord.GetObservationRevision(ctx, s.actor, s.lease.Binding, key)
 }
 
+func (s *persistentSink) LookupFilteredVersions(ctx context.Context, binding medialibrary.SourceBindingRef) (map[string]string, error) {
+	return s.coord.FilteredNonMediaVersions(ctx, s.actor, binding)
+}
+
 func (s *persistentSink) ObserveDirectory(ctx context.Context, input medialibrary.DirectoryContextObservation) (medialibrary.DirectoryContextRef, error) {
 	next := *s.checkpoint
 	next.Sequence++

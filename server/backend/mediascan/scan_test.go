@@ -121,6 +121,40 @@ func TestScanLocalEnumeratesBoundedPagesAndRecordsNFOErrorsPerItem(t *testing.T)
 	}
 }
 
+type filteredMapSink struct {
+	observationSink
+	filtered map[string]string
+}
+
+func (s *filteredMapSink) LookupFilteredVersions(context.Context, medialibrary.SourceBindingRef) (map[string]string, error) {
+	return s.filtered, nil
+}
+
+func TestScanLocalIncrementalSkipsUnchangedFilteredTransportStream(t *testing.T) {
+	f := newScanFixture(t)
+	transport := make([]byte, 4*188)
+	for packet := range 4 {
+		transport[packet*188] = 0x47
+	}
+	f.write(t, "source.ts", string(transport))
+	f.write(t, "changed.ts", string(transport))
+	info, err := os.Stat(filepath.Join(f.root, "media", "source.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &filteredMapSink{filtered: map[string]string{
+		"/media/source.ts":  fmt.Sprintf("v1:%d:%d", info.Size(), info.ModTime().UnixNano()),
+		"/media/changed.ts": "old-version",
+	}}
+	result, err := ScanLocal(t.Context(), 7, f.binding, f.resolve, sink, Options{Mode: medialibrary.ScanModeIncremental})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Observed != 1 || len(sink.observations) != 1 || string(sink.observations[0].Locator) != "/media/changed.ts" {
+		t.Fatalf("filtered source reuse mismatch: result=%+v observations=%+v", result, sink.observations)
+	}
+}
+
 func TestScanLocalSkipsPromotionalSampleClips(t *testing.T) {
 	f := newScanFixture(t)
 	f.write(t, "movie/film.mkv", "video")

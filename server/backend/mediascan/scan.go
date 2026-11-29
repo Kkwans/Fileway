@@ -85,6 +85,10 @@ type Sink interface {
 	Observe(context.Context, Observation) error
 }
 
+type FilteredVersionSink interface {
+	LookupFilteredVersions(context.Context, medialibrary.SourceBindingRef) (map[string]string, error)
+}
+
 type Options struct {
 	// Zero uses the default. Values are capped to keep memory and open handles
 	// bounded even for a directory tree controlled by an untrusted writer.
@@ -124,6 +128,14 @@ func ScanLocal(ctx context.Context, actor uint, binding *medialibrary.LibrarySou
 		return result, err
 	}
 	state := walker{source: source, binding: binding.Ref(), actor: actor, sink: sink, options: options, result: &result}
+	if options.Mode == medialibrary.ScanModeIncremental {
+		if filtered, ok := sink.(FilteredVersionSink); ok {
+			state.filtered, err = filtered.LookupFilteredVersions(ctx, binding.Ref())
+			if err != nil {
+				return result, err
+			}
+		}
+	}
 	err = state.directory(ctx, "", 0, medialibrary.DirectoryContextRef{})
 	return result, err
 }
@@ -142,12 +154,13 @@ func normalizeOptions(options Options) (Options, error) {
 }
 
 type walker struct {
-	source  *mediasource.Local
-	binding medialibrary.SourceBindingRef
-	actor   uint
-	sink    Sink
-	options Options
-	result  *Result
+	source   *mediasource.Local
+	binding  medialibrary.SourceBindingRef
+	actor    uint
+	sink     Sink
+	options  Options
+	result   *Result
+	filtered map[string]string
 }
 
 func (w *walker) directory(ctx context.Context, locator string, depth int, parent medialibrary.DirectoryContextRef) (resultErr error) {
@@ -219,6 +232,9 @@ func (w *walker) directory(ctx context.Context, locator string, depth int, paren
 				}
 			} else if entry.Type().IsRegular() && videoName(name) {
 				w.result.Discovered++
+				if w.skipUnchangedFiltered(child, name, entry) {
+					continue
+				}
 				if err := w.videoInContext(ctx, child, name, current); err != nil {
 					return err
 				}
@@ -262,6 +278,18 @@ func (w *walker) checkDirectory(ctx context.Context, locator string, held *files
 		return ErrDirectoryChanged
 	}
 	return ctx.Err()
+}
+
+func (w *walker) skipUnchangedFiltered(locator, name string, entry fs.DirEntry) bool {
+	if w.filtered == nil || !strings.EqualFold(path.Ext(name), ".ts") {
+		return false
+	}
+	info, err := entry.Info()
+	if err != nil || info == nil {
+		return false
+	}
+	version := fmt.Sprintf("v1:%d:%d", info.Size(), info.ModTime().UnixNano())
+	return w.filtered[string(absoluteLocator(w.binding.RootLocator, locator))] == version
 }
 
 func (w *walker) video(ctx context.Context, locator, name string) error {
