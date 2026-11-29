@@ -102,7 +102,7 @@ class MediaLibraryRepository(
         val term = query.trim()
         require(term.isNotEmpty() && term.codePointCount(0, term.length) <= 200 && term.toByteArray(Charsets.UTF_8).size <= 800 && term.none(Char::isISOControl))
         libraryId?.let(::requireMediaRouteId); require(limit in 1..50)
-        val base = "/api/media-library/v1/catalog/people?q=${URLEncoder.encode(term, "UTF-8")}&limit=$limit" +
+        val base = "/api/media-library/v1/catalog/people?q=${URLEncoder.encode(term, "UTF-8")}&limit=$limit&preview=0" +
             (libraryId?.let { "&libraryId=$it" } ?: "")
         val endpoint = catalogContinuation(base, cursor)
         return catalogRead(cursor) {

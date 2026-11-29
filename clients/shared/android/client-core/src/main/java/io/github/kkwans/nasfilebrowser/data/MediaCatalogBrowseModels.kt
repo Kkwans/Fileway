@@ -367,7 +367,7 @@ internal fun parseCatalogPerson(row: JSONObject, scope: MediaSessionScope, devic
     val roles = row.getJSONArray("roles")
     require(roles.length() <= 20)
     val preview = row.getJSONArray("preview").catalogRows(3) { parseCatalogCard(it, scope, deviceSession) }
-    require(preview.isNotEmpty() && preview.all { it.ref.libraryId == ref.libraryId })
+    require(preview.all { it.ref.libraryId == ref.libraryId })
     return MediaCatalogPerson(ref, row.textValue("name").also {
         require(it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 200)
     }, (0 until roles.length()).map { index ->

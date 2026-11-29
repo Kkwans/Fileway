@@ -103,8 +103,11 @@ func parsePersonSearchRequest(r *http.Request) (string, string, int, error) {
 	if query == "" || len(libraryID) > 128 || utf8.RuneCountInString(query) > 200 || len(query) > 800 || strings.IndexFunc(query, unicode.IsControl) >= 0 {
 		return "", "", 0, medialibrary.ErrInvalid
 	}
+	if preview := r.URL.Query().Get("preview"); preview != "" && preview != "0" && preview != "1" {
+		return "", "", 0, medialibrary.ErrInvalid
+	}
 	for key := range r.URL.Query() {
-		if key != "q" && key != "libraryId" && key != "limit" && key != "cursor" {
+		if key != "q" && key != "libraryId" && key != "limit" && key != "cursor" && key != "preview" {
 			return "", "", 0, medialibrary.ErrInvalid
 		}
 	}
@@ -127,6 +130,36 @@ var mediaCatalogPeopleHandler = catalogLibraryRead(func(w http.ResponseWriter, r
 	}
 	view := newCatalogView(d)
 	page := catalogPersonPage{Items: make([]catalogPerson, 0, limit), PageState: "ready"}
+	if r.URL.Query().Get("preview") == "0" {
+		candidates, err := d.store.MediaLibrary.ListPersonCandidates(r.Context(), d.user.ID, medialibrary.PersonCandidateOptions{
+			LibraryID: libraryID, Query: query, AfterID: cursor.AfterID, Limit: limit + 1,
+		})
+		if err != nil {
+			return catalogError(w, err)
+		}
+		for _, candidate := range candidates.Items {
+			if len(page.Items) == limit {
+				page.HasMore = true
+				break
+			}
+			page.Items = append(page.Items, catalogPerson{
+				Ref:  catalogPersonRef{LibraryID: candidate.LibraryID, PersonID: candidate.ID},
+				Name: candidate.Name, Roles: []string{}, Preview: []catalogCard{},
+			})
+			cursor.AfterID = candidate.ID
+		}
+		if page.HasMore {
+			page.NextCursor, err = encodeCatalogCursor(d.settings.Key, cursor)
+			if err != nil {
+				return catalogError(w, err)
+			}
+		}
+		if err := verifyCatalogSnapshot(r.Context(), d, snapshot); err != nil {
+			return catalogError(w, err)
+		}
+		page.Revision = catalogPublicRevision(d, snapshot, cursorKey, page.Items)
+		return renderJSON(w, r, page)
+	}
 	for {
 		if view.budget.remaining <= 0 {
 			page.PageState, page.HasMore = "partial", true

@@ -24,10 +24,10 @@ class MediaCatalogPersonModelsTest {
     }
 
     @Test
-    fun personParserRejectsMissingPreviewOrForeignLibrary() {
+    fun personParserAllowsLightweightResultAndRejectsForeignLibrary() {
         val base = JSONObject().put("ref", JSONObject().put("libraryId", "lib_1").put("personId", "person_1"))
             .put("name", "张三").put("roles", JSONArray())
-        assertThrows(IllegalArgumentException::class.java) { parseCatalogPerson(base.put("preview", JSONArray()), scope, "device") }
+        assertEquals(emptyList<MediaCatalogCard>(), parseCatalogPerson(base.put("preview", JSONArray()), scope, "device").preview)
         assertThrows(IllegalArgumentException::class.java) { parseCatalogPerson(base.put("preview", JSONArray().put(card("lib_2"))), scope, "device") }
     }
 
