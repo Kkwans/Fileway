@@ -311,7 +311,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
         problem?.let { message -> item { MediaProblemCard(MediaProblem("无法更新状态", message, "刷新"), { refresh++ }) } }
         if (reviewVisible) {
             item { MediaHeading("待确认") }
-            if (items.isEmpty() && !paging && reviewProblem == null) item { Text("没有仍待确认的影片。") }
+            if (items.isEmpty() && !paging && reviewProblem == null) item { Text("没有待确认的影片。") }
             reviewProblem?.let { error -> item {
                 MediaProblemCard(MediaProblem("无法读取待确认条目", error, "重试"), { scope.launch { loadReview() } })
             } }

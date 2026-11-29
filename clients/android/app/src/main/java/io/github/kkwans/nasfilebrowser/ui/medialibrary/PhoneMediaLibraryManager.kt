@@ -1004,7 +1004,7 @@ private fun MediaScanSummaryCard(scan: MediaScan, metadata: MediaMetadataJob?, o
             }
             if ((metadata?.review ?: 0) > 0) {
                 FilewayOutlinedButton(onClick = onReview, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("处理待确认 · ${metadata?.review ?: 0}", style = PhoneMediaType.action)
+                    Text("待确认 · ${metadata?.review ?: 0}", style = PhoneMediaType.action)
                 }
             }
             if (scan.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.FAILED,
