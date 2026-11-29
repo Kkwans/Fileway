@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,7 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -31,6 +35,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -302,9 +308,22 @@ import kotlinx.coroutines.launch
                     Art.drawable.fileway_ic_play_arrow, enabled = !busy && !loading) { onPlayback(video, file) }
             }
             if (detail.actors.isNotEmpty()) item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("演职人员", style = PhoneMediaType.sectionTitle)
-                    detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${ugreenActorRole(actor)}", style = PhoneMediaType.secondary) }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        items(detail.actors.take(8), key = { it.id }) { actor ->
+                            Column(Modifier.width(88.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center) {
+                                    val avatar = actor.avatar
+                                    if (avatar != null) MediaImage(MediaArtwork(endpoint = avatar.url), imageLoader, Modifier.fillMaxSize())
+                                    else Text(actor.name.take(1), style = PhoneMediaType.body)
+                                }
+                                Text(actor.name, style = PhoneMediaType.secondary, maxLines = 1)
+                                Text(ugreenActorRole(actor), style = PhoneMediaType.secondary, maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
         }
