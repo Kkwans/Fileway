@@ -25,6 +25,22 @@ internal fun resolveTvCatalogCategoryFocusTarget(
     return TvMediaFocusTarget(id, "category")
 }
 
+internal fun resolveTvMediaEntryFocusTarget(
+    searching: Boolean,
+    homeLoaded: Boolean,
+    heroIds: List<String>,
+    continueIds: List<String>,
+    posterIds: List<String>,
+    canSearch: Boolean,
+): TvMediaFocusTarget? {
+    if (searching) return TvMediaFocusTarget("search-field", "search")
+    if (!homeLoaded) return null
+    heroIds.firstOrNull()?.let { return TvMediaFocusTarget(it, "hero") }
+    continueIds.firstOrNull()?.let { return TvMediaFocusTarget(it, "continue") }
+    posterIds.firstOrNull()?.let { return TvMediaFocusTarget(it, "poster") }
+    return if (canSearch) TvMediaFocusTarget("search", "navigation") else TvMediaFocusTarget("files", "navigation")
+}
+
 internal fun resolveTvMediaFocusTarget(
     requestedId: String?,
     requestedOrigin: String?,

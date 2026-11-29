@@ -234,7 +234,7 @@ private fun MediaFeaturedCarousel(
                 Column(Modifier.padding(horizontal = MediaLayout.pageInset, vertical = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("最近入库内容已更新", style = MediaType.sectionTitle, color = colors.text)
-                    Text("当前影片已不在此列表中，请重新选择。", style = MediaType.body, color = colors.secondary)
+                    Text("当前影视已不在此列表中，请重新选择。", style = MediaType.body, color = colors.secondary)
                     if (entries.isNotEmpty()) MediaAction("重新浏览", {
                         tvMediaFeaturedInitialId(entries)?.let { activeId = it }
                     }, icon = Art.drawable.fileway_ic_refresh)
@@ -276,7 +276,7 @@ private fun MediaFeaturedCarousel(
             key(scopeKey, current.id) {
                 val focus = LocalTvMediaFocusBinding.current
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MediaAction("查看影片", { focus?.onOpen?.invoke(current.id, "hero"); onItem(current.id) },
+                    MediaAction("查看详情", { focus?.onOpen?.invoke(current.id, "hero"); onItem(current.id) },
                         Modifier.tvMediaReturnFocus(current.id, "hero"), primary = true)
                     if (onPlay != null && current.canPlay) MediaQuietAction("播放", {
                         focus?.onOpen?.invoke(current.id, "hero-play"); onPlay(current.id)

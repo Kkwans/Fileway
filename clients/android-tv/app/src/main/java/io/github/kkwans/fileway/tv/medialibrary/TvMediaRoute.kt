@@ -103,9 +103,18 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         var collectionPage by remember(route) { mutableStateOf<MediaCatalogCollectionRef?>(null) }
         val libraryId = library
         val itemId = item
-        val homeFocusIds = (route.home?.hero?.items.orEmpty().map { tvMediaKey(it.ref) } +
-            watching.items.map { it.id } + route.homeRows.flatMap { it.items }.map { tvMediaKey(it.ref) } +
-            route.catalog.map { tvMediaKey(it.ref) }).distinct()
+        val heroFocusIds = route.home?.hero?.items.orEmpty().map { tvMediaKey(it.ref) }
+        val continueFocusIds = watching.items.map { it.id }
+        val posterFocusIds = (route.homeRows.flatMap { it.items } + route.catalog).map { tvMediaKey(it.ref) }.distinct()
+        val homeFocusIds = (heroFocusIds + continueFocusIds + posterFocusIds).distinct()
+        val entryFocusTarget = resolveTvMediaEntryFocusTarget(
+            searching = searching && route.supported,
+            homeLoaded = route.home != null,
+            heroIds = heroFocusIds,
+            continueIds = continueFocusIds,
+            posterIds = posterFocusIds,
+            canSearch = route.home?.capabilities?.get("search") == true,
+        )
         fun restore(id: String?, origin: String?) { restoreId = id; restoreOrigin = origin }
         fun restoreHome(id: String?, origin: String?) {
             val target = resolveTvMediaFocusTarget(id, origin, homeFocusIds, homeAnchorIndex)
@@ -129,14 +138,14 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         }
         LaunchedEffect(route.selectedSeason) { route.selectedSeason?.let { season = it } }
     LaunchedEffect(route.jumpedEpisodeId) { route.jumpedEpisodeId?.let { restore(it, "episode") } }
-        LaunchedEffect(interactive, itemId, libraryId, route.supported) {
+        LaunchedEffect(interactive, itemId, libraryId, route.supported, entryFocusTarget) {
             if (!interactive) return@LaunchedEffect
             if (itemId == null || !route.supported) {
                 if (itemId == null) focusedDetail = null
-                if (!initialFocusRequested) {
+                if (!initialFocusRequested && entryFocusTarget != null) {
                     initialFocusRequested = true
-                    if (searching && route.supported) { restoreId = "search-field"; restoreOrigin = "search" }
-                    else { restoreId = "files"; restoreOrigin = "navigation" }
+                    restoreId = entryFocusTarget.id
+                    restoreOrigin = entryFocusTarget.origin
                 }
             } else if (route.supported && libraryId != null) {
                 val id = "$libraryId/$itemId"

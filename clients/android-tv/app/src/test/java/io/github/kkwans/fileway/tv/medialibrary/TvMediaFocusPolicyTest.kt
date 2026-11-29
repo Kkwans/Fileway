@@ -95,6 +95,35 @@ class TvMediaFocusPolicyTest {
     }
 
     @Test
+    fun entryFocusWaitsForHomeBeforeNavigationFallback() {
+        assertNull(resolveTvMediaEntryFocusTarget(
+            searching = false, homeLoaded = false, heroIds = emptyList(), continueIds = emptyList(),
+            posterIds = emptyList(), canSearch = false))
+        assertEquals(TvMediaFocusTarget("files", "navigation"), resolveTvMediaEntryFocusTarget(
+            searching = false, homeLoaded = true, heroIds = emptyList(), continueIds = emptyList(),
+            posterIds = emptyList(), canSearch = false))
+    }
+
+    @Test
+    fun entryFocusPrefersContentThenSearchOverExitNavigation() {
+        assertEquals(TvMediaFocusTarget("hero_1", "hero"), resolveTvMediaEntryFocusTarget(
+            searching = false, homeLoaded = true, heroIds = listOf("hero_1"), continueIds = listOf("continue_1"),
+            posterIds = listOf("poster_1"), canSearch = true))
+        assertEquals(TvMediaFocusTarget("continue_1", "continue"), resolveTvMediaEntryFocusTarget(
+            searching = false, homeLoaded = true, heroIds = emptyList(), continueIds = listOf("continue_1"),
+            posterIds = listOf("poster_1"), canSearch = true))
+        assertEquals(TvMediaFocusTarget("poster_1", "poster"), resolveTvMediaEntryFocusTarget(
+            searching = false, homeLoaded = true, heroIds = emptyList(), continueIds = emptyList(),
+            posterIds = listOf("poster_1"), canSearch = true))
+        assertEquals(TvMediaFocusTarget("search", "navigation"), resolveTvMediaEntryFocusTarget(
+            searching = false, homeLoaded = true, heroIds = emptyList(), continueIds = emptyList(),
+            posterIds = emptyList(), canSearch = true))
+        assertEquals(TvMediaFocusTarget("search-field", "search"), resolveTvMediaEntryFocusTarget(
+            searching = true, homeLoaded = true, heroIds = listOf("hero_1"), continueIds = emptyList(),
+            posterIds = emptyList(), canSearch = true))
+    }
+
+    @Test
     fun categoryRefreshKeepsFocusOnSelectedCategory() {
         assertEquals(TvMediaFocusTarget("movie", "category"), resolveTvCatalogCategoryFocusTarget(
             "movie", listOf("all", "movie", "series", "video")))
