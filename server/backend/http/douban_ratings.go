@@ -17,7 +17,7 @@ type doubanRatingRecord struct {
 	Year   int     `json:"year"`
 	IMDb   string  `json:"imdb"`
 	Rating float64 `json:"rating"`
-	Votes  int64   `json:"votes"`
+	Votes  *int64  `json:"votes,omitempty"`
 }
 
 type doubanRatingIndex struct {
@@ -41,7 +41,7 @@ func parseDoubanRatingIndex(reader io.Reader) (*doubanRatingIndex, error) {
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			return nil, fmt.Errorf("parse douban rating: %w", err)
 		}
-		if record.Title == "" || record.Rating <= 0 || record.Rating > 10 || record.Votes < 0 {
+		if record.Title == "" || record.Rating <= 0 || record.Rating > 10 || record.Votes != nil && *record.Votes < 0 {
 			return nil, fmt.Errorf("invalid douban rating for %q", record.Title)
 		}
 		if record.IMDb != "" {
@@ -147,7 +147,6 @@ func catalogDoubanRating(imdb, title, originalTitle string, year *int) *catalogR
 		return nil
 	}
 	scale := 10.0
-	count := record.Votes
 	return &catalogRating{Provider: "douban", Metric: "average", Value: &record.Rating,
-		Scale: &scale, Count: &count, CountKind: "user_ratings"}
+		Scale: &scale, Count: record.Votes, CountKind: "user_ratings"}
 }

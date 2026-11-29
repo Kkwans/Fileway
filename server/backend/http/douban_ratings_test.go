@@ -37,6 +37,18 @@ func TestDoubanRatingIndexMatchesByIMDbThenTitleYear(t *testing.T) {
 	}
 }
 
+func TestDoubanRatingIndexAllowsMissingVoteCount(t *testing.T) {
+	index, err := parseDoubanRatingIndex(strings.NewReader(`{"id":"1307528","title":"盲井","year":2003,"imdb":"tt0351299","rating":9.0}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := index.lookup("tt0351299", "盲井", 2003)
+	if record == nil || record.Rating != 9.0 || record.Votes != nil {
+		t.Fatalf("rating without vote count = %#v", record)
+	}
+}
+
 func TestDoubanRatingIndexRejectsInvalidScores(t *testing.T) {
 	if _, err := parseDoubanRatingIndex(strings.NewReader(`{"id":"1","title":"坏数据","year":2020,"rating":11,"votes":1}`)); err == nil {
 		t.Fatal("expected invalid score error")
