@@ -250,7 +250,11 @@ func (c *Client) endpoint(path string, query url.Values, token string) (string, 
 	if token != "" {
 		values.Set("token", token)
 	}
-	return c.baseURL + "/ugreen/v1/" + path + "?" + values.Encode(), nil
+	prefix := "/ugreen/v1/"
+	if strings.HasPrefix(path, "v1/") || strings.HasPrefix(path, "v2/") {
+		prefix = "/ugreen/"
+	}
+	return c.baseURL + prefix + path + "?" + values.Encode(), nil
 }
 
 func decryptPassword(publicKeyHeader, password string) (string, error) {
