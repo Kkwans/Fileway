@@ -301,6 +301,21 @@ func loadVisibleItemDetail(ctx context.Context, d *data, library *medialibrary.L
 				result.Ratings[index] = row
 			}
 		}
+		imdbID := ""
+		for _, id := range match.Document.Item.ExternalIDs {
+			if strings.EqualFold(id.Provider, "imdb") && id.Value != "" {
+				imdbID = id.Value
+				break
+			}
+		}
+		if rating := catalogIMDbMetadataRating(imdbID); rating != nil {
+			scope := string(match.Document.Item.Kind)
+			if slices.IndexFunc(result.Ratings, func(row medialibrary.MetadataRating) bool {
+				return row.Rating.Provider == "imdb" && row.Scope == scope
+			}) < 0 {
+				result.Ratings = append(result.Ratings, medialibrary.MetadataRating{ID: "imdb_" + imdbID, Scope: scope, Origin: "offline", Rating: *rating})
+			}
+		}
 	}
 	result.IssuesNextCursor = issues.NextCursor
 	seen := make(map[string]bool)
