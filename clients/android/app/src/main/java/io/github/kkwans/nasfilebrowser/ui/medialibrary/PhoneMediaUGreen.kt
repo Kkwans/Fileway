@@ -100,7 +100,7 @@ import kotlinx.coroutines.launch
         scope.launch {
             when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
                 is MediaReadResult.Success -> { detail = result.value; detailError = null }
-                is MediaReadResult.Failure -> detailError = "无法读取影片详情，请重试。"
+                is MediaReadResult.Failure -> detailError = "无法读取影视详情，请重试。"
             }
             loading = false
         }
@@ -140,7 +140,7 @@ import kotlinx.coroutines.launch
 
     when {
         detail != null -> UGreenDetailContent(detail!!, imageLoader, loading, busy, detailError,
-            onBack = ::goBack, onPlayback = onPlayback)
+            onBack = ::goBack, onPlayback = onPlayback, onRetry = { pendingVideo?.let(::openVideo) })
         searching -> Column(Modifier.fillMaxSize()) {
             FilewayTopAppBar("搜索绿联影视", leadingIcon = R.drawable.ic_arrow_back,
                 leadingDescription = "返回", onLeadingClick = ::goBack)
@@ -150,14 +150,14 @@ import kotlinx.coroutines.launch
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(onClick = ::searchVideos, enabled = !searchLoading && query.isNotBlank()) { Text("搜索") }
                 }
-                if (searchLoading || loading) MediaLoading(if (searchLoading) "正在搜索绿联影视" else "正在读取影片详情")
+                if (searchLoading || loading) MediaLoading(if (searchLoading) "正在搜索绿联影视" else "正在读取绿联影视")
                 error?.let { MediaProblemCard(MediaProblem("无法搜索", it, "重试"), ::searchVideos) }
-                detailError?.let { MediaProblemCard(MediaProblem("无法打开影片", it, "重试"), { pendingVideo?.let(::openVideo) }) }
+                detailError?.let { MediaProblemCard(MediaProblem("无法打开影视", it, "重试"), { pendingVideo?.let(::openVideo) }) }
             }
             when {
                 searchLoading || loading -> Unit
                 results.isEmpty() && error == null && detailError == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (searched) "没有找到相关影片" else "输入片名搜索绿联媒体库")
+                    Text(if (searched) "没有找到相关影视" else "输入片名搜索绿联媒体库")
                 }
                 else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -171,10 +171,10 @@ import kotlinx.coroutines.launch
             FilewayTopAppBar(selectedLibrary!!.name, leadingIcon = R.drawable.ic_arrow_back,
                 leadingDescription = "返回", onLeadingClick = ::goBack)
             when {
-                loading -> MediaLoading("正在读取绿联影片", Modifier.weight(1f))
-                detailError != null -> MediaProblemCard(MediaProblem("无法打开影片", detailError!!, "重试"),
+                loading -> MediaLoading("正在读取绿联影视", Modifier.weight(1f))
+                detailError != null -> MediaProblemCard(MediaProblem("无法打开影视", detailError!!, "重试"),
                     { pendingVideo?.let(::openVideo) }, Modifier.padding(16.dp))
-                error != null -> MediaProblemCard(MediaProblem("无法读取影片", error!!, "重试"), {
+                error != null -> MediaProblemCard(MediaProblem("无法读取影视", error!!, "重试"), {
                     scope.launch {
                         loading = true
                         when (val result = repository.ugreenVideos(selectedLibrary!!.id)) {
@@ -184,7 +184,7 @@ import kotlinx.coroutines.launch
                         loading = false
                     }
                 }, Modifier.padding(16.dp))
-                videos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("这个媒体库还没有影片") }
+                videos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("这个媒体库还没有可浏览的影视。") }
                 else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     gridItems(videos, key = { it.id }) { video ->
@@ -212,8 +212,13 @@ import kotlinx.coroutines.launch
                 }
                 if (loading) item { MediaLoading("正在读取媒体库") }
                 error?.let { item { MediaProblemCard(MediaProblem("无法读取媒体库", it, "重试"), ::loadLibraries) } }
+                if (!loading && error == null && libraries.isEmpty()) item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                        Text("还没有可浏览的绿联媒体库。", style = PhoneMediaType.body)
+                    }
+                }
                 items(libraries, key = { it.id }) { library ->
-                    MediaSettingsAction(library.name, "${library.videoCount} 部影片", R.drawable.ic_library) {
+                    MediaSettingsAction(library.name, "${library.videoCount} 个视频", R.drawable.ic_library) {
                         selectedLibrary = library; loading = true; error = null
                         scope.launch {
                             when (val result = repository.ugreenVideos(library.id)) {
@@ -288,11 +293,11 @@ import kotlinx.coroutines.launch
 
 @Composable private fun UGreenDetailContent(
     detail: UGreenDetail, imageLoader: ImageLoader, loading: Boolean, busy: Boolean, error: String?,
-    onBack: () -> Unit, onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
+    onBack: () -> Unit, onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit, onRetry: () -> Unit,
 ) {
     val video = detail.video
     Column(Modifier.fillMaxSize()) {
-        FilewayTopAppBar("影片详情", leadingIcon = R.drawable.ic_arrow_back,
+        FilewayTopAppBar("影视详情", leadingIcon = R.drawable.ic_arrow_back,
             leadingDescription = "返回", onLeadingClick = onBack)
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { MediaBackdrop(ugreenPoster(video), imageLoader, Modifier.padding(horizontal = 16.dp)) }
@@ -303,7 +308,12 @@ import kotlinx.coroutines.launch
                     if (video.tagline.isNotBlank()) Text(video.tagline, style = PhoneMediaType.secondary)
                 }
             }
-            if (error != null) item { MediaProblemCard(MediaProblem("无法读取详情", error, "重试"), onBack, Modifier.padding(horizontal = 16.dp)) }
+            if (error != null) item { MediaProblemCard(MediaProblem("无法读取详情", error, "重试"), onRetry, Modifier.padding(horizontal = 16.dp)) }
+            if (detail.files.isEmpty()) item {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp), contentAlignment = Alignment.Center) {
+                    Text("该作品没有可播放文件。", style = PhoneMediaType.body)
+                }
+            }
             items(detail.files, key = { it.id }) { file ->
                 MediaSettingsAction(file.name, ugreenFileSubtitle(video.type, file),
                     Art.drawable.fileway_ic_play_arrow, enabled = !busy && !loading) { onPlayback(video, file, ugreenResumeMs(detail, file)) }
