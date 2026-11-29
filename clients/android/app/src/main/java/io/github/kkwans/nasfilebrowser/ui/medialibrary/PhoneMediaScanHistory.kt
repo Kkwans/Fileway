@@ -193,7 +193,10 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
     ScanHistoryPage(resultTitle, onBack, refresh = { refresh++ }, busy = busy || changing) {
         scan?.let { entry -> item {
             MediaSettingsGroup(if (entry.status == MediaScanStatus.COMPLETED) "目录扫描结果" else "目录扫描") {
-                ScanProgressText(directoryStatus(entry.status), "${mediaScanModeLabel(entry.mode)} · 已处理 ${entry.processed} 项")
+                ScanProgressText(directoryStatus(entry.status), buildList {
+                    add("${mediaScanModeLabel(entry.mode)} · 已处理 ${entry.processed} 项")
+                    mediaScanDurationLabel(entry)?.let(::add)
+                }.joinToString(" · "))
                 mediaDirectoryScanAction(entry.status)?.let { action ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = {
@@ -422,8 +425,16 @@ internal fun mediaScanHistorySubtitle(scan: MediaScan): String = buildList {
     add(directoryStatus(scan.status))
     add(mediaScanModeLabel(scan.mode))
     add("已处理 ${scan.processed} 项")
+    mediaScanDurationLabel(scan)?.let(::add)
     if (scan.updatedAt > 0) add(serverTime(scan.updatedAt))
 }.joinToString(" · ")
+
+internal fun mediaScanDurationLabel(scan: MediaScan): String? {
+    if (scan.status !in setOf(MediaScanStatus.COMPLETED, MediaScanStatus.FAILED, MediaScanStatus.CANCELED) ||
+        scan.createdAt <= 0 || scan.updatedAt < scan.createdAt) return null
+    val seconds = (scan.updatedAt - scan.createdAt + 500) / 1000
+    return if (seconds < 60) "耗时 $seconds 秒" else "耗时 ${seconds / 60} 分 ${seconds % 60} 秒"
+}
 
 private fun directoryStatus(status: MediaScanStatus) = when (status) {
     MediaScanStatus.QUEUED -> "扫描排队中"

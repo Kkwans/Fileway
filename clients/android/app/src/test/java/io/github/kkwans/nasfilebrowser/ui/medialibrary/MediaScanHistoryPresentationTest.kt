@@ -34,6 +34,13 @@ class MediaScanHistoryPresentationTest {
     }
 
     @Test
+    fun completedScanShowsElapsedTime() {
+        val timestamp = 1_784_000_000_000L
+        val subtitle = mediaScanHistorySubtitle(scan(MediaScanStatus.COMPLETED, timestamp).copy(createdAt = timestamp - 16_400))
+        assertTrue(subtitle.contains("耗时 16 秒"))
+    }
+
+    @Test
     fun resultSummaryUsesRealOutcomeTotals() {
         val summary = mediaScanResultSummary(MediaMetadataJob(
             status = MediaScanStatus.RUNNING, generation = 1, failureCode = null,
