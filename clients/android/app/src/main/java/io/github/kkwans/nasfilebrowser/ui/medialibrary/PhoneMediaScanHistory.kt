@@ -146,7 +146,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
             }
         } finally { fileLoading = false }
     }
-    LaunchedEffect(repository, scanId, resultFilter) { loadResults() }
+    LaunchedEffect(repository, scanId, resultFilter, metadata != null) { if (metadata != null) loadResults() }
     LaunchedEffect(repository, scanId, fileFilter) { loadFiles() }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
@@ -276,7 +276,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
                 MediaSettingsAction("历史记录", "查看过往扫描", R.drawable.ic_search, action = onHistory)
             }
         } }
-        if (scan?.status == MediaScanStatus.COMPLETED) {
+        if (scan?.status == MediaScanStatus.COMPLETED && metadata != null) {
             item { MediaHeading("本次条目") }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
