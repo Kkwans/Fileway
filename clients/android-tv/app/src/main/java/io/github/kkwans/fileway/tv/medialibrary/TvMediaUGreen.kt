@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -73,6 +72,7 @@ import kotlinx.coroutines.launch
     val formFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
     val detailFocus = remember { FocusRequester() }
+    val libraryFocus = remember { FocusRequester() }
     var connection by remember { mutableStateOf<UGreenConnection?>(null) }
     var editing by remember { mutableStateOf(false) }
     var libraries by remember { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
@@ -116,7 +116,7 @@ import kotlinx.coroutines.launch
         scope.launch {
             when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
                 is MediaReadResult.Success -> { detail = result.value; detailError = null }
-                is MediaReadResult.Failure -> detailError = "无法读取影片详情，请重试。"
+                is MediaReadResult.Failure -> detailError = "无法读取影视详情，请重试。"
             }
             loading = false
         }
@@ -166,6 +166,12 @@ import kotlinx.coroutines.launch
             focus.requestFocus()
         }
     }
+    LaunchedEffect(interactive, libraries.map { it.id }, selected?.id, searching, editing, detail?.video?.id) {
+        if (interactive && !editing && !searching && selected == null && detail == null && libraries.isNotEmpty()) {
+            withFrameNanos { }
+            runCatching { libraryFocus.requestFocus() }
+        }
+    }
     fun goBack() {
         when {
             editing -> { editing = false; error = null }
@@ -196,10 +202,10 @@ import kotlinx.coroutines.launch
                         MediaAction("搜索", ::searchVideos, enabled = !searchLoading && query.isNotBlank(), primary = true)
                     }
                     when {
-                        searchLoading || loading -> MediaStatus(if (searchLoading) "正在搜索绿联影视" else "正在读取影片详情")
+                        searchLoading || loading -> MediaStatus(if (searchLoading) "正在搜索绿联影视" else "正在读取影视详情")
                         error != null -> MediaStatus(error!!, ::searchVideos)
                         detailError != null -> MediaStatus(detailError!!, { pendingVideo?.let(::openVideo) })
-                        results.isEmpty() -> MediaStatus(if (query.isBlank()) "输入片名搜索绿联媒体库" else "没有找到相关影片")
+                        results.isEmpty() -> MediaStatus(if (query.isBlank()) "输入片名搜索绿联媒体库" else "没有找到相关影视")
                         else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             itemsIndexed(results, key = { _, video -> video.id }) { index, video ->
                                 Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -216,9 +222,10 @@ import kotlinx.coroutines.launch
                     }
                 }
                 selected != null -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (loading) MediaStatus("正在读取绿联影片")
+                    if (loading) MediaStatus("正在读取绿联影视")
                     else if (detailError != null) MediaStatus(detailError!!, { pendingVideo?.let(::openVideo) })
                     else if (error != null) MediaStatus(error!!, { selected?.let(::loadVideos) })
+                    else if (videos.isEmpty()) MediaStatus("这个媒体库还没有可浏览的影视。")
                     else LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
                             Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -242,12 +249,14 @@ import kotlinx.coroutines.launch
                     }
                     if (loading) MediaStatus("正在读取媒体库")
                     else if (error != null) MediaStatus(error!!, ::loadLibraries)
+                    else if (libraries.isEmpty()) MediaStatus("还没有可浏览的绿联媒体库。")
                     else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(libraries, key = { it.id }) { library ->
-                            MediaAction("${library.name} · ${library.videoCount} 部影片", {
+                        itemsIndexed(libraries, key = { _, library -> library.id }) { index, library ->
+                            MediaAction("${library.name} · ${library.videoCount} 个视频", {
                                 selected = library
                                 loadVideos(library)
-                            }, Modifier.fillMaxWidth(), icon = Art.drawable.fileway_ic_library)
+                            }, Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(libraryFocus) else Modifier),
+                                icon = Art.drawable.fileway_ic_library)
                         }
                     }
                 }
@@ -347,7 +356,7 @@ import kotlinx.coroutines.launch
                 }
             }
         }
-        if (detail.files.isEmpty()) item { MediaStatus("这个影片没有可播放文件") }
+        if (detail.files.isEmpty()) item { MediaStatus("该作品没有可播放文件。") }
         if (detail.files.size > 1) itemsIndexed(detail.files, key = { _, file -> file.id }) { index, file ->
             MediaAction(ugreenFileSubtitle(video.type, file).ifBlank { "文件 ${index + 1}" }, { onPlayback(video, file, ugreenResumeMs(detail, file)) },
                 Modifier.fillMaxWidth(), icon = Art.drawable.fileway_ic_play_arrow)
