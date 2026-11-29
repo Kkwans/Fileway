@@ -602,7 +602,7 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String): PhoneMe
             addAll(item?.ratings?.items.orEmpty().mapNotNull { observation ->
                 val value = observation.rating
                 val score = value.value ?: return@mapNotNull null
-                rating(observation.id, value.provider ?: value.rawSource, value.metric, score, value.scale, value.count)
+                rating(observation.id, value.provider ?: value.rawSource, value.metric, score, value.scale, value.count, value.countPrecision)
             })
             val primary = card?.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) }
             if (primary != null && none { it.source == primary.source }) add(primary)
@@ -736,7 +736,7 @@ private fun availability(card: MediaCatalogCard) = when (card.availability) {
     else -> null
 }
 
-private fun rating(id: String, source: String, metric: MediaRatingMetric, value: Double, scale: Double?, count: Long?): MediaRating {
+private fun rating(id: String, source: String, metric: MediaRatingMetric, value: Double, scale: Double?, count: Long?, countPrecision: String? = null): MediaRating {
     val name = when (source.lowercase()) {
         "douban" -> "豆瓣"
         "imdb" -> "IMDb"
@@ -750,15 +750,16 @@ private fun rating(id: String, source: String, metric: MediaRatingMetric, value:
         MediaRatingMetric.CRITIC_APPROVAL, MediaRatingMetric.CRITIC_AVERAGE -> "影评人"
         MediaRatingMetric.AUDIENCE_APPROVAL -> "观众"
         else -> null
-    }, phoneMediaRatingCountLabel(source, count), detailValue = detailScore)
+    }, phoneMediaRatingCountLabel(source, count, countPrecision), detailValue = detailScore)
 }
 
-internal fun phoneMediaRatingCountLabel(source: String, count: Long?): String? {
+internal fun phoneMediaRatingCountLabel(source: String, count: Long?, countPrecision: String? = null): String? {
     count ?: return null
     val unit = when (source.lowercase()) {
         "douban" -> "人评价"
         "imdb" -> "票"
         else -> return null
     }
-    return "${String.format(Locale.ROOT, "%,d", count)} $unit"
+    val lowerBound = if (countPrecision == "lower_bound") "+" else ""
+    return "${String.format(Locale.ROOT, "%,d", count)}$lowerBound $unit"
 }

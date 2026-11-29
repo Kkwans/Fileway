@@ -25,6 +25,8 @@ class PhoneMediaDetailPresentationTest {
     fun ratingCountsUseReadableThousandsSeparators() {
         assertEquals("2,642 票", phoneMediaRatingCountLabel("imdb", 2642))
         assertEquals("1,250,000 人评价", phoneMediaRatingCountLabel("douban", 1_250_000))
+        assertEquals("1,000,000+ 人评价", phoneMediaRatingCountLabel("douban", 1_000_000, "lower_bound"))
+        assertEquals("2,642 票", phoneMediaRatingCountLabel("imdb", 2642, "exact"))
         assertNull(phoneMediaRatingCountLabel("tmdb", 2642))
         assertNull(phoneMediaRatingCountLabel("imdb", null))
     }
