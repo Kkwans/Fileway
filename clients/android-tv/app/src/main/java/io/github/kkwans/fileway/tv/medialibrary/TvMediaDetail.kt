@@ -89,7 +89,7 @@ fun TvMediaDetail(
             contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(MediaLayout.sectionGap)) {
             item(key = "hero:${state.item.id}") {
                 Column(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    MediaQuietAction("影视", onBack, Modifier.padding(horizontal = MediaLayout.pageInset)
+                    MediaQuietAction("返回", onBack, Modifier.padding(horizontal = MediaLayout.pageInset)
                         .tvMediaReturnFocus(state.item.id, "detail-back"), icon = Art.drawable.fileway_ic_arrow_back)
                     Column(Modifier.padding(horizontal = MediaLayout.pageInset).widthIn(max = 520.dp).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -165,7 +165,7 @@ fun TvMediaDetail(
                     if (state.error != null) MediaStatus(state.error, onRetry, compact = true)
                     if (state.userStateBusy) MediaLoadingStatus("正在更新观看状态…", compact = true)
                     if (state.userStateError != null) MediaStatus(state.userStateError, onRetryUserState, compact = true)
-                    if (state.loading) MediaLoadingStatus("正在更新影片资料…", compact = true)
+                    if (state.loading) MediaLoadingStatus("正在更新影视资料…", compact = true)
                 }
             }
         if (state.seasons.isNotEmpty() || state.seasonsHasMore || state.episodes.isNotEmpty() || state.episodesLoading || state.episodesError != null) item(key = "episodes") {
