@@ -43,8 +43,9 @@ internal fun PhoneMediaCollectionResult(collection: MediaCatalogCollection, imag
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(collection.name, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("可见作品预览", style = PhoneMediaType.secondary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val preview = collection.preview.take(2).joinToString("、") { it.title.ifBlank { "未命名影视" } }
+                Text(preview.ifBlank { "暂无作品预览" }, style = PhoneMediaType.secondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
