@@ -426,7 +426,7 @@ private fun RatingSlot(source: String, rating: MediaRating?, modifier: Modifier 
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(source, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(rating?.detailValue ?: "—", style = PhoneMediaType.workTitle,
+            Text(rating?.detailValue?.substringBefore(" / ")?.trim() ?: "—", style = PhoneMediaType.workTitle,
                 color = if (rating == null) MaterialTheme.colorScheme.onSurfaceVariant else FilewayTheme.status.warning,
                 maxLines = 1)
             rating?.count?.takeIf(String::isNotBlank)?.let {
