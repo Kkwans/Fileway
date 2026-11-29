@@ -19,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -279,7 +281,8 @@ private fun TvEpisodeJumpDialog(onDismiss: () -> Unit, onSubmit: (Int) -> Unit) 
                     BasicTextField(value, { next -> if (next.length <= 4 && next.all(Char::isDigit)) value = next },
                         Modifier.fillMaxWidth().focusRequester(inputFocus), singleLine = true,
                         textStyle = MediaType.body.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (number != null && number in 1..9999) onSubmit(number) }),
                         decorationBox = { field ->
                             if (value.isEmpty()) Text("例如 42", style = MediaType.body, color = colors.secondary)
                             field()
