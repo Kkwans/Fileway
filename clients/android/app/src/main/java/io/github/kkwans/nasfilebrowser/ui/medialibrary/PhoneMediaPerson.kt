@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.R
@@ -42,17 +43,7 @@ internal fun PhoneMediaPersonResult(person: MediaCatalogPerson, imageLoader: Ima
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.fillMaxWidth().padding(FilewaySpace.content), horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
             verticalAlignment = Alignment.CenterVertically) {
-            Surface(Modifier.size(56.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                val portrait = person.portraitEndpoint?.let { MediaArtwork(endpoint = it) }
-                if (portrait != null) {
-                    MediaImage(portrait, imageLoader, Modifier.size(56.dp).clip(CircleShape), person = true)
-                } else {
-                    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                        Text(person.name.trim().firstOrNull()?.uppercase() ?: "影", style = PhoneMediaType.sectionTitle,
-                            color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
+            PhoneMediaPersonAvatar(person.name, person.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, imageLoader, 56.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(person.name, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(person.roles.joinToString(" · ").ifBlank { "演职人员" }, style = PhoneMediaType.secondary,
@@ -61,6 +52,20 @@ internal fun PhoneMediaPersonResult(person: MediaCatalogPerson, imageLoader: Ima
                     Text("作品：${preview.title.ifBlank { "未命名影视" }}", style = PhoneMediaType.secondary,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneMediaPersonAvatar(name: String, portrait: MediaArtwork?, imageLoader: ImageLoader, size: Dp) {
+    Surface(Modifier.size(size), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        if (portrait != null) {
+            MediaImage(portrait, imageLoader, Modifier.size(size).clip(CircleShape), person = true)
+        } else {
+            Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+                Text(name.trim().firstOrNull()?.uppercase() ?: "影", style = PhoneMediaType.sectionTitle,
+                    color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -81,7 +86,7 @@ internal fun PhoneMediaPersonWorks(name: String, roles: List<String>, portrait: 
                 leadingDescription = "返回人物搜索", onLeadingClick = onBack)
             Row(Modifier.fillMaxWidth().padding(horizontal = grid.pageInset), horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
                 verticalAlignment = Alignment.CenterVertically) {
-                MediaImage(portrait, imageLoader, Modifier.size(72.dp).clip(CircleShape), person = true)
+                PhoneMediaPersonAvatar(name, portrait, imageLoader, 72.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(name, style = PhoneMediaType.pageTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(roles.joinToString(" · ").ifBlank { "演职人员" }, style = PhoneMediaType.secondary,
