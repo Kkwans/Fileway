@@ -200,9 +200,9 @@ internal fun phoneMediaGridSpec(width: Dp): PhoneMediaGridSpec {
             Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .84f)))))
         item.primaryRating?.let { rating ->
             Surface(Modifier.align(Alignment.TopEnd).padding(10.dp),
-                color = colors.surface.copy(alpha = .94f), shape = MaterialTheme.shapes.small) {
+                color = Color.Black.copy(alpha = .58f), shape = MaterialTheme.shapes.small) {
                 Text(mediaPosterRatingLabel(rating), Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    style = PhoneMediaType.badge, maxLines = 1)
+                    color = Color.White, style = PhoneMediaType.badge, maxLines = 1)
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 16.dp)) {
@@ -231,10 +231,10 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
             MediaImage(item.poster, loader, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
             item.primaryRating?.let { rating ->
                 Surface(Modifier.align(Alignment.TopEnd).padding(8.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = .96f), shape = MaterialTheme.shapes.small) {
+                    color = Color.Black.copy(alpha = .58f), shape = MaterialTheme.shapes.small) {
                     Text(mediaPosterRatingLabel(rating), Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
-                        style = PhoneMediaType.badge, maxLines = 1)
+                        color = Color.White, style = PhoneMediaType.badge, maxLines = 1)
                 }
             }
         }

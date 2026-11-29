@@ -19,8 +19,7 @@ internal data class MediaRating(val id: String, val source: String, val value: S
     val metric: String? = null, val count: String? = null, val scope: String? = null,
     val detailValue: String = value)
 
-internal fun mediaPosterRatingLabel(rating: MediaRating): String =
-    listOf(rating.source, rating.value).filter(String::isNotBlank).joinToString(" ")
+internal fun mediaPosterRatingLabel(rating: MediaRating): String = rating.value
 
 internal fun phoneMediaDetailRatings(ratings: List<MediaRating>): List<MediaRating> {
     val grouped = ratings.filter { it.value.isNotBlank() }.groupBy { it.source }

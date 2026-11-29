@@ -108,12 +108,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 state.problem?.let { problem -> item(key = "problem") {
                     MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset))
                 } }
-                val ratings = phoneMediaDetailRatings(state.ratings)
+                val ratings = phoneMediaDetailRatings(state.ratings).associateBy { it.source }
                 if (ratings.isNotEmpty()) item(key = "ratings") {
                     Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         PhoneDetailHeading("评分")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ratings.forEach { rating -> RatingCard(rating, Modifier.widthIn(min = 140.dp, max = 220.dp)) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("豆瓣", "IMDb", "烂番茄").forEach { source ->
+                                RatingSlot(source, ratings[source], Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -417,25 +419,19 @@ private fun DetailSourceRow(state: PhoneMediaDetailState, onAction: (PhoneMediaA
 }
 
 @Composable
-private fun RatingCard(rating: MediaRating, modifier: Modifier = Modifier) {
+private fun RatingSlot(source: String, rating: MediaRating?, modifier: Modifier = Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(rating.source, style = PhoneDetailType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    rating.metric?.takeIf(String::isNotBlank)?.let {
-                        Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Text(rating.detailValue, style = PhoneMediaType.workTitle,
-                    color = FilewayTheme.status.warning, maxLines = 1)
-            }
-            listOfNotNull(rating.count, rating.scope).filter(String::isNotBlank).forEach {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(source, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(rating?.detailValue ?: "—", style = PhoneMediaType.workTitle,
+                color = if (rating == null) MaterialTheme.colorScheme.onSurfaceVariant else FilewayTheme.status.warning,
+                maxLines = 1)
+            rating?.count?.takeIf(String::isNotBlank)?.let {
                 Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

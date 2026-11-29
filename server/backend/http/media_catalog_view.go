@@ -819,7 +819,20 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 		}
 	}
 	if card.PrimaryRating == nil || card.PrimaryRating.Provider != "douban" {
-		if rating := catalogDoubanRating(card.Title, card.Year); rating != nil {
+		imdbID := ""
+		if filtered.providerMatch != nil {
+			for _, id := range filtered.providerMatch.Document.Item.ExternalIDs {
+				if strings.EqualFold(id.Provider, "imdb") && id.Value != "" {
+					imdbID = id.Value
+					break
+				}
+			}
+		}
+		originalTitle := ""
+		if card.OriginalTitle != nil {
+			originalTitle = *card.OriginalTitle
+		}
+		if rating := catalogDoubanRating(imdbID, card.Title, originalTitle, card.Year); rating != nil {
 			card.PrimaryRating = rating
 		}
 	}

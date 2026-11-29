@@ -29,6 +29,9 @@ func TestDoubanRatingIndexMatchesByIMDbThenTitleYear(t *testing.T) {
 	if got := index.lookup("", "阿甘正传", 1994); got == nil || got.Rating != 9.5 {
 		t.Fatalf("title/year match failed: %#v", got)
 	}
+	if got := index.lookup("", "Forrest Gump", 1994); got == nil || got.Rating != 9.5 {
+		t.Fatalf("original-title suffix match failed: %#v", got)
+	}
 	if got := index.lookup("", "阿甘正传", 1995); got != nil {
 		t.Fatalf("year mismatch must not match: %#v", got)
 	}

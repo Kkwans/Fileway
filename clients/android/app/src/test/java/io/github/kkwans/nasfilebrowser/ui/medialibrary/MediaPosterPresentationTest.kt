@@ -83,8 +83,8 @@ class MediaPosterPresentationTest {
     }
 
     @Test
-    fun posterRatingShowsItsSource() {
-        assertEquals("豆瓣 8.1", mediaPosterRatingLabel(MediaRating("r", "豆瓣", "8.1")))
+    fun posterRatingShowsOnlyTheScore() {
+        assertEquals("8.1", mediaPosterRatingLabel(MediaRating("r", "豆瓣", "8.1")))
     }
 
     @Test

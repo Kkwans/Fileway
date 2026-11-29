@@ -70,10 +70,14 @@ func doubanRatingTitleKeys(title string) []string {
 		return nil
 	}
 	keys := []string{full}
-	if prefix := strings.Fields(title); len(prefix) > 1 {
-		short := normalizeDoubanRatingTitle(prefix[0])
-		if len(short) >= 2 && short != full {
-			keys = append(keys, short)
+	if fields := strings.Fields(title); len(fields) > 1 {
+		first := normalizeDoubanRatingTitle(fields[0])
+		if len(first) >= 2 && first != full {
+			keys = append(keys, first)
+		}
+		rest := normalizeDoubanRatingTitle(strings.Join(fields[1:], " "))
+		if len(rest) >= 2 && rest != full && rest != first {
+			keys = append(keys, rest)
 		}
 	}
 	return keys
@@ -130,11 +134,15 @@ func catalogDoubanRatings() *doubanRatingIndex {
 	return doubanRatingsIndex
 }
 
-func catalogDoubanRating(title string, year *int) *catalogRating {
+func catalogDoubanRating(imdb, title, originalTitle string, year *int) *catalogRating {
 	if year == nil {
 		return nil
 	}
-	record := catalogDoubanRatings().lookup("", title, *year)
+	index := catalogDoubanRatings()
+	record := index.lookup(imdb, title, *year)
+	if record == nil && originalTitle != "" && originalTitle != title {
+		record = index.lookup(imdb, originalTitle, *year)
+	}
 	if record == nil {
 		return nil
 	}
