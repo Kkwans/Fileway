@@ -96,7 +96,7 @@ internal fun PhoneMediaPersonWorks(name: String, roles: List<String>, portrait: 
                     MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("person-works")) })
                 } }
                 if (entries.isEmpty() && !loading && problem == null && !hasMore) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    FilewayEmptyState(R.drawable.ic_person, "暂无可见作品", "该人物可能没有当前账号可访问的影视。")
+                    FilewayEmptyState(R.drawable.ic_person, "暂无人物作品", "这个人物暂时没有可浏览的影视。")
                 }
                 items(entries, key = { "person-works/${it.id}" }) { entry ->
                     MediaPosterCard(entry, imageLoader) { onAction(PhoneMediaAction.OpenItem(entry.id)) }

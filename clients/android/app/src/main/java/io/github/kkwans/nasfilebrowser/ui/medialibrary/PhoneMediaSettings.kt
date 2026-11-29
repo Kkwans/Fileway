@@ -52,7 +52,7 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
     state == MediaCatalogHomeState.SOURCE_OFFLINE -> MediaSettingsStatus(
         "来源暂时离线", "已收录资料仍可浏览。", MediaSettingsStatusKind.WARNING)
     state == MediaCatalogHomeState.RESTRICTED -> MediaSettingsStatus(
-        "媒体内容不可见", "请检查媒体库共享权限。", MediaSettingsStatusKind.WARNING)
+        "无法浏览媒体内容", "请检查媒体库共享权限。", MediaSettingsStatusKind.WARNING)
     state == MediaCatalogHomeState.SERVICE_UNAVAILABLE -> MediaSettingsStatus(
         "影视目录暂不可用", "请稍后重试。", MediaSettingsStatusKind.WARNING)
     else -> MediaSettingsStatus("正在读取影视状态", "请稍候。", MediaSettingsStatusKind.BUSY)

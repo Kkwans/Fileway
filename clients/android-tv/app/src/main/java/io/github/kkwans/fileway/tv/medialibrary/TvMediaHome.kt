@@ -179,7 +179,7 @@ private fun MediaCatalogHeader(
         shelf.error?.let { MediaStatus(it, onRetry, compact = true) }
         if (shelf.items.isEmpty() && shelf.loading) MediaLoadingStatus("正在加载片库…", compact = true)
         if (shelf.items.isEmpty() && !shelf.loading && shelf.error == null && !shelf.hasMore) {
-            Text("这个分类还没有可见内容。", Modifier.padding(horizontal = MediaLayout.pageInset),
+            Text("这个分类还没有内容。", Modifier.padding(horizontal = MediaLayout.pageInset),
                 style = MediaType.body, color = colors.secondary)
         }
     }

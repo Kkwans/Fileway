@@ -524,7 +524,7 @@ internal class PhoneMediaRouteState(
                     }
                     is MediaCatalogDetail.Partial -> {
                         detailCursor = value.nextCursor
-                        detailProblem = MediaProblem("详情尚未加载完成", "继续读取当前条目的可见资料。", "继续加载")
+                        detailProblem = MediaProblem("详情尚未加载完成", "继续读取当前条目的影视资料。", "继续加载")
                     }
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
