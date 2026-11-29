@@ -324,9 +324,14 @@ private fun parseRef(row: JSONObject, scope: MediaSessionScope, deviceSession: S
 
 private fun parseArtwork(row: JSONObject, ref: MediaCatalogRef): MediaCatalogArtwork {
     val asset = row.routeId("assetId")
-    val expected = "/api/media-library/v1/libraries/${ref.libraryId}/items/${ref.itemId}/artwork/$asset"
-    require(row.textValue("endpoint") == expected) { "影视图片地址无效" }
-    return MediaCatalogArtwork(ref, asset, row.integerValue("revision", 1), row.textValue("role"), expected)
+    val endpoint = row.textValue("endpoint")
+    val prefix = "/api/media-library/v1/libraries/${ref.libraryId}/items/"
+    val suffix = "/artwork/$asset"
+    require(endpoint.startsWith(prefix) && endpoint.endsWith(suffix)) { "影视图片地址无效" }
+    val itemId = endpoint.substring(prefix.length, endpoint.length - suffix.length)
+    requireMediaRouteId(itemId)
+    val artworkRef = MediaCatalogRef(ref.scope, ref.libraryId, itemId, ref.deviceSession)
+    return MediaCatalogArtwork(artworkRef, asset, row.integerValue("revision", 1), row.textValue("role"), endpoint)
 }
 
 private fun parseCounts(row: JSONObject, libraryId: String, seriesId: String?, seasonId: String?): MediaCatalogEpisodeCounts {
