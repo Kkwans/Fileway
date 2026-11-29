@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -34,6 +35,7 @@ internal val LocalOpenTvControl=staticCompositionLocalOf<()->Unit>{{}}
     LaunchedEffect(transfer?.stage) {
         if(transfer?.stage==TvHandoffStage.DONE&&control.handoff.consumeReady())remoteOpen=true
     }
+    BackHandler(enabled = remoteOpen) { remoteOpen = false }
     if(remoteOpen)TvControlScreen(phone,{remoteOpen=false},controlModel=control)
     TvHandoffSheet(control,visible=!remoteOpen,onRemote={remoteOpen=true})
     CompositionLocalProvider(LocalOpenTvControl provides {remoteOpen=true},

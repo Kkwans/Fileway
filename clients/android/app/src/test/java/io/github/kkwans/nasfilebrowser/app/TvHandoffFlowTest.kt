@@ -1,0 +1,21 @@
+package io.github.kkwans.nasfilebrowser.app
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TvHandoffFlowTest {
+    @Test
+    fun activeTvPlaybackCompletesHandoffBeforeReadyReceipt() {
+        assertTrue(tvHandoffTakeoverConfirmed("PREPARING", queueCommitted = true, scene = "VIDEO"))
+        assertTrue(tvHandoffTakeoverConfirmed("PREPARING", queueCommitted = true, scene = "AUDIO"))
+        assertFalse(tvHandoffTakeoverConfirmed("PREPARING", queueCommitted = false, scene = "VIDEO"))
+        assertFalse(tvHandoffTakeoverConfirmed("PREPARING", queueCommitted = true, scene = "BROWSE"))
+    }
+
+    @Test
+    fun readyReceiptAlwaysCompletesHandoff() {
+        assertTrue(tvHandoffTakeoverConfirmed("READY", queueCommitted = false, scene = "BROWSE"))
+        assertFalse(tvHandoffTakeoverConfirmed("FAILED", queueCommitted = true, scene = "VIDEO"))
+    }
+}
