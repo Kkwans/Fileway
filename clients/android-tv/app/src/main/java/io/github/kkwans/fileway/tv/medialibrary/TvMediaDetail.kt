@@ -105,36 +105,6 @@ fun TvMediaDetail(
                         if (state.item.metadataLabel.isNotBlank()) Text(state.item.metadataLabel,
                             style = MediaType.body, color = colors.text)
                     }
-                    val ratings = state.item.ratings.filter { it.valueLabel.isNotBlank() }
-                    if (ratings.isNotEmpty()) Column(Modifier.padding(horizontal = MediaLayout.pageInset)
-                        .widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            (if (allRatings) ratings else ratings.take(3)).forEach { rating ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(rating.source.label, Modifier.alignByBaseline(), style = MediaType.secondary, color = colors.secondary)
-                                        Text(rating.detailValueLabel, Modifier.alignByBaseline(), style = MediaType.sectionTitle, color = colors.score)
-                                    }
-                                    rating.countLabel?.takeIf(String::isNotBlank)?.let {
-                                        Text(it, style = MediaType.secondary, color = colors.secondary)
-                                    }
-                                }
-                            }
-                        }
-                        if (ratings.size > 3) MediaQuietAction(if (allRatings) "收起评分" else "全部评分",
-                            { allRatings = !allRatings }, icon = if (allRatings) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more)
-                    }
-                    state.item.overview?.takeIf(String::isNotBlank)?.let { overview ->
-                        Column(Modifier.padding(horizontal = MediaLayout.pageInset).widthIn(max = 520.dp).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            var overflows by remember(overview) { mutableStateOf(false) }
-                            Text(overview, style = MediaType.body, color = colors.text,
-                                maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow })
-                            if (overflows || expanded) MediaQuietAction(if (expanded) "收起简介" else "展开简介",
-                                { expanded = !expanded }, icon = if (expanded) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more)
-                        }
-                    }
                     FlowRow(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset, vertical = MediaLayout.focusGutter).focusGroup(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (onPlay != null && state.item.canPlay) key("play") {
@@ -156,6 +126,36 @@ fun TvMediaDetail(
                         }
                         if (onPlayFromStart != null && state.item.canPlay) key("restart") {
                             MediaQuietAction("从头播放", onPlayFromStart, icon = Art.drawable.fileway_ic_restore)
+                        }
+                    }
+                    val ratings = state.item.ratings.filter { it.valueLabel.isNotBlank() }
+                    if (ratings.isNotEmpty()) Column(Modifier.padding(horizontal = MediaLayout.pageInset)
+                        .widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            (if (allRatings) ratings else ratings.take(3)).forEach { rating ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(rating.source.label, Modifier.alignByBaseline(), style = MediaType.secondary, color = colors.secondary)
+                                        Text(rating.detailValueLabel.substringBefore(" / ").trim(), Modifier.alignByBaseline(), style = MediaType.sectionTitle, color = colors.score)
+                                    }
+                                    rating.countLabel?.takeIf(String::isNotBlank)?.let {
+                                        Text(it, style = MediaType.secondary, color = colors.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        if (ratings.size > 3) MediaQuietAction(if (allRatings) "收起评分" else "全部评分",
+                            { allRatings = !allRatings }, icon = if (allRatings) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more)
+                    }
+                    state.item.overview?.takeIf(String::isNotBlank)?.let { overview ->
+                        Column(Modifier.padding(horizontal = MediaLayout.pageInset).widthIn(max = 520.dp).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            var overflows by remember(overview) { mutableStateOf(false) }
+                            Text(overview, style = MediaType.body, color = colors.text,
+                                maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow })
+                            if (overflows || expanded) MediaQuietAction(if (expanded) "收起简介" else "展开简介",
+                                { expanded = !expanded }, icon = if (expanded) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more)
                         }
                     }
                     listOfNotNull(state.item.availabilityLabel, state.sourceSummary).filter(String::isNotBlank).forEach { label ->
