@@ -94,6 +94,8 @@ fun ugreenRoleLabel(value: String): String = when (value.trim().lowercase()) {
     else -> value.trim()
 }
 
+fun ugreenActorRole(actor: UGreenActor): String = ugreenRoleLabel(actor.department.ifBlank { actor.role })
+
 fun ugreenFileSubtitle(videoType: Int, file: UGreenFile): String = listOfNotNull(
     file.clarityShow.ifBlank { ugreenClarityLabel(file.clarity) },
     file.episode.takeIf { videoType == 2 && it > 0 }?.let { "第 $it 集" },

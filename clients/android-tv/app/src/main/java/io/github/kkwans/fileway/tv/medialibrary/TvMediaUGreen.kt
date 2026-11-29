@@ -45,7 +45,7 @@ import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
 import io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel
-import io.github.kkwans.nasfilebrowser.data.ugreenRoleLabel
+import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.TvField
 import io.github.kkwans.fileway.tv.TvOptionRow
@@ -335,7 +335,7 @@ import kotlinx.coroutines.launch
         if (detail.actors.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("演职人员", style = MediaType.sectionTitle)
-                detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${ugreenRoleLabel(actor.role.ifBlank { actor.department })}", style = MediaType.secondary) }
+                detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${ugreenActorRole(actor)}", style = MediaType.secondary) }
             }
         }
     }

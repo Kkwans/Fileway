@@ -43,6 +43,14 @@ class UGreenMediaModelsTest {
     }
 
     @Test
+    fun actorPresentationPrefersDepartmentOverCharacterName() {
+        val actor = UGreenActor(1, "Tian Yi", "Infant Tietou", "Acting")
+        assertEquals("演员", ugreenActorRole(actor))
+        assertEquals("导演", ugreenActorRole(actor.copy(role = "Director", department = "Directing")))
+        assertEquals("编剧", ugreenActorRole(actor.copy(role = "Writer", department = "")))
+    }
+
+    @Test
     fun searchParserSeparatesMoviesAndTv() {
         val movie = JSONObject().put("id", 1).put("categoryId", "m").put("name", "Movie")
             .put("year", 2024).put("score", 7.0).put("type", 1).put("duration", 7200)
