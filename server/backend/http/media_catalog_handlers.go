@@ -18,6 +18,7 @@ import (
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
 	"github.com/gorilla/mux"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -561,24 +562,50 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 				Revision: catalogPublicRevision(d, snapshot, "continue", nil)}
 		}
 		result.Rows = append(result.Rows, continuing)
-		added, err := view.browse(r.Context(), snapshot, browseRequest{Sort: "newest", Limit: 12}, "")
-		if err != nil {
+		addedView, heroView, updatedView := newCatalogView(d), newCatalogView(d), newCatalogView(d)
+		var added, hero, updated catalogCardPage
+		group, groupCtx := errgroup.WithContext(r.Context())
+		group.Go(func() error {
+			var err error
+			added, err = addedView.browse(groupCtx, snapshot, browseRequest{Sort: "newest", Limit: 12}, "")
+			return err
+		})
+		group.Go(func() error {
+			var err error
+			hero, err = heroView.browse(groupCtx, snapshot, browseRequest{Sort: "newest", Limit: 5, Hero: true}, "")
+			return err
+		})
+		group.Go(func() error {
+			var err error
+			updated, err = updatedView.browse(groupCtx, snapshot, browseRequest{Sort: "updated", Kind: "series", Limit: 12}, "")
+			return err
+		})
+		if err := group.Wait(); err != nil {
 			return catalogError(w, err)
 		}
+		mergeChecks := func(source *catalogView) {
+			for key, check := range source.checks {
+				if current, ok := view.checks[key]; ok {
+					for itemID := range check.ItemIDs {
+						current.ItemIDs[itemID] = true
+					}
+				} else {
+					view.checks[key] = check
+				}
+			}
+			for key, check := range source.metadataChecks {
+				view.metadataChecks[key] = check
+			}
+		}
+		mergeChecks(addedView)
+		mergeChecks(heroView)
+		mergeChecks(updatedView)
 		if len(added.Items) > 0 || added.PageState != "ready" {
 			result.Rows = append(result.Rows, homeRow("recently-added", added))
-		}
-		hero, err := view.browse(r.Context(), snapshot, browseRequest{Sort: "newest", Limit: 5, Hero: true}, "")
-		if err != nil {
-			return catalogError(w, err)
 		}
 		if len(hero.Items) > 0 || hero.PageState != "ready" {
 			row := homeRow("hero", hero)
 			result.Hero = &row
-		}
-		updated, err := view.browse(r.Context(), snapshot, browseRequest{Sort: "updated", Kind: "series", Limit: 12}, "")
-		if err != nil {
-			return catalogError(w, err)
 		}
 		if len(updated.Items) > 0 || updated.PageState != "ready" {
 			result.Rows = append(result.Rows, homeRow("recently-updated-series", updated))
