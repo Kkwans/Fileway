@@ -43,6 +43,13 @@ class UGreenMediaModelsTest {
     }
 
     @Test
+    fun videoSubtitleOmitsMissingMetadata() {
+        val video = UGreenVideo(1, "m", "Example", 0, 0.0, 1, 0, "", "", 1, 0, null, null)
+        assertEquals("", ugreenVideoSubtitle(video))
+        assertEquals("2024 · 绿联评分 7.5 · 1080P", ugreenVideoSubtitle(video.copy(year = 2024, score = 7.5, clarity = 4)))
+    }
+
+    @Test
     fun actorPresentationPrefersDepartmentOverCharacterName() {
         val actor = UGreenActor(1, "Tian Yi", "Infant Tietou", "Acting")
         assertEquals("演员", ugreenActorRole(actor))

@@ -44,7 +44,7 @@ import io.github.kkwans.nasfilebrowser.data.UGreenDetail
 import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
-import io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel
+import io.github.kkwans.nasfilebrowser.data.ugreenVideoSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.TvField
@@ -322,7 +322,7 @@ import kotlinx.coroutines.launch
                 MediaBackdrop(video.backdrop?.let { artworkRequests.forEndpoint(it.url) }, imageLoader, Modifier.fillMaxSize())
                 Column(Modifier.align(Alignment.BottomStart).padding(24.dp)) {
                     Text(video.name, style = MediaType.workTitle)
-                    Text("${video.year} · 绿联评分 ${video.score} · ${ugreenClarityLabel(video.clarity)}", style = MediaType.secondary)
+                    Text(ugreenVideoSubtitle(video), style = MediaType.secondary)
                 }
             }
         }

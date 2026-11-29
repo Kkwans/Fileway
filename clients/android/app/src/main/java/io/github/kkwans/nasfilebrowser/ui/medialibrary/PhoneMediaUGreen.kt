@@ -44,7 +44,7 @@ import io.github.kkwans.nasfilebrowser.data.UGreenDetail
 import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
-import io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel
+import io.github.kkwans.nasfilebrowser.data.ugreenVideoSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
@@ -291,8 +291,7 @@ import kotlinx.coroutines.launch
             item { MediaBackdrop(ugreenPoster(video), imageLoader, Modifier.padding(horizontal = 16.dp)) }
             item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(listOfNotNull(video.year.takeIf { it > 0 }?.toString(), video.score.takeIf { it > 0 }?.let { "绿联评分 $it" },
-                        ugreenClarityLabel(video.clarity)).filter(String::isNotBlank).joinToString(" · "), style = PhoneMediaType.secondary)
+                    Text(ugreenVideoSubtitle(video), style = PhoneMediaType.secondary)
                     if (video.introduction.isNotBlank()) Text(video.introduction, style = PhoneMediaType.body)
                     if (video.tagline.isNotBlank()) Text(video.tagline, style = PhoneMediaType.secondary)
                 }

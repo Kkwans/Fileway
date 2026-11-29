@@ -86,6 +86,12 @@ fun ugreenClarityLabel(value: Int): String = when (value) {
     1 -> "8K"; 2 -> "4K"; 3 -> "2K"; 4 -> "1080P"; 5 -> "720P"; 6 -> "480P"; 7 -> "360P"; else -> ""
 }
 
+fun ugreenVideoSubtitle(video: UGreenVideo): String = listOfNotNull(
+    video.year.takeIf { it > 0 }?.toString(),
+    video.score.takeIf { it > 0 }?.let { "绿联评分 $it" },
+    ugreenClarityLabel(video.clarity).takeIf(String::isNotBlank),
+).joinToString(" · ")
+
 fun ugreenRoleLabel(value: String): String = when (value.trim().lowercase()) {
     "director", "directing" -> "导演"
     "writer", "writing" -> "编剧"
