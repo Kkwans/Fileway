@@ -207,6 +207,7 @@ func NewHandler(
 	api.Handle("/media-library/v1/libraries/{id}/scans/{scanId}/metadata", monkey(mediaScanManagement(mediaMetadataJobHandler(mediaScans)), "")).Methods("GET", "DELETE", "POST")
 	api.Handle("/media-library/v1/libraries/{id}/scans/{scanId}/metadata/review", monkey(mediaScanManagement(mediaMetadataReviewHandler), "")).Methods("GET")
 	api.Handle("/media-library/v1/libraries/{id}/scans/{scanId}/metadata/results", monkey(mediaScanManagement(mediaMetadataResultsHandler), "")).Methods("GET")
+	api.Handle("/media-library/v1/libraries/{id}/scans/{scanId}/files", monkey(mediaScanManagement(mediaScanFileResultsHandler), "")).Methods("GET")
 	api.Handle("/media-library/v1/libraries/{id}/scans/{scanId}/cancel", monkey(mediaScanCancelHandler(mediaScans), "")).Methods("POST")
 	api.Handle("/media-library/v1/libraries/{id}/scans/{scanId}/retry", monkey(mediaScanRetryHandler(mediaScans), "")).Methods("POST")
 	api.Handle("/device-auth/instance-proof", monkey(devicePublic(deviceProofHandler), "")).Methods("POST")

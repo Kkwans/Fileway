@@ -689,11 +689,12 @@ func (store *Store) CommitScanObservation(ctx context.Context, actor uint, lease
 			return ErrRevisionConflict
 		}
 		var revision int64
+		var previousVersion string
 		var seenJob sql.NullString
 		var seenGeneration sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT f.revision, lf.last_seen_job_id, lf.last_seen_generation FROM source_file f
+		err = tx.QueryRowContext(ctx, `SELECT f.revision,f.source_version,lf.last_seen_job_id,lf.last_seen_generation FROM source_file f
 LEFT JOIN library_file lf ON lf.source_file_id = f.id AND lf.library_id = ? AND lf.source_id = ? AND lf.root_locator = ? AND lf.binding_epoch=?
-WHERE f.source_id = ? AND f.object_key = ?`, r.LibraryID, r.Binding.SourceID, r.Binding.RootLocator, r.Binding.ProofEpoch, r.Binding.SourceID, input.ObjectKey).Scan(&revision, &seenJob, &seenGeneration)
+WHERE f.source_id = ? AND f.object_key = ?`, r.LibraryID, r.Binding.SourceID, r.Binding.RootLocator, r.Binding.ProofEpoch, r.Binding.SourceID, input.ObjectKey).Scan(&revision, &previousVersion, &seenJob, &seenGeneration)
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -710,6 +711,15 @@ WHERE f.source_id = ? AND f.object_key = ?`, r.LibraryID, r.Binding.SourceID, r.
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE library_file SET last_seen_job_id = ?, last_seen_generation = ?
 WHERE library_id = ? AND source_id = ? AND root_locator = ? AND source_file_id = ?`, r.ID, r.Generation, r.LibraryID, r.Binding.SourceID, r.Binding.RootLocator, file.ID); err != nil {
+			return err
+		}
+		outcome := "unchanged"
+		if !exists {
+			outcome = "added"
+		} else if previousVersion != input.SourceVersion {
+			outcome = "changed"
+		}
+		if err := recordScanFileResultTx(ctx, tx, r.ID, r.LibraryID, r.Generation, file.ID, outcome); err != nil {
 			return err
 		}
 		// Hard links may expose one native object through multiple paths with

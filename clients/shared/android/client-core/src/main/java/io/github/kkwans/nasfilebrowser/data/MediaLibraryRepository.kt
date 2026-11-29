@@ -747,6 +747,17 @@ class MediaLibraryRepository(
         }
     }
 
+    suspend fun scanFileResults(libraryId: String, scanId: String, outcome: String = "all", limit: Int = 20, cursor: String? = null): MediaReadResult<MediaPage<MediaScanFileResult>> {
+        require(outcome in setOf("all", "added", "changed", "unchanged"))
+        val endpoint = scanMetadataEndpoint(libraryId, scanId).removeSuffix("/metadata")
+        val query = pageQuery(limit, cursor, 128)
+        return catalogRead(null) {
+            parsePage(context.api.request("GET", "$endpoint/files?$query&outcome=$outcome"), limit, cursor, 128) {
+                parseScanFileResult(it)
+            }
+        }
+    }
+
     suspend fun createLibrary(operation: MediaOperation, name: String, contentKind: MediaLibraryKind = MediaLibraryKind.MIXED): MediaWriteResult<MediaLibrarySummary> {
         require(contentKind != MediaLibraryKind.UNKNOWN)
         return typedWrite(mutation(operation, MediaMutationKind.CREATE_LIBRARY, body = operationBody(operation).put("name", name).put("contentKind", contentKind.wireValue)))

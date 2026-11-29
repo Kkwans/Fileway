@@ -101,6 +101,11 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
     var resultNext by remember { mutableStateOf<String?>(null) }
     var resultLoading by remember { mutableStateOf(false) }
     var resultProblem by remember { mutableStateOf<String?>(null) }
+    var fileFilter by remember(repository, scanId) { mutableStateOf("all") }
+    var fileItems by remember(repository, scanId) { mutableStateOf(emptyList<MediaScanFileResult>()) }
+    var fileNext by remember(repository, scanId) { mutableStateOf<String?>(null) }
+    var fileLoading by remember(repository, scanId) { mutableStateOf(false) }
+    var fileProblem by remember(repository, scanId) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     suspend fun loadReview(cursor: String? = null) {
         paging = true; reviewProblem = null
@@ -129,7 +134,20 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
             }
         } finally { resultLoading = false }
     }
+    suspend fun loadFiles(cursor: String? = null) {
+        fileLoading = true; fileProblem = null
+        try {
+            when (val result = repository.scanFileResults(libraryId, scanId, fileFilter, cursor = cursor)) {
+                is MediaReadResult.Success -> {
+                    fileItems = (if (cursor == null) result.value.items else fileItems + result.value.items).distinctBy { it.sourceFileId }
+                    fileNext = result.value.nextCursor
+                }
+                is MediaReadResult.Failure -> fileProblem = providerProblem(result.error)
+            }
+        } finally { fileLoading = false }
+    }
     LaunchedEffect(repository, scanId, resultFilter) { loadResults() }
+    LaunchedEffect(repository, scanId, fileFilter) { loadFiles() }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
         try {
@@ -209,6 +227,31 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
                 if (metadata == null) MediaSettingsAction("历史记录", "仅查看本次结果时，可在这里打开过往扫描", R.drawable.ic_search, action = onHistory)
             }
         } }
+        if (scan?.status == MediaScanStatus.COMPLETED) {
+            item { MediaHeading("目录文件变化") }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("all" to "全部", "added" to "新增", "changed" to "有变化", "unchanged" to "未变化").forEach { (value, label) ->
+                        FilterChip(fileFilter == value, onClick = { fileFilter = value }, label = { Text(label) })
+                    }
+                }
+            }
+            if (fileLoading && fileItems.isEmpty()) item { MediaLoading("正在读取目录文件") }
+            fileProblem?.let { error -> item { MediaProblemCard(MediaProblem("无法读取目录文件", error, "重试"), { scope.launch { loadFiles() } }) } }
+            if (fileItems.isEmpty() && !fileLoading && fileProblem == null) item { Text("这个分类没有文件。") }
+            items(fileItems, key = { "file-" + it.sourceFileId }) { result ->
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+                    MediaSettingsAction(result.title.ifBlank { "未命名媒体文件" }, when (result.outcome) {
+                        "added" -> "新增文件"
+                        "changed" -> "文件已有变化"
+                        else -> "内容未变化"
+                    }, R.drawable.ic_video, navigation = false, selectable = false) {}
+                }
+            }
+            if (fileNext != null) item {
+                TextButton(onClick = { val cursor = fileNext; scope.launch { loadFiles(cursor) } }, enabled = !fileLoading) { Text("加载更多文件") }
+            }
+        }
         metadata?.let { job -> item {
             MediaSettingsGroup("资料补全结果") {
                 MediaScanResultSummaryCard(job)

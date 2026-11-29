@@ -63,7 +63,7 @@ func TestOpenReopensCatalogAndEscapesFilesystemPath(t *testing.T) {
 	}
 }
 
-func TestSchema25AddsItemArchiveColumn(t *testing.T) {
+func TestSchema26AddsScanFileResults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.db")
 	store, err := Open(t.Context(), path)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestSchema25AddsItemArchiveColumn(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	var version int
-	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 25 {
+	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		t.Fatalf("schema version = %d, %v", version, err)
 	}
 	var archived int
