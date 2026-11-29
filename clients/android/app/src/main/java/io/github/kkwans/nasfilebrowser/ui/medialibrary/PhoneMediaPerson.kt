@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -42,8 +43,15 @@ internal fun PhoneMediaPersonResult(person: MediaCatalogPerson, imageLoader: Ima
         Row(Modifier.fillMaxWidth().padding(FilewaySpace.content), horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
             verticalAlignment = Alignment.CenterVertically) {
             Surface(Modifier.size(56.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                MediaImage(person.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, imageLoader,
-                    Modifier.size(56.dp).clip(CircleShape), person = true)
+                val portrait = person.portraitEndpoint?.let { MediaArtwork(endpoint = it) }
+                if (portrait != null) {
+                    MediaImage(portrait, imageLoader, Modifier.size(56.dp).clip(CircleShape), person = true)
+                } else {
+                    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                        Text(person.name.trim().firstOrNull()?.uppercase() ?: "影", style = PhoneMediaType.sectionTitle,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(person.name, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
