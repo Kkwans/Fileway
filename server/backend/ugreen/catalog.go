@@ -2,6 +2,7 @@ package ugreen
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -124,9 +125,35 @@ type TVDetail struct {
 	PlayStatus PlayStatus        `json:"play_status"`
 }
 
+type SearchWall struct {
+	Total      int64   `json:"total_num"`
+	IsLastPage bool    `json:"is_last_page"`
+	Videos     []Video `json:"-"`
+}
+
+func (w *SearchWall) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Total      int64 `json:"total_num"`
+		IsLastPage bool  `json:"is_last_page"`
+		Videos     []struct {
+			Video Video `json:"video_info"`
+		} `json:"video_arr"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	w.Total = raw.Total
+	w.IsLastPage = raw.IsLastPage
+	w.Videos = make([]Video, len(raw.Videos))
+	for index, item := range raw.Videos {
+		w.Videos[index] = item.Video
+	}
+	return nil
+}
+
 type SearchResult struct {
-	Movies      PosterWall `json:"movies_list"`
-	TV          PosterWall `json:"tv_list"`
+	Movies      SearchWall `json:"movies_list"`
+	TV          SearchWall `json:"tv_list"`
 	Collections PosterWall `json:"collection_list"`
 }
 

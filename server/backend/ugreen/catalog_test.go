@@ -24,6 +24,13 @@ func TestCatalogMethodsMapGreenLinkResponses(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"total_num": 1, "is_last_page": true, "video_arr": []map[string]any{
 				{"ug_video_info_id": 99, "category_id": "category", "name": "Example", "year": 2024, "score": 7.5, "type": 1, "poster_path": "https://nas/poster.webp", "backdrop_path": "https://nas/backdrop.webp", "file_path": []string{"/volume1/example.mkv"}, "media_lib_set_id": 7},
 			}}})
+		case "/ugreen/v1/video/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{
+				"movies_list": map[string]any{"total_num": 1, "is_last_page": true, "video_arr": []map[string]any{
+					{"video_info": map[string]any{"ug_video_info_id": 99, "category_id": "category", "name": "蓝风筝", "year": 1994, "score": 7.25, "type": 1, "media_lib_set_id": 7}},
+				}},
+				"tv_list": map[string]any{"total_num": 0, "is_last_page": true, "video_arr": nil},
+			}})
 		case "/ugreen/v1/video/details/getMovie":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{
 				"video_info":       map[string]any{"ug_video_info_id": 99, "name": "Example", "type": 1, "media_lib_set_id": 7, "duration": 7200},
@@ -55,6 +62,14 @@ func TestCatalogMethodsMapGreenLinkResponses(t *testing.T) {
 	}
 	if page.Total != 1 || !page.IsLastPage || len(page.Videos) != 1 || page.Videos[0].ID != 99 || page.Videos[0].FilePaths[0] != "/volume1/example.mkv" {
 		t.Fatalf("unexpected poster wall: %#v", page)
+	}
+
+	search, err := client.Search(context.Background(), "蓝风筝", 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if search.Movies.Total != 1 || len(search.Movies.Videos) != 1 || search.Movies.Videos[0].ID != 99 || search.Movies.Videos[0].Name != "蓝风筝" {
+		t.Fatalf("unexpected search result: %#v", search)
 	}
 
 	detail, err := client.MovieDetail(context.Background(), 99, 7)
