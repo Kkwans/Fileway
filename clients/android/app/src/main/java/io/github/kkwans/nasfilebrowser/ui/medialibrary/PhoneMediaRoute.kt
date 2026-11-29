@@ -494,7 +494,7 @@ internal fun PhoneMediaRoute(
                 updatedSeries = MediaSection(home?.rows?.firstOrNull { it.id == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }
                     ?.items.orEmpty().map(::poster)),
                 continuing = MediaSection(watching.items.map { entry ->
-                    MediaContinue(entry.id, poster(entry.card.copy(title = entry.displayTitle)), entry.progressLabel(), entry.progress,
+                    MediaContinue(entry.id, continuePoster(entry), entry.progressLabel(), entry.progress,
                         removing = watching.removing == entry.id,
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))
@@ -688,6 +688,16 @@ internal fun phoneMediaPosterTitle(title: String, kind: MediaItemKind, unmatched
         .trim()
     val episodeNumber = episode.groupValues[1].toIntOrNull() ?: return value
     return "${series.ifBlank { "剧集" }} · 第 $episodeNumber 集"
+}
+
+internal fun phoneMediaContinueTitle(displayTitle: String): Pair<String, String?> {
+    val parts = displayTitle.split(" · ").map(String::trim).filter(String::isNotEmpty)
+    return parts.firstOrNull().orEmpty() to parts.drop(1).joinToString(" · ").takeIf(String::isNotEmpty)
+}
+
+private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
+    val (title, subtitle) = phoneMediaContinueTitle(entry.displayTitle)
+    return poster(entry.card.copy(title = title)).copy(subtitle = subtitle ?: summary(entry.card, null))
 }
 
 internal fun poster(card: MediaCatalogCard): MediaPoster = MediaPoster(

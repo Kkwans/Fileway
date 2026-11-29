@@ -22,6 +22,12 @@ class PhoneMediaDetailPresentationTest {
     }
 
     @Test
+    fun continueTitleSeparatesSeriesAndEpisode() {
+        assertEquals("洛基" to "第 1 集 · 光荣的使命", phoneMediaContinueTitle("洛基 · 第 1 集 · 光荣的使命"))
+        assertEquals("X战警2" to null, phoneMediaContinueTitle("X战警2"))
+    }
+
+    @Test
     fun episodeTitleUsesRealNameOrNumberOnly() {
         assertEquals("第一集 · 叉叉叉叉", phoneMediaEpisodeTitle("第一集", "叉叉叉叉"))
         assertEquals("第一集", phoneMediaEpisodeTitle("第一集", " "))
