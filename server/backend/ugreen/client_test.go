@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -139,6 +140,27 @@ func TestDoJSONRefreshesExpiredTokenOnce(t *testing.T) {
 	}
 	if !out.OK || logins.Load() != 1 {
 		t.Fatalf("expired token was not refreshed")
+	}
+}
+
+func TestDecryptPasswordAcceptsPKCS1PEM(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := x509.MarshalPKCS1PublicKey(&key.PublicKey)
+	header := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: encoded}))
+	encrypted, err := decryptPassword(header, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(encrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := rsa.DecryptPKCS1v15(rand.Reader, key, raw)
+	if err != nil || string(plain) != testPassword {
+		t.Fatalf("password was not encrypted correctly")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -262,12 +263,18 @@ func decryptPassword(publicKeyHeader, password string) (string, error) {
 	if err != nil {
 		return "", errors.New("ugreen public key invalid")
 	}
-	parsed, err := x509.ParsePKIXPublicKey(encoded)
-	if err != nil {
-		return "", errors.New("ugreen public key invalid")
+	der := encoded
+	if block, _ := pem.Decode(encoded); block != nil {
+		der = block.Bytes
 	}
-	key, ok := parsed.(*rsa.PublicKey)
-	if !ok {
+	parsed, err := x509.ParsePKIXPublicKey(der)
+	var key *rsa.PublicKey
+	if err == nil {
+		key, _ = parsed.(*rsa.PublicKey)
+	} else {
+		key, err = x509.ParsePKCS1PublicKey(der)
+	}
+	if err != nil || key == nil {
 		return "", errors.New("ugreen public key invalid")
 	}
 	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(password))
