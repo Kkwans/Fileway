@@ -726,6 +726,17 @@ class MediaLibraryRepository(
         }
     }
 
+    suspend fun metadataResults(libraryId: String, scanId: String, outcome: String = "all", limit: Int = 20, cursor: String? = null): MediaReadResult<MediaPage<MediaMetadataResultItem>> {
+        require(outcome in setOf("all", "review", "matched", "skipped", "failed", "pending"))
+        val endpoint = scanMetadataEndpoint(libraryId, scanId)
+        val query = pageQuery(limit, cursor, 128)
+        return catalogRead(null) {
+            parsePage(context.api.request("GET", "$endpoint/results?$query&outcome=$outcome"), limit, cursor, 128) {
+                parseMetadataResult(it) { id -> catalogRef(libraryId, id) }
+            }
+        }
+    }
+
     /** Generation checks prevent a repeated action from changing a newer job. */
     suspend fun changeMetadataJob(libraryId: String, scanId: String, generation: Long, cancel: Boolean): MediaReadResult<Unit> {
         val endpoint = scanMetadataEndpoint(libraryId, scanId)

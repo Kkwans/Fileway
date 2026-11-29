@@ -80,6 +80,7 @@ internal fun PhoneMediaScanHistory(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId: String, scanId: String,
     onBack: () -> Unit, onHistory: () -> Unit, onReviewItem: (MediaCatalogRef) -> Unit, onCatalogChanged: () -> Unit,
@@ -95,6 +96,11 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
     var changing by remember { mutableStateOf(false) }
     var paging by remember { mutableStateOf(false) }
     var reviewVisible by rememberSaveable(scanId) { mutableStateOf(reviewInitiallyOpen) }
+    var resultFilter by remember { mutableStateOf("all") }
+    var resultItems by remember { mutableStateOf(emptyList<MediaMetadataResultItem>()) }
+    var resultNext by remember { mutableStateOf<String?>(null) }
+    var resultLoading by remember { mutableStateOf(false) }
+    var resultProblem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     suspend fun loadReview(cursor: String? = null) {
         paging = true; reviewProblem = null
@@ -111,6 +117,19 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
             }
         } finally { paging = false }
     }
+    suspend fun loadResults(cursor: String? = null) {
+        resultLoading = true; resultProblem = null
+        try {
+            when (val result = repository.metadataResults(libraryId, scanId, resultFilter, cursor = cursor)) {
+                is MediaReadResult.Success -> {
+                    resultItems = (if (cursor == null) result.value.items else resultItems + result.value.items).distinctBy { it.ref }
+                    resultNext = result.value.nextCursor
+                }
+                is MediaReadResult.Failure -> resultProblem = providerProblem(result.error)
+            }
+        } finally { resultLoading = false }
+    }
+    LaunchedEffect(repository, scanId, resultFilter) { loadResults() }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
         try {
@@ -214,6 +233,34 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
                 MediaSettingsAction("历史记录", "查看过往扫描", R.drawable.ic_search, action = onHistory)
             }
         } }
+        if (scan?.status == MediaScanStatus.COMPLETED) {
+            item { MediaHeading("本次条目") }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("all" to "全部", "matched" to "已匹配", "review" to "待确认", "skipped" to "已跳过", "failed" to "失败").forEach { (value, label) ->
+                        FilterChip(resultFilter == value, onClick = { resultFilter = value }, label = { Text(label) })
+                    }
+                }
+            }
+            if (resultLoading && resultItems.isEmpty()) item { MediaLoading("正在读取本次条目") }
+            resultProblem?.let { error -> item {
+                MediaProblemCard(MediaProblem("无法读取本次条目", error, "重试"), { scope.launch { loadResults() } })
+            } }
+            if (resultItems.isEmpty() && !resultLoading && resultProblem == null) item { Text("这个分类没有条目。") }
+            items(resultItems, key = { it.ref.itemId }) { result ->
+                val reviewable = result.outcome in setOf("needs_review", "no_match")
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+                    MediaSettingsAction(result.title.ifBlank { "未命名影片" },
+                        "${scanOutcomeLabel(result.outcome)} · ${scanResultReason(result.reason, result.outcome)}",
+                        R.drawable.ic_video, navigation = reviewable, selectable = reviewable) {
+                        if (reviewable) onReviewItem(result.ref)
+                    }
+                }
+            }
+            if (resultNext != null) item {
+                TextButton(onClick = { val cursor = resultNext; scope.launch { loadResults(cursor) } }, enabled = !resultLoading) { Text("加载更多") }
+            }
+        }
         if (busy && scan == null) item { MediaLoading("正在读取扫描进度") }
         problem?.let { message -> item { MediaProblemCard(MediaProblem("无法更新状态", message, "刷新"), { refresh++ }) } }
         if (reviewVisible) {
@@ -354,6 +401,27 @@ private fun metadataStatus(job: MediaMetadataJob) = when (job.status) {
     MediaScanStatus.INTERRUPTED -> "等待恢复补全"
     MediaScanStatus.UNKNOWN -> "补全状态未知"
 }
+private fun scanOutcomeLabel(outcome: String) = when (outcome) {
+    "matched" -> "已匹配"
+    "needs_review", "no_match" -> "待确认"
+    "already_matched", "source_changed", "skipped" -> "已跳过"
+    "failed" -> "失败"
+    "pending" -> "待处理"
+    else -> "已处理"
+}
+
+private fun scanResultReason(reason: String, outcome: String) = when (reason) {
+    "typed_identifier_required" -> "需要按片名确认作品"
+    "identifier_conflict", "entity_type_conflict", "year_conflict", "ambiguous_evidence" -> "识别依据有冲突"
+    "identifier_not_found" -> "TMDB 未找到此编号"
+    "movie_below_minimum_duration" -> "低于电影最小时长"
+    "series_below_minimum_duration" -> "低于剧集最小时长"
+    "already_matched" -> "已有匹配结果"
+    "source_changed" -> "媒体来源已变化"
+    "" -> if (outcome == "matched") "已完成匹配" else "无额外说明"
+    else -> if (outcome == "failed") "处理失败，可重试" else "已按扫描规则处理"
+}
+
 private fun reviewReason(reason: String) = when (reason) {
     "typed_identifier_required" -> "需要按片名确认作品"
     "identifier_conflict", "entity_type_conflict", "year_conflict", "ambiguous_evidence" -> "识别依据有冲突"

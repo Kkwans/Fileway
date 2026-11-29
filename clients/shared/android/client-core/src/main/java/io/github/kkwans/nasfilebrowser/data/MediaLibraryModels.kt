@@ -95,6 +95,7 @@ data class MediaMetadataJob(
 )
 
 data class MediaMetadataReviewItem(val ref: MediaCatalogRef, val title: String, val reason: String)
+data class MediaMetadataResultItem(val ref: MediaCatalogRef, val title: String, val reason: String, val outcome: String)
 
 /** A failure is not a capability declaration. NOT_FOUND can also mean inaccessible. */
 enum class MediaFailureKind { AUTHENTICATION, FORBIDDEN, NOT_FOUND, INVALID, CONFLICT, UNAVAILABLE, SERVER, NETWORK, INVALID_RESPONSE, STORAGE, CURSOR_STALE, CURSOR_EXPIRED, RATE_LIMITED }
@@ -210,6 +211,10 @@ internal fun parseMetadataJob(row: JSONObject) = MediaMetadataJob(
 
 internal fun parseMetadataReview(row: JSONObject, ref: (String) -> MediaCatalogRef) =
     MediaMetadataReviewItem(ref(row.mediaId("itemId")), row.optionalMediaString("title").orEmpty(), row.mediaString("reason"))
+
+internal fun parseMetadataResult(row: JSONObject, ref: (String) -> MediaCatalogRef) = MediaMetadataResultItem(
+    ref(row.mediaId("itemId")), row.optionalMediaString("title").orEmpty(), row.mediaString("reason"), row.mediaString("outcome"),
+)
 
 private fun parseScanStatus(status: String): MediaScanStatus = when (status) {
     "queued" -> MediaScanStatus.QUEUED

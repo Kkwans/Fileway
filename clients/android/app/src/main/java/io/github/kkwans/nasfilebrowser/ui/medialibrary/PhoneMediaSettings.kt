@@ -105,10 +105,10 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
 }
 
 @Composable internal fun MediaSettingsAction(title: String, subtitle: String, icon: Int,
-    enabled: Boolean = true, navigation: Boolean = true, trailingText: String? = null, action: () -> Unit) {
+    enabled: Boolean = true, navigation: Boolean = true, trailingText: String? = null, selectable: Boolean = true, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val contentAlpha = if (enabled) 1f else .38f
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = action)
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled && selectable, role = Role.Button, onClick = action)
         .heightIn(min = 76.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.size(42.dp).background(if (enabled) colors.primaryContainer else colors.surfaceContainerHighest,
@@ -124,7 +124,7 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
         }
         if (trailingText != null) Text(trailingText, style = PhoneMediaType.action,
             color = colors.primary.copy(alpha = contentAlpha))
-        if (navigation) FilewayIcon(R.drawable.ic_arrow_forward, null, Modifier.size(20.dp),
+        if (navigation && selectable) FilewayIcon(R.drawable.ic_arrow_forward, null, Modifier.size(20.dp),
             tint = colors.onSurfaceVariant.copy(alpha = contentAlpha))
     }
 }

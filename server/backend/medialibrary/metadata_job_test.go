@@ -109,6 +109,13 @@ func TestMetadataJobCountsDurationFilteredTargetsAsSkipped(t *testing.T) {
 	if err != nil || progress.Skipped != 1 || progress.Pending != 0 || progress.Review != 0 {
 		t.Fatalf("duration-filtered progress: %+v %v", progress, err)
 	}
+	results, next, err := store.ListMetadataResultTargets(ctx, 7, progress, "all", "", 10)
+	if err != nil || next != "" || len(results) != 1 || results[0].Outcome != "skipped" || results[0].Reason != "movie_below_minimum_duration" {
+		t.Fatalf("scan result targets: %#v %q %v", results, next, err)
+	}
+	if _, _, err := store.ListMetadataResultTargets(ctx, 7, progress, "invalid", "", 10); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid outcome error = %v", err)
+	}
 }
 
 func TestMetadataJobTargetsIgnoreStaleBindingEpochs(t *testing.T) {

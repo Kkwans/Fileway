@@ -187,15 +187,16 @@ count(*) FILTER (WHERE outcome='failed'),count(*) FILTER (WHERE outcome='pending
 }
 
 type MetadataReviewTarget struct {
-	ItemID string `json:"itemId"`
-	Reason string `json:"reason"`
+	ItemID  string `json:"itemId"`
+	Reason  string `json:"reason"`
+	Outcome string `json:"outcome"`
 }
 
 func (store *Store) ListMetadataReviewTargets(ctx context.Context, actor uint, job MetadataJob, after string, limit int) ([]MetadataReviewTarget, string, error) {
 	if limit < 1 || limit > 100 {
 		return nil, "", ErrInvalid
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT t.item_id,t.reason FROM metadata_job_target t
+	rows, err := store.db.QueryContext(ctx, `SELECT t.item_id,t.reason,t.outcome FROM metadata_job_target t
 JOIN job j ON j.id=t.job_id AND j.owner_user_id=? JOIN library l ON l.id=t.library_id AND l.owner_user_id=? AND l.archived_at IS NULL
 JOIN item_structure s ON s.library_id=t.library_id AND s.item_id=t.item_id AND s.superseded_by IS NULL
 WHERE t.job_id=? AND t.item_id>? AND t.outcome IN ('needs_review','no_match')
@@ -208,7 +209,47 @@ ORDER BY t.item_id LIMIT ?`, actor, actor, job.ID, after, limit+1)
 	items := make([]MetadataReviewTarget, 0, limit)
 	for rows.Next() {
 		var item MetadataReviewTarget
-		if err := rows.Scan(&item.ItemID, &item.Reason); err != nil {
+		if err := rows.Scan(&item.ItemID, &item.Reason, &item.Outcome); err != nil {
+			return nil, "", err
+		}
+		if len(items) == limit {
+			return items, items[len(items)-1].ItemID, nil
+		}
+		items = append(items, item)
+	}
+	return items, "", rows.Err()
+}
+
+func (store *Store) ListMetadataResultTargets(ctx context.Context, actor uint, job MetadataJob, outcome, after string, limit int) ([]MetadataReviewTarget, string, error) {
+	if limit < 1 || limit > 100 {
+		return nil, "", ErrInvalid
+	}
+	query := `SELECT t.item_id,t.reason,t.outcome FROM metadata_job_target t
+JOIN job j ON j.id=t.job_id AND j.owner_user_id=? JOIN library l ON l.id=t.library_id AND l.owner_user_id=? AND l.archived_at IS NULL
+JOIN item_structure s ON s.library_id=t.library_id AND s.item_id=t.item_id AND s.superseded_by IS NULL
+WHERE t.job_id=? AND t.item_id>?`
+	args := []any{actor, actor, job.ID, after}
+	switch outcome {
+	case "all":
+	case "review":
+		query += ` AND t.outcome IN ('needs_review','no_match')`
+	case "matched", "skipped", "failed", "pending":
+		query += ` AND t.outcome=?`
+		args = append(args, outcome)
+	default:
+		return nil, "", ErrInvalid
+	}
+	query += ` ORDER BY t.item_id LIMIT ?`
+	args = append(args, limit+1)
+	rows, err := store.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = rows.Close() }()
+	items := make([]MetadataReviewTarget, 0, limit)
+	for rows.Next() {
+		var item MetadataReviewTarget
+		if err := rows.Scan(&item.ItemID, &item.Reason, &item.Outcome); err != nil {
 			return nil, "", err
 		}
 		if len(items) == limit {

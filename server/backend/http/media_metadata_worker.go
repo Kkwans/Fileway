@@ -168,73 +168,91 @@ func mediaMetadataJobHandler(scheduler *mediascan.Scheduler) handleFunc {
 	}
 }
 
-var mediaMetadataReviewHandler = func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-	ctx := r.Context()
-	library, err := itemLibrary(r, d)
-	if err != nil {
-		return catalogError(w, err)
-	}
-	limit, err := providerPageLimit(r)
-	after := r.URL.Query().Get("cursor")
-	if err != nil || len(after) > 128 {
-		return catalogError(w, medialibrary.ErrInvalid)
-	}
-	job, err := d.store.MediaLibrary.MetadataJobForScan(ctx, d.user.ID, library.ID, mux.Vars(r)["scanId"])
-	if err != nil {
-		return catalogError(w, err)
-	}
-	snapshot, err := beginCatalogSnapshot(ctx, d, library.ID)
-	if err != nil {
-		return catalogError(w, err)
-	}
-	candidates, next, err := d.store.MediaLibrary.ListMetadataReviewTargets(ctx, d.user.ID, job, after, limit)
-	if err != nil {
-		return catalogError(w, err)
-	}
-	view := newCatalogView(d)
-	type reviewRow struct {
-		medialibrary.MetadataReviewTarget
-		Title string `json:"title"`
-	}
-	items := make([]reviewRow, 0, len(candidates))
-	for index, item := range candidates {
-		detail, err := d.store.MediaLibrary.GetCatalogItem(ctx, d.user.ID, library.ID, item.ItemID)
-		if errors.Is(err, medialibrary.ErrNotFound) {
-			continue
+var mediaMetadataReviewHandler = mediaMetadataTargetsHandler(false)
+var mediaMetadataResultsHandler = mediaMetadataTargetsHandler(true)
+
+func mediaMetadataTargetsHandler(allResults bool) handleFunc {
+	return func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+		ctx := r.Context()
+		library, err := itemLibrary(r, d)
+		if err != nil {
+			return catalogError(w, err)
+		}
+		limit, err := providerPageLimit(r)
+		after := r.URL.Query().Get("cursor")
+		if err != nil || len(after) > 128 {
+			return catalogError(w, medialibrary.ErrInvalid)
+		}
+		job, err := d.store.MediaLibrary.MetadataJobForScan(ctx, d.user.ID, library.ID, mux.Vars(r)["scanId"])
+		if err != nil {
+			return catalogError(w, err)
+		}
+		snapshot, err := beginCatalogSnapshot(ctx, d, library.ID)
+		if err != nil {
+			return catalogError(w, err)
+		}
+		outcome := "review"
+		if allResults {
+			outcome = r.URL.Query().Get("outcome")
+			if outcome == "" {
+				outcome = "all"
+			}
+		}
+		var candidates []medialibrary.MetadataReviewTarget
+		var next string
+		if allResults {
+			candidates, next, err = d.store.MediaLibrary.ListMetadataResultTargets(ctx, d.user.ID, job, outcome, after, limit)
+		} else {
+			candidates, next, err = d.store.MediaLibrary.ListMetadataReviewTargets(ctx, d.user.ID, job, after, limit)
 		}
 		if err != nil {
 			return catalogError(w, err)
 		}
-		access, visible, complete, _, err := view.itemAccess(ctx, library, detail, nil)
-		if err != nil {
+		view := newCatalogView(d)
+		type reviewRow struct {
+			medialibrary.MetadataReviewTarget
+			Title string `json:"title"`
+		}
+		items := make([]reviewRow, 0, len(candidates))
+		for index, item := range candidates {
+			detail, err := d.store.MediaLibrary.GetCatalogItem(ctx, d.user.ID, library.ID, item.ItemID)
+			if errors.Is(err, medialibrary.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return catalogError(w, err)
+			}
+			access, visible, complete, _, err := view.itemAccess(ctx, library, detail, nil)
+			if err != nil {
+				return catalogError(w, err)
+			}
+			if !complete || view.budget.remaining <= catalogContinuationReserve {
+				if index == 0 {
+					return catalogError(w, errCatalogWorkPending)
+				}
+				next = candidates[index-1].ItemID
+				break
+			}
+			if visible {
+				title := access.fallbackTitle
+				if card, cardErr := view.structureCard(ctx, library, item.ItemID, access); cardErr == nil {
+					title = card.Title
+				} else if !errors.Is(cardErr, errCatalogWorkPending) {
+					return catalogError(w, cardErr)
+				}
+				items = append(items, reviewRow{item, title})
+			}
+		}
+		if err := view.revalidateSources(ctx); err != nil {
 			return catalogError(w, err)
 		}
-		if !complete || view.budget.remaining <= catalogContinuationReserve {
-			if index == 0 {
-				return catalogError(w, errCatalogWorkPending)
-			}
-			next = candidates[index-1].ItemID
-			break
+		if err := verifyCatalogSnapshot(ctx, d, snapshot); err != nil {
+			return catalogError(w, err)
 		}
-		if visible {
-			title := access.fallbackTitle
-			if card, cardErr := view.structureCard(ctx, library, item.ItemID, access); cardErr == nil {
-				title = card.Title
-			} else if !errors.Is(cardErr, errCatalogWorkPending) {
-				return catalogError(w, cardErr)
-			}
-			items = append(items, reviewRow{item, title})
-		}
+		w.Header().Set("Cache-Control", "no-store")
+		return renderJSON(w, r, struct {
+			Items []reviewRow `json:"items"`
+			Next  string      `json:"nextCursor,omitempty"`
+		}{items, next})
 	}
-	if err := view.revalidateSources(ctx); err != nil {
-		return catalogError(w, err)
-	}
-	if err := verifyCatalogSnapshot(ctx, d, snapshot); err != nil {
-		return catalogError(w, err)
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	return renderJSON(w, r, struct {
-		Items []reviewRow `json:"items"`
-		Next  string      `json:"nextCursor,omitempty"`
-	}{items, next})
 }
