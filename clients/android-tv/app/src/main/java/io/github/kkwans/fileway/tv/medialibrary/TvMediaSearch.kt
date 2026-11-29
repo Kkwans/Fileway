@@ -94,6 +94,10 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
             }, query, onQuery, Modifier.weight(1f).focusGroup().focusRequester(focus).tvMediaReturnFocus("search-field", "search"),
                 showLabel = false, options = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }))
+            if (query.isNotBlank()) MediaIconAction("清空搜索", {
+                onQuery("")
+                runCatching { focus.requestFocus() }
+            }, Art.drawable.fileway_ic_close)
             MediaAction("搜索", onSubmit, enabled = query.isNotBlank() && !busy)
         }
         val colors = LocalMediaColors.current
