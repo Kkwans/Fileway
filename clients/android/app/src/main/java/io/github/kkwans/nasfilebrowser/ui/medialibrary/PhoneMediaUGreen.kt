@@ -43,6 +43,9 @@ import io.github.kkwans.nasfilebrowser.data.UGreenDetail
 import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
+import io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel
+import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
+import io.github.kkwans.nasfilebrowser.data.ugreenRoleLabel
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.R
@@ -159,18 +162,15 @@ import kotlinx.coroutines.launch
             busy = true; error = null
             scope.launch {
                 when (val result = repository.saveUGreenConnection(host, port, username, password, connection?.revision ?: 0, insecure)) {
-                    is MediaReadResult.Success -> { connection = result.value; loadLibraries() }
+                    is MediaReadResult.Success -> {
+                        connection = result.value
+                        when (val checked = repository.checkUGreenConnection()) {
+                            is MediaReadResult.Success -> if (checked.value) loadLibraries()
+                                else error = "连接已保存，但绿联检查失败，请确认 NAS 服务已启动。"
+                            is MediaReadResult.Failure -> error = "连接已保存，但暂时无法检查绿联服务，请稍后刷新。"
+                        }
+                    }
                     is MediaReadResult.Failure -> error = "无法保存绿联连接，请检查地址、账号和密码。"
-                }
-                busy = false
-            }
-        }, onCheck = {
-            busy = true; error = null
-            scope.launch {
-                when (val result = repository.checkUGreenConnection()) {
-                    is MediaReadResult.Success -> if (result.value) { connection = connection?.copy(configured = true); loadLibraries() }
-                        else error = "绿联连接检查失败。"
-                    is MediaReadResult.Failure -> error = "绿联连接检查失败，请检查地址、账号和密码。"
                 }
                 busy = false
             }
@@ -181,9 +181,8 @@ import kotlinx.coroutines.launch
 @Composable private fun UGreenConnectionForm(
     connection: UGreenConnection?, busy: Boolean, error: String?, onBack: () -> Unit,
     onSave: (String, Int, String, String, Boolean) -> Unit,
-    onCheck: () -> Unit,
 ) {
-    var host by remember(connection) { mutableStateOf(connection?.host ?: "192.168.5.110") }
+    var host by remember(connection) { mutableStateOf(connection?.host.orEmpty()) }
     var port by remember(connection) { mutableStateOf((connection?.port ?: 9443).toString()) }
     var username by remember(connection) { mutableStateOf(connection?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
@@ -196,7 +195,7 @@ import kotlinx.coroutines.launch
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("使用绿联 NAS 账号连接影视中心。密码只保存在 Fileway 服务端的加密凭据中。", style = PhoneMediaType.secondary)
-            OutlinedTextField(host, { host = it }, label = { Text("NAS 地址") }, singleLine = true,
+            OutlinedTextField(host, { host = it }, label = { Text("NAS 地址") }, placeholder = { Text("例如 192.168.1.10") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
             OutlinedTextField(port, { port = it }, label = { Text("端口") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
@@ -211,9 +210,8 @@ import kotlinx.coroutines.launch
             }
             error?.let { MediaProblemCard(MediaProblem("连接未完成", it), {}) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = onCheck, enabled = !busy && valid) { Text("检查连接") }
                 TextButton(onClick = { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) },
-                    enabled = !busy && valid) { Text("保存并浏览") }
+                    enabled = !busy && valid) { Text("保存并检查") }
             }
             if (busy) MediaLoading("正在连接绿联")
         }
@@ -234,20 +232,20 @@ import kotlinx.coroutines.launch
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(video.name, style = PhoneMediaType.pageTitle)
                     Text(listOfNotNull(video.year.takeIf { it > 0 }?.toString(), video.score.takeIf { it > 0 }?.let { "绿联评分 $it" },
-                        video.clarityShow()).filter(String::isNotBlank).joinToString(" · "), style = PhoneMediaType.secondary)
+                        ugreenClarityLabel(video.clarity)).filter(String::isNotBlank).joinToString(" · "), style = PhoneMediaType.secondary)
                     if (video.introduction.isNotBlank()) Text(video.introduction, style = PhoneMediaType.body)
                     if (video.tagline.isNotBlank()) Text(video.tagline, style = PhoneMediaType.secondary)
                 }
             }
             if (error != null) item { MediaProblemCard(MediaProblem("无法读取详情", error, "重试"), onBack, Modifier.padding(horizontal = 16.dp)) }
             items(detail.files, key = { it.id }) { file ->
-                MediaSettingsAction(file.name, listOfNotNull(file.clarityShow.ifBlank { null }, file.episode.takeIf { it > 0 }?.let { "第 $it 集" }).joinToString(" · "),
+                MediaSettingsAction(file.name, ugreenFileSubtitle(video.type, file),
                     Art.drawable.fileway_ic_play_arrow, enabled = !busy && !loading) { onPlayback(video, file) }
             }
             if (detail.actors.isNotEmpty()) item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("演职人员", style = PhoneMediaType.sectionTitle)
-                    detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${actor.role.ifBlank { actor.department }}", style = PhoneMediaType.secondary) }
+                    detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${ugreenRoleLabel(actor.role.ifBlank { actor.department })}", style = PhoneMediaType.secondary) }
                 }
             }
         }
@@ -259,7 +257,3 @@ private fun ugreenPoster(video: UGreenVideo): MediaPoster = MediaPoster(
     poster = video.poster?.let { MediaArtwork(endpoint = it.url) },
     backdrop = video.backdrop?.let { MediaArtwork(endpoint = it.url) },
 )
-
-private fun UGreenVideo.clarityShow(): String = when (clarity) {
-    1 -> "8K"; 2 -> "4K"; 3 -> "2K"; 4 -> "1080P"; 5 -> "720P"; 6 -> "480P"; 7 -> "360P"; else -> ""
-}

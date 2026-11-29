@@ -76,6 +76,23 @@ data class UGreenDetail(
 
 data class UGreenPlayback(val url: String, val expiresAt: String)
 
+fun ugreenClarityLabel(value: Int): String = when (value) {
+    1 -> "8K"; 2 -> "4K"; 3 -> "2K"; 4 -> "1080P"; 5 -> "720P"; 6 -> "480P"; 7 -> "360P"; else -> ""
+}
+
+fun ugreenRoleLabel(value: String): String = when (value.trim().lowercase()) {
+    "director", "directing" -> "导演"
+    "writer", "writing" -> "编剧"
+    "actor", "acting" -> "演员"
+    "producer", "production" -> "制片"
+    else -> value.trim()
+}
+
+fun ugreenFileSubtitle(videoType: Int, file: UGreenFile): String = listOfNotNull(
+    file.clarityShow.ifBlank { ugreenClarityLabel(file.clarity) },
+    file.episode.takeIf { videoType == 2 && it > 0 }?.let { "第 $it 集" },
+).joinToString(" · ")
+
 internal fun parseUGreenConnection(row: JSONObject): UGreenConnection = UGreenConnection(
     configured = row.ugreenBoolean("configured"),
     host = row.ugreenOptionalText("host").orEmpty(),

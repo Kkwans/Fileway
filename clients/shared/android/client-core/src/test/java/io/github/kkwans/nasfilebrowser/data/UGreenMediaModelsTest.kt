@@ -32,6 +32,17 @@ class UGreenMediaModelsTest {
     }
 
     @Test
+    fun presentationUsesChineseRolesAndMovieFileLabels() {
+        assertEquals("导演", ugreenRoleLabel("Director"))
+        assertEquals("编剧", ugreenRoleLabel("Writing"))
+        assertEquals("1080P", ugreenClarityLabel(4))
+        val movie = UGreenFile(1, "movie.mkv", 100, 7_200_000, 4, "", 1)
+        val episode = movie.copy(clarityShow = "", episode = 2)
+        assertEquals("1080P", ugreenFileSubtitle(1, movie))
+        assertEquals("1080P · 第 2 集", ugreenFileSubtitle(2, episode))
+    }
+
+    @Test
     fun detailParserKeepsFilesAndProgress() {
         val row = JSONObject()
             .put("video", JSONObject().put("id", 9).put("categoryId", "category").put("name", "Example")

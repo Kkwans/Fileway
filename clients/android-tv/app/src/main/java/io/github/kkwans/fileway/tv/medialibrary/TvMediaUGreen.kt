@@ -37,6 +37,8 @@ import io.github.kkwans.nasfilebrowser.data.UGreenDetail
 import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
+import io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel
+import io.github.kkwans.nasfilebrowser.data.ugreenRoleLabel
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import kotlinx.coroutines.launch
 
@@ -65,6 +67,17 @@ import kotlinx.coroutines.launch
             when (val result = repository.ugreenLibraries()) {
                 is MediaReadResult.Success -> { libraries = result.value; selected = null; videos = emptyList(); detail = null }
                 is MediaReadResult.Failure -> error = "无法读取绿联媒体库，请重试。"
+            }
+            loading = false
+        }
+    }
+
+    fun loadVideos(library: UGreenLibrary) {
+        loading = true; error = null
+        scope.launch {
+            when (val result = repository.ugreenVideos(library.id)) {
+                is MediaReadResult.Success -> { videos = result.value.items; error = null }
+                is MediaReadResult.Failure -> error = "无法读取这个媒体库，请重试。"
             }
             loading = false
         }
@@ -108,7 +121,7 @@ import kotlinx.coroutines.launch
                 detail != null -> TvUGreenDetail(detail!!, imageLoader, artworkRequests, onPlayback)
                 selected != null -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (loading) MediaStatus("正在读取绿联影片")
-                    else if (error != null) MediaStatus(error!!, ::loadLibraries)
+                    else if (error != null) MediaStatus(error!!, { selected?.let(::loadVideos) })
                     else LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         items(videos, key = { it.id }) { video ->
                             Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,14 +150,8 @@ import kotlinx.coroutines.launch
                     else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(libraries, key = { it.id }) { library ->
                             MediaAction("${library.name} · ${library.videoCount} 部影片", {
-                                selected = library; loading = true; error = null
-                                scope.launch {
-                                    when (val result = repository.ugreenVideos(library.id)) {
-                                        is MediaReadResult.Success -> { videos = result.value.items; error = null }
-                                        is MediaReadResult.Failure -> error = "无法读取这个媒体库，请重试。"
-                                    }
-                                    loading = false
-                                }
+                                selected = library
+                                loadVideos(library)
                             }, Modifier.fillMaxWidth(), icon = Art.drawable.fileway_ic_library)
                         }
                     }
@@ -171,7 +178,7 @@ import kotlinx.coroutines.launch
                 MediaBackdrop(video.backdrop?.let { artworkRequests.forEndpoint(it.url) }, imageLoader, Modifier.fillMaxSize())
                 Column(Modifier.align(Alignment.BottomStart).padding(24.dp)) {
                     Text(video.name, style = MediaType.workTitle)
-                    Text("${video.year} · 绿联评分 ${video.score} · ${video.clarity}", style = MediaType.secondary)
+                    Text("${video.year} · 绿联评分 ${video.score} · ${ugreenClarityLabel(video.clarity)}", style = MediaType.secondary)
                 }
             }
         }
@@ -183,7 +190,7 @@ import kotlinx.coroutines.launch
         if (detail.actors.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("演职人员", style = MediaType.sectionTitle)
-                detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${actor.role.ifBlank { actor.department }}", style = MediaType.secondary) }
+                detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${ugreenRoleLabel(actor.role.ifBlank { actor.department })}", style = MediaType.secondary) }
             }
         }
     }
