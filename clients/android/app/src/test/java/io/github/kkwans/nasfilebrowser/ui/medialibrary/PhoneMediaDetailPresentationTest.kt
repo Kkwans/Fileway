@@ -22,6 +22,14 @@ class PhoneMediaDetailPresentationTest {
     }
 
     @Test
+    fun ratingCountsUseReadableThousandsSeparators() {
+        assertEquals("2,642 票", phoneMediaRatingCountLabel("imdb", 2642))
+        assertEquals("1,250,000 人评价", phoneMediaRatingCountLabel("douban", 1_250_000))
+        assertNull(phoneMediaRatingCountLabel("tmdb", 2642))
+        assertNull(phoneMediaRatingCountLabel("imdb", null))
+    }
+
+    @Test
     fun continueTitleSeparatesSeriesAndEpisode() {
         assertEquals("洛基" to "第 1 集 · 光荣的使命", phoneMediaContinueTitle("洛基 · 第 1 集 · 光荣的使命"))
         assertEquals("X战警2" to null, phoneMediaContinueTitle("X战警2"))

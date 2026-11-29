@@ -43,6 +43,7 @@ import io.github.kkwans.nasfilebrowser.data.*
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.readableSize
+import java.util.Locale
 import io.github.kkwans.fileway.design.R as Art
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -749,9 +750,15 @@ private fun rating(id: String, source: String, metric: MediaRatingMetric, value:
         MediaRatingMetric.CRITIC_APPROVAL, MediaRatingMetric.CRITIC_AVERAGE -> "影评人"
         MediaRatingMetric.AUDIENCE_APPROVAL -> "观众"
         else -> null
-    }, count?.let { when (source.lowercase()) {
-        "douban" -> "$it 人评价"
-        "imdb" -> "$it 票"
-        else -> null
-    } }, detailValue = detailScore)
+    }, phoneMediaRatingCountLabel(source, count), detailValue = detailScore)
+}
+
+internal fun phoneMediaRatingCountLabel(source: String, count: Long?): String? {
+    count ?: return null
+    val unit = when (source.lowercase()) {
+        "douban" -> "人评价"
+        "imdb" -> "票"
+        else -> return null
+    }
+    return "${String.format(Locale.ROOT, "%,d", count)} $unit"
 }
