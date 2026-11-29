@@ -13,7 +13,7 @@ import (
 const providerCreditCTE = `WITH credit AS (
 SELECT pm.library_id,pm.item_id,
 json_extract(c.value,'$.fields.name[0]') name,
-json_extract(c.value,'$.fields.role[0]') role,
+CASE json_extract(c.value,'$.kind') WHEN 'actor' THEN '演员' WHEN 'director' THEN '导演' WHEN 'writer' THEN '编剧' END role,
 (SELECT json_extract(e.value,'$.value') FROM json_each(c.value,'$.externalIds') e WHERE json_extract(e.value,'$.provider')='tmdb' LIMIT 1) external_id
 FROM item_provider_match pm,json_each(pm.document_json,'$.item.credits') c
 WHERE json_extract(c.value,'$.kind') IN ('actor','director','writer')
