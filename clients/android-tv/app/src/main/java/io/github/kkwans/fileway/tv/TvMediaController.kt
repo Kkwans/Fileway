@@ -217,6 +217,51 @@ class TvMediaController(
             }
         }
     }
+    internal fun openUGreen(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile) {
+        val owner = current() ?: return
+        if (repo.scope.account.userId != owner.account.userId) return
+        val expected = ++epoch
+        ++presentationRevision
+        operation?.cancel()
+        ++subtitleRevision
+        subtitleJob?.cancel()
+        watcher?.cancel()
+        prefetch?.cancel()
+        pendingLocal = null
+        pendingNativeAudio = null
+        switchInProgress = false
+        requestedPresentation = null
+        subtitleIntent = SubtitleIntent.Auto
+        subtitleFallbackIntent = SubtitleIntent.Auto
+        subtitleFallbackSource = -1
+        catalogSelection = null
+        val display = ResourceRef("", "/@ugreen/${video.libraryId}/${video.id}", video.name, false, "video", file.size)
+        mutable.value = TvMediaState(file = display, mode = mutable.value.mode, busy = true, catalogSource = true)
+        operation = scope.launch {
+            try {
+                lock.withLock {
+                    disposeBinding()
+                    if (!accepts(owner, expected)) return@withLock
+                    val playback = when (val result = repo.ugreenPlayback(video.libraryId, video.id, file.id)) {
+                        is MediaReadResult.Success -> result.value
+                        is MediaReadResult.Failure -> {
+                            if (accepts(owner, expected)) mutable.update { it.copy(busy = false, error = "无法打开绿联片源，请重试") }
+                            return@withLock
+                        }
+                    }
+                    val lease = owner.api.assetLease(playback.url)
+                    if (!accepts(owner, expected)) { lease.release(); return@withLock }
+                    playbackLease = lease
+                    player.open(lease.url, 0, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                    mutable.update { it.copy(busy = false) }
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (accepts(owner, expected)) mutable.update { it.copy(busy = false, error = "无法打开绿联片源，请重试") }
+            }
+        }
+    }
+
     internal fun openHandoff(file:ResourceRef,start:TvMediaStart)=openMedia(file,listOf(file),start)
     private fun openMedia(file: ResourceRef, candidates: List<ResourceRef>, requested:TvMediaStart?) {
         val owner = current() ?: return

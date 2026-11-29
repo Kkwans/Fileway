@@ -1,0 +1,190 @@
+package io.github.kkwans.fileway.tv.medialibrary
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Text
+import coil3.ImageLoader
+import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.nasfilebrowser.app.SessionContext
+import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
+import io.github.kkwans.nasfilebrowser.data.MediaReadResult
+import io.github.kkwans.nasfilebrowser.data.UGreenConnection
+import io.github.kkwans.nasfilebrowser.data.UGreenDetail
+import io.github.kkwans.nasfilebrowser.data.UGreenFile
+import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
+import io.github.kkwans.nasfilebrowser.data.UGreenVideo
+import io.github.kkwans.fileway.tv.LocalTvInteractive
+import kotlinx.coroutines.launch
+
+@Composable internal fun TvMediaUGreenScreen(
+    session: SessionContext,
+    repository: MediaLibraryRepository,
+    imageLoader: ImageLoader,
+    artworkRequests: TvCatalogArtworkRequests,
+    onBack: () -> Unit,
+    onPlayback: (UGreenVideo, UGreenFile) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val interactive = LocalTvInteractive.current
+    val focus = remember { FocusRequester() }
+    var connection by remember { mutableStateOf<UGreenConnection?>(null) }
+    var libraries by remember { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
+    var selected by remember { mutableStateOf<UGreenLibrary?>(null) }
+    var videos by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var detail by remember { mutableStateOf<UGreenDetail?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun loadLibraries() {
+        loading = true; error = null
+        scope.launch {
+            when (val result = repository.ugreenLibraries()) {
+                is MediaReadResult.Success -> { libraries = result.value; selected = null; videos = emptyList(); detail = null }
+                is MediaReadResult.Failure -> error = "无法读取绿联媒体库，请重试。"
+            }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(repository) {
+        loading = true
+        when (val result = repository.ugreenConnection()) {
+            is MediaReadResult.Success -> connection = result.value
+            is MediaReadResult.Failure -> error = "无法读取绿联连接配置。"
+        }
+        loading = false
+        if (connection?.configured == true) loadLibraries()
+    }
+    LaunchedEffect(interactive) { if (interactive) focus.requestFocus() }
+    BackHandler(enabled = interactive) {
+        when {
+            detail != null -> { detail = null; error = null }
+            selected != null -> { selected = null; videos = emptyList() }
+            else -> onBack()
+        }
+    }
+
+    TvMediaTheme {
+        Column(Modifier.fillMaxSize().padding(32.dp).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                MediaAction("返回", {
+                    when {
+                        detail != null -> { detail = null; error = null }
+                        selected != null -> { selected = null; videos = emptyList() }
+                        else -> onBack()
+                    }
+                }, Modifier.focusRequester(focus), icon = Art.drawable.fileway_ic_arrow_back)
+                Text(when {
+                    detail != null -> detail!!.video.name
+                    selected != null -> selected!!.name
+                    else -> "绿联影视源"
+                }, style = MediaType.pageTitle)
+            }
+            when {
+                detail != null -> TvUGreenDetail(detail!!, imageLoader, artworkRequests, onPlayback)
+                selected != null -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (loading) MediaStatus("正在读取绿联影片")
+                    else if (error != null) MediaStatus(error!!, ::loadLibraries)
+                    else LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        items(videos, key = { it.id }) { video ->
+                            Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MediaSurface({ detail = null; loading = true; error = null
+                                    scope.launch {
+                                        when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
+                                            is MediaReadResult.Success -> { detail = result.value; error = null }
+                                            is MediaReadResult.Failure -> error = "无法读取影片详情，请重试。"
+                                        }
+                                        loading = false
+                                    }
+                                }, Modifier.height(225.dp)) {
+                                    MediaArtwork(video.poster?.let { artworkRequests.forEndpoint(it.url) }, imageLoader,
+                                        Modifier.fillMaxSize(), fallbackTitle = video.name)
+                                }
+                                Text(video.name, style = MediaType.itemTitle, maxLines = 1)
+                                Text(video.year.toString(), style = MediaType.secondary)
+                            }
+                        }
+                    }
+                }
+                connection?.configured == true -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("已连接 · ${connection!!.username} · ${connection!!.host}:${connection!!.port}", style = MediaType.secondary)
+                    if (loading) MediaStatus("正在读取媒体库")
+                    else if (error != null) MediaStatus(error!!, ::loadLibraries)
+                    else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(libraries, key = { it.id }) { library ->
+                            MediaAction("${library.name} · ${library.videoCount} 部影片", {
+                                selected = library; loading = true; error = null
+                                scope.launch {
+                                    when (val result = repository.ugreenVideos(library.id)) {
+                                        is MediaReadResult.Success -> { videos = result.value.items; error = null }
+                                        is MediaReadResult.Failure -> error = "无法读取这个媒体库，请重试。"
+                                    }
+                                    loading = false
+                                }
+                            }, Modifier.fillMaxWidth(), icon = Art.drawable.fileway_ic_library)
+                        }
+                    }
+                }
+                else -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MediaStatus("请先在手机端配置绿联影视源。")
+                    MediaAction("返回", onBack)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun TvUGreenDetail(
+    detail: UGreenDetail,
+    imageLoader: ImageLoader,
+    artworkRequests: TvCatalogArtworkRequests,
+    onPlayback: (UGreenVideo, UGreenFile) -> Unit,
+) {
+    val video = detail.video
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        item {
+            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                MediaBackdrop(video.backdrop?.let { artworkRequests.forEndpoint(it.url) }, imageLoader, Modifier.fillMaxSize())
+                Column(Modifier.align(Alignment.BottomStart).padding(24.dp)) {
+                    Text(video.name, style = MediaType.workTitle)
+                    Text("${video.year} · 绿联评分 ${video.score} · ${video.clarity}", style = MediaType.secondary)
+                }
+            }
+        }
+        item { Text(video.introduction, style = MediaType.body) }
+        items(detail.files, key = { it.id }) { file ->
+            MediaAction("播放 ${file.name}", { onPlayback(video, file) }, Modifier.fillMaxWidth(),
+                icon = Art.drawable.fileway_ic_play_arrow, primary = true)
+        }
+        if (detail.actors.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("演职人员", style = MediaType.sectionTitle)
+                detail.actors.take(8).forEach { actor -> Text("${actor.name} · ${actor.role.ifBlank { actor.department }}", style = MediaType.secondary) }
+            }
+        }
+    }
+}

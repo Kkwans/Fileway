@@ -49,6 +49,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
     currentSourceId: () -> String?,
     onSettings: (() -> Unit)? = null,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?) -> Unit,
+    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile) -> Unit,
 ) {
     val interactive = LocalTvInteractive.current
     val health by session.api.sessionHealth.collectAsState()
@@ -93,6 +94,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         var startFromBeginning by remember { mutableStateOf(false) }
         var watchMenu by remember { mutableStateOf<MediaCatalogContinue?>(null) }
         var searching by rememberSaveable { mutableStateOf(false) }
+    var ugreenOpen by rememberSaveable { mutableStateOf(false) }
         var personPage by remember(route) { mutableStateOf<MediaCatalogPersonRef?>(null) }
         var personReturnItem by remember(route) { mutableStateOf<String?>(null) }
         var personReturnLibrary by remember(route) { mutableStateOf<String?>(null) }
@@ -212,6 +214,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         }
         fun back() {
             when {
+                ugreenOpen -> ugreenOpen = false
                 creditsPage -> { creditsPage = false; route.closeCredits(); restore(tvMediaDetailFocusId(libraryId, itemId), "detail-back") }
                 route.sourceRef != null -> closeSources()
                 item != null -> {
@@ -241,7 +244,9 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
 
         TvMediaTheme {
             CompositionLocalProvider(LocalTvMediaFocusBinding provides focus) {
-                if (itemId == null || !route.supported) {
+                if (ugreenOpen) {
+                    TvMediaUGreenScreen(session, repository, imageLoader, art, { ugreenOpen = false }, onUGreenPlayback)
+                } else if (itemId == null || !route.supported) {
                     if (searching && collectionPage != null && route.supported) {
                         TvMediaWorksPage(
                             header = { TvMediaCollectionWorksHeader(route.collectionName, ::closeCollectionPage) },
@@ -366,11 +371,12 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             },
                             autoRotate = false, interactionPaused = !interactive, scrollState = homeScroll,
                             navigation = {
-                                val navigation = listOf(TvMediaNavigationItem("media", "影视"), TvMediaNavigationItem("files", "文件")) +
+                                val navigation = listOf(TvMediaNavigationItem("media", "影视"), TvMediaNavigationItem("ugreen", "绿联"), TvMediaNavigationItem("files", "文件")) +
                                     if (route.home?.capabilities?.get("collections") == true)
                                         listOf(TvMediaNavigationItem("collections", "合集")) else emptyList()
                                 TvMediaTopBar(navigation, "media", { id ->
                                     when (id) {
+                                        "ugreen" -> ugreenOpen = true
                                         "files" -> onExit()
                                         "collections" -> {
                                             route.editSearch(""); route.chooseSearchMode(TvMediaSearchMode.COLLECTIONS)
@@ -634,7 +640,7 @@ private class TvCatalogPortraitData(val session: SessionContext, val endpoint: S
     override fun toString(): String = "TvCatalogPortraitData(redacted)"
 }
 
-private class TvCatalogArtworkRequests(
+internal class TvCatalogArtworkRequests(
     private val session: SessionContext, private val repository: MediaLibraryRepository, private val context: android.content.Context,
 ) {
     private val requests = object : LinkedHashMap<String, TvMediaArtwork>(96, .75f, true) {

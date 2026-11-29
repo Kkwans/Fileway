@@ -111,6 +111,9 @@ class TvActivity : ComponentActivity() {
                                         onSettings = { model.navigate(TvRoute.SETTINGS); catalogOpen = false },
                                         onPlayback = { variant, fromStart, checkpoint ->
                                             model.media.openCatalog(repository, variant, fromStart, checkpoint)
+                                        },
+                                        onUGreenPlayback = { video, file ->
+                                            model.media.openUGreen(repository, video, file)
                                         })
                                     else {
                                         BackHandler(media.file == null) { catalogOpen = false }
