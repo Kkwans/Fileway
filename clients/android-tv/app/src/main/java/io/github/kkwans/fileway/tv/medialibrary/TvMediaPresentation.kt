@@ -322,4 +322,20 @@ data class TvMediaSourcePickerState(
     val confirmHint: String get() = if (playsOnConfirm) "不同剪辑分别保留续播位置" else "选择后返回详情，不会立即播放"
 }
 
+data class TvAutoSourceSelection(val editionId: String, val sourceId: String)
+
+internal fun tvAutoSourceSelection(
+    editions: List<TvMediaEdition>,
+    intent: TvMediaSourceIntent,
+    loading: Boolean,
+    error: String?,
+    hasMore: Boolean,
+): TvAutoSourceSelection? {
+    if (intent != TvMediaSourceIntent.PLAY || loading || error != null || hasMore) return null
+    val available = editions.flatMap { edition ->
+        edition.sources.filter { it.available }.map { TvAutoSourceSelection(edition.id, it.id) }
+    }
+    return available.singleOrNull()
+}
+
 data class TvMediaNavigationItem(val id: String, val label: String)

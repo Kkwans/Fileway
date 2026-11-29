@@ -74,6 +74,33 @@ class TvMediaSourceJourneyTest {
     }
 
     @Test
+    fun singleAvailableSourcePlaysWithoutPicker() {
+        val editions = listOf(TvMediaEdition("edition_1", "影院版", sources = listOf(
+            TvMediaSource(id = "source_1", locationLabel = "NAS", qualityLabel = null, detailLabel = null, fileName = null, available = true),
+        )))
+
+        assertEquals(TvAutoSourceSelection("edition_1", "source_1"),
+            tvAutoSourceSelection(editions, TvMediaSourceIntent.PLAY, loading = false, error = null, hasMore = false))
+    }
+
+    @Test
+    fun sourcePickerRemainsForBrowseErrorsPagingAndChoices() {
+        val one = listOf(TvMediaEdition("edition_1", "影院版", sources = listOf(
+            TvMediaSource(id = "source_1", locationLabel = "NAS", qualityLabel = null, detailLabel = null, fileName = null, available = true),
+        )))
+        val two = listOf(TvMediaEdition("edition_1", "影院版", sources = listOf(
+            TvMediaSource(id = "source_1", locationLabel = "NAS", qualityLabel = null, detailLabel = null, fileName = null, available = true),
+            TvMediaSource(id = "source_2", locationLabel = "其他 NAS", qualityLabel = null, detailLabel = null, fileName = null, available = true),
+        )))
+
+        assertNull(tvAutoSourceSelection(one, TvMediaSourceIntent.BROWSE, loading = false, error = null, hasMore = false))
+        assertNull(tvAutoSourceSelection(one, TvMediaSourceIntent.PLAY, loading = true, error = null, hasMore = false))
+        assertNull(tvAutoSourceSelection(one, TvMediaSourceIntent.PLAY, loading = false, error = "读取失败", hasMore = false))
+        assertNull(tvAutoSourceSelection(one, TvMediaSourceIntent.PLAY, loading = false, error = null, hasMore = true))
+        assertNull(tvAutoSourceSelection(two, TvMediaSourceIntent.PLAY, loading = false, error = null, hasMore = false))
+    }
+
+    @Test
     fun pendingChoicePreselectsWithoutChangingCurrentBadge() {
         val state = TvMediaSourcePickerState(
             scopeKey = "instance_1",

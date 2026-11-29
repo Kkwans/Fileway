@@ -509,21 +509,28 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                     }
                     val sourceTitle = route.episodes.firstOrNull { it.ref == source }?.card?.title
                         ?: route.detail?.card?.title ?: route.detail?.detail?.item?.title ?: "版本与片源"
-                    TvMediaSourcePicker(TvMediaSourcePickerState(session.owner, tvMediaKey(source),
+                    fun confirmSource(editionId: String, sourceId: String) {
+                        route.variants.firstOrNull { it.editionId == editionId && tvVariantKey(it) == sourceId }
+                            ?.takeIf { it.available }?.let {
+                                if (sourceJourney.confirm(sourceId)) {
+                                    route.closeSources(); awaitingPlayer = true; playerWasShown = false; onPlayback(it, startFromBeginning, null)
+                                } else closeSources()
+                            }
+                    }
+                    val autoSelection = tvAutoSourceSelection(editions, sourceJourney.currentIntent,
+                        route.sourcesLoading, route.sourcesError, route.sourcesCursor != null)
+                    LaunchedEffect(source, autoSelection, route.sourcesRecovering) {
+                        if (autoSelection != null && !route.sourcesRecovering) confirmSource(autoSelection.editionId, autoSelection.sourceId)
+                    }
+                    if (autoSelection == null) TvMediaSourcePicker(TvMediaSourcePickerState(session.owner, tvMediaKey(source),
                         sourceTitle, editions,
                         currentSourceId = currentSourceId(),
                         preferredSourceId = sourceJourney.pendingSourceId(tvMediaKey(source)),
                         loading = route.sourcesLoading,
                         error = route.sourcesError, applying = route.sourcesRecovering,
                         intent = sourceJourney.currentIntent), onDismiss = ::closeSources,
-                        onConfirm = { edition, sourceId ->
-                            route.variants.firstOrNull { it.editionId == edition && tvVariantKey(it) == sourceId }
-                                ?.takeIf { it.available }?.let {
-                                    if (sourceJourney.confirm(sourceId)) {
-                                        route.closeSources(); awaitingPlayer = true; playerWasShown = false; onPlayback(it, startFromBeginning, null)
-                                    } else closeSources()
-                                }
-                        }, onRecover = route::recoverSource,
+                        onConfirm = ::confirmSource,
+                        onRecover = route::recoverSource,
                         onRetry = if (route.sourcesError != null) ({ route.loadSources(true) }) else null,
                         onMore = if (route.sourcesCursor != null) ({ route.loadSources(false) }) else null)
                 }
