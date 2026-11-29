@@ -8,7 +8,23 @@ import (
 	"time"
 
 	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
+	"github.com/Kkwans/nas-file-browser/backend/ugreen"
 )
+
+func TestUGreenSearchDeduplicatesAndPrefersLocalCopy(t *testing.T) {
+	videos := []ugreen.Video{
+		{ID: 2111, TMDBID: 44162, Type: 1, Name: "蓝风筝", Year: 1994, LibraryID: 7, LocalCount: 0},
+		{ID: 2109, TMDBID: 44162, Type: 1, Name: "蓝风筝", Year: 1994, LibraryID: 1, LocalCount: 1},
+		{ID: 3001, Type: 1, Name: "无名", Year: 2024, LibraryID: 1, LocalCount: 1},
+		{ID: 3002, Type: 1, Name: "无名", Year: 2024, LibraryID: 7, LocalCount: 0},
+		{ID: 4001, TMDBID: 10, Type: 1, Name: "同名", Year: 2024, LibraryID: 1, LocalCount: 1},
+		{ID: 4002, TMDBID: 20, Type: 1, Name: "同名", Year: 2024, LibraryID: 1, LocalCount: 1},
+	}
+	got := uniqueUGreenSearchVideos(videos)
+	if len(got) != 4 || got[0].ID != 2109 || got[1].ID != 3001 || got[2].ID != 4001 || got[3].ID != 4002 {
+		t.Fatalf("unexpected deduplicated videos: %#v", got)
+	}
+}
 
 func TestUGreenBrowseRequiresAdministrator(t *testing.T) {
 	fixture := newMediaScanHTTPFixture(t)

@@ -314,6 +314,26 @@ var mediaUGreenItemsHandler = ugreenRead(func(w http.ResponseWriter, r *http.Req
 	}{Items: items, Total: wall.Total, HasMore: !wall.IsLastPage})
 })
 
+func uniqueUGreenSearchVideos(videos []ugreen.Video) []ugreen.Video {
+	result := make([]ugreen.Video, 0, len(videos))
+	indexes := make(map[string]int, len(videos))
+	for _, video := range videos {
+		key := "tmdb:" + strconv.FormatInt(video.TMDBID, 10) + ":" + strconv.Itoa(video.Type)
+		if video.TMDBID == 0 {
+			key = "name:" + video.Name + ":" + strconv.Itoa(video.Year) + ":" + strconv.Itoa(video.Type)
+		}
+		if index, ok := indexes[key]; ok {
+			if video.LocalCount > result[index].LocalCount {
+				result[index] = video
+			}
+			continue
+		}
+		indexes[key] = len(result)
+		result = append(result, video)
+	}
+	return result
+}
+
 var mediaUGreenSearchHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	keyword := strings.TrimSpace(r.URL.Query().Get("q"))
 	if keyword == "" || len(keyword) > 200 {
@@ -332,11 +352,11 @@ var mediaUGreenSearchHandler = ugreenRead(func(w http.ResponseWriter, r *http.Re
 		return ugreenError(w, err)
 	}
 	movies := make([]ugreenVideoView, 0, len(result.Movies.Videos))
-	for _, video := range result.Movies.Videos {
+	for _, video := range uniqueUGreenSearchVideos(result.Movies.Videos) {
 		movies = append(movies, ugreenServiceFrom(d).videoView(video))
 	}
 	tv := make([]ugreenVideoView, 0, len(result.TV.Videos))
-	for _, video := range result.TV.Videos {
+	for _, video := range uniqueUGreenSearchVideos(result.TV.Videos) {
 		tv = append(tv, ugreenServiceFrom(d).videoView(video))
 	}
 	return renderJSON(w, r, struct {
