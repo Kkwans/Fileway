@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -35,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -198,7 +201,13 @@ import kotlinx.coroutines.launch
                 detail != null -> TvUGreenDetail(detail!!, imageLoader, artworkRequests, detailFocus, onPlayback)
                 searching -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TvField("片名", query, { query = it }, Modifier.width(520.dp).focusRequester(formFocus))
+                        TvField("片名", query, { query = it }, Modifier.width(520.dp).focusRequester(formFocus),
+                            options = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { searchVideos() }))
+                        if (query.isNotBlank()) MediaIconAction("清空搜索", {
+                            query = ""
+                            runCatching { formFocus.requestFocus() }
+                        }, Art.drawable.fileway_ic_close)
                         MediaAction("搜索", ::searchVideos, enabled = !searchLoading && query.isNotBlank(), primary = true)
                     }
                     when {
