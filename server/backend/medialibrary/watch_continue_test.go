@@ -23,6 +23,9 @@ func TestContinueEpisodeIdentityUsesSeriesAndEpisodeOrder(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE item_structure SET series_id=?,season_id=? WHERE library_id=? AND item_id=?`, series.ID, seasonID, library.ID, episodeID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.db.Exec(`UPDATE library_item SET title='Loki.2021.4K.Mp4er' WHERE id=?`, series.ID); err != nil {
+		t.Fatal(err)
+	}
 	title, number, ok, err := store.ContinueEpisodeIdentity(t.Context(), library.ID, episodeID)
 	if err != nil || !ok || title != "测试剧" || number != 1 {
 		t.Fatalf("episode identity = %q %d %v %v", title, number, ok, err)

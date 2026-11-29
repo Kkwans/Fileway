@@ -75,7 +75,11 @@ func (store *Store) ListContinueCandidates(ctx context.Context, viewer uint, onl
 func (store *Store) ContinueEpisodeIdentity(ctx context.Context, libraryID, itemID string) (string, int, bool, error) {
 	var title string
 	var number int
-	err := store.db.QueryRowContext(ctx, `SELECT series.title,ep.episode_number
+	err := store.db.QueryRowContext(ctx, `SELECT COALESCE((
+SELECT json_extract(pm.document_json,'$.item.fields.title[0]') FROM item_provider_match pm
+WHERE pm.library_id=series.library_id AND pm.item_id=series.id AND pm.revision=series.revision AND pm.provider='tmdb'
+AND json_extract(pm.document_json,'$.item.fields.title[0]') IS NOT NULL
+AND json_extract(pm.document_json,'$.item.fields.title[0]')<>'' LIMIT 1),series.title),ep.episode_number
 FROM item_structure st
 JOIN episode_order eo ON eo.library_id=st.library_id AND eo.series_id=st.series_id AND eo.scheme='local'
 JOIN episode_position ep ON ep.library_id=eo.library_id AND ep.order_id=eo.id AND ep.episode_id=st.item_id
