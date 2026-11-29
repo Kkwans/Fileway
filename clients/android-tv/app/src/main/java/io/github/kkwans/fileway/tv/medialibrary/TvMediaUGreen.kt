@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -60,6 +62,8 @@ import kotlinx.coroutines.launch
     val interactive = LocalTvInteractive.current
     val focus = remember { FocusRequester() }
     val formFocus = remember { FocusRequester() }
+    val contentFocus = remember { FocusRequester() }
+    val detailFocus = remember { FocusRequester() }
     var connection by remember { mutableStateOf<UGreenConnection?>(null) }
     var editing by remember { mutableStateOf(false) }
     var libraries by remember { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
@@ -106,6 +110,18 @@ import kotlinx.coroutines.launch
             if (editing || connection?.configured != true) formFocus.requestFocus() else focus.requestFocus()
         }
     }
+    LaunchedEffect(interactive, selected?.id, videos.size, detail == null) {
+        if (interactive && selected != null && detail == null && videos.isNotEmpty()) {
+            withFrameNanos { }
+            contentFocus.requestFocus()
+        }
+    }
+    LaunchedEffect(interactive, detail?.video?.id) {
+        if (interactive && detail != null) {
+            withFrameNanos { }
+            detailFocus.requestFocus()
+        }
+    }
     fun goBack() {
         when {
             editing -> { editing = false; error = null }
@@ -127,12 +143,12 @@ import kotlinx.coroutines.launch
                 }, style = MediaType.pageTitle)
             }
             when {
-                detail != null -> TvUGreenDetail(detail!!, imageLoader, artworkRequests, onPlayback)
+                detail != null -> TvUGreenDetail(detail!!, imageLoader, artworkRequests, detailFocus, onPlayback)
                 selected != null -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (loading) MediaStatus("正在读取绿联影片")
                     else if (error != null) MediaStatus(error!!, { selected?.let(::loadVideos) })
                     else LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        items(videos, key = { it.id }) { video ->
+                        itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
                             Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MediaSurface({ detail = null; loading = true; error = null
                                     scope.launch {
@@ -142,7 +158,7 @@ import kotlinx.coroutines.launch
                                         }
                                         loading = false
                                     }
-                                }, Modifier.height(225.dp)) {
+                                }, Modifier.height(225.dp).then(if (index == 0) Modifier.focusRequester(contentFocus) else Modifier)) {
                                     MediaArtwork(video.poster?.let { artworkRequests.forEndpoint(it.url) }, imageLoader,
                                         Modifier.fillMaxSize(), fallbackTitle = video.name)
                                 }
@@ -231,6 +247,7 @@ import kotlinx.coroutines.launch
     detail: UGreenDetail,
     imageLoader: ImageLoader,
     artworkRequests: TvCatalogArtworkRequests,
+    focus: FocusRequester,
     onPlayback: (UGreenVideo, UGreenFile) -> Unit,
 ) {
     val video = detail.video
@@ -245,8 +262,9 @@ import kotlinx.coroutines.launch
             }
         }
         item { Text(video.introduction, style = MediaType.body) }
-        items(detail.files, key = { it.id }) { file ->
-            MediaAction("播放 ${file.name}", { onPlayback(video, file) }, Modifier.fillMaxWidth(),
+        itemsIndexed(detail.files, key = { _, file -> file.id }) { index, file ->
+            MediaAction("播放 ${file.name}", { onPlayback(video, file) },
+                Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(focus) else Modifier),
                 icon = Art.drawable.fileway_ic_play_arrow, primary = true)
         }
         if (detail.actors.isNotEmpty()) item {
