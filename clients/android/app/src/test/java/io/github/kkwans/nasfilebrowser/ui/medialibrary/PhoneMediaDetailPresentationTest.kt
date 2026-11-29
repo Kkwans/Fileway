@@ -15,6 +15,13 @@ class PhoneMediaDetailPresentationTest {
     }
 
     @Test
+    fun genreLabelsUseConsistentChineseNames() {
+        assertEquals(listOf("剧情", "科幻", "喜剧"), phoneMediaGenreLabels(listOf("Drama", "Sci-Fi & Fantasy", "Comedy")))
+        assertEquals(listOf("动作", "冒险"), phoneMediaGenreLabels(listOf("Action", "Adventure")))
+        assertEquals(listOf("纪录片"), phoneMediaGenreLabels(listOf("Documentary")))
+    }
+
+    @Test
     fun episodeTitleUsesRealNameOrNumberOnly() {
         assertEquals("第一集 · 叉叉叉叉", phoneMediaEpisodeTitle("第一集", "叉叉叉叉"))
         assertEquals("第一集", phoneMediaEpisodeTitle("第一集", " "))

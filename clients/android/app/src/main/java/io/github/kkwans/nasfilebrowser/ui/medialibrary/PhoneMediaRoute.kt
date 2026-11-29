@@ -700,12 +700,23 @@ internal fun poster(card: MediaCatalogCard): MediaPoster = MediaPoster(
 
 private fun summary(card: MediaCatalogCard, detail: MediaItemDetail?) = listOfNotNull(
     card.year?.toString(),
-    detail?.fields?.get("genre")?.values?.take(3)?.joinToString(" / "),
+    detail?.fields?.get("genre")?.values?.let { phoneMediaGenreLabels(it).joinToString(" / ").takeIf(String::isNotBlank) },
     card.episodes?.collected?.let { "已收录 $it 集" },
     card.duration?.seconds?.takeIf { it >= 60 }?.let { "${(it / 60).toInt()} 分钟" },
     "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW },
     "未匹配".takeIf { card.matchState == MediaCatalogMatchState.UNMATCHED },
 ).joinToString(" · ")
+
+internal fun phoneMediaGenreLabels(values: List<String>): List<String> {
+    val names = mapOf(
+        "action" to "动作", "adventure" to "冒险", "animation" to "动画", "comedy" to "喜剧",
+        "crime" to "犯罪", "documentary" to "纪录片", "drama" to "剧情", "family" to "家庭",
+        "fantasy" to "奇幻", "history" to "历史", "horror" to "恐怖", "music" to "音乐",
+        "mystery" to "悬疑", "romance" to "爱情", "science fiction" to "科幻",
+        "sci-fi" to "科幻", "sci-fi & fantasy" to "科幻", "thriller" to "惊悚", "war" to "战争", "western" to "西部",
+    )
+    return values.map { names[it.trim().lowercase()] ?: it.trim() }.filter(String::isNotBlank).distinct().take(3)
+}
 
 private fun availability(card: MediaCatalogCard) = when (card.availability) {
     MediaCatalogAvailability.OFFLINE -> "来源离线"
