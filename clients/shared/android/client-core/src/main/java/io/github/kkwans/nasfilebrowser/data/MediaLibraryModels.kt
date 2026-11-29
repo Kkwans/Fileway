@@ -97,6 +97,7 @@ data class MediaMetadataJob(
 data class MediaMetadataReviewItem(val ref: MediaCatalogRef, val title: String, val reason: String)
 data class MediaMetadataResultItem(val ref: MediaCatalogRef, val title: String, val reason: String, val outcome: String)
 data class MediaScanFileResult(val sourceFileId: String, val title: String, val outcome: String)
+data class MediaScanFileResults(val items: List<MediaScanFileResult>, val nextCursor: String?, val counts: Map<String, Long>)
 
 /** A failure is not a capability declaration. NOT_FOUND can also mean inaccessible. */
 enum class MediaFailureKind { AUTHENTICATION, FORBIDDEN, NOT_FOUND, INVALID, CONFLICT, UNAVAILABLE, SERVER, NETWORK, INVALID_RESPONSE, STORAGE, CURSOR_STALE, CURSOR_EXPIRED, RATE_LIMITED }

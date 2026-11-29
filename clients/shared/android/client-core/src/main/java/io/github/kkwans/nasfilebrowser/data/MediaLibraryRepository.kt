@@ -747,14 +747,15 @@ class MediaLibraryRepository(
         }
     }
 
-    suspend fun scanFileResults(libraryId: String, scanId: String, outcome: String = "all", limit: Int = 20, cursor: String? = null): MediaReadResult<MediaPage<MediaScanFileResult>> {
+    suspend fun scanFileResults(libraryId: String, scanId: String, outcome: String = "all", limit: Int = 20, cursor: String? = null): MediaReadResult<MediaScanFileResults> {
         require(outcome in setOf("all", "added", "changed", "unchanged"))
         val endpoint = scanMetadataEndpoint(libraryId, scanId).removeSuffix("/metadata")
         val query = pageQuery(limit, cursor, 128)
         return catalogRead(null) {
-            parsePage(context.api.request("GET", "$endpoint/files?$query&outcome=$outcome"), limit, cursor, 128) {
-                parseScanFileResult(it)
-            }
+            val response = context.api.request("GET", "$endpoint/files?$query&outcome=$outcome")
+            val page = parsePage(response, limit, cursor, 128) { parseScanFileResult(it) }
+            val counts = response.getJSONObject("counts")
+            MediaScanFileResults(page.items, page.nextCursor, listOf("added", "changed", "unchanged").associateWith { counts.getLong(it) })
         }
     }
 

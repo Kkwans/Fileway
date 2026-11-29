@@ -33,6 +33,9 @@ func TestListScanFileResultsReturnsAddedFilenameAndRejectsOtherUsers(t *testing.
 	if err != nil || len(page.Items) != 1 || page.Items[0].Title != "New.mkv" || page.Items[0].Outcome != "added" {
 		t.Fatal(page, err)
 	}
+	if page.Counts["added"] != 1 || page.Counts["changed"] != 0 || page.Counts["unchanged"] != 0 {
+		t.Fatalf("unexpected counts: %+v", page.Counts)
+	}
 	if _, err := store.ListScanFileResults(ctx, 8, "scan", 1, "all", "", 20); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}

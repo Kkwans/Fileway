@@ -103,6 +103,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
     var resultProblem by remember { mutableStateOf<String?>(null) }
     var fileFilter by remember(repository, scanId) { mutableStateOf("all") }
     var fileItems by remember(repository, scanId) { mutableStateOf(emptyList<MediaScanFileResult>()) }
+    var fileCounts by remember(repository, scanId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var fileNext by remember(repository, scanId) { mutableStateOf<String?>(null) }
     var fileLoading by remember(repository, scanId) { mutableStateOf(false) }
     var fileProblem by remember(repository, scanId) { mutableStateOf<String?>(null) }
@@ -140,6 +141,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
             when (val result = repository.scanFileResults(libraryId, scanId, fileFilter, cursor = cursor)) {
                 is MediaReadResult.Success -> {
                     fileItems = (if (cursor == null) result.value.items else fileItems + result.value.items).distinctBy { it.sourceFileId }
+                    fileCounts = result.value.counts
                     fileNext = result.value.nextCursor
                 }
                 is MediaReadResult.Failure -> fileProblem = providerProblem(result.error)
@@ -232,7 +234,8 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("all" to "全部", "added" to "新增", "changed" to "有变化", "unchanged" to "未变化").forEach { (value, label) ->
-                        FilterChip(fileFilter == value, onClick = { fileFilter = value }, label = { Text(label) })
+                        val count = if (value == "all") fileCounts.values.sum() else fileCounts[value] ?: 0
+                        FilterChip(fileFilter == value, onClick = { fileFilter = value }, label = { Text("$label $count") })
                     }
                 }
             }

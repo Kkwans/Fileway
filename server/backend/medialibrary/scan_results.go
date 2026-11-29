@@ -18,6 +18,7 @@ type ScanFileResult struct {
 type ScanFileResultPage struct {
 	Items      []ScanFileResult `json:"items"`
 	NextCursor string           `json:"nextCursor,omitempty"`
+	Counts     map[string]int64 `json:"counts"`
 }
 
 func migrateScanFileResults(ctx context.Context, tx *sql.Tx) error {
@@ -54,6 +55,27 @@ func (store *Store) ListScanFileResults(ctx context.Context, actor uint, jobID s
 	if _, err := getScan(ctx, store.db, actor, jobID); err != nil {
 		return nil, err
 	}
+	counts := map[string]int64{"added": 0, "changed": 0, "unchanged": 0}
+	countRows, err := store.db.QueryContext(ctx, `SELECT outcome,count(*) FROM scan_file_result WHERE job_id=? AND generation=? GROUP BY outcome`, jobID, generation)
+	if err != nil {
+		return nil, err
+	}
+	for countRows.Next() {
+		var outcome string
+		var count int64
+		if err := countRows.Scan(&outcome, &count); err != nil {
+			_ = countRows.Close()
+			return nil, err
+		}
+		counts[outcome] = count
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return nil, err
+	}
+	if err := countRows.Close(); err != nil {
+		return nil, err
+	}
 	rows, err := store.db.QueryContext(ctx, `SELECT r.source_file_id,r.outcome,sf.locator,
 COALESCE((SELECT i.title FROM file_item_mapping m JOIN library_item i ON i.library_id=m.library_id AND i.id=m.item_id
 WHERE m.library_id=r.library_id AND m.source_file_id=r.source_file_id AND m.active=1 ORDER BY m.id LIMIT 1),'')
@@ -64,7 +86,7 @@ ORDER BY r.source_file_id LIMIT ?`, jobID, generation, outcome, outcome, after, 
 		return nil, err
 	}
 	defer rows.Close()
-	page := &ScanFileResultPage{Items: make([]ScanFileResult, 0, limit)}
+	page := &ScanFileResultPage{Items: make([]ScanFileResult, 0, limit), Counts: counts}
 	for rows.Next() {
 		var result ScanFileResult
 		var locator []byte
