@@ -26,6 +26,24 @@ func TestUGreenSearchDeduplicatesAndPrefersLocalCopy(t *testing.T) {
 	}
 }
 
+func TestUGreenDetailBindsProgressToPlayedFile(t *testing.T) {
+	service := &ugreenService{}
+	view := service.ugreenDetail(ugreen.MovieDetail{
+		Files:      []ugreen.FileInformation{{FileID: 1, Path: "/volume1/a.mkv"}, {FileID: 2, Path: "/volume1/b.mkv"}},
+		PlayStatus: ugreen.PlayStatus{CurrentPlayTime: 1200, RecentlyPlayedFilePath: "/volume1/b.mkv"},
+	})
+	if view.ProgressFileID != 2 || view.Progress != 1200 {
+		t.Fatalf("progress bound to wrong file: %#v", view)
+	}
+	view = service.ugreenDetail(ugreen.MovieDetail{
+		Files:      []ugreen.FileInformation{{FileID: 3, Path: "/volume1/c.mkv"}},
+		PlayStatus: ugreen.PlayStatus{CurrentPlayTime: 800},
+	})
+	if view.ProgressFileID != 3 {
+		t.Fatalf("single-file progress was not bound: %#v", view)
+	}
+}
+
 func TestUGreenBrowseRequiresAdministrator(t *testing.T) {
 	fixture := newMediaScanHTTPFixture(t)
 	response := fixture.call(t, fixture.viewer.ID, http.MethodGet, "/api/media-library/v1/ugreen/libraries", nil)

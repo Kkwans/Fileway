@@ -237,10 +237,11 @@ type ugreenActorView struct {
 }
 
 type ugreenDetailView struct {
-	Video    ugreenVideoView   `json:"video"`
-	Actors   []ugreenActorView `json:"actors"`
-	Files    []ugreenFileView  `json:"files"`
-	Progress int64             `json:"progressMs"`
+	Video          ugreenVideoView   `json:"video"`
+	Actors         []ugreenActorView `json:"actors"`
+	Files          []ugreenFileView  `json:"files"`
+	Progress       int64             `json:"progressMs"`
+	ProgressFileID int64             `json:"progressFileId"`
 }
 
 func (s *ugreenService) ugreenDetail(value ugreen.MovieDetail) ugreenDetailView {
@@ -252,7 +253,16 @@ func (s *ugreenService) ugreenDetail(value ugreen.MovieDetail) ugreenDetailView 
 	for _, file := range value.Files {
 		files = append(files, ugreenFileView{ID: file.FileID, Name: file.Name, Size: file.Size, Duration: file.Duration, Clarity: file.Clarity, ClarityShow: file.ClarityShow, Episode: file.Episode})
 	}
-	return ugreenDetailView{Video: s.videoView(value.Video), Actors: actors, Files: files, Progress: value.PlayStatus.CurrentPlayTime}
+	progressFileID := int64(0)
+	if value.PlayStatus.CurrentPlayTime > 0 {
+		for _, file := range value.Files {
+			if file.Path == value.PlayStatus.RecentlyPlayedFilePath || len(value.Files) == 1 {
+				progressFileID = file.FileID
+				break
+			}
+		}
+	}
+	return ugreenDetailView{Video: s.videoView(value.Video), Actors: actors, Files: files, Progress: value.PlayStatus.CurrentPlayTime, ProgressFileID: progressFileID}
 }
 
 var mediaUGreenLibrariesHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {

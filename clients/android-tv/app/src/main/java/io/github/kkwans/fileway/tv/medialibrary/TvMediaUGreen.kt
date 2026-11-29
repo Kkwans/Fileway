@@ -50,6 +50,7 @@ import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
 import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
+import io.github.kkwans.nasfilebrowser.data.ugreenResumeMs
 import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenVideoSubtitle
 import io.github.kkwans.fileway.tv.LocalTvInteractive
@@ -63,7 +64,7 @@ import kotlinx.coroutines.launch
     imageLoader: ImageLoader,
     artworkRequests: TvCatalogArtworkRequests,
     onBack: () -> Unit,
-    onPlayback: (UGreenVideo, UGreenFile) -> Unit,
+    onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val interactive = LocalTvInteractive.current
@@ -311,7 +312,7 @@ import kotlinx.coroutines.launch
     imageLoader: ImageLoader,
     artworkRequests: TvCatalogArtworkRequests,
     focus: FocusRequester,
-    onPlayback: (UGreenVideo, UGreenFile) -> Unit,
+    onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
 ) {
     val video = detail.video
     val listState = rememberLazyListState()
@@ -337,7 +338,7 @@ import kotlinx.coroutines.launch
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (detail.files.isNotEmpty()) {
-                    MediaAction("播放", { onPlayback(video, detail.files.first()) },
+                    MediaAction("播放", { onPlayback(video, detail.files.first(), ugreenResumeMs(detail, detail.files.first())) },
                         Modifier.focusRequester(focus), icon = Art.drawable.fileway_ic_play_arrow, primary = true)
                 }
                 if (detail.files.size > 1) {
@@ -347,7 +348,7 @@ import kotlinx.coroutines.launch
         }
         if (detail.files.isEmpty()) item { MediaStatus("这个影片没有可播放文件") }
         if (detail.files.size > 1) itemsIndexed(detail.files, key = { _, file -> file.id }) { index, file ->
-            MediaAction(ugreenFileSubtitle(video.type, file).ifBlank { "文件 ${index + 1}" }, { onPlayback(video, file) },
+            MediaAction(ugreenFileSubtitle(video.type, file).ifBlank { "文件 ${index + 1}" }, { onPlayback(video, file, ugreenResumeMs(detail, file)) },
                 Modifier.fillMaxWidth(), icon = Art.drawable.fileway_ic_play_arrow)
         }
         if (detail.actors.isNotEmpty()) item {

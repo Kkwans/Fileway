@@ -57,7 +57,7 @@ internal fun PhoneMediaRoute(
     currentSourceId: () -> String?,
     onHandoff: ((MediaCatalogRef, String) -> Unit)?,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, String?) -> Unit,
-    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile) -> Unit,
+    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val route = remember(session, repository, scope) { PhoneMediaRouteState(session, repository, scope) }

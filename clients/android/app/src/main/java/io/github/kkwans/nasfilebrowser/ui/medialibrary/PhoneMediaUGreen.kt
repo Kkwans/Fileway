@@ -53,6 +53,7 @@ import io.github.kkwans.nasfilebrowser.data.UGreenVideo
 import io.github.kkwans.nasfilebrowser.data.ugreenVideoSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
+import io.github.kkwans.nasfilebrowser.data.ugreenResumeMs
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.R
@@ -63,7 +64,7 @@ import kotlinx.coroutines.launch
     repository: MediaLibraryRepository,
     imageLoader: ImageLoader,
     onBack: () -> Unit,
-    onPlayback: (UGreenVideo, UGreenFile) -> Unit,
+    onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var connection by remember { mutableStateOf<UGreenConnection?>(null) }
@@ -287,7 +288,7 @@ import kotlinx.coroutines.launch
 
 @Composable private fun UGreenDetailContent(
     detail: UGreenDetail, imageLoader: ImageLoader, loading: Boolean, busy: Boolean, error: String?,
-    onBack: () -> Unit, onPlayback: (UGreenVideo, UGreenFile) -> Unit,
+    onBack: () -> Unit, onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
 ) {
     val video = detail.video
     Column(Modifier.fillMaxSize()) {
@@ -305,7 +306,7 @@ import kotlinx.coroutines.launch
             if (error != null) item { MediaProblemCard(MediaProblem("无法读取详情", error, "重试"), onBack, Modifier.padding(horizontal = 16.dp)) }
             items(detail.files, key = { it.id }) { file ->
                 MediaSettingsAction(file.name, ugreenFileSubtitle(video.type, file),
-                    Art.drawable.fileway_ic_play_arrow, enabled = !busy && !loading) { onPlayback(video, file) }
+                    Art.drawable.fileway_ic_play_arrow, enabled = !busy && !loading) { onPlayback(video, file, ugreenResumeMs(detail, file)) }
             }
             if (detail.actors.isNotEmpty()) item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

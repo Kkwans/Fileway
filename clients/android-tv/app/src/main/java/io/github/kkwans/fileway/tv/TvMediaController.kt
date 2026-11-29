@@ -217,7 +217,7 @@ class TvMediaController(
             }
         }
     }
-    internal fun openUGreen(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile) {
+    internal fun openUGreen(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long) {
         val owner = current() ?: return
         if (repo.scope.account.userId != owner.account.userId) return
         val expected = ++epoch
@@ -252,7 +252,7 @@ class TvMediaController(
                     val lease = owner.api.assetLease(playback.url)
                     if (!accepts(owner, expected)) { lease.release(); return@withLock }
                     playbackLease = lease
-                    player.open(lease.url, 0, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                    player.open(lease.url, resumeMs.coerceAtLeast(0), videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                     mutable.update { it.copy(busy = false) }
                 }
             } catch (failure: Exception) {

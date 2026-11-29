@@ -79,6 +79,7 @@ data class UGreenDetail(
     val actors: List<UGreenActor>,
     val files: List<UGreenFile>,
     val progressMs: Long,
+    val progressFileId: Long = 0,
 )
 
 data class UGreenPlayback(val url: String, val expiresAt: String)
@@ -102,6 +103,11 @@ fun ugreenRoleLabel(value: String): String = when (value.trim().lowercase()) {
 }
 
 fun ugreenActorRole(actor: UGreenActor): String = ugreenRoleLabel(actor.department.ifBlank { actor.role })
+
+fun ugreenResumeMs(detail: UGreenDetail, file: UGreenFile): Long {
+    if (detail.progressMs <= 0) return 0
+    return if (detail.progressFileId == file.id || detail.progressFileId == 0L && detail.files.size == 1) detail.progressMs else 0
+}
 
 fun ugreenFileSubtitle(videoType: Int, file: UGreenFile): String = listOfNotNull(
     file.clarityShow.ifBlank { ugreenClarityLabel(file.clarity) },
@@ -170,6 +176,7 @@ internal fun parseUGreenDetail(row: JSONObject): UGreenDetail = UGreenDetail(
     actors = row.getJSONArray("actors").ugreenActorList(),
     files = row.getJSONArray("files").ugreenFileList(),
     progressMs = row.ugreenLong("progressMs"),
+    progressFileId = row.ugreenLong("progressFileId"),
 )
 
 internal fun parseUGreenPlayback(row: JSONObject): UGreenPlayback = UGreenPlayback(

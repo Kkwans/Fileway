@@ -327,7 +327,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
             onPlayback = { variant, fromStart, checkpoint, workTitle ->
                 model.openCatalogVideo(repository, variant, fromStart, checkpoint, workTitle)
             },
-            onUGreenPlayback = { video, file -> model.openUGreenVideo(repository, video, file) }
+            onUGreenPlayback = { video, file, resumeMs -> model.openUGreenVideo(repository, video, file, resumeMs) }
         )
     } else Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
         FilewayTopAppBar("影视中心", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = onExit)

@@ -49,7 +49,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
     currentSourceId: () -> String?,
     onSettings: (() -> Unit)? = null,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?) -> Unit,
-    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile) -> Unit,
+    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
 ) {
     val interactive = LocalTvInteractive.current
     val health by session.api.sessionHealth.collectAsState()

@@ -71,6 +71,17 @@ class UGreenMediaModelsTest {
     }
 
     @Test
+    fun resumePositionOnlyAppliesToBoundFile() {
+        val video = UGreenVideo(1, "m", "Example", 2024, 7.5, 2, 0, "", "", 1, 4, null, null)
+        val first = UGreenFile(1, "first.mkv", 100, 1000, 4, "", 1)
+        val second = first.copy(id = 2, name = "second.mkv", episode = 2)
+        val detail = UGreenDetail(video, emptyList(), listOf(first, second), 12_000, progressFileId = 2)
+        assertEquals(12_000, ugreenResumeMs(detail, second))
+        assertEquals(0, ugreenResumeMs(detail, first))
+        assertEquals(8_000, ugreenResumeMs(detail.copy(files = listOf(first), progressFileId = 0, progressMs = 8_000), first))
+    }
+
+    @Test
     fun detailParserKeepsFilesAndProgress() {
         val row = JSONObject()
             .put("video", JSONObject().put("id", 9).put("categoryId", "category").put("name", "Example")
@@ -81,11 +92,13 @@ class UGreenMediaModelsTest {
             .put("files", org.json.JSONArray().put(JSONObject().put("id", 4).put("name", "Example.mkv")
                 .put("size", 1234).put("duration", 7200).put("clarity", 4).put("episode", 1)))
             .put("progressMs", 120_000)
+            .put("progressFileId", 4)
         val detail = parseUGreenDetail(row)
         assertEquals(1, detail.files.size)
         assertEquals("avatar", detail.actors.first().avatar?.id)
         assertEquals(4, detail.files.first().id)
         assertEquals(120_000, detail.progressMs)
+        assertEquals(4L, detail.progressFileId)
         assertNull(detail.video.poster)
     }
 }

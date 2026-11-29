@@ -748,7 +748,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    internal fun openUGreenVideo(repository: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile) {
+    internal fun openUGreenVideo(repository: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long) {
         val bound = context ?: return
         if (catalogRepository?.first !== bound || catalogRepository?.second !== repository) return
         operation?.cancel()
@@ -777,7 +777,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
                 temporaryMedia = TemporaryMediaBinding(bound, display, asset)
-                player.open(asset.url, 0, autoplay = foreground,
+                player.open(asset.url, resumeMs.coerceAtLeast(0), autoplay = foreground,
                     videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                 acquired = null
                 mutable.value = mutable.value.copy(busy = false, stage = "")
