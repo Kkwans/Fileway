@@ -48,8 +48,9 @@ internal fun PhoneMediaPersonResult(person: MediaCatalogPerson, imageLoader: Ima
                 Text(person.name, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(person.roles.joinToString(" · ").ifBlank { "演职人员" }, style = PhoneMediaType.secondary,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                person.preview.firstOrNull()?.let { preview ->
-                    Text("作品：${preview.title.ifBlank { "未命名影视" }}", style = PhoneMediaType.secondary,
+                val previewTitle = person.previewTitle ?: person.preview.firstOrNull()?.title
+                previewTitle?.takeIf(String::isNotBlank)?.let { preview ->
+                    Text("作品：${preview.ifBlank { "未命名影视" }}", style = PhoneMediaType.secondary,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

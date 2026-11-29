@@ -17,14 +17,27 @@ CASE json_extract(c.value,'$.kind') WHEN 'actor' THEN '演员' WHEN 'director' T
 (SELECT json_extract(e.value,'$.value') FROM json_each(c.value,'$.externalIds') e WHERE json_extract(e.value,'$.provider')='tmdb' LIMIT 1) external_id
 FROM item_provider_match pm,json_each(pm.document_json,'$.item.credits') c
 WHERE json_extract(c.value,'$.kind') IN ('actor','director','writer')
-),person AS (
+)`
+
+const personSearchCTE = providerCreditCTE + `, identity AS (
 SELECT library_id,'tmdb_person_'||external_id id,name FROM credit
 WHERE external_id IS NOT NULL AND name IS NOT NULL AND name<>'' GROUP BY library_id,id,name
+), visible AS (
+SELECT c.library_id,'tmdb_person_'||c.external_id id,min(c.item_id) item_id FROM credit c
+JOIN item_structure st ON st.library_id=c.library_id AND st.item_id=c.item_id AND st.superseded_by IS NULL
+JOIN library_item i ON i.library_id=c.library_id AND i.id=c.item_id
+JOIN library l ON l.id=i.library_id
+WHERE i.kind IN ('movie','series','video') AND ` + libraryContentKindFence + `
+GROUP BY c.library_id,'tmdb_person_'||c.external_id
+), person AS (
+SELECT x.library_id,x.id,x.name,v.item_id FROM identity x
+JOIN visible v ON v.library_id=x.library_id AND v.id=x.id
 )`
 
 type PersonCandidate struct {
 	ID, LibraryID, Name string
 	Roles               []string
+	PreviewTitle        string
 }
 
 type PersonCandidateOptions struct {
@@ -40,15 +53,15 @@ func (store *Store) ListPersonCandidates(ctx context.Context, viewer uint, optio
 		return nil, fmt.Errorf("%w: person candidate options", ErrInvalid)
 	}
 	pattern := "%" + escapeCatalogLike(options.Query) + "%"
-	rows, err := store.db.QueryContext(ctx, providerCreditCTE+` SELECT p.id,p.library_id,p.name,
+	rows, err := store.db.QueryContext(ctx, personSearchCTE+` SELECT p.id,p.library_id,p.name,
+COALESCE(json_extract(pm.document_json,'$.item.fields.title[0]'),i.title),
 (SELECT json_group_array(role) FROM (SELECT DISTINCT c.role role FROM credit c
 WHERE c.library_id=p.library_id AND 'tmdb_person_'||c.external_id=p.id AND c.role IS NOT NULL AND c.role<>'' ORDER BY c.role LIMIT 20))
 FROM person p
+JOIN library_item i ON i.library_id=p.library_id AND i.id=p.item_id
+LEFT JOIN item_provider_match pm ON pm.library_id=i.library_id AND pm.item_id=i.id AND pm.revision=i.revision
 JOIN library l ON l.id=p.library_id LEFT JOIN library_member m ON m.library_id=l.id AND m.user_id=? AND m.revoked_at IS NULL
 WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?='' OR p.library_id=?) AND p.id>? AND (?='' OR p.name LIKE ? ESCAPE '\')
-AND EXISTS(SELECT 1 FROM credit c JOIN item_structure st ON st.library_id=c.library_id AND st.item_id=c.item_id AND st.superseded_by IS NULL
-JOIN library_item i ON i.library_id=c.library_id AND i.id=c.item_id
-WHERE c.library_id=p.library_id AND 'tmdb_person_'||c.external_id=p.id AND i.kind IN ('movie','series','video') AND `+libraryContentKindFence+`)
 ORDER BY p.id LIMIT ?`, viewer, viewer, options.LibraryID, options.LibraryID, options.AfterID, options.Query, pattern, options.Limit+1)
 	if err != nil {
 		return nil, err
@@ -58,7 +71,7 @@ ORDER BY p.id LIMIT ?`, viewer, viewer, options.LibraryID, options.LibraryID, op
 	for rows.Next() {
 		var candidate PersonCandidate
 		var roles string
-		if err := rows.Scan(&candidate.ID, &candidate.LibraryID, &candidate.Name, &roles); err != nil {
+		if err := rows.Scan(&candidate.ID, &candidate.LibraryID, &candidate.Name, &candidate.PreviewTitle, &roles); err != nil {
 			return nil, err
 		}
 		if roles != "" {

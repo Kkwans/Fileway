@@ -27,7 +27,9 @@ class MediaCatalogPersonModelsTest {
     fun personParserAllowsLightweightResultAndRejectsForeignLibrary() {
         val base = JSONObject().put("ref", JSONObject().put("libraryId", "lib_1").put("personId", "person_1"))
             .put("name", "张三").put("roles", JSONArray())
-        assertEquals(emptyList<MediaCatalogCard>(), parseCatalogPerson(base.put("preview", JSONArray()), scope, "device").preview)
+        val lightweight = parseCatalogPerson(base.put("preview", JSONArray()).put("previewTitle", "代表作品"), scope, "device")
+        assertEquals(emptyList<MediaCatalogCard>(), lightweight.preview)
+        assertEquals("代表作品", lightweight.previewTitle)
         assertThrows(IllegalArgumentException::class.java) { parseCatalogPerson(base.put("preview", JSONArray().put(card("lib_2"))), scope, "device") }
     }
 

@@ -140,6 +140,7 @@ data class MediaCatalogPersonRef(val libraryId: String, val personId: String) {
 data class MediaCatalogPerson(
     val ref: MediaCatalogPersonRef, val name: String, val roles: List<String>, val preview: List<MediaCatalogCard>,
     val portraitEndpoint: String? = null,
+    val previewTitle: String? = null,
 )
 
 data class MediaCatalogCollectionRef(val libraryId: String, val collectionId: String) {
@@ -374,7 +375,7 @@ internal fun parseCatalogPerson(row: JSONObject, scope: MediaSessionScope, devic
         (roles.get(index) as? String ?: error("影视人物响应格式无效")).also {
             require(it.toByteArray(Charsets.UTF_8).size <= 128)
         }
-    }, preview, row.authorizedMediaArtworkEndpoint())
+    }, preview, row.authorizedMediaArtworkEndpoint(), row.optionalTextValue("previewTitle")?.takeIf { it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 200 })
 }
 
 internal fun parseCatalogCollection(row: JSONObject, scope: MediaSessionScope, deviceSession: String): MediaCatalogCollection {

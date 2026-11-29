@@ -20,11 +20,12 @@ type catalogPersonRef struct {
 }
 
 type catalogPerson struct {
-	Ref      catalogPersonRef `json:"ref"`
-	Name     string           `json:"name"`
-	Roles    []string         `json:"roles"`
-	Portrait *catalogArtwork  `json:"portrait,omitempty"`
-	Preview  []catalogCard    `json:"preview"`
+	Ref          catalogPersonRef `json:"ref"`
+	Name         string           `json:"name"`
+	Roles        []string         `json:"roles"`
+	PreviewTitle string           `json:"previewTitle,omitempty"`
+	Portrait     *catalogArtwork  `json:"portrait,omitempty"`
+	Preview      []catalogCard    `json:"preview"`
 }
 
 type catalogPersonPage struct {
@@ -144,7 +145,7 @@ var mediaCatalogPeopleHandler = catalogLibraryRead(func(w http.ResponseWriter, r
 			}
 			page.Items = append(page.Items, catalogPerson{
 				Ref:  catalogPersonRef{LibraryID: candidate.LibraryID, PersonID: candidate.ID},
-				Name: candidate.Name, Roles: candidate.Roles, Preview: []catalogCard{},
+				Name: candidate.Name, Roles: candidate.Roles, PreviewTitle: candidate.PreviewTitle, Preview: []catalogCard{},
 			})
 			cursor.AfterID = candidate.ID
 		}
@@ -236,7 +237,7 @@ var mediaCatalogPeopleHandler = catalogLibraryRead(func(w http.ResponseWriter, r
 			}
 			page.Items = append(page.Items, catalogPerson{
 				Ref:  catalogPersonRef{LibraryID: candidate.LibraryID, PersonID: candidate.ID},
-				Name: candidate.Name, Roles: roles, Portrait: portrait, Preview: preview,
+				Name: candidate.Name, Roles: roles, PreviewTitle: candidate.PreviewTitle, Portrait: portrait, Preview: preview,
 			})
 		}
 		cursor.AfterID = candidate.ID
