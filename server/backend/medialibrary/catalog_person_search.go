@@ -3,6 +3,7 @@ package medialibrary
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
@@ -23,6 +24,7 @@ WHERE external_id IS NOT NULL AND name IS NOT NULL AND name<>'' GROUP BY library
 
 type PersonCandidate struct {
 	ID, LibraryID, Name string
+	Roles               []string
 }
 
 type PersonCandidateOptions struct {
@@ -38,7 +40,10 @@ func (store *Store) ListPersonCandidates(ctx context.Context, viewer uint, optio
 		return nil, fmt.Errorf("%w: person candidate options", ErrInvalid)
 	}
 	pattern := "%" + escapeCatalogLike(options.Query) + "%"
-	rows, err := store.db.QueryContext(ctx, providerCreditCTE+` SELECT p.id,p.library_id,p.name FROM person p
+	rows, err := store.db.QueryContext(ctx, providerCreditCTE+` SELECT p.id,p.library_id,p.name,
+(SELECT json_group_array(role) FROM (SELECT DISTINCT c.role role FROM credit c
+WHERE c.library_id=p.library_id AND 'tmdb_person_'||c.external_id=p.id AND c.role IS NOT NULL AND c.role<>'' ORDER BY c.role LIMIT 20))
+FROM person p
 JOIN library l ON l.id=p.library_id LEFT JOIN library_member m ON m.library_id=l.id AND m.user_id=? AND m.revoked_at IS NULL
 WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?='' OR p.library_id=?) AND p.id>? AND (?='' OR p.name LIKE ? ESCAPE '\')
 AND EXISTS(SELECT 1 FROM credit c JOIN item_structure st ON st.library_id=c.library_id AND st.item_id=c.item_id AND st.superseded_by IS NULL
@@ -52,8 +57,14 @@ ORDER BY p.id LIMIT ?`, viewer, viewer, options.LibraryID, options.LibraryID, op
 	page := &PersonCandidatePage{Items: make([]PersonCandidate, 0, options.Limit)}
 	for rows.Next() {
 		var candidate PersonCandidate
-		if err := rows.Scan(&candidate.ID, &candidate.LibraryID, &candidate.Name); err != nil {
+		var roles string
+		if err := rows.Scan(&candidate.ID, &candidate.LibraryID, &candidate.Name, &roles); err != nil {
 			return nil, err
+		}
+		if roles != "" {
+			if err := json.Unmarshal([]byte(roles), &candidate.Roles); err != nil {
+				return nil, err
+			}
 		}
 		if len(page.Items) == options.Limit {
 			page.HasMore = true

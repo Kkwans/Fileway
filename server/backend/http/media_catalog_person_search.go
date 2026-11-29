@@ -144,7 +144,7 @@ var mediaCatalogPeopleHandler = catalogLibraryRead(func(w http.ResponseWriter, r
 			}
 			page.Items = append(page.Items, catalogPerson{
 				Ref:  catalogPersonRef{LibraryID: candidate.LibraryID, PersonID: candidate.ID},
-				Name: candidate.Name, Roles: []string{}, Preview: []catalogCard{},
+				Name: candidate.Name, Roles: candidate.Roles, Preview: []catalogCard{},
 			})
 			cursor.AfterID = candidate.ID
 		}
@@ -183,10 +183,7 @@ var mediaCatalogPeopleHandler = catalogLibraryRead(func(w http.ResponseWriter, r
 		if !mediaLibraryAccessAllowed(d, library) {
 			return catalogError(w, medialibrary.ErrNotFound)
 		}
-		roles, err := d.store.MediaLibrary.ListPersonRoleLabels(r.Context(), d.user.ID, candidate.LibraryID, candidate.ID)
-		if err != nil {
-			return catalogError(w, err)
-		}
+		roles := candidate.Roles
 		preview := make([]catalogCard, 0, 3)
 		after := ""
 		for len(preview) < 3 {

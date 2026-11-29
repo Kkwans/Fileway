@@ -83,7 +83,7 @@ func TestCatalogPersonSearchAndWorksUseAuthorizedOnlineCredits(t *testing.T) {
 	}
 	lightweight := f.call(t, owner, http.MethodGet, "/api/media-library/v1/catalog/people?q="+url.QueryEscape("张")+"&preview=0", nil)
 	var lightweightPage catalogPersonPage
-	if lightweight.Code != http.StatusOK || json.Unmarshal(lightweight.Body.Bytes(), &lightweightPage) != nil || len(lightweightPage.Items) != 1 || len(lightweightPage.Items[0].Preview) != 0 {
+	if lightweight.Code != http.StatusOK || json.Unmarshal(lightweight.Body.Bytes(), &lightweightPage) != nil || len(lightweightPage.Items) != 1 || len(lightweightPage.Items[0].Preview) != 0 || len(lightweightPage.Items[0].Roles) == 0 {
 		t.Fatalf("lightweight person search: %d %s", lightweight.Code, lightweight.Body)
 	}
 	person := page.Items[0]
