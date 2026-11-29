@@ -285,13 +285,12 @@ import kotlinx.coroutines.launch
 ) {
     val video = detail.video
     Column(Modifier.fillMaxSize()) {
-        FilewayTopAppBar(video.name, leadingIcon = R.drawable.ic_arrow_back,
+        FilewayTopAppBar("影片详情", leadingIcon = R.drawable.ic_arrow_back,
             leadingDescription = "返回", onLeadingClick = onBack)
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { MediaBackdrop(ugreenPoster(video), imageLoader, Modifier.padding(horizontal = 16.dp)) }
             item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(video.name, style = PhoneMediaType.pageTitle)
                     Text(listOfNotNull(video.year.takeIf { it > 0 }?.toString(), video.score.takeIf { it > 0 }?.let { "绿联评分 $it" },
                         ugreenClarityLabel(video.clarity)).filter(String::isNotBlank).joinToString(" · "), style = PhoneMediaType.secondary)
                     if (video.introduction.isNotBlank()) Text(video.introduction, style = PhoneMediaType.body)
