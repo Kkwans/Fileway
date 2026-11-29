@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.fileway.remote.RemoteSnapshot
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
@@ -26,6 +27,7 @@ import kotlin.math.roundToInt
     val preferences = snapshot.content.optJSONObject("preferences") ?: JSONObject()
     val cache = snapshot.content.optJSONObject("cache")
     val updates = snapshot.content.optJSONObject("updates")
+    val backgroundGrace by model.backgroundGraceMinutes.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var deviceInfo by remember { mutableStateOf<String?>(null) }
     fun send(operation: String, payload: JSONObject = JSONObject()) = model.work {
@@ -103,6 +105,16 @@ import kotlin.math.roundToInt
         item {
             val source = phone.tvAuthorizationContext()
             SettingsGroup("账号与连接") {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("手机遥控后台保活", style = MaterialTheme.typography.titleSmall)
+                    Text("锁屏或进入后台后继续自动恢复连接，超时后停止。", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10 to "10 分钟", 30 to "30 分钟", 60 to "60 分钟", -1 to "始终").forEach { (minutes, label) ->
+                            FilterChip(backgroundGrace == minutes, onClick = { model.setBackgroundGraceMinutes(minutes) },
+                                label = { Text(label) })
+                        }
+                    }
+                }
                 snapshot.content.optJSONObject("session")?.let { session ->
                     Text("TV 当前登录 · " + session.optString("username"), Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodyMedium)

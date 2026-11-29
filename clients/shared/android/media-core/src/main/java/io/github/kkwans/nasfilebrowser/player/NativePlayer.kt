@@ -210,7 +210,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         subtitleDisabled = restore != null
         subtitleExplicitlyChosen = restore != null && restore.subtitleMode != DecoderSubtitleMode.AUTO
         automaticSubtitleId = null
-        audioSelection = AudioSelectionPolicy(restoring = restore != null)
+        audioSelection = AudioSelectionPolicy(restoring = restore?.audio != null || restore?.audioOff == true)
         // Extractors run off-main; one map belongs only to this media generation.
         val currentAudioRoles = java.util.concurrent.ConcurrentHashMap<String, AudioTrackRole>()
         audioRoles = currentAudioRoles
@@ -640,13 +640,15 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 }
             }
         }
-        val policy = audioSelection
-        policy.initialChoice(audioCandidates)?.takeIf { it != selectedAudio }?.let { preferred ->
-            val epoch = session.generation
-            handler.post {
-                if (session.accepts(epoch) && engine === player && audioSelection === policy &&
-                    !policy.userOrRestoreOwnsSelection && pendingRestore == null && preferred in choices)
-                    selectTrack(preferred, C.TRACK_TYPE_AUDIO)
+        if (pendingRestore == null) {
+            val policy = audioSelection
+            policy.initialChoice(audioCandidates)?.takeIf { it != selectedAudio }?.let { preferred ->
+                val epoch = session.generation
+                handler.post {
+                    if (session.accepts(epoch) && engine === player && audioSelection === policy &&
+                        !policy.userOrRestoreOwnsSelection && preferred in choices)
+                        selectTrack(preferred, C.TRACK_TYPE_AUDIO)
+                }
             }
         }
         // Prefer declared Chinese/Chinese-English tracks without overriding a user's choice.

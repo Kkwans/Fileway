@@ -66,6 +66,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.drawMediaProgressTrack
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,6 +105,10 @@ import kotlinx.coroutines.launch
     }
     var devicesOpen by remember{mutableStateOf(false)}
     var connectionNotice by remember{mutableStateOf<String?>(null)}
+    var showConnecting by remember{mutableStateOf(false)}
+    LaunchedEffect(connection.phase){
+        if(connection.phase==RemotePhase.CONNECTING){delay(500);showConnecting=true}else showConnecting=false
+    }
     LaunchedEffect(connection.phase,connection.error){
         if(connection.phase in setOf(RemotePhase.CONNECTED,RemotePhase.OFFLINE))connectionNotice=null
         else connection.error?.let{connectionNotice=it}
@@ -166,8 +171,12 @@ import kotlinx.coroutines.launch
                                 return@TvPhonePages
                             }
                             if (snapshot == null) {
-                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                                    item { TvPhoneTargetState(connection, model) }
+                                if (connection.phase == RemotePhase.CONNECTING && !showConnecting) {
+                                    Box(Modifier.fillMaxSize())
+                                } else {
+                                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                                        item { TvPhoneTargetState(connection, model) }
+                                    }
                                 }
                                 return@TvPhonePages
                             }

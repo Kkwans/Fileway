@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.app
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kkwans.fileway.remote.*
@@ -45,10 +46,29 @@ class TvControlModel(application:Application):AndroidViewModel(application){
     private var visible=false
     private var automatic=true
     private val views=mutableSetOf<Any>()
+    private val preferences=application.getSharedPreferences("tv-remote",Context.MODE_PRIVATE)
+    private val backgroundGraceMutable=MutableStateFlow(preferences.getInt("backgroundGraceMinutes",30))
+    val backgroundGraceMinutes=backgroundGraceMutable.asStateFlow()
+    private var backgroundStop:Job?=null
     internal val selectionVersion:Long get()=revision
     internal val handoff=TvHandoffFlow(viewModelScope,this)
-    fun startView(owner:Any){if(views.add(owner)&&views.size==1)search()}
-    fun stopView(owner:Any){views-=owner;if(views.isEmpty())stopSearch()}
+    fun startView(owner:Any){backgroundStop?.cancel();backgroundStop=null;if(views.add(owner)&&views.size==1)search()}
+    fun stopView(owner:Any){views-=owner;if(views.isEmpty())scheduleBackgroundStop()}
+    fun setBackgroundGraceMinutes(minutes:Int){
+        require(minutes==-1||minutes in 1..240)
+        preferences.edit().putInt("backgroundGraceMinutes",minutes).apply()
+        backgroundGraceMutable.value=minutes
+        if(views.isEmpty())scheduleBackgroundStop()
+    }
+    private fun scheduleBackgroundStop(){
+        backgroundStop?.cancel();backgroundStop=null
+        val minutes=backgroundGraceMutable.value
+        if(minutes==0){stopSearch();return}
+        if(minutes>0)backgroundStop=viewModelScope.launch{
+            delay(minutes*60_000L)
+            if(views.isEmpty())stopSearch()
+        }
+    }
     init{viewModelScope.launch{connection.collect{state->
         val current=state.snapshot?.let{snapshot->
             val prefix=snapshot.content.optJSONArray("files")
@@ -93,7 +113,7 @@ class TvControlModel(application:Application):AndroidViewModel(application){
             onResult(result)
         }
     }
-    fun stopSearch(){visible=false;scan?.cancel();scan=null;reconnect?.cancel();reconnect=null}
+    fun stopSearch(){backgroundStop?.cancel();backgroundStop=null;visible=false;scan?.cancel();scan=null;reconnect?.cancel();reconnect=null}
     fun connect(device:TvDescriptor)=connect(device,true)
     internal fun allowSelection(id:String):Boolean = synchronized(selectionLock) {
         if(!connection.value.blocksSelection(id)&&selected?.id?.let{it!=id}!=true)true

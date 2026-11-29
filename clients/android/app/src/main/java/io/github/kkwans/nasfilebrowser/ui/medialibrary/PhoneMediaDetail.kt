@@ -176,29 +176,6 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                             { expanded = !expanded })
                     }
                 }
-                item(key = "credits") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PhoneDetailHeading("演职人员", Modifier.padding(horizontal = inset)) {
-                            if (state.credits.entries.isNotEmpty()) PhoneDetailAction("全部", Art.drawable.fileway_ic_arrow_forward,
-                                { onAction(PhoneMediaAction.AllCredits(state.id)) })
-                        }
-                        state.credits.problem?.let {
-                            MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("credits")) }, Modifier.padding(horizontal = inset))
-                        }
-                        if (state.credits.loading && state.credits.entries.isEmpty()) {
-                            PhoneDetailLoading("正在加载演职人员", Modifier.padding(horizontal = inset))
-                        }
-                        if (state.credits.entries.isEmpty() && !state.credits.loading && state.credits.problem == null && !state.credits.hasMore) {
-                            Text("暂无演职员资料", Modifier.padding(horizontal = inset), style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        LazyRow(state = creditsRowState, contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(state.credits.entries, key = { it.id }) { credit -> CreditColumn(credit, imageLoader) {
-                                onAction(PhoneMediaAction.OpenPerson(credit.personId))
-                            } }
-                        }
-                    }
-                }
                 if (hasEpisodeSection) {
                     item(key = "seasons") {
                         Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -240,7 +217,6 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                                 repeat(episodeColumns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
-                        // Disabled numbers retain an adjacent readable reason and source-details action.
                         state.episodes.entries.filter { !it.playable }.forEach { episode ->
                             item(key = "episode-unavailable/${episode.id}") {
                                 EpisodeRow(episode, imageLoader, onAction, state.busy, inset)
@@ -255,6 +231,29 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                     item(key = "episodes-paging") {
                         DetailPaging("episodes", state.episodes.loading, state.episodes.hasMore, onAction, Modifier.padding(horizontal = inset))
+                    }
+                }
+                item(key = "credits") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PhoneDetailHeading("演职人员", Modifier.padding(horizontal = inset)) {
+                            if (state.credits.entries.isNotEmpty()) PhoneDetailAction("全部", Art.drawable.fileway_ic_arrow_forward,
+                                { onAction(PhoneMediaAction.AllCredits(state.id)) })
+                        }
+                        state.credits.problem?.let {
+                            MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("credits")) }, Modifier.padding(horizontal = inset))
+                        }
+                        if (state.credits.loading && state.credits.entries.isEmpty()) {
+                            PhoneDetailLoading("正在加载演职人员", Modifier.padding(horizontal = inset))
+                        }
+                        if (state.credits.entries.isEmpty() && !state.credits.loading && state.credits.problem == null && !state.credits.hasMore) {
+                            Text("暂无演职员资料", Modifier.padding(horizontal = inset), style = PhoneDetailType.metadata,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        LazyRow(state = creditsRowState, contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(state.credits.entries, key = { it.id }) { credit -> CreditColumn(credit, imageLoader) {
+                                onAction(PhoneMediaAction.OpenPerson(credit.personId))
+                            } }
+                        }
                     }
                 }
                 state.technical?.let { technical ->
