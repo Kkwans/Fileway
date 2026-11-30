@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -230,7 +231,11 @@ private fun TvMediaWorksGrid(
         horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) { MediaLoadingStatus("正在加载…") }
+        if (loading && cards.isEmpty()) {
+            items(12, key = { "skeleton-$it" }) { MediaWorksSkeletonCard() }
+        } else if (loading) {
+            item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) { MediaInlineLoading("正在加载更多…") }
+        }
         if (error != null) item(key = "error", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(error, onRetry) }
         if (!loading && error == null && !hasMore && cards.isEmpty() && emptyMessage != null) {
             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(emptyMessage) }
@@ -243,6 +248,16 @@ private fun TvMediaWorksGrid(
         if (hasMore && !loading) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
             MediaAction(moreLabel, onMore, modifier = Modifier.padding(horizontal = MediaLayout.pageInset))
         }
+    }
+}
+
+@Composable
+private fun MediaWorksSkeletonCard() {
+    val colors = LocalMediaColors.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(colors.raised, MediaLayout.shape))
+        Box(Modifier.fillMaxWidth().height(56.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+        Box(Modifier.fillMaxWidth(.55f).height(24.dp).background(colors.raised, RoundedCornerShape(4.dp)))
     }
 }
 
