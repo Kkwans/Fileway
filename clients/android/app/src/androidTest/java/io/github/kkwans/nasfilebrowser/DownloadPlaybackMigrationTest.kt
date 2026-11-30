@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kkwans.nasfilebrowser.data.ClientDatabase
 import io.github.kkwans.nasfilebrowser.download.DownloadPlaybackMigration
+import io.github.kkwans.nasfilebrowser.download.MediaDownloadMigration
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -38,12 +39,14 @@ class DownloadPlaybackMigrationTest {
                 old.version = 9
             }
             room = Room.databaseBuilder(context, ClientDatabase::class.java, name)
-                .addMigrations(DownloadPlaybackMigration()).build()
+                .addMigrations(DownloadPlaybackMigration(), MediaDownloadMigration()).build()
             val saved = room.downloads().get("owned-id")!!
             assertEquals(42000L, saved.positionMs)
             assertEquals(60000L, saved.durationMs)
             assertEquals("", saved.progressIdentity)
             assertEquals(99L, saved.progressUpdatedAt)
+            assertFalse(saved.mediaDownload)
+            assertEquals("", saved.mediaWorkKey)
             room.downloads().playback(saved.id, 50000, 60000, "v1:8:1767225600000000000", 100)
             assertEquals("v1:8:1767225600000000000", room.downloads().get(saved.id)!!.progressIdentity)
             assertEquals(100L, room.downloads().get(saved.id)!!.progressUpdatedAt)

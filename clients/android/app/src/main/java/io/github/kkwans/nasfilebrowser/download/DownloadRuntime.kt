@@ -18,8 +18,15 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-internal class DownloadSource(val api: NasSession, val url: String, private val released: () -> Unit, private val asset: PreviewLease? = null) {
-    suspend fun close() { try { if (asset != null) asset.release() else NativeTransport.call(JSONObject().put("op", "revoke").put("url", url)) } finally { try { runCatching { api.token() }; api.close() } finally { released() } } }
+internal class DownloadSource(val api: NasSession, val url: String, private val released: () -> Unit, private val asset: PreviewLease? = null,
+    private val closeSession: suspend () -> Unit = {}) {
+    suspend fun close() {
+        try { closeSession() }
+        finally {
+            try { if (asset != null) asset.release() else NativeTransport.call(JSONObject().put("op", "revoke").put("url", url)) }
+            finally { try { runCatching { api.token() }; api.close() } finally { released() } }
+        }
+    }
 }
 data class DownloadTransfer(val key: String, val bytes: Long, val elapsedMillis: Long)
 
@@ -47,11 +54,36 @@ class DownloadRuntime private constructor(private val context: Context) {
         }
         NativeTransport.call(cacheCommand(context, readCacheSettings(context)))
         val wire = record.wirePath.ifEmpty { SearchResult.encodePath(record.path) }
-        val saved = restoreSavedSession(store, profile, account, "/api/resources$wire?metadata=1")
+        val verification = if (record.mediaDownload) "/api/media-library/v1/libraries/${record.mediaLibraryId}"
+        else "/api/resources$wire?metadata=1"
+        val saved = restoreSavedSession(store, profile, account, verification)
         val api = saved.api
         try {
             api.persistTokens { renewed -> store.refreshToken(profile, account, renewed); Unit }
             val meta = saved.verification
+            if (record.mediaDownload) {
+                check(api.permissions().download) { "原账号没有下载权限" }
+                val resolution = api.request("POST",
+                    "/api/media-library/v1/libraries/${record.mediaLibraryId}/items/${record.mediaItemId}/download-resolutions",
+                    JSONObject().put("editionId", record.mediaEditionId).put("variantId", record.mediaVariantId).put("bindingId", record.mediaBindingId))
+                check(resolution.getLong("size") == record.expectedSize &&
+                    resolution.getLong("fileRevision") == record.mediaFileRevision &&
+                    resolution.getLong("identityEpoch") == record.mediaIdentityEpoch &&
+                    resolution.optString("modified") == record.modified &&
+                    (record.progressIdentity.isBlank() || resolution.getString("identity") == record.progressIdentity)) {
+                    "影视源文件已变化，已下载部分保留，请从影视中心重新下载"
+                }
+                val sessionId = resolution.getString("sessionId")
+                val lease = try { api.assetLease(resolution.getString("endpoint")) }
+                catch (failure: Exception) {
+                    runCatching { api.action("DELETE", "/api/media-library/v1/playback-sessions/$sessionId") }
+                    throw failure
+                }
+                val key = java.util.UUID.randomUUID().toString()
+                return DownloadSource(api, lease.url, { sources.remove(key) }, lease) {
+                    api.action("DELETE", "/api/media-library/v1/playback-sessions/$sessionId")
+                }.also { sources[key] = record.id to it }
+            }
             if (record.zipExport) {
                 check(meta.getBoolean("isDir") && resourceWireBytes(meta.optString("wirePath")).contentEquals(resourceWireBytes(wire))) { "ZIP原父目录已变化，请重新创建打包任务" }
                 check(api.permissions().download) { "原账号没有下载权限" }

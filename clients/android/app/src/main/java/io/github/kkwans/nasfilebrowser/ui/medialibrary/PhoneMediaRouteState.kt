@@ -504,6 +504,90 @@ internal class PhoneMediaRouteState(
         }
     }
 
+    suspend fun prepareMediaDownloads(onlySeason: Boolean): List<io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest> {
+        val series = detailRef ?: error("影视详情已变化，请重新打开")
+        val card = detail?.card ?: error("影视资料尚未加载完成")
+        val poster = card.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() }
+        val seasons = if (onlySeason) {
+            val id = selectedSeason ?: error("请先选择要下载的季")
+            listOfNotNull(seasons.firstOrNull { it.ref.itemId == id } ?: allDownloadSeasons(series).firstOrNull { it.ref.itemId == id })
+                .ifEmpty { error("当前季已变化，请重新选择") }
+        } else allDownloadSeasons(series)
+        val requests = mutableListOf<io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest>()
+        val seen = mutableSetOf<String>()
+        for (season in seasons) {
+            for (episode in allDownloadEpisodes(series, season)) {
+                val variant = defaultDownloadVariant(episode.ref) ?: continue
+                if (!seen.add(variantKey(variant))) continue
+                requests += io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest(
+                    libraryId = series.libraryId, itemId = episode.ref.itemId,
+                    editionId = variant.editionId, variantId = variant.variantId, bindingId = variant.bindingId,
+                    fileRevision = variant.fileRevision, identityEpoch = variant.identityEpoch,
+                    workId = series.itemId, workTitle = card.title, posterEndpoint = poster,
+                    seasonId = episode.seasonId, seasonNumber = episode.seasonNumber,
+                    episodeNumber = episode.episodeNumber,
+                )
+            }
+        }
+        check(requests.isNotEmpty()) { "所选范围没有可下载的片源" }
+        check(requests.size <= 1000) { "下载范围过大，请按季下载" }
+        return requests
+    }
+
+    private suspend fun allDownloadSeasons(series: MediaCatalogRef): List<MediaCatalogSeason> {
+        val result = mutableListOf<MediaCatalogSeason>()
+        var cursor: MediaCatalogCursor? = null
+        repeat(100) {
+            val page = when (val read = repository.seasons(series, limit = 100, cursor = cursor)) {
+                is MediaReadResult.Success -> {
+                    check(read.scope == repository.scope) { throw kotlinx.coroutines.CancellationException("影视会话已切换") }
+                    read.value
+                }
+                is MediaReadResult.Failure -> error(problem(read.error, "无法读取剧集列表").message)
+            }
+            result += page.items
+            val next = page.nextCursor ?: return result.distinctBy { it.ref.itemId }
+            cursor = next
+        }
+        error("剧集列表过长，请按季下载")
+    }
+
+    private suspend fun allDownloadEpisodes(series: MediaCatalogRef, season: MediaCatalogSeason): List<MediaCatalogEpisode> {
+        val result = mutableListOf<MediaCatalogEpisode>()
+        var cursor: MediaCatalogCursor? = null
+        repeat(100) {
+            val page = when (val read = repository.episodes(series, season, limit = 100, cursor = cursor)) {
+                is MediaReadResult.Success -> {
+                    check(read.scope == repository.scope) { throw kotlinx.coroutines.CancellationException("影视会话已切换") }
+                    read.value
+                }
+                is MediaReadResult.Failure -> error(problem(read.error, "无法读取选集列表").message)
+            }
+            result += page.items
+            val next = page.nextCursor ?: return result.distinctBy { it.ref.itemId }
+            cursor = next
+        }
+        error("选集列表过长，请缩小下载范围")
+    }
+
+    private suspend fun defaultDownloadVariant(ref: MediaCatalogRef): MediaCatalogVariant? {
+        val variants = mutableListOf<MediaCatalogVariant>()
+        var cursor: MediaCatalogCursor? = null
+        repeat(100) {
+            val page = when (val read = repository.playbackVariants(ref, limit = 100, cursor = cursor)) {
+                is MediaReadResult.Success -> {
+                    check(read.scope == repository.scope) { throw kotlinx.coroutines.CancellationException("影视会话已切换") }
+                    read.value
+                }
+                is MediaReadResult.Failure -> error(problem(read.error, "无法读取片源").message)
+            }
+            variants += page.items
+            val next = page.nextCursor ?: return defaultAvailableCatalogVariant(variants)
+            cursor = next
+        }
+        error("片源列表过长，请缩小下载范围")
+    }
+
     fun openDetail(ref: MediaCatalogRef, restoreSeason: String?) {
         if (detailRef == ref && (detail != null || detailLoading)) return
         detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits()

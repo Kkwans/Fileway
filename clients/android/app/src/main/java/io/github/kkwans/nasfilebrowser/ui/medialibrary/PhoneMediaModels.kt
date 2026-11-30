@@ -67,7 +67,8 @@ internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, 
     val seasonsLoading: Boolean = false, val seasonsHasMore: Boolean = false, val seasonsProblem: MediaProblem? = null,
     val selectedSeason: String? = null, val episodes: MediaSection<MediaEpisode> = MediaSection(),
     val episodeSummary: String? = null, val loading: Boolean = false, val problem: MediaProblem? = null,
-    val jumpBusy: Boolean = false, val jumpProblem: MediaProblem? = null)
+    val jumpBusy: Boolean = false, val jumpProblem: MediaProblem? = null,
+    val downloadBusy: Boolean = false, val downloadProblem: MediaProblem? = null)
 
 internal data class MediaSourceOption(val id: String, val editionId: String, val edition: String,
     val name: String, val library: String, val specifications: String, val audio: String? = null,
@@ -143,6 +144,10 @@ internal sealed interface PhoneMediaAction {
     data class SelectSource(val id: String, val expectedRevision: String) : PhoneMediaAction
     data class ConfirmSource(val id: String, val expectedRevision: String) : PhoneMediaAction
     data class RecoverSource(val id: String) : PhoneMediaAction
+    data class DownloadSource(val id: String) : PhoneMediaAction
+    data object DownloadItem : PhoneMediaAction
+    data object DownloadSeason : PhoneMediaAction
+    data object DownloadSeries : PhoneMediaAction
     data class Favorite(val id: String, val value: Boolean, val expectedRevision: Long?) : PhoneMediaAction
     data class Watched(val id: String, val value: Boolean, val expectedRevision: Long?) : PhoneMediaAction
     data class OpenPerson(val id: String) : PhoneMediaAction

@@ -22,6 +22,7 @@ import io.github.kkwans.nasfilebrowser.download.DownloadController
 import io.github.kkwans.nasfilebrowser.download.DownloadRecord
 import io.github.kkwans.nasfilebrowser.download.DownloadDataSource
 import io.github.kkwans.nasfilebrowser.download.DownloadPlaybackProgress
+import io.github.kkwans.nasfilebrowser.download.MediaDownloadProgress
 import io.github.kkwans.nasfilebrowser.upload.UploadController
 import io.github.kkwans.nasfilebrowser.upload.UploadRecord
 import kotlinx.coroutines.NonCancellable
@@ -942,6 +943,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val candidates = downloads.state.value.items.filter { it.localUri.isNotEmpty() && (it.complete || downloadRef(it).mediaKind() == MediaKind.VIDEO) }.map(::downloadRef)
         openQueued(file, MediaQueue.snapshot(++queueSequence, "local-downloads", file, candidates, MediaQueueSource.DOWNLOADED))
     }
+    fun downloadMedia(requests: List<io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest>) {
+        val bound = context ?: return
+        downloads.enqueueMedia(bound, requests) { context === bound && generation == bound.generation }
+    }
     private fun openFrom(file: ResourceRef, candidates: List<ResourceRef>, source: MediaQueueSource) {
         val bound = context ?: return
         openQueued(file, MediaQueue.snapshot(++queueSequence, bound.account.key, file, candidates, source))
@@ -1094,13 +1099,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         val database = ClientDatabase.get(getApplication())
                         val bound = context?.takeIf { sessionCurrent(it) && it.account.key == item.accountKey }
                         val remote = bound?.let {
-                            withTimeoutOrNull(2500) { history.remote(it.api, item.path, item.wirePath) }
+                            withTimeoutOrNull(2500) {
+                                if (item.mediaDownload) MediaDownloadProgress.remote(it.api, item)
+                                else history.remote(it.api, item.path, item.wirePath)
+                            }
                         }
                         val identity = DownloadPlaybackProgress.sourceIdentity(item)
                             .ifBlank { remote?.identity ?: item.progressIdentity }
                         val account = bound?.account ?: database.profiles().account(item.accountKey)
                         val local = account?.takeIf { identity.isNotBlank() }?.let {
-                            history.local(it, item.wirePath.ifEmpty { item.path }, identity)
+                            history.local(it, item.mediaProgressKey.ifBlank { item.wirePath.ifEmpty { item.path } }, identity)
                         }
                         val legacy = DownloadPlaybackProgress.snapshot(item, identity)
                         val effectiveLocal = listOfNotNull(local, legacy).maxByOrNull { it.updatedAt }
@@ -1908,7 +1916,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     val snapshot = DownloadPlaybackProgress.snapshot(updated, item.progressIdentity)
                     val state = if (snapshot != null) {
                         history.save(snapshot)
-                        bound?.let { runCatching { history.synchronize(it.api, snapshot, respectRemoteTimestamp = true) }.getOrNull() }
+                        bound?.let {
+                            runCatching {
+                                if (item.mediaDownload) MediaDownloadProgress.synchronize(it.api, history, item, snapshot)
+                                else history.synchronize(it.api, snapshot, respectRemoteTimestamp = true)
+                            }.getOrNull()
+                        }
                     } else null
                     val status = when (state?.sync) {
                         ProgressSync.SYNCED -> "续播已同步"
@@ -2121,9 +2134,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val request = ++pendingPlaybackRequest
         pendingPlaybackSync = cleanup.launch {
             try {
+                val mediaRecords = ClientDatabase.get(getApplication()).downloads().observe().first()
+                    .filter { it.mediaDownload }.associateBy { it.mediaProgressKey }
                 for (snapshot in history.pending(bound.account)) {
                     if (!sessionCurrent(bound)) return@launch
-                    runCatching { history.synchronize(bound.api, snapshot, respectRemoteTimestamp = true) }
+                    val media = mediaRecords[snapshot.resourceKey]
+                    runCatching {
+                        if (media != null) MediaDownloadProgress.synchronize(bound.api, history, media, snapshot)
+                        else history.synchronize(bound.api, snapshot, respectRemoteTimestamp = true)
+                    }
                 }
             } finally {
                 if (pendingPlaybackRequest == request) {

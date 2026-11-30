@@ -144,6 +144,13 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 if (state.canSelectSources) item(key = "sources") {
                     DetailSourceRow(state, onAction, Modifier.padding(horizontal = inset))
                 }
+                if (state.canSelectSources && !hasEpisodeSection) item(key = "download-item") {
+                    PhoneDetailAction("下载", Art.drawable.fileway_ic_download,
+                        { onAction(PhoneMediaAction.DownloadItem) }, Modifier.padding(horizontal = inset))
+                }
+                state.downloadProblem?.takeIf { !hasEpisodeSection }?.let { problem -> item(key = "download-item-problem") {
+                    Text(problem.message, Modifier.padding(horizontal = inset), style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.error)
+                } }
                 if (hasEpisodeSection) item(key = "episode-shortcut") {
                     PhoneDetailAction(
                         state.episodeSummary?.takeIf(String::isNotBlank)?.let { "选集 · $it" } ?: "选集",
@@ -195,6 +202,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                             state.episodeSummary?.takeIf(String::isNotBlank)?.let {
                                 Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PhoneDetailAction("下载本季", Art.drawable.fileway_ic_download,
+                                    { onAction(PhoneMediaAction.DownloadSeason) }, enabled = !state.downloadBusy)
+                                PhoneDetailAction("下载整剧", Art.drawable.fileway_ic_download,
+                                    { onAction(PhoneMediaAction.DownloadSeries) }, enabled = !state.downloadBusy)
+                            }
+                            if (state.downloadBusy) PhoneDetailLoading("正在准备下载片源")
+                            state.downloadProblem?.let { Text(it.message, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.error) }
                             LazyRow(state = seasonRowState, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(state.seasons, key = { it.id }) { season ->
                                     FilterChip(state.selectedSeason == season.id,

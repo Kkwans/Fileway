@@ -92,6 +92,9 @@ internal fun phoneMediaDirectPlaySource(
                         if (!source.available && source.recoveryLabel != null) TextButton(
                             onClick = { onAction(PhoneMediaAction.RecoverSource(source.id)) }, enabled = !state.busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text(source.recoveryLabel, style = PhoneMediaType.action) }
+                        if (source.available) TextButton(
+                            onClick = { onAction(PhoneMediaAction.DownloadSource(source.id)) }, enabled = !state.busy,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("下载此版本", style = PhoneMediaType.action) }
                     }
                 }
             }

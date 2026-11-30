@@ -60,6 +60,7 @@ internal fun PhoneMediaRoute(
     currentSourceId: () -> String?,
     onHandoff: ((MediaCatalogRef, String) -> Unit)?,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, String?) -> Unit,
+    onDownload: (List<io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest>) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
     ugreenReturnVideo: io.github.kkwans.nasfilebrowser.data.UGreenVideo? = null,
     onUGreenReturnConsumed: () -> Unit = {},
@@ -113,6 +114,8 @@ internal fun PhoneMediaRoute(
     var pendingDirectPlay by remember(route) { mutableStateOf<Pair<String, Boolean>?>(null) }
     var episodeJumpBusy by remember(route) { mutableStateOf(false) }
     var episodeJumpProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
+    var mediaDownloadBusy by remember(route) { mutableStateOf(false) }
+    var mediaDownloadProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
     val homeGrid = rememberLazyGridState()
     val libraryGrid = key(phoneMediaCatalogGridKey("libraries", route.libraryFilter, route.filter, route.catalogSort)) {
         rememberLazyGridState()
@@ -342,6 +345,38 @@ internal fun PhoneMediaRoute(
                 route.chooseFacetFilter(intent.filter)
                 filtersOpen = false
             }
+            PhoneMediaAction.DownloadItem -> {
+                val ref = detailRef
+                val variant = ref?.let { defaultAvailableCatalogVariant(route.sourcesFor(key(it))) }
+                if (ref != null && variant != null) {
+                    val work = route.detail?.card
+                    onDownload(listOf(io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest(
+                        libraryId = ref.libraryId, itemId = ref.itemId, editionId = variant.editionId,
+                        variantId = variant.variantId, bindingId = variant.bindingId,
+                        fileRevision = variant.fileRevision, identityEpoch = variant.identityEpoch,
+                        workId = ref.itemId, workTitle = work?.title ?: "影视下载",
+                        posterEndpoint = work?.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() },
+                    )))
+                } else if (ref != null) {
+                    route.openSources(ref)
+                    mediaDownloadProblem = MediaProblem("请选择下载版本", "在片源列表中点击“下载此版本”。")
+                }
+            }
+            PhoneMediaAction.DownloadSeason, PhoneMediaAction.DownloadSeries -> {
+                val expected = detailRef
+                mediaDownloadBusy = true
+                mediaDownloadProblem = null
+                scope.launch {
+                    try {
+                        val requests = route.prepareMediaDownloads(intent === PhoneMediaAction.DownloadSeason)
+                        if (detailRef != expected) error("影视详情已变化，请重新打开")
+                        onDownload(requests)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {
+                        mediaDownloadProblem = MediaProblem("无法准备下载", "请检查片源和网络后重试。")
+                    } finally { mediaDownloadBusy = false }
+                }
+            }
             is PhoneMediaAction.Sort -> route.chooseSort(intent.sort)
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
             is PhoneMediaAction.JumpToEpisode -> {
@@ -379,6 +414,25 @@ internal fun PhoneMediaRoute(
                 }
             }
             is PhoneMediaAction.RecoverSource -> route.recoverSource(intent.id)
+            is PhoneMediaAction.DownloadSource -> {
+                val ref = route.sourceRef
+                val variant = route.variant(intent.id)
+                if (ref != null && variant != null) {
+                    val episode = route.episodes.firstOrNull { key(it.ref) == key(ref) }
+                    val work = route.detail?.card
+                    val workId = if (episode != null && detailRef != null) detailRef.itemId else ref.itemId
+                    val request = io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest(
+                        libraryId = ref.libraryId, itemId = ref.itemId, editionId = variant.editionId,
+                        variantId = variant.variantId, bindingId = variant.bindingId,
+                        fileRevision = variant.fileRevision, identityEpoch = variant.identityEpoch,
+                        workId = workId, workTitle = work?.title ?: episode?.card?.title ?: "影视下载",
+                        posterEndpoint = work?.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() },
+                        seasonId = episode?.seasonId, seasonNumber = episode?.seasonNumber,
+                        episodeNumber = episode?.episodeNumber,
+                    )
+                    onDownload(listOf(request))
+                }
+            }
             is PhoneMediaAction.ConfirmSource -> {
                 val ref = route.sourceRef
                 val confirmed = sourceSelection?.confirm(intent.id, ref?.let(::key).orEmpty(), intent.expectedRevision, "")
@@ -487,7 +541,8 @@ internal fun PhoneMediaRoute(
                 val ref = repository.catalogRef(requireNotNull(libraryId), requireNotNull(detailId))
                 PhoneMediaDetail(route.detailState(session.owner, "$libraryId/$detailId")
                     .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
-                        jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem),
+                        jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem,
+                        downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem),
                     imageLoader, action, subpage, rememberLazyListState())
             }
         } else if (searching && collectionPage != null) {

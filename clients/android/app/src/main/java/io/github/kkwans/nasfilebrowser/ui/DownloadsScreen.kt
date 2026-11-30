@@ -8,17 +8,20 @@ import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -26,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.download.*
@@ -35,6 +39,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,6 +54,7 @@ import kotlinx.coroutines.withContext
     var settings by rememberSaveable { mutableStateOf(false) }
     var remove by remember { mutableStateOf<DownloadRecord?>(null) }
     var detailsId by remember { mutableStateOf<String?>(null) }
+    var mediaWork by remember { mutableStateOf<String?>(null) }
     var deleteFile by remember { mutableStateOf(false) }
     var reauthorizing by rememberSaveable { mutableStateOf<String?>(null) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) model.downloads.selectDirectory(uri) }
@@ -79,7 +85,7 @@ import kotlinx.coroutines.withContext
     fun kindOf(item: DownloadRecord) = ResourceRef(item.path, item.wirePath, item.name, false, item.type, item.expectedSize, item.modified, item.id).mediaKind()
     fun canOpenDownload(item: DownloadRecord) = item.localUri.isNotEmpty() && (item.complete || kindOf(item) == MediaKind.VIDEO)
     fun actionsFor(item: DownloadRecord) = buildList {
-        add(FilewayTaskAction("detail", "任务详情", R.drawable.ic_info, enabled = !state.busy))
+        if (!item.mediaDownload) add(FilewayTaskAction("detail", "任务详情", R.drawable.ic_info, enabled = !state.busy))
         if (canOpenDownload(item)) add(FilewayTaskAction("open", if (item.complete) "打开文件" else "边下边播", R.drawable.ic_visibility, enabled = !state.busy))
         if (!item.complete) add(FilewayTaskAction("toggle", if (item.active) "暂停" else "继续", if (item.active) R.drawable.art_pause else R.drawable.art_play, enabled = !state.busy))
         add(FilewayTaskAction("folder", "打开所在目录", R.drawable.ic_folder, enabled = !state.busy))
@@ -106,19 +112,22 @@ import kotlinx.coroutines.withContext
         }
     }
     val records = state.items.filter { when (filter) { "已完成" -> it.complete; "未完成" -> !it.complete; else -> true } }
-    val selection = rememberFilewayTaskSelection("downloads" to filter, records.map { it.id })
-    val chosen = records.filter { it.id in selection.ids }
+    val mediaRecords = records.filter { it.mediaDownload }
+    val fileRecords = records.filterNot { it.mediaDownload }
+    val mediaWorks = mediaRecords.groupBy { it.mediaWorkKey }.toList()
+    val selection = rememberFilewayTaskSelection("downloads" to filter, fileRecords.map { it.id })
+    val chosen = fileRecords.filter { it.id in selection.ids }
     var clearSelected by remember(filter) { mutableStateOf(false) }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
     TaskCenterHeaderActions {
-        FilewaySelectionToggle(selection, "多选下载", !state.busy && records.isNotEmpty())
+        FilewaySelectionToggle(selection, "多选下载", !state.busy && fileRecords.isNotEmpty())
     }
     @Composable fun DownloadsListPane(modifier: Modifier) {
     FilewayRefresh(false, model.downloads::refresh, modifier) {
 Column(Modifier.fillMaxSize()) {
         if (selection.active) FilewayTaskSelectionBar(selection, !state.busy, {
-            selection.select(if (selection.ids.size == records.size) emptyList() else records.map { it.id })
+            selection.select(if (selection.ids.size == fileRecords.size) emptyList() else fileRecords.map { it.id })
         }) {
             FilewayIconButton({ model.downloads.batch(chosen.filter { it.active }, "pause") }, enabled = !state.busy && chosen.any { it.active }) { FilewayIcon(R.drawable.art_pause, "暂停所选运行中下载") }
             FilewayIconButton({ model.downloads.batch(chosen.filter { !it.active && !it.complete }, "resume") }, enabled = !state.busy && chosen.any { !it.active && !it.complete }) { FilewayIcon(R.drawable.art_play, "继续所选未完成下载") }
@@ -135,11 +144,21 @@ Column(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilewayIcon(R.drawable.ic_download, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(if (state.items.isEmpty()) "把文件带在身边" else "这里还没有${filter}的文件", style = MaterialTheme.typography.titleMedium)
-                    Text("从文件详情中下载。下载中的视频可边下边播，完成的图片和视频可离线打开。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("从影视中心或文件详情中下载。下载中的视频可边下边播，完成的图片和视频可离线打开。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FilewayTextButton({ model.tab("files") }) { Text("浏览服务器文件") }
                 }
             }
-            items(records, key = { it.id }) { item ->
+            if (mediaWorks.isNotEmpty()) {
+                item(key = "media-heading") { Text("影视下载", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
+                item(key = "media-works") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+                        items(mediaWorks, key = { it.first }) { (key, entries) ->
+                            MediaDownloadWorkCard(entries) { mediaWork = key }
+                        }
+                    }
+                }
+            }
+            items(fileRecords, key = { it.id }) { item ->
                 var completionObserved by remember(item.id) { mutableStateOf(item.active) }
                 LaunchedEffect(item.active) { if (item.active) completionObserved = true }
                 LaunchedEffect(item.complete) { if (item.complete && completionObserved) { kotlinx.coroutines.delay(2500); completionObserved = false } }
@@ -285,6 +304,25 @@ Column(Modifier.fillMaxSize()) {
             }
         }
     }
+    mediaWork?.let { key ->
+        val entries = state.items.filter { it.mediaDownload && it.mediaWorkKey == key }
+        if (entries.isNotEmpty()) FileOperationSheet(entries.first().mediaWorkTitle.ifBlank { "影视下载" }, { mediaWork = null }) {
+            LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(entries, key = { it.id }) { item ->
+                    val fraction = if (item.expectedSize > 0) (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) else 0f
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集 · ${item.name}" else item.name,
+                            style = MaterialTheme.typography.titleSmall)
+                        Text("${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)} · ${if (item.complete) "已完成" else item.status}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!item.complete) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
+                        FilewayTaskActionStrip(actionsFor(item), alwaysMenu = false, onAction = { action -> perform(item, action) },
+                            moreLabel = "下载操作：${item.name}")
+                    }
+                }
+            }
+        }
+    }
     state.zipPlan?.let { plan ->
         var name by remember(plan) { mutableStateOf(plan.suggestedName) }
         val error = zipExportNameError(name)
@@ -325,6 +363,36 @@ Column(Modifier.fillMaxSize()) {
         text = { Text(item.name + "\n\n" + if (deleteFile) "将先停止下载，再删除本机文件与记录。已下载进度无法恢复；服务器原文件保留。" else if (item.complete) "仅移除记录，本机文件仍保留，可通过系统文件管理器查看。" else "仅移除记录会留下未完成文件，且无法继续下载。建议选择删除文件与记录。") },
         confirmButton = { FilewayTextButton({ model.downloads.remove(item, deleteFile); remove = null }) { Text(if (deleteFile) "删除" else "移除记录") } },
         dismissButton = { FilewayTextButton({ remove = null }) { Text("取消") } }) }
+}
+
+@Composable private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, onClick: () -> Unit) {
+    val first = entries.first()
+    val total = entries.sumOf { it.expectedSize.coerceAtLeast(0) }
+    val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
+    val completed = entries.count { it.complete }
+    val active = entries.count { it.active }
+    val fraction = if (total > 0) (downloaded.toDouble() / total).toFloat().coerceIn(0f, 1f) else 0f
+    Card(onClick = onClick, modifier = Modifier.width(280.dp)) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(72.dp, 104.dp).clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                if (first.mediaPosterPath.isNotBlank()) AsyncImage(
+                    model = File(first.mediaPosterPath), contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                ) else FilewayIcon(R.drawable.ic_video, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(first.mediaWorkTitle.ifBlank { first.name }, style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val label = if (entries.any { it.mediaEpisodeNumber > 0 }) "$completed / ${entries.size} 集完成"
+                else if (completed > 0) "已完成" else if (active > 0) "正在下载" else "未完成"
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${readableSize(downloaded)} / ${readableSize(total)}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (completed < entries.size) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
+            }
+        }
+    }
 }
 
 internal fun downloadDirectoryLabel(tree: String): String = if (tree.isEmpty()) "Download/fileway" else runCatching {

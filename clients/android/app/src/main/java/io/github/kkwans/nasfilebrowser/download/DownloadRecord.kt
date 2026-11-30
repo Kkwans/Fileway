@@ -14,10 +14,25 @@ data class DownloadRecord(@PrimaryKey val id: String, val jobId: Int, val accoun
     @ColumnInfo(defaultValue = "0") val activeMillis: Long = 0,
     @ColumnInfo(defaultValue = "0") val timingComplete: Boolean = true,
     @ColumnInfo(defaultValue = "''") val progressIdentity: String = "",
-    @ColumnInfo(defaultValue = "0") val progressUpdatedAt: Long = 0) {
+    @ColumnInfo(defaultValue = "0") val progressUpdatedAt: Long = 0,
+    @ColumnInfo(defaultValue = "''") val mediaLibraryId: String = "",
+    @ColumnInfo(defaultValue = "''") val mediaItemId: String = "",
+    @ColumnInfo(defaultValue = "''") val mediaEditionId: String = "",
+    @ColumnInfo(defaultValue = "''") val mediaVariantId: String = "",
+    @ColumnInfo(defaultValue = "''") val mediaBindingId: String = "",
+    @ColumnInfo(defaultValue = "0") val mediaFileRevision: Long = 0,
+    @ColumnInfo(defaultValue = "0") val mediaIdentityEpoch: Long = 0,
+    @ColumnInfo(defaultValue = "''") val mediaWorkId: String = "",
+    @ColumnInfo(defaultValue = "''") val mediaWorkTitle: String = "",
+    @ColumnInfo(defaultValue = "''") val mediaSeasonId: String = "",
+    @ColumnInfo(defaultValue = "0") val mediaEpisodeNumber: Long = 0,
+    @ColumnInfo(defaultValue = "''") val mediaPosterPath: String = "") {
     val complete get() = status == "completed"
     val active get() = status in setOf("queued", "running")
     val zipExport get() = type == ZIP_EXPORT_TYPE
+    val mediaDownload get() = mediaLibraryId.isNotBlank() && mediaItemId.isNotBlank()
+    val mediaWorkKey get() = if (mediaDownload) "$accountKey/$mediaLibraryId/${mediaWorkId.ifBlank { mediaItemId }}" else ""
+    val mediaProgressKey get() = if (mediaDownload) "media:$mediaLibraryId/$mediaItemId/$mediaEditionId/$mediaVariantId/$mediaBindingId" else ""
 }
 
 @Dao interface DownloadDao {
@@ -25,6 +40,8 @@ data class DownloadRecord(@PrimaryKey val id: String, val jobId: Int, val accoun
     suspend fun addRuntime(id: String, millis: Long)
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC") fun observe(): Flow<List<DownloadRecord>>
     @Query("SELECT * FROM downloads WHERE id = :id") suspend fun get(id: String): DownloadRecord?
+    @Query("SELECT * FROM downloads WHERE accountKey = :account AND mediaLibraryId = :library AND mediaEditionId = :edition AND mediaVariantId = :variant AND mediaBindingId = :binding AND mediaFileRevision = :revision AND mediaIdentityEpoch = :epoch LIMIT 1")
+    suspend fun mediaVariant(account: String, library: String, edition: String, variant: String, binding: String, revision: Long, epoch: Long): DownloadRecord?
     @Query("SELECT COALESCE(MAX(jobId), 7300000) FROM downloads") suspend fun lastJobId(): Int
     @Insert suspend fun insert(record: DownloadRecord)
     @Query("UPDATE downloads SET status = 'running', generation = generation + 1, error = '', expectedSize = CASE WHEN type = 'fileway.zip-export' THEN -1 ELSE expectedSize END, downloaded = CASE WHEN type = 'fileway.zip-export' THEN 0 ELSE downloaded END, updatedAt = :now WHERE id = :id AND status IN ('queued', 'interrupted', 'running')")

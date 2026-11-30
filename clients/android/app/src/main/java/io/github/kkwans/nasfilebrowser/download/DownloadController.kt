@@ -210,6 +210,77 @@ class DownloadController(private val context: Context, private val scope: Corout
         catch (failure: Exception) { dao.command(record.id, "failed", now); throw failure }
         finally { created() }
     }
+    fun enqueueMedia(binding: SessionContext, requests: List<MediaDownloadRequest>, current: () -> Boolean = { true }) = perform {
+        check(requests.isNotEmpty()) { "请选择要下载的影视内容" }
+        check(binding.api.permissions().download) { "当前账号没有下载权限" }
+        val posters = mutableMapOf<String, String?>()
+        var created = 0
+        var existing = 0
+        for (request in requests.distinctBy { "${it.libraryId}/${it.itemId}/${it.editionId}/${it.variantId}/${it.bindingId}" }) {
+            currentCoroutineContext().ensureActive()
+            check(current()) { "下载来源已切换，已建立的任务保留" }
+            if (dao.mediaVariant(binding.account.key, request.libraryId, request.editionId, request.variantId,
+                    request.bindingId, request.fileRevision, request.identityEpoch) != null) {
+                existing++
+                continue
+            }
+            try {
+                val resolution = binding.api.request("POST",
+                    "/api/media-library/v1/libraries/${request.libraryId}/items/${request.itemId}/download-resolutions",
+                    org.json.JSONObject().put("editionId", request.editionId).put("variantId", request.variantId).put("bindingId", request.bindingId))
+                val sessionId = resolution.getString("sessionId")
+                val size: Long
+                val modified: String
+                val identity: String
+                val name: String
+                val contentType: String
+                try {
+                    size = resolution.getLong("size")
+                    modified = resolution.getString("modified")
+                    identity = resolution.getString("identity")
+                    name = resolution.getString("displayName")
+                    contentType = resolution.getString("contentType")
+                    check(size > 0 && name.isNotBlank() && identity.isNotBlank()) { "影视源文件信息无效" }
+                    check(resolution.getLong("fileRevision") == request.fileRevision &&
+                        resolution.getLong("identityEpoch") == request.identityEpoch) { "影视源文件已变化，请刷新后重试" }
+                } finally {
+                    binding.api.action("DELETE", "/api/media-library/v1/playback-sessions/$sessionId")
+                }
+                val posterKey = "${binding.account.key}/${request.libraryId}/${request.workId}"
+                val poster = posters.getOrPut(posterKey) {
+                    request.posterEndpoint?.let { MediaDownloadPoster.cache(context, binding, it, posterKey) }
+                }
+                val now = System.currentTimeMillis()
+                val record = DownloadRecord(UUID.randomUUID().toString(), 0, binding.account.key, binding.profile.id,
+                    binding.profile.sourceRevision, "", "", name, contentType.substringBefore('/').ifBlank { "video" },
+                    size, modified, "$size/$modified", binding.profile.name + " · " + binding.account.username,
+                    target.selectedTree(), createdAt = now, updatedAt = now,
+                    relativeDirectory = if (request.episodeNumber != null) "${request.workTitle.ifBlank { "影视下载" }}/Season ${request.seasonNumber ?: 1}" else "",
+                    progressIdentity = identity,
+                    mediaLibraryId = request.libraryId, mediaItemId = request.itemId, mediaEditionId = request.editionId,
+                    mediaVariantId = request.variantId, mediaBindingId = request.bindingId,
+                    mediaFileRevision = request.fileRevision, mediaIdentityEpoch = request.identityEpoch,
+                    mediaWorkId = request.workId, mediaWorkTitle = request.workTitle,
+                    mediaSeasonId = request.seasonId.orEmpty(), mediaEpisodeNumber = request.episodeNumber ?: 0,
+                    mediaPosterPath = poster.orEmpty())
+                val saved = database.withTransaction {
+                    check(current()) { "下载来源已切换" }
+                    val next = dao.lastJobId() + 1
+                    check(next in 7300001..7900000) { "下载任务编号已用完，请整理历史记录" }
+                    record.copy(jobId = next).also { dao.insert(it) }
+                }
+                try { DownloadScheduler.start(context, saved) }
+                catch (failure: Exception) { dao.command(saved.id, "failed", System.currentTimeMillis()); throw failure }
+                created++
+                mutable.value = mutable.value.copy(notice = "已建立 $created 项影视下载${if (existing > 0) "，跳过 $existing 项已有任务" else ""}")
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                throw IllegalStateException("已建立 $created / ${requests.size} 项影视下载；${request.workTitle}：${failure.message ?: "添加失败"}。已有任务可在下载页查看或继续。", failure)
+            }
+        }
+        if (created == 0) "所选影视已有下载任务，可在下载页查看"
+        else "已添加 $created 项影视下载${if (existing > 0) "，跳过 $existing 项已有任务" else ""}"
+    }
     fun resume(record: DownloadRecord) = perform { resumeOne(record) }
     private suspend fun resumeOne(record: DownloadRecord): String {
         val current = dao.get(record.id) ?: error("下载记录不存在")

@@ -29,7 +29,7 @@ internal object DownloadPlaybackProgress {
         if (record.progressIdentity.isNotBlank() && record.progressIdentity != identity) return null
         return PlaybackSnapshot(
             record.accountKey,
-            record.wirePath.ifEmpty { record.path },
+            record.mediaProgressKey.ifBlank { record.wirePath.ifEmpty { record.path } },
             identity,
             record.path,
             record.wirePath,

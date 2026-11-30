@@ -327,6 +327,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
             onPlayback = { variant, fromStart, checkpoint, workTitle ->
                 model.openCatalogVideo(repository, variant, fromStart, checkpoint, workTitle)
             },
+            onDownload = model::downloadMedia,
             onUGreenPlayback = { video, file, resumeMs -> model.openUGreenVideo(repository, video, file, resumeMs) },
             ugreenReturnVideo = model.state.value.ugreenReturnVideo,
             onUGreenReturnConsumed = model::consumeUGreenReturnVideo,
