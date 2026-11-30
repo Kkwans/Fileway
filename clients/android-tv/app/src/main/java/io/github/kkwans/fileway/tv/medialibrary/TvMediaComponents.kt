@@ -232,7 +232,7 @@ internal fun MediaPoster(item: TvMediaCard, imageLoader: ImageLoader, onClick: (
             }
         }
         Text(item.title, style = MediaType.itemTitle, color = colors.text,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
+            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(listOfNotNull(item.yearLabel, item.availabilityLabel).filter(String::isNotBlank).joinToString(" · "),
             style = MediaType.secondary, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
