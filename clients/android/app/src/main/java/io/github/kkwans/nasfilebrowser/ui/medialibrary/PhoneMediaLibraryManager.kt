@@ -748,6 +748,21 @@ import kotlin.coroutines.coroutineContext
                                             enabled = !busy && pendingId == null && draftLibraryId == null) { openDirectory("library") }
                                     }
                                 }
+                                if (sources.isNotEmpty()) item(key = "scan-controls") {
+                                    MediaSettingsGroup("扫描方式") {
+                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                MediaScanMode.entries.forEach { mode ->
+                                                    MediaSettingsChip(mediaScanModeLabel(mode), scanMode == mode,
+                                                        !busy && pendingId == null && draftLibraryId == null) { scanMode = mode }
+                                                }
+                                            }
+                                            Text(mediaScanModeDescription(scanMode), style = PhoneMediaType.secondary,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
                                 item(key = "scan-history") {
                                     MediaSettingsGroup("扫描与补全") {
                                         MediaSettingsAction("扫描记录", if (scan != null) "直接查看本次扫描与补全结果" else "查看目录扫描、TMDB 补全和待确认影片",
@@ -771,21 +786,6 @@ import kotlin.coroutines.coroutineContext
                                 }
                                 if (sources.isEmpty() && !loading && error == null) item(key = "no-source") {
                                     FilewayEmptyState(R.drawable.ic_folder, "还没有来源", "选择你有权访问的服务器目录。")
-                                }
-                                if (sources.isNotEmpty()) item(key = "scan-controls") {
-                                    MediaSettingsGroup("扫描方式") {
-                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                MediaScanMode.entries.forEach { mode ->
-                                                    MediaSettingsChip(mediaScanModeLabel(mode), scanMode == mode,
-                                                        !busy && pendingId == null && draftLibraryId == null) { scanMode = mode }
-                                                }
-                                            }
-                                            Text(mediaScanModeDescription(scanMode), style = PhoneMediaType.secondary,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
                                 }
                                 items(sources, key = { it.id }) { source ->
                                     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
