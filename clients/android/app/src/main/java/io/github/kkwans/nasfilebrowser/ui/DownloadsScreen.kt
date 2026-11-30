@@ -305,7 +305,7 @@ Column(Modifier.fillMaxSize()) {
         }
     }
     mediaWork?.let { key ->
-        val entries = state.items.filter { it.mediaDownload && it.mediaWorkKey == key }
+        val entries = sortMediaDownloadEntries(state.items.filter { it.mediaDownload && it.mediaWorkKey == key })
         if (entries.isNotEmpty()) FileOperationSheet(entries.first().mediaWorkTitle.ifBlank { "影视下载" }, { mediaWork = null }) {
             LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(entries, key = { it.id }) { item ->
@@ -394,6 +394,9 @@ Column(Modifier.fillMaxSize()) {
         }
     }
 }
+
+internal fun sortMediaDownloadEntries(entries: List<DownloadRecord>): List<DownloadRecord> =
+    entries.sortedWith(compareBy<DownloadRecord> { it.mediaEpisodeNumber }.thenBy { it.id })
 
 internal fun downloadDirectoryLabel(tree: String): String = if (tree.isEmpty()) "Download/fileway" else runCatching {
     DocumentsContract.getTreeDocumentId(Uri.parse(tree)).replace("primary:", "本机存储 / ")
