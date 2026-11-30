@@ -256,7 +256,7 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
 
 @Composable internal fun MediaPaging(section: String, loading: Boolean, hasMore: Boolean,
     onAction: (PhoneMediaAction) -> Unit) {
-    if (loading) MediaLoading("正在加载")
+    if (loading) PhoneDetailLoading("正在加载更多…")
     else if (hasMore) TextButton(onClick = { onAction(PhoneMediaAction.LoadMore(section)) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("加载更多", style = PhoneMediaType.action) }
 }
