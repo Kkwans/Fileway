@@ -21,6 +21,9 @@ import io.github.kkwans.fileway.tv.medialibrary.MediaProgress
 import io.github.kkwans.nasfilebrowser.download.DownloadRecord
 import java.io.File
 
+internal fun sortTvMediaDownloadEntries(entries: List<DownloadRecord>): List<DownloadRecord> =
+    entries.sortedWith(compareBy<DownloadRecord> { it.mediaEpisodeNumber }.thenBy { it.id })
+
 @Composable
 internal fun TvDownloadsScreen(model: TvModel) {
     val state by model.downloads.state.collectAsStateWithLifecycle()
@@ -29,6 +32,7 @@ internal fun TvDownloadsScreen(model: TvModel) {
     var deleteCandidate by remember { mutableStateOf<DownloadRecord?>(null) }
     val firstFocus = remember { FocusRequester() }
     val works = state.items.filter { it.mediaDownload }.groupBy { it.mediaWorkKey }.toList()
+        .map { (key, entries) -> key to sortTvMediaDownloadEntries(entries) }
     LaunchedEffect(works.isEmpty()) { if (works.isNotEmpty()) androidx.compose.runtime.withFrameNanos { firstFocus.requestFocus() } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -74,7 +78,7 @@ internal fun TvDownloadsScreen(model: TvModel) {
     }
 
     selectedWork?.let { key ->
-        val entries = state.items.filter { it.mediaDownload && it.mediaWorkKey == key }
+        val entries = sortTvMediaDownloadEntries(state.items.filter { it.mediaDownload && it.mediaWorkKey == key })
         if (entries.isNotEmpty()) TvPanel(entries.first().mediaWorkTitle.ifBlank { "影视下载" }, { selectedWork = null }) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(entries, key = { it.id }) { item ->
