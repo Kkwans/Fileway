@@ -53,6 +53,11 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 typealias FileLayout = io.github.kkwans.nasfilebrowser.data.FileLayout
+
+internal suspend fun <T> localPlaybackProgressOrNull(block: suspend () -> T?): T? = withTimeoutOrNull(2500) {
+    try { block() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+}
+
 enum class RecentSection(val label: String) { PLAYBACK("最近播放"), ACCESS("最近访问") }
 enum class TaskCenterSection(val route: String, val label: String) {
     DOWNLOADS("downloads", "下载"), UPLOADS("uploads", "上传"), BACKGROUND("tasks", "后台任务"), HISTORY("history", "操作历史");
@@ -1099,7 +1104,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         val database = ClientDatabase.get(getApplication())
                         val bound = context?.takeIf { sessionCurrent(it) && it.account.key == item.accountKey }
                         val remote = bound?.let {
-                            withTimeoutOrNull(2500) {
+                            localPlaybackProgressOrNull {
                                 if (item.mediaDownload) MediaDownloadProgress.remote(it.api, item)
                                 else history.remote(it.api, item.path, item.wirePath)
                             }
