@@ -77,7 +77,7 @@ import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.*
 
 private val browseRoutes = listOf(TvRoute.FILES, TvRoute.VIDEO, TvRoute.MUSIC, TvRoute.IMAGES)
-private val destinations = listOf(TvRoute.HOME) + browseRoutes + TvRoute.FAVORITES
+private val destinations = listOf(TvRoute.HOME) + browseRoutes + TvRoute.FAVORITES + TvRoute.DOWNLOADS
 private val tileGap = 12.dp
 private val tileFocusInset = 5.dp
 
@@ -252,6 +252,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                                 selectRoute = selectRoute, userEngaged = homeEngaged,
                             )
                             inSettings -> TvSettingsScreen(model, onBack = { backFromPage() })
+                            state.route == TvRoute.DOWNLOADS && !state.search -> TvDownloadsScreen(model)
                             else -> key(model.anchorKey(), state.search, state.grid, state.gridColumns, state.sortAscending) {
                                 TvFiles(model, state, files,
                                     busy = loading,

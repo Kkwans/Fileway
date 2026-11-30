@@ -112,6 +112,7 @@ class TvActivity : ComponentActivity() {
                                         onPlayback = { variant, fromStart, checkpoint ->
                                             model.media.openCatalog(repository, variant, fromStart, checkpoint)
                                         },
+                                        onDownload = model::downloadMedia,
                                         onUGreenPlayback = { video, file, resumeMs ->
                                             model.media.openUGreen(repository, video, file, resumeMs)
                                         })

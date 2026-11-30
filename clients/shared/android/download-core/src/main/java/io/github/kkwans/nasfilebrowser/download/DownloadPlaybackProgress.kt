@@ -7,7 +7,7 @@ import io.github.kkwans.nasfilebrowser.data.RemotePlayback
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
-internal object DownloadPlaybackProgress {
+object DownloadPlaybackProgress {
     fun sourceIdentity(record: DownloadRecord): String =
         sourceIdentity(record.expectedSize, record.modified, record.progressIdentity)
 

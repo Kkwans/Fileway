@@ -52,6 +52,9 @@ fun TvMediaDetail(
     onPlay: (() -> Unit)? = null,
     onPlayFromStart: (() -> Unit)? = null,
     onSources: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onDownloadSeason: (() -> Unit)? = null,
+    onDownloadSeries: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onToggleWatched: (() -> Unit)? = null,
     onPerson: ((String) -> Unit)? = null,
@@ -118,6 +121,18 @@ fun TvMediaDetail(
                             MediaAction(if (state.sourceCount > 0) "片源 · ${state.sourceCount}" else "查看片源",
                                 { focus?.onOpen?.invoke(state.item.id, "detail-sources"); onSources() },
                                 Modifier.tvMediaReturnFocus(state.item.id, "detail-sources"), icon = Art.drawable.fileway_ic_expand_more)
+                        }
+                        if (onDownload != null) key("download") {
+                            MediaAction("下载", { focus?.onOpen?.invoke(state.item.id, "detail-download"); onDownload() },
+                                Modifier.tvMediaReturnFocus(state.item.id, "detail-download"), icon = Art.drawable.fileway_ic_download)
+                        }
+                        if (onDownloadSeason != null) key("download-season") {
+                            MediaAction("下载本季", { focus?.onOpen?.invoke(state.item.id, "detail-download-season"); onDownloadSeason() },
+                                Modifier.tvMediaReturnFocus(state.item.id, "detail-download-season"), icon = Art.drawable.fileway_ic_download)
+                        }
+                        if (onDownloadSeries != null) key("download-series") {
+                            MediaAction("下载整剧", { focus?.onOpen?.invoke(state.item.id, "detail-download-series"); onDownloadSeries() },
+                                Modifier.tvMediaReturnFocus(state.item.id, "detail-download-series"), icon = Art.drawable.fileway_ic_download)
                         }
                         if (onToggleFavorite != null) key("favorite") {
                             MediaQuietAction(if (state.favorite) "已收藏" else "收藏", onToggleFavorite,

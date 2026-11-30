@@ -1,6 +1,7 @@
 package io.github.kkwans.fileway.tv
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
@@ -8,6 +9,7 @@ import coil3.memory.MemoryCache
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.core.TransportException
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.download.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -15,7 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import io.github.kkwans.fileway.remote.*
 
-enum class TvRoute(val title: String) { HOME("首页"), FILES("文件"), VIDEO("视频"), MUSIC("音乐"), IMAGES("图片"), FAVORITES("收藏"), RECENT("最近播放"), RECENT_ACCESS("最近访问"), SETTINGS("设置") }
+enum class TvRoute(val title: String) { HOME("首页"), FILES("文件"), VIDEO("视频"), MUSIC("音乐"), IMAGES("图片"), FAVORITES("收藏"), RECENT("最近播放"), RECENT_ACCESS("最近访问"), DOWNLOADS("下载"), SETTINGS("设置") }
 
 internal fun tvRecentAccessResources(entries: List<RecentAccessEntry>): List<ResourceRef> = entries.asSequence()
     .filter { it.openable && (it.isDir || mediaKind(it.name, false, "") != MediaKind.VIDEO) }
@@ -37,6 +39,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     private val database = TvDatabase.get(application)
     private val store = ProfileStore(database, CredentialVault(application))
     private val history = PlaybackHistory(database.playback())
+    val downloads = TvDownloadController(application, viewModelScope)
     private val preferences = application.getSharedPreferences("tv-interface", 0)
     private val mutable = MutableStateFlow(TvState(
         dark=preferences.getBoolean("dark",true),safePercent=preferences.getInt("safe_percent",5).coerceIn(0,8),
@@ -52,6 +55,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     private val catalogLock = Mutex()
     private var catalogJournal: MediaWriteJournal? = null
     private var catalogSession: Pair<SessionContext, MediaLibraryRepository>? = null
+    private var lastDownloadProgressSync = 0L
 
     internal suspend fun catalogRepository(owner: SessionContext): MediaLibraryRepository =
         catalogLock.withLock {
@@ -234,6 +238,10 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 updates.bind(bound)
                 mutable.update{it.copy(health=health)}
                 if(health?.code==SessionHealthCode.EXPIRED)recoverSession(bound)
+                if (SystemClock.uptimeMillis() - lastDownloadProgressSync >= 15_000) {
+                    lastDownloadProgressSync = SystemClock.uptimeMillis()
+                    media.syncPendingDownloads()
+                }
             }
         } }
         recentJob = viewModelScope.launch { history.recent(account).collect { local ->
@@ -490,7 +498,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         if (current.path != "/" && current.route in browseRoutes) { browse("/", "/", false); return true }
-        if (current.route == TvRoute.RECENT || current.route == TvRoute.RECENT_ACCESS) { navigate(TvRoute.HOME); return true }
+        if (current.route == TvRoute.RECENT || current.route == TvRoute.RECENT_ACCESS || current.route == TvRoute.DOWNLOADS) { navigate(TvRoute.HOME); return true }
         return false
     }
 
@@ -630,6 +638,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         media.open(file, candidates)
     }
     fun openPlayback(row: PlaybackSnapshot) { val file = ResourceRef(row.path, row.wirePath, row.name, false, "", 0); open(file, listOf(file)) }
+    fun downloadMedia(requests: List<MediaDownloadRequest>) {
+        val bound = context ?: return
+        downloads.enqueueMedia(bound, requests) { context === bound && generation == bound.generation }
+    }
+    fun openDownload(record: DownloadRecord) { media.openLocal(record) }
     internal fun openHandoff(file:ResourceRef,start:TvMediaStart) {
         ++openRequest
         if(file.mediaKind()==MediaKind.VIDEO)imageLoader.memoryCache?.clear()
@@ -694,7 +707,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     }
     fun reconnect(){context?.let{recoverSession(it,true)}?:restoreLogin()}
     fun pause() {inForeground=false;remote.stop(); media.pause();media.cache.background() }
-    fun foreground() {inForeground=true;remote.start();media.cache.foreground();context?.takeIf{it.api.sessionHealth.value?.code==SessionHealthCode.EXPIRED}?.let{recoverSession(it)}}
+    fun foreground() {inForeground=true;remote.start();media.cache.foreground();media.syncPendingDownloads();context?.takeIf{it.api.sessionHealth.value?.code==SessionHealthCode.EXPIRED}?.let{recoverSession(it)}}
     override fun onCleared() {
         remote.stop(); media.release(); imageLoader.shutdown()
         val bound = context

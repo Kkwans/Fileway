@@ -7,7 +7,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-const val ZIP_EXPORT_TYPE = "fileway.zip-export"
 data class ZipExportPlan(val files: List<ResourceRef>, val parentPath: String, val parentWire: String, val suggestedName: String) {
     fun identity(): String = JSONObject().put("version", 1).put("wires", JSONArray(files.map { it.wirePath })).toString()
 }

@@ -41,6 +41,7 @@ fun TvMediaSourcePicker(
     onDismiss: () -> Unit,
     onConfirm: (editionId: String, sourceId: String) -> Unit,
     onRecover: ((sourceId: String) -> Unit)? = null,
+    onDownload: ((editionId: String, sourceId: String) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
 ) {
@@ -133,6 +134,9 @@ fun TvMediaSourcePicker(
                             selected = source.id == selectedSource?.id, applying = state.applying,
                             onSelect = { selectedSourceId = source.id },
                             onRecover = onRecover?.let { { it(source.id) } })
+                        if (source.available && onDownload != null) MediaAction("下载此版本", {
+                            edition?.id?.let { onDownload(it, source.id) }
+                        }, icon = Art.drawable.fileway_ic_download, enabled = !state.applying)
                     }
                     if (state.loading && !edition?.sources.isNullOrEmpty()) item(key = "loading-more") {
                         MediaInlineLoading("正在加载更多片源…")

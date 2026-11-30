@@ -8,6 +8,9 @@ import androidx.media3.common.MimeTypes
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.download.DownloadPlaybackProgress
+import io.github.kkwans.nasfilebrowser.download.DownloadRecord
+import io.github.kkwans.nasfilebrowser.download.MediaDownloadProgress
 import io.github.kkwans.nasfilebrowser.player.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -97,6 +100,9 @@ class TvMediaController(
     }
     private var catalogLease: CatalogPlaybackLease? = null
     private var catalogProgress: CatalogWatchReporter? = null
+    private var localDownload: DownloadRecord? = null
+    private var localDownloadJob: kotlinx.coroutines.Job? = null
+    private var pendingDownloadSync: kotlinx.coroutines.Job? = null
 
     init {
         player.checkpoint = { catalogProgress?.capture(player.state.value, immediate = true) }
@@ -134,6 +140,60 @@ class TvMediaController(
     private var pendingNativeAudio: Int? = null
 
     fun open(file: ResourceRef, candidates: List<ResourceRef>) = openMedia(file,candidates,null)
+    fun syncPendingDownloads() {
+        val owner = current() ?: return
+        if (pendingDownloadSync?.isActive == true) return
+        pendingDownloadSync = scope.launch {
+            try {
+                val records = TvDatabase.get(application).downloads().observe().first()
+                    .filter { it.mediaDownload }.associateBy { it.mediaProgressKey }
+                for (snapshot in history.pending(owner.account)) {
+                    val record = records[snapshot.resourceKey] ?: continue
+                    runCatching { MediaDownloadProgress.synchronize(owner.api, history, record, snapshot) }
+                }
+            } finally { pendingDownloadSync = null }
+        }
+    }
+    fun openLocal(record: DownloadRecord) {
+        val owner = current()
+        val expected = ++epoch
+        operation?.cancel(); watcher?.cancel(); prefetch?.cancel()
+        catalogSelection = null
+        val file = ResourceRef("", "", record.name, false, record.type, record.expectedSize, record.modified, record.id)
+        mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true)
+        operation = scope.launch {
+            try {
+                saveProgress()
+                localDownloadJob?.join()
+                localDownload = null
+                lock.withLock {
+                    disposeBinding()
+                    if (epoch != expected || current() !== owner) return@withLock
+                    check(record.complete && record.localUri.isNotEmpty()) { "下载完成后可离线播放" }
+                    val bound = owner?.takeIf { it.account.key == record.accountKey }
+                    val remote = bound?.let { withTimeoutOrNull(2500) { MediaDownloadProgress.remote(it.api, record) } }
+                    val account = bound?.account ?: TvDatabase.get(application).profiles().account(record.accountKey)
+                    val local = account?.let { history.local(it, record.mediaProgressKey, record.progressIdentity) }
+                    val legacy = DownloadPlaybackProgress.snapshot(record, record.progressIdentity)
+                    val effective = listOfNotNull(local, legacy).maxByOrNull { it.updatedAt }
+                    val start = DownloadPlaybackProgress.resume(effective, remote, record.positionMs, record.progressUpdatedAt, record.progressIdentity)
+                    val uri = android.net.Uri.fromFile(java.io.File(record.localUri)).toString()
+                    player.open(uri, start, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                    localDownload = record
+                    lastSaved = null
+                    mutable.update { it.copy(busy = false, notice = if (remote == null) "离线续播已保存，联网后自动同步" else "续播已同步") }
+                    watcher = scope.launch {
+                        player.state.collect { snapshot ->
+                            if (epoch == expected && snapshot.canSavePosition) saveLocalDownload(record, snapshot.positionMs, snapshot.durationMs, bound)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (epoch == expected) mutable.update { it.copy(busy = false, error = failure.message ?: "无法打开离线视频") }
+            }
+        }
+    }
     internal fun openCatalog(repo: MediaLibraryRepository, item: MediaCatalogVariant, fromStart: Boolean = false,
         checkpoint: MediaCatalogContinue? = null, restore: DecoderRestore? = null,
         externalSubtitle: ResourceRef? = null) {
@@ -1440,11 +1500,17 @@ class TvMediaController(
     fun imageReady(resourceKey:String,expected:Long) { if(epoch==expected&&mutable.value.file?.mediaKey==resourceKey)mutable.update{it.copy(imageReady=true)} }
     fun navigateQueue(delta: Int) { val queue = state.value.queue ?: return; queue.select(queue.index + delta)?.let { open(it.current, it.items) } }
     fun retry() {
+        localDownload?.let { openLocal(it); return }
         catalogSelection?.let { openCatalog(it.repository, it.variant, it.fromStart, it.checkpoint); return }
         val value = state.value
         value.file?.let { open(it, value.queue?.items ?: listOf(it)) }
     }
     private fun saveProgress() {
+        localDownload?.let { record ->
+            val value = player.state.value
+            if (value.canSavePosition) saveLocalDownload(record, value.positionMs, value.durationMs, current()?.takeIf { it.account.key == record.accountKey })
+            return
+        }
         val source = binding ?: return
         val value = player.state.value
         if (!value.canSavePosition) return
@@ -1453,6 +1519,24 @@ class TvMediaController(
         source.writer.submit(PlaybackSnapshot(source.owner.account.key, source.file.mediaKey, source.identity, source.file.path, source.file.wirePath, source.file.name,
             position, duration, System.currentTimeMillis(), ProgressSync.PENDING))
         lastSaved = position to duration; lastSaveAt = SystemClock.elapsedRealtime()
+    }
+    private fun saveLocalDownload(record: DownloadRecord, position: Long, duration: Long, bound: SessionContext?) {
+        if (lastSaved == (position to duration) || duration <= 0 && position <= 0) return
+        lastSaved = position to duration
+        val now = System.currentTimeMillis()
+        val updated = record.copy(positionMs = position, durationMs = duration, progressUpdatedAt = now)
+        localDownload = updated
+        val previous = localDownloadJob
+        localDownloadJob = scope.launch {
+            previous?.join()
+            val database = TvDatabase.get(application)
+            database.downloads().playback(record.id, position, duration, record.progressIdentity, now)
+            val snapshot = DownloadPlaybackProgress.snapshot(updated, record.progressIdentity)
+            if (snapshot != null) {
+                history.save(snapshot)
+                bound?.let { runCatching { MediaDownloadProgress.synchronize(it.api, history, record, snapshot) } }
+            }
+        }
     }
     fun setVideoDecodePolicy(value: VideoDecodePolicy) {
         val source = binding
@@ -1491,6 +1575,8 @@ class TvMediaController(
         val oldOperation = operation; val oldSubtitle = subtitleJob; val oldWatcher = watcher; val oldPrefetch = prefetch
         oldOperation?.cancelAndJoin(); oldSubtitle?.cancelAndJoin(); oldWatcher?.cancelAndJoin(); oldPrefetch?.cancel()
         lock.withLock { if (epoch == expected) disposeBinding(closeUi=true) }
+        localDownloadJob?.join()
+        localDownload = null
         if (epoch == expected) mutable.update { TvMediaState(mode = it.mode) }
     }
 
@@ -1498,7 +1584,7 @@ class TvMediaController(
     private suspend fun disposeBinding(closeUi:Boolean=false) {
         catalogProgress?.capture(player.state.value, immediate = true)
         catalogProgress = null
-        saveProgress(); binding?.subtitleAssets?.close(); binding?.writer?.close(); binding = null; player.stop()
+        saveProgress(); localDownload = null; binding?.subtitleAssets?.close(); binding?.writer?.close(); binding = null; player.stop()
         // Restore browsing before waiting for lease/cache IO. The old surface
         // must not stay visible while its retired cache files are removed.
         if(closeUi)mutable.update{TvMediaState(mode=it.mode)}

@@ -13,7 +13,7 @@ import java.io.File
 import java.security.MessageDigest
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal object MediaDownloadPoster {
+object MediaDownloadPoster {
     private const val maxBytes = 4L * 1024 * 1024
 
     suspend fun cache(context: Context, session: SessionContext, endpoint: String, key: String): String? = withContext(Dispatchers.IO) {

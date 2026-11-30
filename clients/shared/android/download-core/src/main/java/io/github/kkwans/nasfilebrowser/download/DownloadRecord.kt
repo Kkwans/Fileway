@@ -3,6 +3,8 @@ package io.github.kkwans.nasfilebrowser.download
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
+const val ZIP_EXPORT_TYPE = "fileway.zip-export"
+
 /** Download ownership survives profile removal; deleting a profile never deletes local files. */
 @Entity(tableName = "downloads", indices = [Index(value = ["jobId"], unique = true), Index(value = ["accountKey", "createdAt"])])
 data class DownloadRecord(@PrimaryKey val id: String, val jobId: Int, val accountKey: String, val profileId: String,

@@ -8,7 +8,7 @@ import io.github.kkwans.nasfilebrowser.data.RemotePlayback
 import org.json.JSONObject
 import java.net.URLEncoder
 
-internal object MediaDownloadProgress {
+object MediaDownloadProgress {
     private fun endpoint(record: DownloadRecord): String = buildString {
         append("/api/media-library/v1/libraries/").append(URLEncoder.encode(record.mediaLibraryId, "UTF-8"))
         append("/items/").append(URLEncoder.encode(record.mediaItemId, "UTF-8"))

@@ -31,10 +31,12 @@ import io.github.kkwans.fileway.tv.TvRemoteDialogKeys
 import io.github.kkwans.fileway.tv.tvTextStyle
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.LinkedHashMap
 import java.util.Locale
@@ -49,6 +51,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
     currentSourceId: () -> String?,
     onSettings: (() -> Unit)? = null,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?) -> Unit,
+    onDownload: (List<MediaDownloadRequest>) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
 ) {
     val interactive = LocalTvInteractive.current
@@ -97,6 +100,8 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         var initialFocusRequested by remember { mutableStateOf(false) }
         var focusedDetail by remember { mutableStateOf<String?>(null) }
         var startFromBeginning by remember { mutableStateOf(false) }
+        var downloadBusy by remember { mutableStateOf(false) }
+        var downloadError by remember { mutableStateOf<String?>(null) }
         var watchMenu by remember { mutableStateOf<MediaCatalogContinue?>(null) }
         var searching by rememberSaveable { mutableStateOf(false) }
     var ugreenOpen by rememberSaveable { mutableStateOf(false) }
@@ -190,6 +195,33 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                 val ref = MediaCatalogPersonRef(targetLibrary, personId)
                 personPage = ref; route.openPerson(ref, name); searching = true; creditsPage = false
                 item = null; library = null; season = null
+            }
+        }
+        fun downloadVariant(variant: MediaCatalogVariant, target: MediaCatalogRef) {
+            val episode = route.episodes.firstOrNull { it.ref == target }
+            val work = route.detail?.card
+            onDownload(listOf(MediaDownloadRequest(
+                libraryId = target.libraryId, itemId = target.itemId,
+                editionId = variant.editionId, variantId = variant.variantId, bindingId = variant.bindingId,
+                fileRevision = variant.fileRevision, identityEpoch = variant.identityEpoch,
+                workId = if (episode != null) itemId ?: target.itemId else target.itemId,
+                workTitle = work?.title ?: episode?.card?.title ?: "影视下载",
+                posterEndpoint = work?.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() },
+                seasonId = episode?.seasonId, seasonNumber = episode?.seasonNumber,
+                episodeNumber = episode?.episodeNumber,
+            )))
+        }
+        fun prepareDownload(onlySeason: Boolean) {
+            if (downloadBusy) return
+            downloadBusy = true
+            downloadError = null
+            scope.launch {
+                try {
+                    val requests = route.prepareMediaDownloads(onlySeason)
+                    onDownload(requests)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { downloadError = failure.message ?: "无法准备下载，请重试" }
+                finally { downloadBusy = false }
             }
         }
         fun playContinue(entry: MediaCatalogContinue, fromStart: Boolean) {
@@ -454,6 +486,8 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             MediaAction(if (route.seasonsLoading) "正在加载季…" else "加载更多季",
                                 { route.loadSeasons(false) }, enabled = !route.seasonsLoading)
                         }
+                        if (downloadBusy) MediaInlineLoading("正在准备下载片源…")
+                        downloadError?.let { MediaStatus(it, { downloadError = null }) }
                         TvMediaDetail(TvMediaDetailState(session.owner,
                             item = if (card != null) tvCard(card, art).copy(
                                 overview = detail?.fields?.get("plot")?.values?.firstOrNull(),
@@ -489,6 +523,13 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             onPlay = if (playable && reference != null) ({ play(reference) }) else null,
                             onPlayFromStart = if (playable && reference != null) ({ play(reference, fromStart = true) }) else null,
                             onSources = if (reference != null && canBrowseSources) ({ openSources(reference, TvMediaSourceIntent.BROWSE) }) else null,
+                            onDownload = if (reference != null && card?.actions?.can(MediaCatalogAction.PLAY) == true) ({
+                                val variant = defaultAvailableCatalogVariant(detailSources)
+                                if (variant != null) downloadVariant(variant, reference)
+                                else openSources(reference, TvMediaSourceIntent.BROWSE)
+                            }) else null,
+                            onDownloadSeason = if (reference != null && card?.structureKind == MediaItemKind.SERIES) ({ prepareDownload(true) }) else null,
+                            onDownloadSeries = if (reference != null && card?.structureKind == MediaItemKind.SERIES) ({ prepareDownload(false) }) else null,
                             onToggleFavorite = if (reference != null && card?.actions?.can(MediaCatalogAction.FAVORITE) == true) ({
                                 route.changeUserState(tvMediaKey(reference), userState?.revision, favorite = userState?.favorite != true)
                             }) else null,
@@ -556,6 +597,10 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                         intent = sourceJourney.currentIntent), onDismiss = ::closeSources,
                         onConfirm = ::confirmSource,
                         onRecover = route::recoverSource,
+                        onDownload = { editionId, sourceId ->
+                            route.variants.firstOrNull { it.editionId == editionId && tvVariantKey(it) == sourceId }
+                                ?.takeIf { it.available }?.let { downloadVariant(it, source) }
+                        },
                         onRetry = if (route.sourcesError != null) ({ route.loadSources(true) }) else null,
                         onMore = if (route.sourcesCursor != null) ({ route.loadSources(false) }) else null)
                 }
