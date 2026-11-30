@@ -601,8 +601,8 @@ import kotlin.coroutines.coroutineContext
                     val label = when (pendingKind) { "create" -> "创建媒体库"; "source" -> "添加来源"; "attest" -> "确认来源"; "scan", "setup-scan" -> "启动扫描"; else -> "上次操作" }
                     MediaProblemCard(MediaProblem("${label}尚待确认", "请先确认结果，避免重复提交。", "确认上次操作"), ::confirmPending)
                 }
-                if (busy) item(key = "busy") { MediaLoading("正在处理，请稍候") }
-                if (loading) item(key = "loading") { MediaLoading("正在读取媒体库") }
+                if (busy) item(key = "busy") { PhoneDetailLoading("正在处理，请稍候") }
+                if (loading) item(key = "loading") { PhoneDetailLoading("正在读取媒体库") }
                 if (auxiliaryLoading) item(key = "auxiliary-loading") { PhoneDetailLoading("正在读取扫描服务与记录") }
                 when (screen) {
                     "libraries" -> {
@@ -839,7 +839,7 @@ import kotlin.coroutines.coroutineContext
                         }
                     }
                     "directory" -> {
-                        if (!directoryVerified && browseError == null) item(key = "browse-loading") { MediaLoading("正在读取文件夹") }
+                        if (!directoryVerified && browseError == null) item(key = "browse-loading") { PhoneDetailLoading("正在读取文件夹") }
                         browseError?.let { message -> item(key = "browse-error") {
                             MediaProblemCard(MediaProblem("无法读取文件夹", message, "重试"), { browseError = null; browseRefresh++ })
                         } }
