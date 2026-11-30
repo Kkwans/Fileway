@@ -38,6 +38,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -61,6 +63,7 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
     val checkFocus = remember { FocusRequester() }
     var directoryDraft by remember(state.directory) { mutableStateOf(state.directory) }
     var directoryError by remember { mutableStateOf<String?>(null) }
+    var directoryOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(interactive) {
         if (interactive) {
@@ -78,11 +81,17 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TvToolbarAction("返回设置", Art.drawable.fileway_ic_arrow_back, onBack)
             Text("应用更新", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            TvButton("安装包目录", {
+                directoryDraft = state.directory
+                directoryError = null
+                directoryOpen = true
+            }, enabled = !state.busy)
             TvButton(
                 when {
                     state.transferring -> "取消下载"
@@ -109,28 +118,6 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item("status") { TvUpdateStatus(state) }
-            item("directory") {
-                Column(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, TvShape).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("安装包目录", style = MaterialTheme.typography.titleMedium)
-                    Text("默认保存到 Documents/Fileway。可填写 Documents 或 Download 下的自定义目录；安装不依赖文件选择器。",
-                        style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TvField("目录", directoryDraft, { directoryDraft = it; directoryError = null },
-                            Modifier.weight(1f))
-                        TvButton("应用目录", {
-                            if (model.updates.setDirectory(directoryDraft)) directoryError = null
-                            else directoryError = "请输入 Documents 或 Download 下的有效目录"
-                        }, enabled = !state.busy)
-                    }
-                    directoryError?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
             items(state.offers, key = { it.manifest.channel }) { offer ->
                 val selected = state.selected == offer
                 val manifest = offer.manifest
@@ -178,6 +165,59 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
                         }, enabled = selected && state.transferring || !state.busy && (selected || state.phase != TvUpdatePhase.WAITING_INSTALL))
                     }
                 }
+            }
+        }
+        if (directoryOpen) TvUpdateDirectoryDialog(
+            directory = directoryDraft,
+            error = directoryError,
+            enabled = !state.busy,
+            onDirectory = { directoryDraft = it; directoryError = null },
+            onDismiss = { directoryOpen = false },
+            onApply = {
+                if (model.updates.setDirectory(directoryDraft)) {
+                    directoryError = null
+                    directoryOpen = false
+                } else directoryError = "请输入 Documents 或 Download 下的有效目录"
+            },
+        )
+    }
+}
+
+@Composable
+private fun TvUpdateDirectoryDialog(
+    directory: String,
+    error: String?,
+    enabled: Boolean,
+    onDirectory: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    val interactive = LocalTvInteractive.current
+    LaunchedEffect(interactive) {
+        if (interactive) {
+            withFrameNanos {}
+            focus.requestFocus()
+        }
+    }
+    Dialog(onDismissRequest = { if (interactive) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        if (interactive) TvRemoteDialogKeys(onDismiss)
+        Column(
+            Modifier.widthIn(max = 720.dp).background(MaterialTheme.colorScheme.surface, TvShape).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("安装包目录", style = MaterialTheme.typography.titleLarge)
+            Text("默认保存到 Documents/Fileway。可填写 Documents 或 Download 下的自定义目录；安装不依赖文件选择器。",
+                style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+            TvField("目录", directory, onDirectory, Modifier.fillMaxWidth().focusRequester(focus))
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f))
+                TvButton("取消", onDismiss, enabled = enabled)
+                TvButton("应用目录", onApply, enabled = enabled)
             }
         }
     }

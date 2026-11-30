@@ -63,6 +63,7 @@ fun TvMediaHome(
     val rows = state.rows.mapNotNull { row -> tvMediaHomeRowShelf(row)?.let { row.rowId to it } }
         .filter { (_, shelf) -> tvMediaShelfVisible(shelf) }
     val hasContent = state.featured.isNotEmpty() || state.continuing.isNotEmpty() || rows.isNotEmpty() || shelves.isNotEmpty()
+    val initialLoading = state.loading
     val currentOnMoreShelf by rememberUpdatedState(onMoreShelf)
     LaunchedEffect(scrollState, catalog?.hasMore, catalog?.loading, catalog?.error, onMoreShelf != null) {
         if (catalog?.hasMore != true || catalog.loading || catalog.error != null || onMoreShelf == null) return@LaunchedEffect
@@ -77,13 +78,15 @@ fun TvMediaHome(
         val catalogRows = catalog?.let { tvMediaCatalogRows(it.items, catalogColumns) }.orEmpty()
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(MediaLayout.sectionGap)) {
-            if (state.featured.isEmpty()) item(key = "navigation") { navigation() }
+            item(key = "navigation") { navigation() }
             if (state.featured.isNotEmpty()) item(key = "featured") {
                 MediaFeaturedCarousel(state.scopeKey, state.featured.take(5), imageLoader, onItem, onPlay,
-                    autoRotate, interactionPaused, navigation)
+                    autoRotate, interactionPaused)
+            } else if (initialLoading) item(key = "featured-skeleton") {
+                MediaHeroSkeleton()
             }
             if (state.error != null) item(key = "status-error") { MediaStatus(state.error, onRetry, compact = hasContent) }
-            if (state.continuing.isNotEmpty() || state.continueLoading || state.continueError != null || state.continueHasMore) item(key = "continue") {
+            if (state.continuing.isNotEmpty() || state.continueLoading || state.continueError != null || state.continueHasMore || initialLoading) item(key = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MediaSectionTitle("继续观看")
                     state.continueError?.let { MediaStatus(it, onRetryContinue, compact = true) }
@@ -101,19 +104,36 @@ fun TvMediaHome(
                             }
                         }
                     }
-                    if (state.continueLoading && state.continuing.isEmpty()) MediaLoadingStatus("正在读取观看进度…", compact = true)
+                    if (state.continuing.isEmpty() && (initialLoading || state.continueLoading)) MediaContinueSkeleton()
                 }
             }
             items(rows, key = { "row:${it.first}" }) { (rowId, shelf) ->
-                MediaShelf(shelf, imageLoader, onItem,
+                if (shelf.items.isEmpty() && shelf.loading) {
+                    MediaShelfSkeleton(shelf.title, mediaCardWidth(maxWidth, 128.dp, 6))
+                } else MediaShelf(shelf, imageLoader, onItem,
                     onRetry = onRetryRow?.let { { it(rowId) } },
                     onMore = onMoreRow?.let { { it(rowId) } })
+            }
+            if (initialLoading) {
+                val presentRows = rows.mapTo(mutableSetOf()) { it.first }
+                listOf(MediaCatalogRowId.RECENTLY_ADDED, MediaCatalogRowId.RECENTLY_UPDATED_SERIES)
+                    .filterNot(presentRows::contains)
+                    .forEach { rowId ->
+                        item(key = "row:$rowId") {
+                            MediaShelfSkeleton(if (rowId == MediaCatalogRowId.RECENTLY_ADDED) "最近入库" else "最近更新剧集",
+                                mediaCardWidth(maxWidth, 128.dp, 6))
+                        }
+                    }
+            }
+            if (initialLoading && !showCatalog) item(key = "shelf:catalog:header") {
+                MediaCatalogSkeleton(catalogWidth)
             }
             state.shelves.forEach { shelf ->
                 if (shelf.id == "catalog") {
                     if (showCatalog) {
                         item(key = "shelf:catalog:header") {
-                            MediaCatalogHeader(shelf, state.categories, state.selectedCategory,
+                            if (shelf.items.isEmpty() && shelf.loading) MediaCatalogSkeleton(catalogWidth)
+                            else MediaCatalogHeader(shelf, state.categories, state.selectedCategory,
                                 onRetryShelf?.let { { it(shelf.id) } }, onCategory)
                         }
                         catalogRows.forEachIndexed { index, row ->
@@ -131,7 +151,6 @@ fun TvMediaHome(
                     MediaShelf(shelf, imageLoader, onItem, onRetryShelf)
                 }
             }
-            if (state.loading && !hasContent) item(key = "loading") { MediaLoadingStatus("正在加载片库…") }
             if (!hasContent && !state.loading && state.error == null) item(key = "empty") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset, vertical = 64.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -140,6 +159,81 @@ fun TvMediaHome(
                     if (onManageLibrary != null) MediaAction("管理片库", onManageLibrary,
                         primary = true, icon = Art.drawable.fileway_ic_library)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaHeroSkeleton() {
+    val colors = LocalMediaColors.current
+    Column(
+        Modifier.fillMaxWidth().height(340.dp).background(colors.surface, MediaLayout.shape).padding(MediaLayout.pageInset),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(Modifier.width(96.dp).height(14.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+        Box(Modifier.width(300.dp).height(38.dp).background(colors.raised, RoundedCornerShape(6.dp)))
+        Box(Modifier.width(420.dp).height(18.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+        Box(Modifier.width(360.dp).height(18.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.width(148.dp).height(48.dp).background(colors.raised, MediaLayout.shape))
+            Box(Modifier.width(112.dp).height(48.dp).background(colors.raised, MediaLayout.shape))
+        }
+    }
+}
+
+@Composable
+private fun MediaContinueSkeleton() {
+    val colors = LocalMediaColors.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = mediaCardWidth(maxWidth, 200.dp, 4)
+        Row(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset),
+            horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
+            repeat(4) {
+                Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(colors.raised, MediaLayout.shape))
+                    Box(Modifier.fillMaxWidth(.72f).height(40.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                    Box(Modifier.fillMaxWidth(.46f).height(20.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                    Box(Modifier.fillMaxWidth(.58f).height(16.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaShelfSkeleton(title: String, width: Dp) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MediaSectionTitle(title)
+        MediaPosterSkeletonRow(width, 6)
+    }
+}
+
+@Composable
+private fun MediaCatalogSkeleton(width: Dp) {
+    val colors = LocalMediaColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MediaSectionTitle("我的片库")
+        Row(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(4) {
+                Box(Modifier.width(88.dp).height(48.dp).background(colors.raised, MediaLayout.shape))
+            }
+        }
+        repeat(2) { MediaPosterSkeletonRow(width, 6) }
+    }
+}
+
+@Composable
+private fun MediaPosterSkeletonRow(width: Dp, count: Int) {
+    val colors = LocalMediaColors.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset),
+        horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
+        repeat(count) {
+            Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth().height(width * 1.5f).background(colors.raised, MediaLayout.shape))
+                Box(Modifier.fillMaxWidth(.82f).height(40.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                Box(Modifier.fillMaxWidth(.48f).height(20.dp).background(colors.raised, RoundedCornerShape(4.dp)))
             }
         }
     }
@@ -197,7 +291,6 @@ private fun MediaCatalogGridRow(items: List<TvMediaCard>, width: Dp, imageLoader
 private fun MediaFeaturedCarousel(
     scopeKey: String, entries: List<TvMediaCard>, imageLoader: ImageLoader,
     onItem: (String) -> Unit, onPlay: ((String) -> Unit)?, autoRotate: Boolean, interactionPaused: Boolean,
-    navigation: @Composable () -> Unit,
 ) {
     val colors = LocalMediaColors.current
     var activeId by rememberSaveable(scopeKey) { mutableStateOf(tvMediaFeaturedInitialId(entries)) }
@@ -230,7 +323,6 @@ private fun MediaFeaturedCarousel(
         key(scopeKey, "invalidated-feature") {
             Column(Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                navigation()
                 Column(Modifier.padding(horizontal = MediaLayout.pageInset, vertical = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("最近入库内容已更新", style = MediaType.sectionTitle, color = colors.text)
@@ -246,7 +338,6 @@ private fun MediaFeaturedCarousel(
     Box(Modifier.fillMaxWidth().onFocusChanged { containsFocus = it.hasFocus }.focusGroup()) {
         MediaHeroCanvas(current, imageLoader, Modifier.matchParentSize())
         Column(Modifier.fillMaxWidth()) {
-            navigation()
         Column(Modifier.fillMaxWidth().heightIn(min = if (current.backdrop != null || current.poster != null) 260.dp else 180.dp)
             .padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
