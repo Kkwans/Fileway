@@ -65,7 +65,7 @@ android {
         minSdk = 28
         targetSdk = 37
         versionCode = 22
-        versionName = "0.10.6-RC1"
+        versionName = "0.10.6"
         buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
         buildConfigField("boolean", "HAS_FFMPEG_AUDIO", hasFfmpegAudio.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
