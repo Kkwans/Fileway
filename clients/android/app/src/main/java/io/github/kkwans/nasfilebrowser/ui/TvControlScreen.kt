@@ -664,15 +664,17 @@ private fun TvPhonePages(
     }
 }
 
+internal fun tvConnectionStatusLabel(phase: RemotePhase, snapshotAvailable: Boolean): String = when (phase) {
+    RemotePhase.OFFLINE -> "未连接"
+    RemotePhase.PAIRING -> "正在配对"
+    RemotePhase.CONNECTING -> "正在连接"
+    RemotePhase.CONNECTED -> if (snapshotAvailable) "已连接" else "正在同步"
+    RemotePhase.BUSY -> "连接暂不可用"
+    RemotePhase.FAILED -> "连接失败"
+}
+
 private fun tvConnectionSubtitle(connection:RemoteConnectionState):String {
-    val status=when(connection.phase){
-        RemotePhase.OFFLINE->"未连接"
-        RemotePhase.PAIRING->"正在配对"
-        RemotePhase.CONNECTING->"正在连接"
-        RemotePhase.CONNECTED->"已连接"
-        RemotePhase.BUSY->"连接暂不可用"
-        RemotePhase.FAILED->"连接失败"
-    }
+    val status = tvConnectionStatusLabel(connection.phase, connection.snapshot != null)
     return connection.device?.name?.takeIf { it.isNotBlank() }?.let { "$status · $it" } ?: status
 }
 
