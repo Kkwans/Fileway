@@ -120,9 +120,7 @@ fun TvMediaSourcePicker(
                             style = MediaType.body, color = colors.secondary)
                     }
                     if (state.loading && edition?.sources.isNullOrEmpty()) item(key = "loading") {
-                        Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
-                            MediaLoadingStatus("正在读取片源…", compact = true)
-                        }
+                        MediaInlineLoading("正在读取片源…")
                     }
                     if (state.error != null) item(key = "error") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -137,9 +135,7 @@ fun TvMediaSourcePicker(
                             onRecover = onRecover?.let { { it(source.id) } })
                     }
                     if (state.loading && !edition?.sources.isNullOrEmpty()) item(key = "loading-more") {
-                        Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
-                            MediaLoadingStatus("正在加载更多片源…", compact = true)
-                        }
+                        MediaInlineLoading("正在加载更多片源…")
                     }
                     if (onMore != null && !state.loading && !state.applying) item(key = "more") {
                         MediaAction("加载更多片源", onMore)
