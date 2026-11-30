@@ -16,8 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -210,19 +208,6 @@ private fun TvMediaWorksGrid(
     moreLabel: String = "加载更多",
 ) {
     val gridState = rememberLazyGridState()
-    val currentOnMore by rememberUpdatedState(onMore)
-    LaunchedEffect(gridState, hasMore, loading, error, cards.isEmpty()) {
-        if (!hasMore || loading || error != null) return@LaunchedEffect
-        if (cards.isEmpty() && tvMediaShouldLoadEmptyPage(hasMore, loading, error)) {
-            currentOnMore()
-            return@LaunchedEffect
-        }
-        snapshotFlow {
-            (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to gridState.layoutInfo.totalItemsCount
-        }.collect { (lastVisible, itemCount) ->
-            if (tvMediaShouldLoadMore(lastVisible, itemCount, hasMore, loading, error)) currentOnMore()
-        }
-    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 160.dp),
         state = gridState,
