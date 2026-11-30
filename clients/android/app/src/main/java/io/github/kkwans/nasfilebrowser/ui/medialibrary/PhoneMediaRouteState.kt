@@ -67,6 +67,7 @@ internal class PhoneMediaRouteState(
     var creditsLoading by mutableStateOf(false); private set
     var creditsProblem by mutableStateOf<MediaProblem?>(null); private set
     var filter by mutableStateOf("all"); private set
+    var facetFilter by mutableStateOf(MediaCatalogFacetFilter()); private set
     var libraryFilter by mutableStateOf<String?>(null); private set
     var catalogSort by mutableStateOf(MediaCatalogSort.NEWEST); private set
     var detail by mutableStateOf<MediaCatalogDetail.Complete?>(null); private set
@@ -121,8 +122,9 @@ internal class PhoneMediaRouteState(
         listOf(homeJob, catalogJob, searchJob, peopleJob, filesJob, collectionsJob, collectionWorksJob, personWorksJob, creditsJob, detailJob, technicalJob, seasonsJob, episodesJob, sourcesJob, userStateJob).forEach { it?.cancel() }
     }
 
-    fun start(initialFilter: String) {
+    fun start(initialFilter: String, initialFacets: MediaCatalogFacetFilter = MediaCatalogFacetFilter()) {
         filter = initialFilter.takeIf { it in setOf("all", "movie", "series", "video") } ?: "all"
+        facetFilter = initialFacets
         refreshHome()
     }
 
@@ -172,6 +174,15 @@ internal class PhoneMediaRouteState(
 
     fun chooseLibrary(id: String?) {
         chooseQuery(id, filter)
+    }
+
+    fun chooseFacetFilter(value: MediaCatalogFacetFilter) {
+        if (value == facetFilter) return
+        facetFilter = value
+        loadCatalog(reset = true, discardCurrent = true)
+        if (searchedQuery.isNotBlank() && searchMode == MediaSearchMode.WORKS) {
+            loadSearch(reset = true, discardCurrent = true)
+        }
     }
 
     fun chooseSort(value: MediaCatalogSort) {
@@ -441,7 +452,7 @@ internal class PhoneMediaRouteState(
         val continuation = if (reset) null else searchCursor
         if (discardCurrent) { searchResults = emptyList(); searchCursor = null }
         searchLoading = true; searchProblem = null
-        val query = MediaCatalogQuery(libraryId = libraryFilter, query = searchedQuery, sort = MediaCatalogSort.ID, limit = 24)
+        val query = facetFilter.apply(MediaCatalogQuery(libraryId = libraryFilter, query = searchedQuery, sort = MediaCatalogSort.ID, limit = 24))
         searchJob = scope.launch {
             when (val result = repository.catalog(query, continuation)) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
@@ -467,10 +478,10 @@ internal class PhoneMediaRouteState(
         val continuation = if (reset) null else catalogCursor
         if (discardCurrent) { catalog = emptyList(); catalogCursor = null; catalogPageState = null }
         catalogLoading = true; catalogProblem = null
-        val query = MediaCatalogQuery(libraryId = libraryFilter, structureKind = when (filter) {
+        val query = facetFilter.apply(MediaCatalogQuery(libraryId = libraryFilter, structureKind = when (filter) {
             "movie" -> MediaCatalogFilterKind.MOVIE; "series" -> MediaCatalogFilterKind.SERIES
             "video" -> MediaCatalogFilterKind.VIDEO; else -> null
-        }, sort = catalogSort, limit = 24)
+        }, sort = catalogSort, limit = 24))
         catalogJob = scope.launch {
             when (val result = repository.catalog(query, continuation)) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {

@@ -77,6 +77,11 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         val homeScroll = rememberLazyListState()
         val detailScroll = rememberLazyListState()
         var filter by rememberSaveable { mutableStateOf("all") }
+        var filtersOpen by rememberSaveable { mutableStateOf(false) }
+        var facetGenre by rememberSaveable { mutableStateOf<String?>(null) }
+        var facetCountry by rememberSaveable { mutableStateOf<String?>(null) }
+        var facetYearFrom by rememberSaveable { mutableStateOf<Int?>(null) }
+        var facetYearTo by rememberSaveable { mutableStateOf<Int?>(null) }
         var library by rememberSaveable { mutableStateOf<String?>(null) }
         var item by rememberSaveable { mutableStateOf<String?>(null) }
         var season by rememberSaveable { mutableStateOf<String?>(null) }
@@ -121,7 +126,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
             restore(target?.id, target?.origin)
         }
         DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
-        LaunchedEffect(route) { route.start(filter) }
+        LaunchedEffect(route) { route.start(filter, MediaCatalogFacetFilter(facetGenre, facetCountry, facetYearFrom, facetYearTo)) }
         LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
         LaunchedEffect(route, route.home?.state, interactive, lifecycle) {
             if (interactive && lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
@@ -223,6 +228,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         }
         fun back() {
             when {
+                filtersOpen -> filtersOpen = false
                 ugreenOpen -> ugreenOpen = false
                 creditsPage -> { creditsPage = false; route.closeCredits(); restore(tvMediaDetailFocusId(libraryId, itemId), "detail-back") }
                 route.sourceRef != null -> closeSources()
@@ -253,6 +259,14 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
 
         TvMediaTheme {
             CompositionLocalProvider(LocalTvMediaFocusBinding provides focus) {
+                if (filtersOpen) TvMediaFilterDialog(route.facetFilter, { filtersOpen = false }) { value ->
+                    facetGenre = value.genre
+                    facetCountry = value.country
+                    facetYearFrom = value.yearFrom
+                    facetYearTo = value.yearTo
+                    route.selectFacetFilter(value)
+                    filtersOpen = false
+                }
                 if (ugreenOpen) {
                     TvMediaUGreenScreen(session, repository, imageLoader, art, { ugreenOpen = false }, onUGreenPlayback)
                 } else if (itemId == null || !route.supported) {
@@ -360,7 +374,8 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             selectedCategory = route.filter,
                             loading = route.checking, error = homeError,
                             emptyTitle = if (route.home?.state == MediaCatalogHomeState.NO_LIBRARIES) "还没有媒体库" else "片库还没有内容",
-                            emptyMessage = "请在手机端添加来源并完成扫描。"),
+                            emptyMessage = if (route.facetFilter.active) "没有符合筛选条件的作品，请调整类型、地区或年份。"
+                                else "请在手机端添加来源并完成扫描。"),
                             imageLoader, onItem = { id ->
                                 (rowCards + route.catalog + featured).firstOrNull { tvMediaKey(it.ref) == id }?.let {
                                     library = it.ref.libraryId; item = it.ref.itemId; season = null
@@ -395,7 +410,8 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                                 }, onSearch = if (route.home?.capabilities?.get("search") == true) ({
                                     route.chooseSearchMode(TvMediaSearchMode.WORKS)
                                     searching = true; homeAnchor = "search"; homeOrigin = "navigation"
-                                }) else null, onSettings = onSettings)
+                                }) else null, onSettings = onSettings,
+                                onFilters = { filtersOpen = true }, filterActive = route.facetFilter.active)
                             })
                     }
                     }

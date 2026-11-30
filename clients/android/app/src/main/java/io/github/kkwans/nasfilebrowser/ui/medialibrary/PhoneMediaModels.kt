@@ -41,6 +41,7 @@ internal data class PhoneMediaHomeState(val scopeKey: String, val featured: Medi
     val canManage: Boolean = false, val canSearch: Boolean = false, val canSearchCollections: Boolean = false,
     val carouselAutoAdvance: Boolean = true, val showFeatured: Boolean = true,
     val catalogSort: MediaCatalogSort = MediaCatalogSort.NEWEST, val density: PhoneMediaDensity = PhoneMediaDensity.COMFORTABLE,
+    val facetFilter: io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter = io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter(),
     val interactionBlocked: Boolean = false,
     val problem: MediaProblem? = null)
 
@@ -124,6 +125,7 @@ internal sealed interface PhoneMediaAction {
     data object ManageLibraries : PhoneMediaAction
     data object CreateLibrary : PhoneMediaAction
     data object Filters : PhoneMediaAction
+    data class SetFacetFilter(val filter: io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter) : PhoneMediaAction
     data class Sort(val sort: MediaCatalogSort) : PhoneMediaAction
     data class SetDensity(val density: PhoneMediaDensity) : PhoneMediaAction
     data class SetShowFeatured(val show: Boolean) : PhoneMediaAction

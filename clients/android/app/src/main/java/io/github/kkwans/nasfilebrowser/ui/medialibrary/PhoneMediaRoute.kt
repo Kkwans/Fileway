@@ -96,6 +96,11 @@ internal fun PhoneMediaRoute(
     var density by rememberSaveable(session.owner) { mutableStateOf(PhoneMediaDensity.COMFORTABLE) }
     var mediaTab by rememberSaveable(session.owner) { mutableStateOf("home") }
     var settingsReturnTab by rememberSaveable(session.owner) { mutableStateOf("home") }
+    var filtersOpen by rememberSaveable(session.owner) { mutableStateOf(false) }
+    var facetGenre by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
+    var facetCountry by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
+    var facetYearFrom by rememberSaveable(session.owner) { mutableStateOf<Int?>(null) }
+    var facetYearTo by rememberSaveable(session.owner) { mutableStateOf<Int?>(null) }
     var searching by rememberSaveable(session.owner) { mutableStateOf(false) }
     var personPage by remember(route) { mutableStateOf<MediaCatalogPersonRef?>(null) }
     var personReturnItem by remember(route) { mutableStateOf<String?>(null) }
@@ -127,7 +132,8 @@ internal fun PhoneMediaRoute(
     }
     DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
     LaunchedEffect(route) {
-        route.start(if (mediaTab == "categories") filter else "all")
+        route.start(if (mediaTab == "categories") filter else "all",
+            MediaCatalogFacetFilter(facetGenre, facetCountry, facetYearFrom, facetYearTo))
         if (mediaTab == "libraries") route.chooseLibrary(selectedLibrary)
     }
     LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
@@ -209,7 +215,8 @@ internal fun PhoneMediaRoute(
     }
 
     BackHandler {
-        if (ugreenOpen) ugreenOpen = false
+        if (filtersOpen) filtersOpen = false
+        else if (ugreenOpen) ugreenOpen = false
         else if (creditsPage || collectionPage != null && detailId == null || personPage != null && detailId == null || searching && detailId == null) back()
         else if (settings != null) closeSettings()
         else if (reviewItemId != null) back()
@@ -326,6 +333,15 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.SetCarouselAutoAdvance -> autoAdvance = intent.enabled
             is PhoneMediaAction.SetShowFeatured -> showFeatured = intent.show
             is PhoneMediaAction.SetDensity -> density = intent.density
+            PhoneMediaAction.Filters -> filtersOpen = true
+            is PhoneMediaAction.SetFacetFilter -> {
+                facetGenre = intent.filter.genre
+                facetCountry = intent.filter.country
+                facetYearFrom = intent.filter.yearFrom
+                facetYearTo = intent.filter.yearTo
+                route.chooseFacetFilter(intent.filter)
+                filtersOpen = false
+            }
             is PhoneMediaAction.Sort -> route.chooseSort(intent.sort)
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
             is PhoneMediaAction.JumpToEpisode -> {
@@ -537,7 +553,11 @@ internal fun PhoneMediaRoute(
                 showFeatured = showFeatured,
                 catalogSort = route.catalogSort,
                 density = density,
-                filterSummary = if (route.filter != "all") "已筛选" else null,
+                facetFilter = route.facetFilter,
+                filterSummary = listOfNotNull(
+                    if (route.filter != "all") "已筛选" else null,
+                    phoneMediaFacetSummary(route.facetFilter)
+                ).joinToString(" · ").takeIf(String::isNotBlank),
                 problem = route.homeProblem ?: when (home?.state) {
                     MediaCatalogHomeState.SCANNING -> MediaProblem("正在扫描媒体库", "已发现的内容会逐步显示。")
                     MediaCatalogHomeState.PARTIAL -> MediaProblem("部分内容仍在准备", "可以先浏览已加载的影视。")
@@ -556,6 +576,9 @@ internal fun PhoneMediaRoute(
                       if (target == "categories") filter else "all")
               }
             }
+        }
+        if (filtersOpen) PhoneMediaFilterDialog(route.facetFilter, { filtersOpen = false }) { value ->
+            action(PhoneMediaAction.SetFacetFilter(value))
         }
         route.sourceRef?.let { ref ->
             PhoneMediaSourcePicker(PhoneMediaSourcesState(

@@ -25,6 +25,7 @@ internal class TvMediaRouteState(
     var homeRows by mutableStateOf<List<TvMediaHomeRowState<MediaCatalogCard>>>(emptyList()); private set
     var homeError by mutableStateOf<String?>(null); private set
     var filter by mutableStateOf("all"); private set
+    var facetFilter by mutableStateOf(MediaCatalogFacetFilter()); private set
     var catalog by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
     var catalogLoading by mutableStateOf(false); private set
     var catalogError by mutableStateOf<String?>(null); private set
@@ -116,8 +117,9 @@ internal class TvMediaRouteState(
 
     fun close() { (listOf(homeJob, catalogJob, searchJob, peopleJob, filesJob, collectionsJob, collectionWorksJob, personWorksJob, detailJob, technicalJob, creditsJob, seasonsJob, episodesJob, sourcesJob, sourceRecoveryJob, userStateJob) + homeRowJobs.values).forEach { it?.cancel() } }
 
-    fun start(savedFilter: String) {
+    fun start(savedFilter: String, savedFacets: MediaCatalogFacetFilter = MediaCatalogFacetFilter()) {
         filter = savedFilter.takeIf { it in setOf("all", "movie", "series", "video") } ?: "all"
+        facetFilter = savedFacets
         refreshHome()
     }
 
@@ -215,6 +217,15 @@ internal class TvMediaRouteState(
             TvMediaSearchMode.PEOPLE -> loadPeople(true, discardCurrent = true)
             TvMediaSearchMode.FILES -> loadFiles(true, discardCurrent = true)
             TvMediaSearchMode.COLLECTIONS -> loadCollections(true, discardCurrent = true)
+        }
+    }
+
+    fun selectFacetFilter(value: MediaCatalogFacetFilter) {
+        if (value == facetFilter) return
+        facetFilter = value
+        loadCatalog(true)
+        if (searchedQuery.isNotBlank() && searchMode == TvMediaSearchMode.WORKS) {
+            loadSearch(true, discardCurrent = true)
         }
     }
 
@@ -412,7 +423,7 @@ internal class TvMediaRouteState(
         val continuation = if (reset) null else searchCursor
         if (discardCurrent) { searchResults = emptyList(); searchCursor = null }
         searchLoading = true; searchError = null
-        val query = MediaCatalogQuery(query = searchedQuery, sort = MediaCatalogSort.ID, limit = 24)
+        val query = facetFilter.apply(MediaCatalogQuery(query = searchedQuery, sort = MediaCatalogSort.ID, limit = 24))
         searchJob = scope.launch {
             when (val result = repository.catalog(query, continuation)) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
@@ -435,10 +446,10 @@ internal class TvMediaRouteState(
         if (!supported || (!reset && (catalogLoading || catalogCursor == null))) return
         catalogJob?.cancel(); val cursor = if (reset) null else catalogCursor
         if (discardCurrent) { catalog = emptyList(); catalogCursor = null }
-        val query = MediaCatalogQuery(structureKind = when (filter) {
+        val query = facetFilter.apply(MediaCatalogQuery(structureKind = when (filter) {
             "movie" -> MediaCatalogFilterKind.MOVIE; "series" -> MediaCatalogFilterKind.SERIES
             "video" -> MediaCatalogFilterKind.VIDEO; else -> null
-        }, sort = MediaCatalogSort.NEWEST, limit = 24)
+        }, sort = MediaCatalogSort.NEWEST, limit = 24))
         catalogLoading = true; catalogError = null
         catalogJob = scope.launch {
             when (val result = repository.catalog(query, cursor)) {

@@ -379,6 +379,7 @@ internal fun MediaLoadingStatus(message: String, compact: Boolean = false) {
 fun TvMediaTopBar(
     items: List<TvMediaNavigationItem>, selectedId: String?, onSelect: (String) -> Unit,
     onSearch: (() -> Unit)? = null, onSettings: (() -> Unit)? = null,
+    onFilters: (() -> Unit)? = null, filterActive: Boolean = false,
 ) {
     val colors = LocalMediaColors.current
     Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = 28.dp, bottom = 8.dp),
@@ -399,6 +400,9 @@ fun TvMediaTopBar(
         }
         if (onSearch != null) MediaIconAction("搜索", onSearch, Art.drawable.fileway_ic_search,
             modifier = Modifier.tvMediaReturnFocus("search", "navigation"))
+        if (onFilters != null) MediaQuietAction(if (filterActive) "已筛选" else "筛选", onFilters,
+            Modifier.tvMediaReturnFocus("filters", "navigation"), icon = Art.drawable.fileway_ic_filter,
+            selected = filterActive)
         if (onSettings != null) MediaIconAction("设置", onSettings, Art.drawable.fileway_ic_settings)
     }
 }

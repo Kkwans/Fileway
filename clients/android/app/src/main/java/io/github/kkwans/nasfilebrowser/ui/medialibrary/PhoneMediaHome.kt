@@ -278,6 +278,10 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             }
         }
         item {
+            FilterChip(selected = state.facetFilter.active, onClick = { onAction(PhoneMediaAction.Filters) },
+                label = { Text("筛选") }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+        item {
             Box {
                 FilterChip(selected = false, onClick = { sortMenu = true },
                     label = { Text(phoneMediaCatalogSortLabel(state.catalogSort), maxLines = 1) },
