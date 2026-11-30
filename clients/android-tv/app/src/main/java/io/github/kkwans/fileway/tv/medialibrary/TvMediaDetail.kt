@@ -168,7 +168,7 @@ fun TvMediaDetail(
                     if (state.error != null) MediaStatus(state.error, onRetry, compact = true)
                     if (state.userStateBusy) MediaInlineLoading("正在更新观看状态…")
                     if (state.userStateError != null) MediaStatus(state.userStateError, onRetryUserState, compact = true)
-                    if (state.loading) MediaLoadingStatus("正在更新影视资料…", compact = true)
+                    if (state.loading) MediaInlineLoading("正在更新影视资料…")
                 }
             }
         if (state.seasons.isNotEmpty() || state.seasonsHasMore || state.episodes.isNotEmpty() || state.episodesLoading || state.episodesError != null) item(key = "episodes") {
