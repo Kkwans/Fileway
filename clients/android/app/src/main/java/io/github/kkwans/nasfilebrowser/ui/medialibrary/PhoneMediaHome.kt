@@ -302,10 +302,11 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 }
 
 @Composable private fun PhonePosterSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
-        Box(Modifier.fillMaxWidth(.86f).height(20.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-        Box(Modifier.fillMaxWidth(.55f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth(.86f).height(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+        Box(Modifier.fillMaxWidth(.55f).height(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+        Box(Modifier.fillMaxWidth(.32f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
     }
 }
 

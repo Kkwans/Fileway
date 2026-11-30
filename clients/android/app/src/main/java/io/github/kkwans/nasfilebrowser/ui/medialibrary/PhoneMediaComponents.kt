@@ -239,13 +239,11 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
             }
         }
         Text(item.title, Modifier.padding(top = 8.dp).fillMaxWidth(), style = PhoneMediaType.itemTitle,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        mediaPosterSubtitle(item)?.let { subtitle ->
-            Text(subtitle, style = PhoneMediaType.secondary,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        item.availability?.let { Text(it, style = PhoneMediaType.badge,
-            color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.subtitle, style = PhoneMediaType.secondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.availability.orEmpty(), style = PhoneMediaType.badge,
+            color = MaterialTheme.colorScheme.error, minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
