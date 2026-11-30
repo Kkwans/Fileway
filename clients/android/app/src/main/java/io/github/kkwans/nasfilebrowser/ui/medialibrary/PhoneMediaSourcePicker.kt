@@ -74,8 +74,8 @@ internal fun phoneMediaDirectPlaySource(
             state.problem?.let { problem -> item(key = "problem") {
                 MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("sources")) })
             } }
-            if (state.loading && state.entries.isEmpty()) item(key = "loading") { MediaLoading("正在加载片源") }
-            if (state.busy) item(key = "resolving") { MediaLoading("正在确认片源") }
+            if (state.loading && state.entries.isEmpty()) item(key = "loading") { PhoneDetailLoading("正在加载片源") }
+            if (state.busy) item(key = "resolving") { PhoneDetailLoading("正在确认片源") }
             if (state.entries.isEmpty() && !state.loading && state.problem == null && !state.hasMore) item(key = "empty") {
                 FilewayEmptyState(R.drawable.ic_video, "暂无可用片源", "片源可能尚未完成扫描，或你已失去访问权限。")
             }
@@ -96,7 +96,7 @@ internal fun phoneMediaDirectPlaySource(
                 }
             }
             if (state.loading && state.entries.isNotEmpty()) item(key = "loading-more") {
-                MediaLoading("正在加载更多片源")
+                PhoneDetailLoading("正在加载更多片源")
             }
             if (state.hasMore && !state.loading) item(key = "more") {
                 TextButton(onClick = { onAction(PhoneMediaAction.LoadMore("sources")) },
@@ -108,7 +108,7 @@ internal fun phoneMediaDirectPlaySource(
             enabled = selectedAvailable && !state.busy && !state.loading,
             modifier = Modifier.fillMaxWidth().padding(horizontal = FilewaySpace.page, vertical = FilewaySpace.small)
                 .heightIn(min = 56.dp), shape = MaterialTheme.shapes.medium) {
-            Text("使用所选片源", style = PhoneMediaType.action)
+            Text(if (state.busy) "正在确认片源…" else "使用所选片源", style = PhoneMediaType.action)
         }
         Text("不同剪辑分别保留续播位置", style = PhoneMediaType.secondary,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
