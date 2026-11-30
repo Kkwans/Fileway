@@ -314,10 +314,15 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
         repeat(3) {
             item {
-                Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.width(272.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
-                    Box(Modifier.fillMaxWidth(.72f).height(20.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-                    Box(Modifier.fillMaxWidth(.48f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.fillMaxWidth(.72f).height(20.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+                            Box(Modifier.fillMaxWidth(.48f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+                        }
+                        Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+                    }
                 }
             }
         }
