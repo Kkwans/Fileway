@@ -54,4 +54,15 @@ class PhoneMediaDetailPresentationTest {
         assertEquals(backdrop, phoneMediaEpisodeImage(null, backdrop))
         assertNull(phoneMediaEpisodeImage(null, null))
     }
+
+    @Test
+    fun jumpEpisodeAcceptsOnlyValidNumbers() {
+        assertEquals(1, phoneEpisodeJumpNumber("1"))
+        assertEquals(42, phoneEpisodeJumpNumber("42"))
+        assertEquals(9999, phoneEpisodeJumpNumber("9999"))
+        assertNull(phoneEpisodeJumpNumber("0"))
+        assertNull(phoneEpisodeJumpNumber("10000"))
+        assertNull(phoneEpisodeJumpNumber("1.5"))
+        assertNull(phoneEpisodeJumpNumber("abc"))
+    }
 }

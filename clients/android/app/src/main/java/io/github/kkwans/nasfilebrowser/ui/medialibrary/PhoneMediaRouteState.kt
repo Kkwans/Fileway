@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 /** Only live, session-bound values and opaque cursors are kept here. */
+internal data class PhoneEpisodeJumpLookup(val episode: MediaCatalogEpisode?, val problem: MediaProblem?)
+
 internal class PhoneMediaRouteState(
     private val session: SessionContext,
     private val repository: MediaLibraryRepository,
@@ -93,6 +95,7 @@ internal class PhoneMediaRouteState(
     private var detailRef: MediaCatalogRef? = null
     private var detailCursor: MediaCatalogCursor? = null
     private var desiredSeason: String? = null
+    private var resolvedEpisode: MediaCatalogEpisode? = null
     private var homeJob: Job? = null
     private var capabilityKnown = false
     private var retryCatalogPage = false
@@ -505,11 +508,13 @@ internal class PhoneMediaRouteState(
         detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits()
         resetUserStateWrite()
         detailRef = null; detail = null; technical = null; detailCursor = null; selectedSeason = null
+        resolvedEpisode = null
         variants = emptyList(); variantsRef = null; sourcesCursor = null
     }
 
     fun loadDetail() {
         val ref = detailRef ?: return
+        resolvedEpisode = null
         detailJob?.cancel(); detailLoading = true; detailProblem = null
         val cursor = detailCursor
         detailJob = scope.launch {
@@ -635,6 +640,7 @@ internal class PhoneMediaRouteState(
     fun selectSeason(id: String) {
         val season = seasons.firstOrNull { it.ref.itemId == id } ?: return
         desiredSeason = id; selectedSeason = id
+        resolvedEpisode = null
         episodesJob?.cancel(); episodes = emptyList(); episodesCursor = null
         loadEpisodes(season, reset = true)
     }
@@ -664,6 +670,37 @@ internal class PhoneMediaRouteState(
             }
             coroutineContext.ensureActive(); episodesLoading = false
         }
+    }
+
+    fun episode(id: String): MediaCatalogEpisode? =
+        episodes.firstOrNull { key(it.ref) == id } ?: resolvedEpisode?.takeIf { key(it.ref) == id }
+
+    suspend fun findEpisode(seasonId: String, number: Int): PhoneEpisodeJumpLookup {
+        resolvedEpisode = null
+        if (number !in 1..9999) return PhoneEpisodeJumpLookup(null, MediaProblem("集数无效", "请输入 1–9999。", "重试"))
+        val ref = detailRef ?: return PhoneEpisodeJumpLookup(null, MediaProblem("影视详情已变化", "请重新打开影视详情。", "重试"))
+        val season = seasons.firstOrNull { it.ref.itemId == seasonId && it.series == ref }
+            ?: return PhoneEpisodeJumpLookup(null, MediaProblem("季列表已变化", "请重新选择季后重试。", "重试"))
+        if (selectedSeason != seasonId) return PhoneEpisodeJumpLookup(null, MediaProblem("当前季已变化", "请先选择目标季。", "重试"))
+        var cursor: MediaCatalogCursor? = null
+        repeat(100) {
+            when (val result = repository.episodes(ref, season, limit = 100, cursor = cursor)) {
+                is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    val page = result.value
+                    page.items.firstOrNull { it.episodeNumber == number.toLong() }?.let { episode ->
+                        resolvedEpisode = episode
+                        return PhoneEpisodeJumpLookup(episode, null)
+                    }
+                    val next = page.nextCursor ?: return PhoneEpisodeJumpLookup(null,
+                        MediaProblem("未找到第 $number 集", "当前季没有这个集数，或该集尚未收录。", "重试"))
+                    cursor = next
+                } else return PhoneEpisodeJumpLookup(null, MediaProblem("登录状态已变化", "请重新打开影视详情。", "重试"))
+                is MediaReadResult.Failure -> if (result.scope == repository.scope) {
+                    return PhoneEpisodeJumpLookup(null, problem(result.error, "无法查找剧集"))
+                } else return PhoneEpisodeJumpLookup(null, MediaProblem("登录状态已变化", "请重新打开影视详情。", "重试"))
+            }
+        }
+        return PhoneEpisodeJumpLookup(null, MediaProblem("剧集列表过长", "暂时无法定位该集，请稍后重试。", "重试"))
     }
 
     private fun loadTechnical(ref: MediaCatalogRef) {

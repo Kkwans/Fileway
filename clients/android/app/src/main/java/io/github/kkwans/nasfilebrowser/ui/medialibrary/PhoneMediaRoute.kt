@@ -46,8 +46,10 @@ import io.github.kkwans.nasfilebrowser.ui.readableSize
 import java.util.Locale
 import io.github.kkwans.fileway.design.R as Art
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun PhoneMediaRoute(
@@ -104,6 +106,8 @@ internal fun PhoneMediaRoute(
     var startFromBeginning by remember(route) { mutableStateOf(false) }
     var sourceSelection by remember(route) { mutableStateOf<PhoneMediaSourceSelection?>(null) }
     var pendingDirectPlay by remember(route) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var episodeJumpBusy by remember(route) { mutableStateOf(false) }
+    var episodeJumpProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
     val homeGrid = rememberLazyGridState()
     val libraryGrid = key(phoneMediaCatalogGridKey("libraries", route.libraryFilter, route.filter, route.catalogSort)) {
         rememberLazyGridState()
@@ -117,7 +121,7 @@ internal fun PhoneMediaRoute(
     fun playbackTitle(id: String?): String? = when {
         id == null -> null
         libraryId != null && detailId != null && key(repository.catalogRef(libraryId, detailId)) == id -> route.detail?.card?.title
-        else -> route.episodes.firstOrNull { key(it.ref) == id }?.let {
+        else -> route.episode(id)?.let {
             phoneMediaEpisodePlaybackTitle(route.detail?.card?.title.orEmpty(), it.episodeNumber, it.card.title)
         }
     }
@@ -139,7 +143,7 @@ internal fun PhoneMediaRoute(
         if (libraryId != null && detailId != null) route.openDetail(repository.catalogRef(libraryId, detailId), season)
         else route.closeDetail()
     }
-    LaunchedEffect(route.selectedSeason) { route.selectedSeason?.let { season = it } }
+    LaunchedEffect(route.selectedSeason) { route.selectedSeason?.let { season = it; episodeJumpProblem = null } }
     LaunchedEffect(route.supported, route.checking) {
         if (!route.supported && !route.checking && route.homeProblem != null) {
             item = null; library = null; season = null; parentItem = null; parentLibrary = null; parentSeason = null; reviewing = false
@@ -152,7 +156,7 @@ internal fun PhoneMediaRoute(
         val pending = pendingDirectPlay ?: return@LaunchedEffect
         val ref = if (libraryId != null && detailId != null && key(repository.catalogRef(libraryId, detailId)) == pending.first)
             repository.catalogRef(libraryId, detailId)
-        else route.episodes.firstOrNull { key(it.ref) == pending.first }?.ref
+        else route.episode(pending.first)?.ref
         if (ref == null) { pendingDirectPlay = null; return@LaunchedEffect }
         if (route.loadingSourcesFor(pending.first)) return@LaunchedEffect
         val sources = route.sourcesFor(pending.first).map { PhoneMediaPlaybackSource(variantKey(it), it.available, it.isDefault) }
@@ -219,7 +223,7 @@ internal fun PhoneMediaRoute(
         val detailRef = if (libraryId != null && detailId != null) repository.catalogRef(libraryId, detailId) else null
         fun source(id: String, fromStart: Boolean = false, playDirect: Boolean = false) {
             val ref = if (detailRef != null && key(detailRef) == id) detailRef
-            else route.episodes.firstOrNull { key(it.ref) == id }?.ref
+            else route.episode(id)?.ref
             if (ref != null) {
                 if (playDirect) {
                     val sources = route.sourcesFor(id).map { PhoneMediaPlaybackSource(variantKey(it), it.available, it.isDefault) }
@@ -324,6 +328,24 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.SetDensity -> density = intent.density
             is PhoneMediaAction.Sort -> route.chooseSort(intent.sort)
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
+            is PhoneMediaAction.JumpToEpisode -> {
+                episodeJumpBusy = true; episodeJumpProblem = null
+                scope.launch {
+                    try {
+                        val lookup = route.findEpisode(intent.seasonId, intent.number)
+                        if (detailRef == null || route.selectedSeason != intent.seasonId) {
+                            episodeJumpProblem = MediaProblem("当前季已变化", "请重新选择目标季。", "重试")
+                        } else if (lookup.episode != null) {
+                            source(key(lookup.episode.ref), playDirect = true)
+                        } else {
+                            episodeJumpProblem = lookup.problem
+                        }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {
+                        episodeJumpProblem = MediaProblem("无法查找剧集", "请检查连接后重试。", "重试")
+                    } finally { episodeJumpBusy = false }
+                }
+            }
             is PhoneMediaAction.Play -> if (intent.kind == MediaTargetKind.CONTINUE) {
                 watching.items.firstOrNull { it.id == intent.id && watching.removing != it.id }?.let {
                     onPlayback(it.variant, intent.fromStart, it, it.displayTitle)
@@ -448,7 +470,8 @@ internal fun PhoneMediaRoute(
             pages.SaveableStateProvider("media-detail/$libraryId/$detailId") {
                 val ref = repository.catalogRef(requireNotNull(libraryId), requireNotNull(detailId))
                 PhoneMediaDetail(route.detailState(session.owner, "$libraryId/$detailId")
-                    .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true),
+                    .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
+                        jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem),
                     imageLoader, action, subpage, rememberLazyListState())
             }
         } else if (searching && collectionPage != null) {

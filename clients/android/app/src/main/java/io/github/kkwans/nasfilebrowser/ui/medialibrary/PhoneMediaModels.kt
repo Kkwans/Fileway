@@ -65,7 +65,8 @@ internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, 
     val credits: MediaSection<MediaCredit> = MediaSection(), val seasons: List<MediaSeason> = emptyList(),
     val seasonsLoading: Boolean = false, val seasonsHasMore: Boolean = false, val seasonsProblem: MediaProblem? = null,
     val selectedSeason: String? = null, val episodes: MediaSection<MediaEpisode> = MediaSection(),
-    val episodeSummary: String? = null, val loading: Boolean = false, val problem: MediaProblem? = null)
+    val episodeSummary: String? = null, val loading: Boolean = false, val problem: MediaProblem? = null,
+    val jumpBusy: Boolean = false, val jumpProblem: MediaProblem? = null)
 
 internal data class MediaSourceOption(val id: String, val editionId: String, val edition: String,
     val name: String, val library: String, val specifications: String, val audio: String? = null,

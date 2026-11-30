@@ -2,6 +2,8 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
@@ -15,6 +17,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,6 +47,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
         var fullTitle by rememberSaveable { mutableStateOf(false) }
         var compact by rememberSaveable { mutableStateOf(false) }
         var menu by remember { mutableStateOf(false) }
+        var jumpOpen by rememberSaveable(state.scopeKey, state.id) { mutableStateOf(false) }
         val creditsRowState = rememberLazyListState()
         val seasonRowState = rememberLazyListState()
         val scope = rememberCoroutineScope()
@@ -179,8 +184,13 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     item(key = "seasons") {
                         Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             PhoneDetailHeading("剧集") {
+                                if (state.selectedSeason != null) PhoneDetailAction("跳集", Art.drawable.fileway_ic_playlist_play,
+                                    { jumpOpen = true }, enabled = !state.jumpBusy)
                                 PhoneDetailAction(if (compact) "卡片视图" else "序号视图", Art.drawable.fileway_ic_more_horiz,
                                     { compact = !compact })
+                            }
+                            state.jumpProblem?.let { problem ->
+                                Text(problem.message, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.error)
                             }
                             state.episodeSummary?.takeIf(String::isNotBlank)?.let {
                                 Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -288,8 +298,49 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             }
             DetailAppBar(state, collapsed, menu, { menu = it }, onAction,
                 Modifier.widthIn(max = 640.dp).fillMaxWidth(), overArtwork = state.backdrop != null && !collapsed)
+            if (jumpOpen && state.selectedSeason != null) PhoneEpisodeJumpDialog(
+                busy = state.jumpBusy,
+                problem = state.jumpProblem,
+                onDismiss = { jumpOpen = false },
+                onSubmit = { number -> onAction(PhoneMediaAction.JumpToEpisode(requireNotNull(state.selectedSeason), number)); jumpOpen = false },
+            )
         }
     }
+}
+
+internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.takeIf { it in 1..9999 }
+
+@Composable private fun PhoneEpisodeJumpDialog(busy: Boolean, problem: MediaProblem?, onDismiss: () -> Unit, onSubmit: (Int) -> Unit) {
+    var value by remember { mutableStateOf("") }
+    val number = phoneEpisodeJumpNumber(value)
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("跳到第几集") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { next -> if (next.length <= 4 && next.all(Char::isDigit)) value = next },
+                    label = { Text("集数") },
+                    placeholder = { Text("例如 42") },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { number?.let(onSubmit) }),
+                )
+                if (value.isNotEmpty() && number == null) Text("请输入 1–9999", style = PhoneDetailType.metadata,
+                    color = MaterialTheme.colorScheme.error)
+                problem?.let { Text(it.message, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.error) }
+                if (busy) PhoneDetailLoading("正在查找剧集")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { number?.let(onSubmit) }, enabled = number != null && !busy) {
+                Text(if (busy) "正在查找…" else "跳转")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
+    )
 }
 
 @Composable
