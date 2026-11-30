@@ -141,13 +141,17 @@ internal fun PhoneMediaSearch(query: String, searched: Boolean, mode: MediaSearc
                         FilewayEmptyState(Art.drawable.fileway_ic_search, "搜索影视",
                             "支持作品标题、原名、人物、媒体文件名与合集。输入后点击输入框右侧的搜索按钮。")
                     }
-                    if (busy) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                        MediaLoading(when (mode) {
-                            MediaSearchMode.WORKS -> "正在搜索影视"
-                            MediaSearchMode.PEOPLE -> "正在搜索人物"
-                            MediaSearchMode.FILES -> "正在搜索文件"
-                            MediaSearchMode.COLLECTIONS -> "正在搜索合集"
-                        })
+                    if (busy && mode == MediaSearchMode.WORKS && entries.isEmpty()) {
+                        items(List(columns * 2) { it }, key = { "search-skeleton/$it" }) { PhonePosterSkeleton() }
+                    } else if (busy) {
+                        item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
+                            PhoneDetailLoading(when (mode) {
+                                MediaSearchMode.WORKS -> "正在加载更多影视"
+                                MediaSearchMode.PEOPLE -> "正在搜索人物"
+                                MediaSearchMode.FILES -> "正在搜索文件"
+                                MediaSearchMode.COLLECTIONS -> "正在搜索合集"
+                            })
+                        }
                     }
                     issue?.let { item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("search")) })
