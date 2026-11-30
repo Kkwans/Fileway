@@ -97,7 +97,11 @@ internal fun PhoneMediaPersonWorks(name: String, roles: List<String>, portrait: 
             LazyVerticalGrid(columns = GridCells.Fixed(grid.columns), state = gridState, modifier = Modifier.weight(1f).fillMaxSize(),
                 contentPadding = PaddingValues(start = grid.pageInset, end = grid.pageInset, top = grid.pageInset, bottom = FilewaySpace.section),
                 horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content), verticalArrangement = Arrangement.spacedBy(FilewaySpace.page)) {
-                if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) { MediaLoading("正在加载人物作品") }
+                if (loading && entries.isEmpty()) {
+                    items(List(grid.columns * 2) { it }, key = { "person-works-skeleton/$it" }) { PhonePosterSkeleton() }
+                } else if (loading) {
+                    item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) { PhoneDetailLoading("正在加载更多人物作品") }
+                }
                 problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                     MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("person-works")) })
                 } }

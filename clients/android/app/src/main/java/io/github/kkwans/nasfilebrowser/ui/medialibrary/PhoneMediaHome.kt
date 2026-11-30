@@ -300,7 +300,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     }
 }
 
-@Composable private fun PhonePosterSkeleton() {
+@Composable internal fun PhonePosterSkeleton() {
     Column {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
         Box(Modifier.padding(top = 8.dp).fillMaxWidth(.86f).height(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
