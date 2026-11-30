@@ -121,7 +121,7 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
     }
     val visibleJob = job?.takeIf { mediaRefreshShowsJob(preview?.languageMismatchItems, it.status) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FilewaySpace.small)) {
-        if (busy) MediaLoading("正在处理资料刷新")
+        if (busy) PhoneDetailLoading("正在处理资料刷新")
         if (dirty) Text("请先保存资料设置，再开始刷新。", style = PhoneMediaType.secondary,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         visibleJob?.let { current ->
