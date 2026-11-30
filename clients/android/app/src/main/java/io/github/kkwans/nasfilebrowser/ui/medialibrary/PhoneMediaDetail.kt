@@ -108,13 +108,13 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 state.problem?.let { problem -> item(key = "problem") {
                     MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset))
                 } }
-                val ratings = phoneMediaDetailRatings(state.ratings).associateBy { it.source }
+                val ratings = phoneMediaDetailRatings(state.ratings)
                 if (ratings.isNotEmpty()) item(key = "ratings") {
                     Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         PhoneDetailHeading("评分")
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("豆瓣", "IMDb", "烂番茄").forEach { source ->
-                                RatingSlot(source, ratings[source], Modifier.weight(1f))
+                            ratings.forEach { rating ->
+                                RatingSlot(rating.source, rating, Modifier.weight(1f))
                             }
                         }
                     }
@@ -431,17 +431,17 @@ private fun DetailSourceRow(state: PhoneMediaDetailState, onAction: (PhoneMediaA
 }
 
 @Composable
-private fun RatingSlot(source: String, rating: MediaRating?, modifier: Modifier = Modifier) {
+private fun RatingSlot(source: String, rating: MediaRating, modifier: Modifier = Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(source, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(rating?.detailValue?.substringBefore(" / ")?.trim() ?: "—", style = PhoneMediaType.workTitle,
-                color = if (rating == null) MaterialTheme.colorScheme.onSurfaceVariant else FilewayTheme.status.warning,
+            Text(rating.detailValue.substringBefore(" / ").trim(), style = PhoneMediaType.workTitle,
+                color = FilewayTheme.status.warning,
                 maxLines = 1)
-            rating?.count?.takeIf(String::isNotBlank)?.let {
+            rating.count?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
