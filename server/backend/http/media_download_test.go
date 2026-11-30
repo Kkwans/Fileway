@@ -7,6 +7,37 @@ import (
 	"testing"
 )
 
+func TestMediaDownloadDeviceRoutes(t *testing.T) {
+	const item = "/api/media-library/v1/libraries/lib/items/movie"
+	for _, route := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, item + "/download-resolutions"},
+		{http.MethodPost, item + "/download-plan"},
+		{http.MethodGet, item + "/download-progress"},
+		{http.MethodPut, item + "/download-progress"},
+	} {
+		if !deviceMediaRoute(route.method, route.path, 7) {
+			t.Errorf("device download route not permitted: %s %s", route.method, route.path)
+		}
+	}
+	for _, route := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, item + "/download-plan"},
+		{http.MethodDelete, item + "/download-plan"},
+		{http.MethodPost, item + "/download-progress"},
+		{http.MethodDelete, item + "/download-progress"},
+		{http.MethodPost, item + "/download-progress/extra"},
+	} {
+		if deviceMediaRoute(route.method, route.path, 7) {
+			t.Errorf("device download mutation unexpectedly permitted: %s %s", route.method, route.path)
+		}
+	}
+}
+
 func TestMediaDownloadResolutionRequiresPermissionAndReturnsVersion(t *testing.T) {
 	f := newMediaAccessFixture(t)
 	endpoint := f.base + "/download-resolutions"

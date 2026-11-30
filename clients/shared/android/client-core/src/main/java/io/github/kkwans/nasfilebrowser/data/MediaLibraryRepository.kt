@@ -224,6 +224,15 @@ class MediaLibraryRepository(
         return catalogRead(cursor) { parseCatalogVariants(context.api.request("GET", endpoint), ref, catalogDeviceSession, base, limit, cursor) }
     }
 
+    suspend fun downloadPlan(ref: MediaCatalogRef, seasonId: String? = null): MediaReadResult<MediaDownloadPlan> {
+        ref.requireBound(scope, catalogDeviceSession)
+        seasonId?.let(::requireMediaRouteId)
+        val body = JSONObject()
+        seasonId?.let { body.put("seasonId", it) }
+        val endpoint = "${itemEndpoint(ref.libraryId, ref.itemId)}/download-plan"
+        return catalogRead(null) { parseMediaDownloadPlan(context.api.request("POST", endpoint, body), ref.itemId) }
+    }
+
     /** Explicit selection creates a short-lived server lease; never auto-retry an unknown outcome. */
     suspend fun resolvePlayback(variant: MediaCatalogVariant, trackProgress: Boolean = false,
         fromStart: Boolean = false, checkpoint: MediaCatalogContinue? = null): MediaReadResult<MediaCatalogPlaybackResolution> {

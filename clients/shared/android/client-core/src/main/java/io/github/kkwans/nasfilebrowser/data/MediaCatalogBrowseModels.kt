@@ -219,6 +219,17 @@ class MediaCatalogVariant internal constructor(
 }
 data class MediaCatalogVariantPage(val items: List<MediaCatalogVariant>, val nextCursor: MediaCatalogCursor?)
 
+data class MediaDownloadPlanEntry(
+    val itemId: String, val editionId: String, val variantId: String, val bindingId: String,
+    val sourceFileId: String, val editionName: String, val isDefault: Boolean,
+    val displayName: String, val contentType: String, val size: Long, val modified: String,
+    val identity: String, val fileRevision: Long, val identityEpoch: Long,
+    val mappingRevision: Long, val weakIdentity: Boolean,
+    val seasonId: String?, val seasonNumber: Long?, val episodeNumber: Long?,
+)
+
+data class MediaDownloadPlan(val workId: String, val items: List<MediaDownloadPlanEntry>)
+
 fun defaultAvailableCatalogVariant(items: List<MediaCatalogVariant>): MediaCatalogVariant? =
     items.firstOrNull { it.isDefault && it.available } ?: items.firstOrNull { it.available }
 
@@ -610,6 +621,25 @@ internal fun parseCatalogVariant(row: JSONObject, ref: MediaCatalogRef): MediaCa
 internal fun parseCatalogVariants(row: JSONObject, ref: MediaCatalogRef, deviceSession: String, queryKey: String, limit: Int, requestedCursor: MediaCatalogCursor?): MediaCatalogVariantPage =
     MediaCatalogVariantPage(row.getJSONArray("items").catalogRows(limit) { parseCatalogVariant(it, ref) },
         cursorFrom(row, queryKey, ref.scope, deviceSession, requestedCursor, 512))
+
+internal fun parseMediaDownloadPlan(row: JSONObject, workId: String): MediaDownloadPlan {
+    require(row.routeId("workId") == workId)
+    val items = row.getJSONArray("items").catalogRows(1000) { entry ->
+        MediaDownloadPlanEntry(
+            entry.routeId("itemId"), entry.routeId("editionId"), entry.routeId("variantId"),
+            entry.routeId("bindingId"), entry.routeId("sourceFileId"), entry.textValue("editionName"),
+            entry.booleanValue("isDefault"), entry.textValue("displayName"), entry.textValue("contentType"),
+            entry.integerValue("size").also { require(it > 0) }, entry.textValue("modified"),
+            entry.textValue("identity").also { require(it.startsWith("v1:")) },
+            entry.integerValue("fileRevision", 1), entry.integerValue("identityEpoch", 1),
+            entry.optionalIntegerValue("mappingRevision") ?: 0L, entry.booleanValue("weakIdentity"),
+            entry.optionalTextValue("seasonId")?.also(::requireMediaRouteId),
+            entry.optionalIntegerValue("seasonNumber"), entry.optionalIntegerValue("episodeNumber"),
+        )
+    }
+    require(items.map { it.itemId }.distinct().size == items.size)
+    return MediaDownloadPlan(workId, items)
+}
 
 internal fun parseCatalogPlayback(row: JSONObject, variant: MediaCatalogVariant): MediaCatalogPlaybackResolution {
     require(row.routeId("itemId") == variant.ref.itemId && row.routeId("editionId") == variant.editionId &&

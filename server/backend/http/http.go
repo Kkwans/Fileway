@@ -191,6 +191,7 @@ func NewHandler(
 	api.Handle("/media-library/v1/libraries/{id}/items/{itemId}/artwork/{artworkId}", monkey(mediaArtworkHandler(artworkPermits), "")).Methods("GET", "HEAD")
 	api.Handle("/media-library/v1/libraries/{id}/items/{itemId}/playback-resolutions", monkey(mediaPlaybackResolutionHandler(mediaLeases), "")).Methods("POST")
 	api.Handle("/media-library/v1/libraries/{id}/items/{itemId}/download-resolutions", monkey(mediaDownloadResolutionHandler(mediaLeases), "")).Methods("POST")
+	api.Handle("/media-library/v1/libraries/{id}/items/{itemId}/download-plan", monkey(mediaDownloadPlanHandler, "")).Methods("POST")
 	api.Handle("/media-library/v1/libraries/{id}/items/{itemId}/download-progress", monkey(mediaDownloadProgressHandler(), "")).Methods("GET", "PUT")
 	api.Handle("/media-library/v1/playback-sessions/{session}/renew", monkey(mediaPlaybackRenewHandler(mediaLeases), "")).Methods("POST")
 	api.Handle("/media-library/v1/playback-sessions/{session}/progress", monkey(mediaWatchProgressHandler(mediaLeases), "")).Methods("POST")
