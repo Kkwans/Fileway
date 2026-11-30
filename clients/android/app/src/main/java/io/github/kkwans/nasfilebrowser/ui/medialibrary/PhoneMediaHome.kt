@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -349,7 +348,6 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     parentScrolling: Boolean, onAction: (PhoneMediaAction) -> Unit) {
     val entries = state.featured.entries.take(5)
     val pager = rememberPagerState { entries.size }
-    val fallbackHeight = 132.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     var hovered by remember { mutableStateOf(false) }
@@ -384,8 +382,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             }) { index ->
             val entry = entries[index]
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = MaterialTheme.shapes.medium) {
-                Box(Modifier.fillMaxWidth().then(if (entry.backdrop != null || entry.poster != null)
-                    Modifier.aspectRatio(16f / 9f) else Modifier.height(fallbackHeight))
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                     .clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer)) {
                     if (entry.backdrop != null) {
                         MediaImage(entry.backdrop, loader, Modifier.fillMaxSize())
