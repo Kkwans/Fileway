@@ -183,7 +183,10 @@ import kotlinx.coroutines.launch
             FilewayTopAppBar(selectedLibrary!!.name, leadingIcon = R.drawable.ic_arrow_back,
                 leadingDescription = "返回", onLeadingClick = ::goBack)
             when {
-                loading -> MediaLoading("正在读取绿联影视", Modifier.weight(1f))
+                loading -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    gridItems(List(8) { it }, key = { "ugreen-library-skeleton/$it" }) { PhonePosterSkeleton() }
+                }
                 detailError != null -> MediaProblemCard(MediaProblem("无法打开影视", detailError!!, "重试"),
                     { pendingVideo?.let(::openVideo) }, Modifier.padding(16.dp))
                 error != null -> MediaProblemCard(MediaProblem("无法读取影视", error!!, "重试"), {
