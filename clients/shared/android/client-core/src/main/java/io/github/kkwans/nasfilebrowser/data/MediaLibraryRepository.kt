@@ -831,7 +831,7 @@ class MediaLibraryRepository(
     suspend fun retryScan(operation: MediaOperation, libraryId: String, scanId: String, expectedGeneration: Long): MediaWriteResult<MediaScan> =
         typedWrite(mutation(operation, MediaMutationKind.RETRY_SCAN, libraryId, scanId, body = generationBody(operation, expectedGeneration)))
 
-    /** Explicit user action only. The saved operation, endpoint and parameters are reused verbatim. */
+    /** Replays the exact journaled request; callers choose automatic or explicit reconciliation. */
     suspend fun retryOperation(operation: MediaOperation): MediaWriteResult<Any> {
         require(operation.account == scope.account) { "操作不属于当前账号或服务器" }
         val request = journal.replay(operation)
@@ -868,7 +868,7 @@ class MediaLibraryRepository(
         return journal.firstUnresolved(scope.account, setOf(MediaMutationKind.PATCH_USER_STATE), ref.libraryId, ref.itemId)
     }
 
-    /** Library setup resumes an unresolved write only after explicit user confirmation. */
+    /** Library setup exposes unresolved writes; scan callers may reconcile them automatically. */
     suspend fun pendingSetupOperation(): MediaOperation? {
         checkCurrent()
         return journal.firstUnresolved(scope.account, mediaLibrarySetupConfirmationKinds)

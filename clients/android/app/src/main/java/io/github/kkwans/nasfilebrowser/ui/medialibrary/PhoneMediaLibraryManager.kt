@@ -38,6 +38,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
@@ -134,7 +135,7 @@ import kotlin.coroutines.coroutineContext
                     else { screen = directoryReturn; browseEntries = emptyList(); if (directoryReturn == "attest") attestingSourceId = null }
                 "create" -> {
                     if (pendingId != null) {
-                        error = "创建结果尚待确认。请先确认上次操作，已选文件夹会保留。"
+                        error = "正在核对媒体库创建结果，请稍候；已选文件夹会保留。"
                         return
                     }
                     name = ""; contentKind = MediaLibraryKind.MIXED; draftFolders = emptyList(); if (createInitially) onBack() else screen = "libraries"
@@ -444,12 +445,12 @@ import kotlin.coroutines.coroutineContext
                 is MediaWriteResult.Failure -> if (result.scope == repository.scope) {
                     val failedKind = pendingKind
                     val scanOperation = mediaLibraryScanOperation(failedKind)
-                    if (!result.error.mutationMayHaveCommitted || scanOperation) { pendingId = null; pendingKind = null }
+                    if (!result.error.mutationMayHaveCommitted) { pendingId = null; pendingKind = null }
                     if (draftLibraryId != null) setupPaused = true
                     val message = when {
-                        scanOperation && result.error.mutationMayHaveCommitted -> "扫描请求未完成，请重试；同一目录不会重复启动。"
+                        scanOperation && result.error.mutationMayHaveCommitted -> "扫描结果尚未确认，系统会自动核对，不会重复启动。"
                         scanOperation -> managerFailure(result.error)
-                        result.error.mutationMayHaveCommitted -> "操作结果尚未确认。可使用原操作记录确认，避免重复创建。"
+                        result.error.mutationMayHaveCommitted -> "操作结果尚未确认。系统保留原操作，核对后会继续，不会重复创建。"
                         else -> managerFailure(result.error)
                     }
                     if (failedKind == "scan") { scanActionError = message; error = null } else error = message
@@ -475,35 +476,47 @@ import kotlin.coroutines.coroutineContext
                     if (draftLibraryId != null) setupPaused = true
                     val failedKind = pendingKind
                     if (mediaLibraryScanOperation(failedKind)) {
-                        pendingId = null; pendingKind = null
-                        val message = "扫描请求未完成，请重试；同一目录不会重复启动。"
+                        val message = "暂时无法核对扫描状态，系统会自动重试。"
                         if (failedKind == "scan") { scanActionError = message; error = null } else error = message
-                    } else error = "操作结果尚未确认，请使用原操作记录确认。"
+                    } else error = "操作结果尚未确认，系统保留原操作，可稍后继续核对。"
                 }
                 finally { busy = false }
             }
         }
 
-        fun confirmPending() {
+        suspend fun reconcilePending() {
             val id = pendingId ?: return
             if (busy) return
             busy = true; error = null
-            scope.launch {
-                try {
-                    val operation = MediaOperation(repository.scope.account, id)
-                    val result = repository.retryOperation(operation)
-                    if (result is MediaWriteResult.Success && draftLibraryId != null) setupPaused = false
-                    accept(result)
-                    if (result is MediaWriteResult.Success || result is MediaWriteResult.Failure && !result.error.mutationMayHaveCommitted) {
-                        repository.forgetResolvedOperation(operation)
-                    }
+            if (mediaLibraryScanOperation(pendingKind)) scanActionError = null
+            try {
+                val operation = MediaOperation(repository.scope.account, id)
+                val result = repository.retryOperation(operation)
+                if (result is MediaWriteResult.Success && draftLibraryId != null) setupPaused = false
+                accept(result)
+                if (result is MediaWriteResult.Success || result is MediaWriteResult.Failure && !result.error.mutationMayHaveCommitted) {
+                    repository.forgetResolvedOperation(operation)
                 }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) {
-                    if (draftLibraryId != null) setupPaused = true
-                    error = "无法确认上次操作，请检查连接后重试。"
-                }
-                finally { busy = false }
+            }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (draftLibraryId != null) setupPaused = true
+                val message = if (mediaLibraryScanOperation(pendingKind)) "暂时无法核对扫描状态，系统会自动重试。"
+                    else "暂时无法核对上次操作，请检查连接后重试。"
+                if (mediaLibraryScanOperation(pendingKind)) scanActionError = message else error = message
+            }
+            finally { busy = false }
+        }
+
+        fun confirmPending() { scope.launch { reconcilePending() } }
+
+        LaunchedEffect(repository, pendingId, pendingKind, refresh) {
+            if (pendingId == null || !mediaLibraryScanOperation(pendingKind)) return@LaunchedEffect
+            snapshotFlow { busy }.first { !it }
+            repeat(3) {
+                reconcilePending()
+                if (pendingId == null || !mediaLibraryScanOperation(pendingKind)) return@LaunchedEffect
+                delay(3_000)
             }
         }
 
@@ -593,13 +606,14 @@ import kotlin.coroutines.coroutineContext
                 }
                 if (error != null) item(key = "error") {
                     MediaProblemCard(MediaProblem("暂时无法完成", error!!,
-                        if (pendingId != null) "确认上次操作" else if (screen == "create") "关闭" else "刷新"),
+                        if (pendingId != null) mediaLibraryPendingActionLabel(pendingKind) else if (screen == "create") "关闭" else "刷新"),
                         { if (pendingId != null) confirmPending() else if (screen == "create") error = null
                           else if (screen == "directory") browseRefresh++ else { setupPaused = false; refreshPage() } })
                 }
                 if (pendingId != null && error == null && !busy) item(key = "pending") {
-                    val label = when (pendingKind) { "create" -> "创建媒体库"; "source" -> "添加来源"; "attest" -> "确认来源"; "scan", "setup-scan" -> "启动扫描"; else -> "上次操作" }
-                    MediaProblemCard(MediaProblem("${label}尚待确认", "请先确认结果，避免重复提交。", "确认上次操作"), ::confirmPending)
+                    val label = mediaLibraryPendingLabel(pendingKind)
+                    MediaProblemCard(MediaProblem("${label}结果未确认", mediaLibraryPendingMessage(pendingKind),
+                        mediaLibraryPendingActionLabel(pendingKind)), ::confirmPending)
                 }
                 if (busy) item(key = "busy") { PhoneDetailLoading("正在处理，请稍候") }
                 if (loading) item(key = "loading") { PhoneDetailLoading("正在读取媒体库") }
@@ -873,12 +887,18 @@ import kotlin.coroutines.coroutineContext
                             scanActionError?.let {
                                 Text(it, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.error)
                             }
+                            val reconciling = pendingId != null && mediaLibraryScanOperation(pendingKind)
                             FilewayButton(onClick = {
-                                val rules = support?.localRulesRevision ?: return@FilewayButton
-                                submit("scan") { repository.startScanBatch(it, scanLibrary.id, availableSources, rules, scanMode) }
-                            }, enabled = !busy && pendingId == null && !loading && !scanRunning,
+                                if (reconciling) confirmPending()
+                                else {
+                                    val rules = support?.localRulesRevision ?: return@FilewayButton
+                                    submit("scan") { repository.startScanBatch(it, scanLibrary.id, availableSources, rules, scanMode) }
+                                }
+                            }, enabled = !busy && !loading && !scanRunning && (pendingId == null || reconciling),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text(mediaLibraryScanActionLabel(scanMode, busy && pendingKind == "scan", scanRunning), style = PhoneMediaType.action)
+                                Text(if (reconciling) mediaLibraryScanRecoveryLabel(scanMode)
+                                    else mediaLibraryScanActionLabel(scanMode, busy && pendingKind == "scan", scanRunning),
+                                    style = PhoneMediaType.action)
                             }
                         }
                     }
@@ -1030,6 +1050,23 @@ private fun MediaScanStat(label: String, value: Long, modifier: Modifier = Modif
 }
 
 internal fun mediaLibraryScanOperation(kind: String?): Boolean = kind in setOf("scan", "setup-scan")
+
+internal fun mediaLibraryPendingLabel(kind: String?): String = when (kind) {
+    "create" -> "创建媒体库"
+    "source" -> "添加来源"
+    "attest" -> "确认来源"
+    "scan", "setup-scan" -> "启动扫描"
+    else -> "上次操作"
+}
+
+internal fun mediaLibraryPendingMessage(kind: String?): String =
+    if (mediaLibraryScanOperation(kind)) "系统会自动核对扫描是否已启动，不会重复提交。"
+    else "系统保留原操作，核对后会继续，不会重复创建。"
+
+internal fun mediaLibraryPendingActionLabel(kind: String?): String =
+    if (mediaLibraryScanOperation(kind)) "重新核对扫描" else "继续核对"
+
+internal fun mediaLibraryScanRecoveryLabel(mode: MediaScanMode): String = "重新核对${mediaScanModeLabel(mode)}"
 
 internal fun mediaLibraryScanActionLabel(mode: MediaScanMode, submitting: Boolean, running: Boolean = false): String = when {
     running -> "扫描进行中"
