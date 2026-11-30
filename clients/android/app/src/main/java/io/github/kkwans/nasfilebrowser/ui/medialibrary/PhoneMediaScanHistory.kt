@@ -64,7 +64,7 @@ internal fun PhoneMediaScanHistory(
             if (problem != null) item {
                 MediaProblemCard(MediaProblem("无法读取扫描记录", providerProblem(problem!!), "刷新"), { scope.launch { load() } })
             }
-            if (busy && scans.isEmpty()) item { MediaLoading("正在读取扫描记录") }
+            if (busy && scans.isEmpty()) item { PhoneDetailLoading("正在读取扫描记录") }
             if (!busy && problem == null && scans.isEmpty()) item { Text("这里还没有扫描任务。") }
             items(scans, key = { it.id }) { scan ->
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
@@ -265,7 +265,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
                     }
                 }
             }
-            if (resultLoading && resultItems.isEmpty()) item { MediaLoading("正在读取本次条目") }
+            if (resultLoading && resultItems.isEmpty()) item { PhoneDetailLoading("正在读取本次条目") }
             resultProblem?.let { error -> item {
                 MediaProblemCard(MediaProblem("无法读取本次条目", error, "重试"), { scope.launch { loadResults() } })
             } }
@@ -294,7 +294,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
                     }
                 }
             }
-            if (fileLoading && fileItems.isEmpty()) item { MediaLoading("正在读取目录文件") }
+            if (fileLoading && fileItems.isEmpty()) item { PhoneDetailLoading("正在读取目录文件") }
             fileProblem?.let { error -> item { MediaProblemCard(MediaProblem("无法读取目录文件", error, "重试"), { scope.launch { loadFiles() } }) } }
             if (fileItems.isEmpty() && !fileLoading && fileProblem == null) item { Text("这个分类没有文件。") }
             items(fileItems, key = { "file-" + it.sourceFileId }) { result ->
@@ -310,7 +310,7 @@ private fun PhoneMediaScanProgress(repository: MediaLibraryRepository, libraryId
                 TextButton(onClick = { val cursor = fileNext; scope.launch { loadFiles(cursor) } }, enabled = !fileLoading) { Text("加载更多文件") }
             }
         }
-        if (busy && scan == null) item { MediaLoading("正在读取扫描进度") }
+        if (busy && scan == null) item { PhoneDetailLoading("正在读取扫描进度") }
         problem?.let { message -> item { MediaProblemCard(MediaProblem("无法更新状态", message, "刷新"), { refresh++ }) } }
         if (reviewVisible) {
             item { MediaHeading("待确认") }
