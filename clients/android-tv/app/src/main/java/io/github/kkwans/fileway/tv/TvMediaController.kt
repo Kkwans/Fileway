@@ -55,6 +55,10 @@ internal class TvRemoteSubtitleOperation(val result: Deferred<TvRemoteSubtitleRe
 }
 private const val REMOTE_SUBTITLE_KEY_PREFIX = "external:remote:"
 
+internal suspend fun <T> tvLocalPlaybackProgressOrNull(block: suspend () -> T?): T? = withTimeoutOrNull(2500) {
+    try { block() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+}
+
 /** Owns media resources independently of the TV's composition and focus tree. */
 class TvMediaController(
     private val application: Application, private val scope: CoroutineScope, private val history: PlaybackHistory,
@@ -171,7 +175,7 @@ class TvMediaController(
                     if (epoch != expected || current() !== owner) return@withLock
                     check(record.complete && record.localUri.isNotEmpty()) { "下载完成后可离线播放" }
                     val bound = owner?.takeIf { it.account.key == record.accountKey }
-                    val remote = bound?.let { withTimeoutOrNull(2500) { MediaDownloadProgress.remote(it.api, record) } }
+                    val remote = bound?.let { tvLocalPlaybackProgressOrNull { MediaDownloadProgress.remote(it.api, record) } }
                     val account = bound?.account ?: TvDatabase.get(application).profiles().account(record.accountKey)
                     val local = account?.let { history.local(it, record.mediaProgressKey, record.progressIdentity) }
                     val legacy = DownloadPlaybackProgress.snapshot(record, record.progressIdentity)
