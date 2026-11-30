@@ -227,7 +227,7 @@ import kotlinx.coroutines.launch
                         }
                     }
                 }
-                if (loading) item { MediaLoading("正在读取媒体库") }
+                if (loading) item { PhoneDetailLoading("正在读取媒体库") }
                 error?.let { item { MediaProblemCard(MediaProblem("无法读取媒体库", it, "重试"), ::loadLibraries) } }
                 if (!loading && error == null && libraries.isEmpty()) item {
                     Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
@@ -303,7 +303,7 @@ import kotlinx.coroutines.launch
                 TextButton(onClick = { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) },
                     enabled = !busy && valid) { Text("保存并检查") }
             }
-            if (busy) MediaLoading("正在连接绿联")
+            if (busy) PhoneDetailLoading("正在连接绿联")
         }
     }
 }
