@@ -486,24 +486,19 @@ internal fun PhoneMediaRoute(
                     PhoneMediaSettings(::restoreSettingsTab, { openLibraryManager(null) }, { settings = "provider" },
                         home?.libraries.orEmpty(), ::openLibraryFromSettings, home?.state)
                 }
-               } else if (route.checking) {
-                Column(safe) {
-                    FilewayTopAppBar("影视中心", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onExit)
-                    MediaLoading("正在读取影视目录", Modifier.weight(1f))
-                }
                } else PhoneMediaHome(PhoneMediaHomeState(
                 scopeKey = session.owner,
-                libraryExists = hasLibrary,
-                featured = MediaSection(home?.hero?.items.orEmpty().map(::poster)),
+                libraryExists = hasLibrary || route.checking,
+                featured = MediaSection(home?.hero?.items.orEmpty().map(::poster), loading = route.checking),
                 updatedSeries = MediaSection(home?.rows?.firstOrNull { it.id == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }
-                    ?.items.orEmpty().map(::poster)),
+                    ?.items.orEmpty().map(::poster), loading = route.checking),
                 continuing = MediaSection(watching.items.map { entry ->
                     MediaContinue(entry.id, continuePoster(entry), entry.progressLabel(), entry.progress,
                         removing = watching.removing == entry.id,
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))
-                }, watching.loading, watching.error?.let { MediaProblem("继续观看", it, "重试") }, watching.hasMore),
-                catalog = MediaSection(route.catalog.map(::poster), route.catalogLoading, route.catalogProblem, route.catalogCursor != null),
+                }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") }, watching.hasMore),
+                catalog = MediaSection(route.catalog.map(::poster), route.catalogLoading || route.checking, route.catalogProblem, route.catalogCursor != null),
                 categories = if (hasLibrary && route.supported) listOf(
                     MediaCategory("all", "全部"), MediaCategory("movie", "电影"),
                     MediaCategory("series", "剧集"), MediaCategory("video", "未分类"),

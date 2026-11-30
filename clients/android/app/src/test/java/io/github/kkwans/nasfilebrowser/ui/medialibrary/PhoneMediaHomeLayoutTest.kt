@@ -82,6 +82,7 @@ class PhoneMediaHomeLayoutTest {
         assertTrue(phoneMediaHomeShowsFeatured(showFeatured = true, hasEntries = true))
         assertFalse(phoneMediaHomeShowsFeatured(showFeatured = false, hasEntries = true))
         assertFalse(phoneMediaHomeShowsFeatured(showFeatured = true, hasEntries = false))
+        assertTrue(phoneMediaHomeShowsFeatured(showFeatured = true, hasEntries = false, loading = true))
         assertEquals(listOf("continue", "catalog", "updated", "featured"), phoneMediaHomeSectionOrder())
     }
 

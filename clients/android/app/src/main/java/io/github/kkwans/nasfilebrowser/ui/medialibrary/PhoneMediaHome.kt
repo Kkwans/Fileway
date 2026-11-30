@@ -69,7 +69,8 @@ internal fun phoneMediaCatalogForPage(entries: List<MediaPoster>, page: PhoneMed
 internal fun phoneMediaCatalogColumns(base: Int, density: PhoneMediaDensity): Int =
     if (density == PhoneMediaDensity.COMPACT) (base + 1).coerceAtMost(6) else base
 
-internal fun phoneMediaHomeShowsFeatured(showFeatured: Boolean, hasEntries: Boolean): Boolean = showFeatured && hasEntries
+internal fun phoneMediaHomeShowsFeatured(showFeatured: Boolean, hasEntries: Boolean, loading: Boolean = false): Boolean =
+    showFeatured && (hasEntries || loading)
 
 internal fun phoneMediaHomeSectionOrder(): List<String> = listOf("continue", "catalog", "updated", "featured")
 
@@ -151,7 +152,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MediaHeading("继续观看")
                             state.continuing.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("continue")) }) }
-                            if (state.continuing.loading && state.continuing.entries.isEmpty()) MediaLoading("正在加载观看进度")
+                            if (state.continuing.loading && state.continuing.entries.isEmpty()) PhoneContinueSkeleton()
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
                                 items(state.continuing.entries, key = { it.id }) { entry ->
                                     ContinueCard(entry, imageLoader, onAction) { continueMenuOpen = it }
@@ -182,7 +183,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("catalog")) })
                 } }
                 if (page == PhoneMediaPage.HOME && state.catalog.loading && state.catalog.entries.isEmpty()) {
-                    item(key = "catalog-loading", span = { GridItemSpan(maxLineSpan) }) { MediaLoading("正在加载影视") }
+                    gridItems(List(previewLimit) { it }, key = { "catalog-skeleton/$it" }) { PhonePosterSkeleton() }
                 }
                 if (state.libraryExists && state.catalog.entries.isEmpty() && !state.catalog.loading && !state.catalog.hasMore && state.catalog.problem == null && state.problem == null) {
                     item(key = "catalog-empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -198,11 +199,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 if (page != PhoneMediaPage.HOME) item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
                     MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
                 }
-                if (page == PhoneMediaPage.HOME && state.updatedSeries.entries.isNotEmpty()) {
+                if (page == PhoneMediaPage.HOME && (state.updatedSeries.entries.isNotEmpty() || state.updatedSeries.loading)) {
                     item(key = "updated-series", span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MediaHeading("最近更新剧集", actionLabel = "全部剧集") { onAction(PhoneMediaAction.ViewAllSeries) }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
+                            if (state.updatedSeries.entries.isEmpty() && state.updatedSeries.loading) {
+                                PhoneLandscapeSkeletonRow()
+                            } else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
                                 items(state.updatedSeries.entries, key = { it.id }) { entry ->
                                     Box(Modifier.width(264.dp)) {
                                         Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) },
@@ -215,11 +218,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         }
                     }
                 }
-                if (page == PhoneMediaPage.HOME && phoneMediaHomeShowsFeatured(state.showFeatured, state.featured.entries.isNotEmpty())) {
+                if (page == PhoneMediaPage.HOME && phoneMediaHomeShowsFeatured(state.showFeatured,
+                        state.featured.entries.isNotEmpty(), state.featured.loading)) {
                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MediaHeading("精选推荐")
-                            FeaturedCarousel(state, imageLoader, gridState.isScrollInProgress || continueMenuOpen, onAction)
+                            if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton()
+                            else FeaturedCarousel(state, imageLoader, gridState.isScrollInProgress || continueMenuOpen, onAction)
                         }
                     }
                 }
@@ -227,9 +232,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     item(key = "featured-error", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("featured")) })
                     }
-                }
-                if (page == PhoneMediaPage.HOME && state.showFeatured && state.featured.loading && state.featured.entries.isEmpty()) {
-                    item(key = "featured-loading", span = { GridItemSpan(maxLineSpan) }) { MediaLoading("正在加载精选推荐") }
                 }
             }
         }
@@ -297,6 +299,44 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                     PhoneMediaDensity.COMFORTABLE else PhoneMediaDensity.COMPACT)) })
         }
     }
+}
+
+@Composable private fun PhonePosterSkeleton() {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
+        Box(Modifier.fillMaxWidth(.86f).height(20.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+        Box(Modifier.fillMaxWidth(.55f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+    }
+}
+
+@Composable private fun PhoneContinueSkeleton() {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
+        repeat(3) {
+            item {
+                Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
+                    Box(Modifier.fillMaxWidth(.72f).height(20.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+                    Box(Modifier.fillMaxWidth(.48f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun PhoneLandscapeSkeletonRow() {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
+        repeat(3) {
+            item {
+                Box(Modifier.width(264.dp).aspectRatio(16f / 9f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
+            }
+        }
+    }
+}
+
+@Composable private fun PhoneFeaturedSkeleton() {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+        .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
 }
 
 @Composable private fun FeaturedCarousel(state: PhoneMediaHomeState, loader: ImageLoader,
