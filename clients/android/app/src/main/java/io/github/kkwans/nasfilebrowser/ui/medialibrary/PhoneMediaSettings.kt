@@ -360,7 +360,7 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
         }
         MediaSettingsGroup("服务端状态") {
             when {
-                statusLoading -> MediaLoading("正在读取服务端状态")
+                statusLoading -> PhoneDetailLoading("正在读取服务端状态")
                 statusError != null -> MediaProblemCard(MediaProblem("无法读取服务端状态", providerProblem(statusError!!),
                     if (!saving && !checking) "重新读取" else null), { statusRefresh++ }, Modifier.padding(16.dp))
                 status?.credentialStoreAvailable == true -> Text("服务端已启用凭据存储。", Modifier.padding(16.dp), style = PhoneMediaType.body)
@@ -373,7 +373,7 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
         }
         MediaSettingsGroup("个人连接") {
             when {
-                connectionsLoading -> MediaLoading("正在读取完整连接列表")
+                connectionsLoading -> PhoneDetailLoading("正在读取完整连接列表")
                 connectionsError != null -> MediaProblemCard(MediaProblem("无法读取完整连接列表", providerConnectionsProblem(connectionsError!!),
                     if (!saving && !checking) "重新读取" else null), { connectionsRefresh++ }, Modifier.padding(16.dp))
                 ambiguous -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -396,7 +396,7 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
             MediaSettingsAction("检测连接", if (checking) "正在检测" else "使用保存在当前服务器上的密钥", R.drawable.ic_settings,
                 enabled = canCheck, navigation = false, action = checkConnection)
         }
-        if (saving) MediaLoading("正在保存密钥")
+        if (saving) PhoneDetailLoading("正在保存密钥")
         if (unknownSave) MediaProblemCard(MediaProblem("保存结果待确认",
             "服务器可能已保存密钥。刷新后的连接状态不能证明本次输入是否生效，请先检测连接；再次保存会发起新的操作。"), {})
         actionError?.let { MediaProblemCard(MediaProblem("无法完成操作", it), {}) }
@@ -655,7 +655,7 @@ internal fun PhoneMediaPolicySettings(repository: MediaLibraryRepository, librar
         }
         if (mode != MediaProviderPolicyMode.LOCAL_ONLY) MediaSettingsGroup("TMDB 连接") {
             when {
-                connectionsLoading -> MediaLoading("正在读取完整连接列表")
+                connectionsLoading -> PhoneDetailLoading("正在读取完整连接列表")
                 connectionsError != null -> MediaProblemCard(MediaProblem("无法读取完整连接列表", providerConnectionsProblem(connectionsError!!),
                     if (!busy) "重新读取" else null), { connectionsRefresh++ }, Modifier.padding(16.dp))
                 connections != null -> {
@@ -668,7 +668,7 @@ internal fun PhoneMediaPolicySettings(repository: MediaLibraryRepository, librar
                 }
             }
         }
-        if (busy) MediaLoading("正在读取或保存设置")
+        if (busy) PhoneDetailLoading("正在读取或保存设置")
         error?.let { MediaProblemCard(MediaProblem("无法保存设置", it, "刷新"), { error = null; refresh++ }) }
     }
 }
