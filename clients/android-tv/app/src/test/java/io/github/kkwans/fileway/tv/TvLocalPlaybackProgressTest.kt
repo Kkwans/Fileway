@@ -19,6 +19,10 @@ class TvLocalPlaybackProgressTest {
         assertEquals("remote", result)
     }
 
+    @Test fun contentUriIsNotConvertedToFileUri() {
+        assertEquals("content://media/external/downloads/42", tvDownloadPlaybackUri("content://media/external/downloads/42"))
+    }
+
     @Test fun cancellationIsNotTreatedAsRemoteFailure() = runBlocking {
         val actual = runCatching {
             tvLocalPlaybackProgressOrNull<String> { throw CancellationException("owned cancellation") }

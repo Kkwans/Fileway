@@ -59,6 +59,8 @@ internal suspend fun <T> tvLocalPlaybackProgressOrNull(block: suspend () -> T?):
     try { block() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
 }
 
+internal fun tvDownloadPlaybackUri(localUri: String): String = localUri
+
 /** Owns media resources independently of the TV's composition and focus tree. */
 class TvMediaController(
     private val application: Application, private val scope: CoroutineScope, private val history: PlaybackHistory,
@@ -181,7 +183,7 @@ class TvMediaController(
                     val legacy = DownloadPlaybackProgress.snapshot(record, record.progressIdentity)
                     val effective = listOfNotNull(local, legacy).maxByOrNull { it.updatedAt }
                     val start = DownloadPlaybackProgress.resume(effective, remote, record.positionMs, record.progressUpdatedAt, record.progressIdentity)
-                    val uri = android.net.Uri.fromFile(java.io.File(record.localUri)).toString()
+                    val uri = tvDownloadPlaybackUri(record.localUri)
                     player.open(uri, start, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                     localDownload = record
                     lastSaved = null
