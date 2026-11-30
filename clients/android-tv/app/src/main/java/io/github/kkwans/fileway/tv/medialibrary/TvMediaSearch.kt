@@ -149,13 +149,13 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
                 }
                 if (issue != null && !empty) item(key = "issue-more") { MediaStatus(issue, onRetry, compact = true) }
                 if (busy && empty) item(key = "loading") {
-                    MediaLoadingStatus(when (mode) {
+                    MediaInlineLoading(when (mode) {
                         TvMediaSearchMode.PEOPLE -> "正在搜索人物"
                         TvMediaSearchMode.FILES -> "正在搜索文件"
                         TvMediaSearchMode.COLLECTIONS -> "正在搜索合集"
                     })
                 }
-                if (busy && !empty) item(key = "loading-more") { MediaLoadingStatus("正在加载更多…", compact = true) }
+                if (busy && !empty) item(key = "loading-more") { MediaInlineLoading("正在加载更多…") }
                 if (more && !busy) item(key = "more") {
                     MediaAction("加载更多", onMore, modifier = Modifier.padding(horizontal = MediaLayout.pageInset))
                 }
