@@ -30,6 +30,8 @@ import io.github.kkwans.nasfilebrowser.data.MediaCatalogRowId
 import kotlinx.coroutines.delay
 import io.github.kkwans.fileway.design.R as Art
 
+private val MediaHeroHeight = 380.dp
+
 /** Stateless navigation/playback boundary. Keep scrollState in the owning route for return restoration. */
 @Composable
 fun TvMediaHome(
@@ -168,7 +170,7 @@ fun TvMediaHome(
 private fun MediaHeroSkeleton() {
     val colors = LocalMediaColors.current
     Column(
-        Modifier.fillMaxWidth().height(340.dp).background(colors.surface, MediaLayout.shape).padding(MediaLayout.pageInset),
+        Modifier.fillMaxWidth().height(MediaHeroHeight).background(colors.surface, MediaLayout.shape).padding(MediaLayout.pageInset),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(Modifier.width(96.dp).height(14.dp).background(colors.raised, RoundedCornerShape(4.dp)))
@@ -338,7 +340,7 @@ private fun MediaFeaturedCarousel(
     Box(Modifier.fillMaxWidth().onFocusChanged { containsFocus = it.hasFocus }.focusGroup()) {
         MediaHeroCanvas(current, imageLoader, Modifier.matchParentSize())
         Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().heightIn(min = if (current.backdrop != null || current.poster != null) 260.dp else 180.dp)
+        Column(Modifier.fillMaxWidth().height(MediaHeroHeight)
             .padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
