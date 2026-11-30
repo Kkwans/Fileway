@@ -86,7 +86,8 @@ class UploadStorageTest {
                 old.execSQL("INSERT INTO downloads VALUES ('owned-id',7300001,'owned-account','owned-profile',2,'/owned.mkv','/%FF.mkv','owned.mkv','video',8,'owned-modified','8/owned-modified','Owned fixture','','content://fixture.invalid/document/partial','paused',4,1,2,3,'owned-error',42000,60000,'owned/nested')")
                 old.version = 7
             }
-            room = Room.databaseBuilder(context, ClientDatabase::class.java, name).addMigrations(UploadMigration()).build()
+            room = Room.databaseBuilder(context, ClientDatabase::class.java, name)
+                .addMigrations(*ClientDatabase.migrations(java.io.File(context.noBackupFilesDir, "state-backups"))).build()
             val old = room.downloads().get("owned-id")!!
             assertEquals(4L, old.downloaded); assertEquals("/%FF.mkv", old.wirePath); assertEquals(42000L, old.positionMs)
             assertEquals("content://fixture.invalid/document/partial", old.localUri); assertEquals("owned/nested", old.relativeDirectory)

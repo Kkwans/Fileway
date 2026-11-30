@@ -21,6 +21,7 @@ import io.github.kkwans.nasfilebrowser.data.*
 import io.github.kkwans.nasfilebrowser.download.DownloadController
 import io.github.kkwans.nasfilebrowser.download.DownloadRecord
 import io.github.kkwans.nasfilebrowser.download.DownloadDataSource
+import io.github.kkwans.nasfilebrowser.download.DownloadPlaybackProgress
 import io.github.kkwans.nasfilebrowser.upload.UploadController
 import io.github.kkwans.nasfilebrowser.upload.UploadRecord
 import kotlinx.coroutines.NonCancellable
@@ -342,6 +343,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var localPlayback: DownloadRecord? = null
     private var temporaryMedia: TemporaryMediaBinding? = null
     private var localProgressPending: Job? = null
+    private var pendingPlaybackSync: Job? = null
+    private var pendingPlaybackBound: SessionContext? = null
+    private var pendingPlaybackRequest = 0L
     private var saveTimer: Job? = null
     private var transferTimer: Job? = null
     private var resumeOperation: Job? = null
@@ -1087,8 +1091,32 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                             currentCoroutineContext().ensureActive()
                             if (mediaRequest != request) return@launch
                         }
-                        localPlayback = item; lastSaved = null
-                        mutable.value = mutable.value.copy(selected = file, busy = false, stage = "", progressStatus = "续播仅保存本机", downloadBytesPerSecond = 0)
+                        val database = ClientDatabase.get(getApplication())
+                        val bound = context?.takeIf { sessionCurrent(it) && it.account.key == item.accountKey }
+                        val remote = bound?.let {
+                            withTimeoutOrNull(2500) { history.remote(it.api, item.path, item.wirePath) }
+                        }
+                        val identity = DownloadPlaybackProgress.sourceIdentity(item)
+                            .ifBlank { remote?.identity ?: item.progressIdentity }
+                        val account = bound?.account ?: database.profiles().account(item.accountKey)
+                        val local = account?.takeIf { identity.isNotBlank() }?.let {
+                            history.local(it, item.wirePath.ifEmpty { item.path }, identity)
+                        }
+                        val legacy = DownloadPlaybackProgress.snapshot(item, identity)
+                        val effectiveLocal = listOfNotNull(local, legacy).maxByOrNull { it.updatedAt }
+                        val resume = if (identity.isBlank()) item.positionMs else DownloadPlaybackProgress.resume(
+                            effectiveLocal, remote, item.positionMs, item.progressUpdatedAt, identity
+                        )
+                        val prepared = if (identity != item.progressIdentity) {
+                            database.downloads().playback(item.id, item.positionMs, item.durationMs, identity, item.progressUpdatedAt)
+                            item.copy(progressIdentity = identity)
+                        } else item
+                        if (local == null && legacy != null && (remote == null || legacy.updatedAt > remote.updatedAt)) {
+                            history.save(legacy)
+                        }
+                        localPlayback = prepared; lastSaved = null
+                        mutable.value = mutable.value.copy(selected = file, busy = false, stage = "",
+                            progressStatus = if (identity.isBlank()) "续播仅保存本机" else "续播将自动同步", downloadBytesPerSecond = 0)
                         val uri = android.net.Uri.Builder().scheme("fileway-download").authority(item.id).appendPath(item.name).build().toString()
                         val original = decoderRestore?.local
                         val restore = decoderRestore?.takeIf { original != null && original.id == item.id &&
@@ -1098,7 +1126,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         if (restore != null) player.openRestoring(uri, restore.player, foreground && autoplay,
                             playbackPreferences.videoDecodePolicy.value, DownloadDataSource.Factory(getApplication()))
                         else {
-                            player.open(uri, item.positionMs, foreground && autoplay, playbackPreferences.videoDecodePolicy.value, DownloadDataSource.Factory(getApplication()))
+                            player.open(uri, resume, foreground && autoplay, playbackPreferences.videoDecodePolicy.value, DownloadDataSource.Factory(getApplication()))
                             if (decoderRestore != null) player.reportDecoderRestoreError(player.state.value.mediaGeneration,
                                 "本机媒体来源或版本已变化，未应用旧的解码切换恢复状态")
                         }
@@ -1868,8 +1896,29 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             val fingerprint = value.positionMs to value.durationMs
             if (fingerprint != lastSaved && (value.durationMs > 0 || value.positionMs > 0)) {
                 lastSaved = fingerprint
+                val now = System.currentTimeMillis()
+                val updated = item.copy(positionMs = fingerprint.first, durationMs = fingerprint.second, progressUpdatedAt = now)
+                localPlayback = updated
+                val bound = context?.takeIf { sessionCurrent(it) && it.account.key == item.accountKey }
                 val previous = localProgressPending
-                localProgressPending = cleanup.launch { previous?.join(); ClientDatabase.get(getApplication()).downloads().playback(item.id, fingerprint.first, fingerprint.second) }
+                localProgressPending = cleanup.launch {
+                    previous?.join()
+                    val database = ClientDatabase.get(getApplication())
+                    database.downloads().playback(item.id, fingerprint.first, fingerprint.second, item.progressIdentity, now)
+                    val snapshot = DownloadPlaybackProgress.snapshot(updated, item.progressIdentity)
+                    val state = if (snapshot != null) {
+                        history.save(snapshot)
+                        bound?.let { runCatching { history.synchronize(it.api, snapshot, respectRemoteTimestamp = true) }.getOrNull() }
+                    } else null
+                    val status = when (state?.sync) {
+                        ProgressSync.SYNCED -> "续播已同步"
+                        ProgressSync.IDENTITY_CHANGED -> "源文件已变化，续播未覆盖"
+                        else -> if (snapshot == null) "续播仅保存本机" else "续播已保存，联网后自动同步"
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (localPlayback?.id == item.id) mutable.value = mutable.value.copy(progressStatus = status)
+                    }
+                }
             }
             return
         }
@@ -2065,6 +2114,26 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (foreground && health?.code == SessionHealthCode.EXPIRED) maybeRecoverExpired(bound)
     }
 
+    private fun syncPendingPlayback(bound: SessionContext) {
+        if (!sessionCurrent(bound)) return
+        if (pendingPlaybackSync?.isActive == true && pendingPlaybackBound === bound) return
+        pendingPlaybackBound = bound
+        val request = ++pendingPlaybackRequest
+        pendingPlaybackSync = cleanup.launch {
+            try {
+                for (snapshot in history.pending(bound.account)) {
+                    if (!sessionCurrent(bound)) return@launch
+                    runCatching { history.synchronize(bound.api, snapshot, respectRemoteTimestamp = true) }
+                }
+            } finally {
+                if (pendingPlaybackRequest == request) {
+                    pendingPlaybackBound = null
+                    pendingPlaybackSync = null
+                }
+            }
+        }
+    }
+
     private fun startSessionSync(bound: SessionContext) {
         if (!foreground || !sessionCurrent(bound)) return
         if (sessionSyncJob?.isActive == true && sessionSyncBound === bound) return
@@ -2074,11 +2143,13 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         sessionSyncJob = viewModelScope.launch {
             flush?.join()
             if (!foreground || !sessionCurrent(bound)) return@launch
+            var syncTicks = 0
             while (isActive && foreground && sessionCurrent(bound)) {
                 try {
                     bound.api.synchronizeSession()
                     if (!sessionCurrent(bound)) return@launch
                     publishSessionHealth(bound)
+                    if (++syncTicks % 15 == 0) syncPendingPlayback(bound)
                 } catch (error: CancellationException) { throw error }
                 catch (_: Exception) {
                     if (sessionCurrent(bound)) publishSessionHealth(bound)
@@ -2201,7 +2272,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
             networkPollJob?.cancel(); search.cancel(); return
         }
-        context?.let(::startSessionSync)
+        context?.let { bound ->
+            startSessionSync(bound)
+            syncPendingPlayback(bound)
+        }
         if (networkActivated && networkJob?.isActive != true) observeNetwork()
     }
     fun stopNetwork(logout: Boolean = false) {

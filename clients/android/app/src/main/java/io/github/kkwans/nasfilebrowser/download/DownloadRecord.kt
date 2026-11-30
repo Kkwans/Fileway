@@ -12,7 +12,9 @@ data class DownloadRecord(@PrimaryKey val id: String, val jobId: Int, val accoun
     val generation: Long = 0, val error: String = "", val positionMs: Long = 0, val durationMs: Long = 0,
     @ColumnInfo(defaultValue = "''") val relativeDirectory: String = "",
     @ColumnInfo(defaultValue = "0") val activeMillis: Long = 0,
-    @ColumnInfo(defaultValue = "0") val timingComplete: Boolean = true) {
+    @ColumnInfo(defaultValue = "0") val timingComplete: Boolean = true,
+    @ColumnInfo(defaultValue = "''") val progressIdentity: String = "",
+    @ColumnInfo(defaultValue = "0") val progressUpdatedAt: Long = 0) {
     val complete get() = status == "completed"
     val active get() = status in setOf("queued", "running")
     val zipExport get() = type == ZIP_EXPORT_TYPE
@@ -37,6 +39,7 @@ data class DownloadRecord(@PrimaryKey val id: String, val jobId: Int, val accoun
     suspend fun finalExport(id: String, generation: Long, bytes: Long, now: Long): Int
     @Query("UPDATE downloads SET status = :status, generation = generation + 1, error = '', updatedAt = :now WHERE id = :id AND status != 'completed'")
     suspend fun command(id: String, status: String, now: Long): Int
-    @Query("UPDATE downloads SET positionMs = :position, durationMs = :duration WHERE id = :id") suspend fun playback(id: String, position: Long, duration: Long)
+    @Query("UPDATE downloads SET positionMs = :position, durationMs = :duration, progressIdentity = :identity, progressUpdatedAt = :updated WHERE id = :id")
+    suspend fun playback(id: String, position: Long, duration: Long, identity: String, updated: Long)
     @Query("DELETE FROM downloads WHERE id = :id AND status NOT IN ('queued', 'running')") suspend fun removeRecord(id: String): Int
 }

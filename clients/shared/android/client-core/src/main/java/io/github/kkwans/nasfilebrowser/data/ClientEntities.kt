@@ -59,6 +59,8 @@ data class PlaybackSnapshot(
     suspend fun snapshot(account: String, resource: String, identity: String): PlaybackSnapshot?
     @Query("SELECT * FROM playback_snapshots WHERE accountKey = :account ORDER BY updatedAt DESC LIMIT 100")
     fun recent(account: String): Flow<List<PlaybackSnapshot>>
+    @Query("SELECT * FROM playback_snapshots WHERE accountKey = :account AND sync = 'PENDING' ORDER BY updatedAt ASC LIMIT :limit")
+    suspend fun pending(account: String, limit: Int): List<PlaybackSnapshot>
     @Upsert suspend fun save(snapshot: PlaybackSnapshot)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun guard(snapshot: PlaybackSnapshot): Long
     @Query("UPDATE playback_snapshots SET sync = :sync WHERE accountKey = :account AND resourceKey = :resource AND identity = :identity AND updatedAt = :updated AND positionMs = :position AND durationMs = :duration")

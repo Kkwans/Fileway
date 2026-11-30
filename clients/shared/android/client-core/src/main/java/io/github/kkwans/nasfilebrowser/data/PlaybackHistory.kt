@@ -7,6 +7,7 @@ data class RemotePlayback(val identity: String, val positionMs: Long, val durati
 /** Source positions are milliseconds locally and seconds on the existing NAS API. */
 class PlaybackHistory(private val dao: PlaybackDao) {
     fun recent(account: AccountRecord) = dao.recent(account.key)
+    suspend fun pending(account: AccountRecord, limit: Int = 100) = dao.pending(account.key, limit)
     suspend fun recentRemote(api: NasSession, account: AccountRecord): List<PlaybackSnapshot> {
         val rows = api.array("/api/media/playback/recent?limit=100")
         return (0 until rows.length()).map { index ->
@@ -28,11 +29,12 @@ class PlaybackHistory(private val dao: PlaybackDao) {
         val encoded = wireQueryPath(path, wirePath)
         return parse(api.request("GET", "/api/media/playback?path=$encoded"))
     }
-    suspend fun synchronize(api: NasSession, snapshot: PlaybackSnapshot): PlaybackSnapshot {
+    suspend fun synchronize(api: NasSession, snapshot: PlaybackSnapshot, respectRemoteTimestamp: Boolean = false): PlaybackSnapshot {
         require(snapshot.accountKey == "${api.profile.id}/${api.profile.sourceRevision}/${api.identity.id}") { "播放来源账号不匹配" }
         if (!wireMatchesPath(snapshot.path, snapshot.wirePath)) return mark(snapshot, ProgressSync.UNSUPPORTED)
         val current = remote(api, snapshot.path, snapshot.wirePath)
         if (current.identity != snapshot.identity) return mark(snapshot, ProgressSync.IDENTITY_CHANGED)
+        if (respectRemoteTimestamp && !shouldUpload(snapshot.updatedAt, current)) return mark(snapshot, ProgressSync.SYNCED)
         val result = parse(api.request("PUT", "/api/media/playback", JSONObject()
             .put("path", snapshot.path).put("position", snapshot.positionMs / 1000.0).put("duration", snapshot.durationMs / 1000.0)))
         // The existing API has no expected-identity mutation argument. Check
@@ -54,6 +56,9 @@ class PlaybackHistory(private val dao: PlaybackDao) {
         return snapshot.copy(sync = sync)
     }
     companion object {
+        fun shouldUpload(updatedAt: Long, remote: RemotePlayback): Boolean =
+            !remote.exists || remote.updatedAt <= updatedAt
+
         fun resume(local: PlaybackSnapshot?, remote: RemotePlayback): Long {
             if (local?.identity == remote.identity && local.sync == ProgressSync.IDENTITY_CHANGED) return 0
             if (local?.identity == remote.identity && local.sync == ProgressSync.PENDING && local.updatedAt > remote.updatedAt) return local.positionMs

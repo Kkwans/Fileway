@@ -203,7 +203,8 @@ class DownloadController(private val context: Context, private val scope: Corout
             check(next in 7300001..7900000) { "下载任务编号已用完，请整理历史记录" }
             DownloadRecord(UUID.randomUUID().toString(), next, binding.account.key, binding.profile.id, binding.profile.sourceRevision,
                 file.path, wire, file.name, file.type, size, modified, "$size/$modified", binding.profile.name + " · " + binding.account.username,
-                tree, createdAt = now, updatedAt = now, relativeDirectory = relativeDirectory).also { dao.insert(it) }
+                tree, createdAt = now, updatedAt = now, relativeDirectory = relativeDirectory,
+                progressIdentity = DownloadPlaybackProgress.sourceIdentity(size, modified)).also { dao.insert(it) }
         }
         try { DownloadScheduler.start(context, record) }
         catch (failure: Exception) { dao.command(record.id, "failed", now); throw failure }
