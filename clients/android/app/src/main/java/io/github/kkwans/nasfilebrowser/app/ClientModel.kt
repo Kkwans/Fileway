@@ -76,6 +76,7 @@ data class ClientState(
     val health: SessionHealth? = null, val recoveryInProgress: Boolean = false, val recoveryNeedsPassword: Boolean = false, val recoveryError: String? = null,
     val progressStatus: String? = null, val tab: String = "files", val previewScope: String = "", val fileLayout: FileLayout = FileLayout.COVER,
     val searchDisplayed: Boolean = false, val compactGridSize: CompactGridSize = CompactGridSize.MEDIUM,
+    val ugreenReturnVideo: UGreenVideo? = null,
 )
 private data class PlaybackBinding(val context: SessionContext, val file: ResourceRef, val identity: String, val writer: PlaybackWriter)
 private data class TemporaryMediaBinding(val context: SessionContext, val file: ResourceRef, val asset: PreviewLease)
@@ -780,7 +781,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 player.open(asset.url, resumeMs.coerceAtLeast(0), autoplay = foreground,
                     videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                 acquired = null
-                mutable.value = mutable.value.copy(busy = false, stage = "")
+                mutable.value = mutable.value.copy(busy = false, stage = "", ugreenReturnVideo = video)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (sessionCurrent(bound) && mediaRequest == request) mutable.value = mutable.value.copy(
@@ -789,6 +790,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 acquired?.release()
             }
         }
+    }
+
+    fun consumeUGreenReturnVideo() {
+        if (mutable.value.ugreenReturnVideo != null) mutable.value = mutable.value.copy(ugreenReturnVideo = null)
     }
 
     fun closeTemporaryContent() {

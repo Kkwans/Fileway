@@ -66,6 +66,8 @@ import kotlinx.coroutines.launch
     imageLoader: ImageLoader,
     onBack: () -> Unit,
     onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
+    initialVideo: UGreenVideo? = null,
+    onInitialVideoConsumed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var connection by remember { mutableStateOf<UGreenConnection?>(null) }
@@ -89,7 +91,7 @@ import kotlinx.coroutines.launch
         loading = true; error = null
         scope.launch {
             when (val result = repository.ugreenLibraries()) {
-                is MediaReadResult.Success -> { libraries = result.value; selectedLibrary = null; videos = emptyList(); detail = null }
+                is MediaReadResult.Success -> { libraries = result.value; selectedLibrary = null; videos = emptyList() }
                 is MediaReadResult.Failure -> error = "无法读取绿联媒体库，请检查连接后重试。"
             }
             loading = false
@@ -136,6 +138,10 @@ import kotlinx.coroutines.launch
         }
         loading = false
         if (connection?.configured == true) loadLibraries()
+        if (initialVideo != null) {
+            openVideo(initialVideo)
+            onInitialVideoConsumed()
+        }
     }
     BackHandler { goBack() }
 

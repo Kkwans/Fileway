@@ -59,6 +59,8 @@ internal fun PhoneMediaRoute(
     onHandoff: ((MediaCatalogRef, String) -> Unit)?,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, String?) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
+    ugreenReturnVideo: io.github.kkwans.nasfilebrowser.data.UGreenVideo? = null,
+    onUGreenReturnConsumed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val route = remember(session, repository, scope) { PhoneMediaRouteState(session, repository, scope) }
@@ -404,7 +406,8 @@ internal fun PhoneMediaRoute(
         val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
         if (ugreenOpen) {
             Column(subpage) {
-                PhoneMediaUGreenScreen(session, repository, imageLoader, { ugreenOpen = false }, onUGreenPlayback)
+                PhoneMediaUGreenScreen(session, repository, imageLoader, { ugreenOpen = false }, onUGreenPlayback,
+                    ugreenReturnVideo, onUGreenReturnConsumed)
             }
         } else if (settings != null) {
             Column(subpage) {
