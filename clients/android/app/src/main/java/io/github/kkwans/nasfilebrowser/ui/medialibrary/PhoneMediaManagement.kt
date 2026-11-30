@@ -149,7 +149,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                     }
                 }
             } }
-            if (state.busy) item(key = "busy") { MediaLoading("正在处理，请稍候") }
+            if (state.busy) item(key = "busy") { PhoneDetailLoading("正在处理，请稍候") }
         }
     }
     if (confirmUndo) AlertDialog(
@@ -191,7 +191,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
             state.problem?.let { problem -> item(key = "problem") {
                 MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("library-setup")) })
             } }
-            if (state.loading) item(key = "loading") { MediaLoading("正在加载可用来源") }
+            if (state.loading) item(key = "loading") { PhoneDetailLoading("正在加载可用来源") }
             item(key = "name") {
                 OutlinedTextField(draft.name, { onAction(PhoneMediaAction.SetupDraft(draft.copy(name = it))) },
                     label = { Text("媒体库名称") }, enabled = !state.busy, singleLine = true, isError = state.nameError != null,
@@ -235,7 +235,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                 }
             }
             item(key = "submit") {
-                if (state.busy) MediaLoading("正在创建媒体库")
+                if (state.busy) PhoneDetailLoading("正在创建媒体库")
                 Button(onClick = { focus.clearFocus(); onAction(PhoneMediaAction.SubmitLibrary(draft)) }, enabled = ready,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = MaterialTheme.shapes.medium) { Text("创建媒体库") }
             }
