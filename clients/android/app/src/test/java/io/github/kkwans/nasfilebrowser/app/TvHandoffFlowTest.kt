@@ -18,4 +18,14 @@ class TvHandoffFlowTest {
         assertTrue(tvHandoffTakeoverConfirmed("READY", queueCommitted = false, scene = "BROWSE"))
         assertFalse(tvHandoffTakeoverConfirmed("FAILED", queueCommitted = true, scene = "VIDEO"))
     }
+
+    @Test
+    fun uncertainTakeoverMustBeReconciledBeforeRetry() {
+        assertTrue(tvHandoffTerminalStatus("FAILED"))
+        assertTrue(tvHandoffTerminalStatus("CANCELLED"))
+        assertFalse(tvHandoffTerminalStatus("PREPARING"))
+        assertTrue(tvHandoffNeedsReconciliation(uncertain = true, hasAttempt = true))
+        assertFalse(tvHandoffNeedsReconciliation(uncertain = true, hasAttempt = false))
+        assertFalse(tvHandoffNeedsReconciliation(uncertain = false, hasAttempt = true))
+    }
 }

@@ -12,6 +12,8 @@ internal class TvCommandUnconfirmed(message:String="操作结果尚未确认，�
 internal enum class TvHandoffStage { DEVICE, PREPARING, AUTHORIZATION, TRANSFERRING, WAITING, FAILED, DONE }
 internal fun tvHandoffTakeoverConfirmed(status: String, queueCommitted: Boolean, scene: String): Boolean =
     status == "READY" || status == "PREPARING" && queueCommitted && scene in setOf("VIDEO", "AUDIO")
+internal fun tvHandoffTerminalStatus(status: String): Boolean = status in setOf("FAILED", "CANCELLED")
+internal fun tvHandoffNeedsReconciliation(uncertain: Boolean, hasAttempt: Boolean): Boolean = uncertain && hasAttempt
 internal data class TvHandoffUi(
     val title:String,val stage:TvHandoffStage=TvHandoffStage.DEVICE,val error:String?=null,
     val transferred:Int=0,val total:Int=0,val account:String="",val uncertain:Boolean=false,
@@ -46,6 +48,10 @@ internal class TvHandoffFlow(private val scope:CoroutineScope,private val contro
         connected()
     }
     fun connected() {
+        if (mutable.value?.stage == TvHandoffStage.FAILED && attempt != null) {
+            reconcile()
+            return
+        }
         if(mutable.value?.stage==TvHandoffStage.DEVICE&&control.connection.value.phase==RemotePhase.CONNECTED&&
             (wantedDevice==null||wantedDevice==control.connection.value.device?.id))run(false)
     }
@@ -59,6 +65,10 @@ internal class TvHandoffFlow(private val scope:CoroutineScope,private val contro
     }
     fun expectDevice(id:String){if(!control.allowSelection(id))return;cancelAttempt();job?.cancel();++version;wantedDevice=id;mutable.value=mutable.value?.copy(stage=TvHandoffStage.DEVICE,error=null)}
     fun retry() {
+        if (tvHandoffNeedsReconciliation(mutable.value?.uncertain == true, attempt != null)) {
+            reconcile()
+            return
+        }
         if(control.connection.value.phase==RemotePhase.CONNECTED&&(wantedDevice==null||wantedDevice==control.connection.value.device?.id))run(false)
         else {mutable.value=mutable.value?.copy(stage=TvHandoffStage.DEVICE,error=null);if(wantedDevice==null||wantedDevice==control.connection.value.device?.id)control.reconnectNow()}
     }
@@ -158,7 +168,13 @@ internal class TvHandoffFlow(private val scope:CoroutineScope,private val contro
         val opening=attempt?:return
         job=scope.launch {
             try { opening.request.requireCurrent();confirm(opening,control.connection.value) }
-            catch(failure:Exception){if(failure is CancellationException)throw failure;mutable.value=mutable.value?.copy(error=failure.message,uncertain=true)}
+            catch(failure:Exception){
+                if(failure is CancellationException)throw failure
+                val receipt=control.connection.value.snapshot?.content?.optJSONObject("handoff")
+                val terminal=receipt?.optString("id")==opening.request.id&&tvHandoffTerminalStatus(receipt.optString("status"))
+                if(terminal)attempt=null
+                mutable.value=mutable.value?.copy(error=failure.message,uncertain=!terminal)
+            }
         }
     }
     private fun cancelAttempt() {

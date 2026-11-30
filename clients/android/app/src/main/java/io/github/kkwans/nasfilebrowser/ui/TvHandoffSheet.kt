@@ -121,11 +121,11 @@ internal val LocalOpenTvControl=staticCompositionLocalOf<()->Unit>{{}}
                 }
                 TvHandoffStage.FAILED -> {
                     Text(value.error?:"接力未完成，手机继续播放",color=MaterialTheme.colorScheme.error)
-                    if(value.uncertain)FilewayOutlinedButton(onClick=control.handoff::reconcile,modifier=Modifier.fillMaxWidth()){Text("检查接管状态")}
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        FilewayButton(onClick=control.handoff::retry){Text("重新发起")}
-                        FilewayTextButton(onClick={control.handoff.dismiss(cancelTv=false);onRemote()}){Text("查看 TV")}
-                    }
+                    if(value.uncertain) {
+                        Text("为避免重复播放，请先确认 TV 是否已经接管。",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        FilewayButton(onClick=control.handoff::reconcile,modifier=Modifier.fillMaxWidth()){Text("检查接管状态")}
+                    } else FilewayButton(onClick=control.handoff::retry,modifier=Modifier.fillMaxWidth()){Text("重新发起")}
+                    FilewayTextButton(onClick={control.handoff.dismiss(cancelTv=false);onRemote()},modifier=Modifier.fillMaxWidth()){Text("查看 TV")}
                 }
                 TvHandoffStage.PREPARING,TvHandoffStage.TRANSFERRING,TvHandoffStage.WAITING -> {
                     Text(when(value.stage){TvHandoffStage.TRANSFERRING->"正在传输播放列表 ${value.transferred} / ${value.total}";TvHandoffStage.WAITING->"等待 TV 接管…";else->"正在准备接力…"},style=MaterialTheme.typography.bodyLarge)
