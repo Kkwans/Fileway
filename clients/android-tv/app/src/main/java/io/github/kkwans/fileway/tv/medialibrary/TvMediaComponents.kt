@@ -250,7 +250,8 @@ internal fun MediaShelf(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MediaSectionTitle(shelf.title)
         if (shelf.error != null) MediaStatus(shelf.error, onRetry = onRetry?.let { { it(shelf.id) } }, compact = true)
-        if (shelf.loading && !shelf.hasMore) MediaLoadingStatus(if (shelf.items.isEmpty()) "正在加载…" else "正在加载更多…", compact = true)
+        if (shelf.loading && shelf.items.isEmpty()) MediaShelfSkeletonRow()
+        else if (shelf.loading) MediaInlineLoading(if (shelf.hasMore) "正在加载更多…" else "正在加载…")
         if (shelf.items.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = mediaCardWidth(maxWidth, 128.dp, 6)
             LazyRow(state = listState, contentPadding = MediaLayout.rowPadding,
@@ -260,6 +261,26 @@ internal fun MediaShelf(
         }
         if (shelf.hasMore && onMore != null) MediaAction(if (shelf.loading) "正在加载…" else "加载更多",
             onMore, Modifier.padding(horizontal = MediaLayout.pageInset), enabled = !shelf.loading)
+    }
+}
+
+@Composable
+private fun MediaShelfSkeletonRow() {
+    val colors = LocalMediaColors.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = mediaCardWidth(maxWidth, 128.dp, 6)
+        val columns = ((maxWidth - MediaLayout.pageInset * 2 + MediaLayout.itemGap) /
+            (width + MediaLayout.itemGap)).toInt().coerceAtLeast(1)
+        Row(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset),
+            horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
+            repeat(columns) {
+                Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth().height(width * 1.5f).background(colors.raised, MediaLayout.shape))
+                    Box(Modifier.fillMaxWidth().height(56.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                    Box(Modifier.fillMaxWidth(.48f).height(24.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                }
+            }
+        }
     }
 }
 
