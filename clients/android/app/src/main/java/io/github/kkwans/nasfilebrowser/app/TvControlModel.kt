@@ -113,7 +113,19 @@ class TvControlModel(application:Application):AndroidViewModel(application){
             onResult(result)
         }
     }
-    fun stopSearch(){backgroundStop?.cancel();backgroundStop=null;visible=false;scan?.cancel();scan=null;reconnect?.cancel();reconnect=null;client.disconnect()}
+    fun stopSearch(){
+        backgroundStop?.cancel();backgroundStop=null
+        visible=false
+        scan?.cancel();scan=null
+        reconnect?.cancel();reconnect=null
+        synchronized(selectionLock){
+            revision++
+            selected=null
+            selection?.cancel();selection=null
+        }
+        busyMutable.value=false
+        client.disconnect()
+    }
     fun connect(device:TvDescriptor)=connect(device,true)
     internal fun allowSelection(id:String):Boolean = synchronized(selectionLock) {
         if(!connection.value.blocksSelection(id)&&selected?.id?.let{it!=id}!=true)true
