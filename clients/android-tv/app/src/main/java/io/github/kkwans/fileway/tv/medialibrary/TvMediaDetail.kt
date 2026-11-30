@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -165,7 +166,7 @@ fun TvMediaDetail(
                             style = MediaType.secondary, color = colors.secondary)
                     }
                     if (state.error != null) MediaStatus(state.error, onRetry, compact = true)
-                    if (state.userStateBusy) MediaLoadingStatus("正在更新观看状态…", compact = true)
+                    if (state.userStateBusy) MediaInlineLoading("正在更新观看状态…")
                     if (state.userStateError != null) MediaStatus(state.userStateError, onRetryUserState, compact = true)
                     if (state.loading) MediaLoadingStatus("正在更新影视资料…", compact = true)
                 }
@@ -190,7 +191,8 @@ fun TvMediaDetail(
                         } else Text(season.label, style = MediaType.body, color = colors.secondary)
                     }
                 }
-                if (state.episodesLoading) MediaLoadingStatus("正在加载剧集…", compact = true)
+                if (state.episodesLoading && state.episodes.isEmpty()) MediaEpisodeSkeletonRow()
+                else if (state.episodesLoading) MediaInlineLoading("正在加载更多剧集…")
                 if (state.episodesError != null) MediaStatus(state.episodesError, onRetryEpisodes, compact = true)
                 if (!state.episodesLoading && state.episodesError == null && state.episodes.isEmpty() && onMoreEpisodes == null) MediaStatus("这一季尚未收录剧集。", compact = true)
                 if (state.episodes.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -394,6 +396,27 @@ private fun MediaPersonCard(person: TvMediaPerson, imageLoader: ImageLoader, onC
         } else MediaArtwork(person.portrait, imageLoader, imageModifier.clip(MediaLayout.shape), Art.drawable.fileway_ic_person)
         Text(person.name, style = MediaType.itemTitle, color = colors.text, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(person.roleLabel, style = MediaType.secondary, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun MediaEpisodeSkeletonRow() {
+    val colors = LocalMediaColors.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = mediaCardWidth(maxWidth, 272.dp, 3)
+        val columns = ((maxWidth - MediaLayout.pageInset * 2 + MediaLayout.itemGap) /
+            (width + MediaLayout.itemGap)).toInt().coerceAtLeast(1)
+        Row(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset),
+            horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
+            repeat(columns) {
+                Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(colors.raised, MediaLayout.shape))
+                    Box(Modifier.fillMaxWidth().height(56.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                    Box(Modifier.fillMaxWidth(.58f).height(24.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+                    Box(Modifier.width(128.dp).height(48.dp).background(colors.raised, MediaLayout.shape))
+                }
+            }
+        }
     }
 }
 

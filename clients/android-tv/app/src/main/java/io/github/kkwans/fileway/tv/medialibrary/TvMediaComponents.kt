@@ -305,6 +305,16 @@ internal fun MediaStatus(message: String, onRetry: (() -> Unit)? = null, compact
     }
 }
 
+@Composable
+internal fun MediaInlineLoading(message: String, modifier: Modifier = Modifier) {
+    val colors = LocalMediaColors.current
+    Row(modifier.padding(horizontal = MediaLayout.pageInset),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        MediaLoadingRing(16.dp)
+        Text(message, style = MediaType.secondary, color = colors.secondary)
+    }
+}
+
 /** The caller keeps this in the loading branch so completion/disposal cancels the pending cue. */
 @Composable
 internal fun MediaLoadingStatus(message: String, compact: Boolean = false) {
