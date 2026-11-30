@@ -162,12 +162,14 @@ import kotlinx.coroutines.launch
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(onClick = ::searchVideos, enabled = !searchLoading && query.isNotBlank()) { Text("搜索") }
                 }
-                if (searchLoading || loading) MediaLoading(if (searchLoading) "正在搜索绿联影视" else "正在读取绿联影视")
                 error?.let { MediaProblemCard(MediaProblem("无法搜索", it, "重试"), ::searchVideos) }
                 detailError?.let { MediaProblemCard(MediaProblem("无法打开影视", it, "重试"), { pendingVideo?.let(::openVideo) }) }
             }
             when {
-                searchLoading || loading -> Unit
+                searchLoading || loading -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    gridItems(List(8) { it }, key = { "ugreen-search-skeleton/$it" }) { PhonePosterSkeleton() }
+                }
                 results.isEmpty() && error == null && detailError == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(if (searched) "没有找到相关影视" else "输入片名搜索绿联媒体库")
                 }
