@@ -28,9 +28,12 @@ internal fun PhoneMediaFileResult(fileName: String, item: MediaPoster, imageLoad
             MediaImage(item.poster, imageLoader, Modifier.width(64.dp).aspectRatio(2f / 3f))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(fileName, style = PhoneMediaType.itemTitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(item.title, style = PhoneMediaType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (item.subtitle.isNotBlank()) Text(item.subtitle, style = PhoneMediaType.secondary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val matchedTitle = item.title.takeIf { it.isNotBlank() && it != fileName }
+                matchedTitle?.let { Text(it, style = PhoneMediaType.body, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                mediaPosterSubtitle(item)?.takeIf { it != matchedTitle }?.let { subtitle ->
+                    Text(subtitle, style = PhoneMediaType.secondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
