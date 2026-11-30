@@ -38,9 +38,8 @@ internal fun PhoneMediaCollectionResult(collection: MediaCatalogCollection, imag
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.fillMaxWidth().padding(FilewaySpace.content), horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
             verticalAlignment = Alignment.CenterVertically) {
-            collection.preview.firstOrNull()?.backdrop?.let { artwork ->
-                MediaImage(MediaArtwork(catalog = artwork), imageLoader, Modifier.width(96.dp).aspectRatio(16f / 9f))
-            }
+            MediaImage(collection.preview.firstOrNull()?.backdrop?.let { MediaArtwork(catalog = it) },
+                imageLoader, Modifier.width(96.dp).aspectRatio(16f / 9f))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(collection.name, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val preview = collection.preview.take(2).joinToString("、") { it.title.ifBlank { "未命名影视" } }
