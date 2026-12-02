@@ -311,6 +311,7 @@ import java.util.Locale
 @Composable
 private fun MediaCatalogDestination(model: ClientModel) {
     val session = model.tvAuthorizationContext() ?: return
+    val state by model.state.collectAsStateWithLifecycle()
     val onExit = LocalFilewayBack.current ?: { model.back(); Unit }
     var attempt by remember(session) { mutableIntStateOf(0) }
     val result by produceState<Result<MediaLibraryRepository>?>(null, session, attempt) {
@@ -329,7 +330,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
             },
             onDownload = model::downloadMedia,
             onUGreenPlayback = { video, file, resumeMs -> model.openUGreenVideo(repository, video, file, resumeMs) },
-            ugreenReturnVideo = model.state.value.ugreenReturnVideo,
+            ugreenReturnVideo = state.ugreenReturnVideo,
             onUGreenReturnConsumed = model::consumeUGreenReturnVideo,
         )
     } else Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
