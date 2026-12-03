@@ -77,6 +77,16 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(PlayerState())
+    private val subtitleProgressMutable = MutableStateFlow(SubtitleReadProgress())
+    val subtitleReadProgress = subtitleProgressMutable.asStateFlow()
+    fun cancelSubtitleReading() {
+        val previous = streamingPgs?.previous ?: streamingAss?.previous
+        externalRequest++
+        cancelExternalImport()
+        if (previous != null && (previous == -1 || previous in external || choices[previous]?.type == C.TRACK_TYPE_TEXT))
+            restoreSubtitle(previous)
+        mutable.value = mutable.value.copy(subtitleLoading = false)
+    }
     val state = mutable.asStateFlow()
     var checkpoint: (() -> Unit)? = null
     private var engine: ExoPlayer? = null
@@ -170,6 +180,14 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     val playWhenReady: Boolean get() = engine?.playWhenReady == true
     fun diagnosticSnapshot() = trace.snapshot()
 
+    private var requestedVideoHeadroom = 0f
+    fun videoHeadroom(value: Float) {
+        require(value == 0f || value.isFinite() && value in 1f..10000f)
+        if (requestedVideoHeadroom == value) return
+        requestedVideoHeadroom = value
+        if (android.os.Build.VERSION.SDK_INT >= 35) viewport?.video?.setDesiredHdrHeadroom(value)
+    }
+
     fun attach(view: ViewGroup) {
         if (released) return
         detach()
@@ -177,6 +195,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
             view.addView(it, ViewGroup.LayoutParams(-1, -1))
         }
         viewport = target
+        if (android.os.Build.VERSION.SDK_INT >= 35) target.video.setDesiredHdrHeadroom(requestedVideoHeadroom)
         target.textAppearance(subtitleAppearance)
         target.subtitles(layer)
         engine?.let { target.videoSize(it.videoSize.width, it.videoSize.height, it.videoSize.pixelWidthHeightRatio); it.setVideoSurfaceView(target.video) }
@@ -663,7 +682,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 }
             }
         }
-        text.addAll(external.values)
+        text.addAll(1.coerceAtMost(text.size), external.values.toList().asReversed())
         val chosen = selectedExternal ?: selectedText
         val previous = mutable.value
         mutable.value = previous.copy(audio = audio, subtitles = text, selectedAudio = selectedAudio, selectedSubtitle = chosen)
@@ -1144,6 +1163,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                             try {
                                 val size = source.open(DataSpec(Uri.parse(url)))
                                 if (size > EXTERNAL_SUP_BYTES_LIMIT) throw ExternalSubtitleLimitException(EXTERNAL_SUP_BYTES_LIMIT)
+                                subtitleProgressMutable.value = SubtitleReadProgress(total = size.takeIf { it >= 0 })
+                                var received = 0L
+                                var reported = 0L
                                 val reserve = 16L * 1024 * 1024
                                 if (size >= 0 && context.cacheDir.usableSpace < size + reserve)
                                     throw ExternalSubtitleStorageException()
@@ -1151,12 +1173,19 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                                 ownedFile = file
                                 file.outputStream().use { output ->
                                     copyExternalSubtitle({ bytes, offset, length ->
-                                        source.read(bytes, offset, length).also { count -> if (count > 0) digest.update(bytes, offset, count) }
+                                        source.read(bytes, offset, length).also { count -> if (count > 0) {
+                                            digest.update(bytes, offset, count); received += count
+                                            if (received - reported >= 1024 * 1024) {
+                                                reported = received
+                                                subtitleProgressMutable.value = SubtitleReadProgress(received, size.takeIf { it >= 0 })
+                                            }
+                                        } }
                                     }, output, EXTERNAL_SUP_BYTES_LIMIT) { ioContext.ensureActive() }
                                 }
                                 ioContext.ensureActive()
                                 // Assign inside IO before the cancellable dispatcher
                                 // handoff, so a late result still has a cleanup owner.
+                                subtitleProgressMutable.value = SubtitleReadProgress(received, received, "正在建立 SUP 字幕索引")
                                 ownedTimeline = ExternalPgs.index(file, deleteOnClose = true, metadataLimit = resources.subtitleCacheBytes)
                             } finally { source.close() }
                         }
@@ -1248,6 +1277,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                     externalSupCancellation?.set(true); externalSupCancellation = null
                     val message = when (error) {
                         is ExternalSubtitleLimitException, is ExternalSubtitleStorageException -> error.message
+                        is java.net.SocketTimeoutException -> "字幕来源读取超时，请检查网络后重试"
+                        is java.io.FileNotFoundException -> "字幕文件无法读取或已经移动，请重新选择"
+                        is IllegalArgumentException -> "字幕索引或格式解析失败，可能超出设备字幕资源预算"
                         else -> "字幕读取失败或格式暂不支持，请重试或选择其他字幕"
                     }
                     mutable.value = mutable.value.copy(subtitleLoading = false, operationError = message)
@@ -1265,6 +1297,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         }
     }
     private fun cancelExternalImport() {
+        subtitleProgressMutable.value = SubtitleReadProgress()
         streamingPgs?.let(::discardStreamingPgs)
         streamingAss?.let(::discardStreamingAss)
         val completion = externalCompletion; externalCompletion = null

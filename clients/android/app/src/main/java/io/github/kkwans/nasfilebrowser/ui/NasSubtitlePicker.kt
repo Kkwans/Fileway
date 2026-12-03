@@ -43,6 +43,12 @@ import kotlinx.coroutines.launch
         finally { busy = false }
     }
     Column {
+        if (busy && files.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("正在读取字幕…", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = chosen) { Text("取消") }
+        }
         DirectoryBreadcrumbs(path, wire, busy, {
             val previous = directoryTrail(path, wire).dropLast(1).lastOrNull()
             if (previous?.wirePath != null) { path = previous.path; wire = previous.wirePath!! }

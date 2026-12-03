@@ -115,6 +115,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val player = NativePlayer(application)
     val playbackPreferences = PlaybackPreferences(application)
     val cache = CacheController(application, viewModelScope)
+    val videoStreamCache = io.github.kkwans.nasfilebrowser.player.PlaybackStreamCache(application, viewModelScope,
+        directoryName = "phone-video-streams", preferencesName = "phone-video-stream-cache",
+        limits = io.github.kkwans.nasfilebrowser.player.PlaybackCacheLimits(defaultBytes = 512L * 1024 * 1024,
+            minimumBytes = 64L * 1024 * 1024, maximumBytes = 2L * 1024 * 1024 * 1024))
     val downloads = DownloadController(application, viewModelScope)
     internal val updates = io.github.kkwans.nasfilebrowser.update.AppUpdates(application, viewModelScope)
     val uploads = UploadController(application, viewModelScope) { context === it && generation == it.generation }
@@ -327,6 +331,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var automaticRecoveryOwner = ""
     private var automaticRecoveryCode: SessionHealthCode? = null
     private var automaticRecoveryRevision = Long.MIN_VALUE
+    private var automaticRecoveryRetryAt: Long? = null
+    private var automaticRecoveryAttempts = 0
     private val feedbackMutable = MutableSharedFlow<UiFeedbackEvent>(extraBufferCapacity = 32)
     private var feedbackSequence = 0L
     internal val feedbackEvents = feedbackMutable.asSharedFlow()
@@ -723,8 +729,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 acquired = connection
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
+                val sourceFactory = if (cache.state.value.settings.playbackMB > 0) videoStreamCache.prepare(
+                    bound.owner, "${selected.fileRevision}/${selected.identityEpoch}/${selected.mappingRevision}",
+                    "${selected.ref.libraryId}/${selected.ref.itemId}/${selected.editionId}/${selected.variantId}/${selected.bindingId}",
+                    connection.url, selected.size, null, 0L, 0L,
+                    ready = { sessionCurrent(bound) && mediaRequest == request && player.state.value.firstFrameRendered },
+                    playbackPosition = { player.state.value.positionMs }) else null
+                if (!sessionCurrent(bound) || mediaRequest != request) return@launch
                 player.open(connection.url, connection.startPositionMs, autoplay = foreground,
-                    videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                    videoDecodePolicy = playbackPreferences.videoDecodePolicy.value, dataSourceFactory = sourceFactory)
                 catalogSelection = CatalogSelection(repository, selected, fromStart = false, checkpoint = null,
                     displayTitle = catalogSelection?.displayTitle ?: displayTitle)
                 val progress = CatalogWatchReporter(connection, player.state.value.mediaGeneration)
@@ -1045,9 +1058,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     lastSaved = null
                     mutable.value = mutable.value.copy(selected = file, busy = false, stage = "", progressStatus = null)
                     val restore = decoderRestore?.takeIf { it.remoteIdentity == remote.identity }
-                    if (restore != null) player.openRestoring(url, restore.player, foreground && autoplay, playbackPreferences.videoDecodePolicy.value)
+                    val sourceFactory = if (file.mediaKind() == MediaKind.VIDEO && cache.state.value.settings.playbackMB > 0)
+                        videoStreamCache.prepare(bound.owner, remote.identity, key, url, -1L, null, 0L, 0L,
+                            ready = { generation == expected && mediaRequest == request && context === bound && player.state.value.firstFrameRendered },
+                            playbackPosition = { player.state.value.positionMs }) else null
+                    if (generation != expected || mediaRequest != request || context !== bound) return@launch
+                    if (restore != null) player.openRestoring(url, restore.player, foreground && autoplay, playbackPreferences.videoDecodePolicy.value, sourceFactory)
                     else {
-                        player.open(url, resume, autoplay = foreground && autoplay, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                        player.open(url, resume, autoplay = foreground && autoplay, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value,
+                            dataSourceFactory = sourceFactory)
                         if (decoderRestore != null) player.reportDecoderRestoreError(player.state.value.mediaGeneration,
                             "媒体版本已变化，未应用旧的解码切换恢复状态")
                     }
@@ -1290,11 +1309,23 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }, progress)
     }
+    private fun subtitleSourceContext(): SessionContext? {
+        playback?.let { return it.context.takeIf { bound -> context === bound } }
+        val bound = context ?: return null
+        val selection = catalogSelection ?: return null
+        if (catalogPlayback == null) return null
+        val account = selection.repository.scope.account
+        return bound.takeIf { account.profileId == it.profile.id && account.sourceRevision == it.profile.sourceRevision &&
+            account.accountKey == it.account.key && account.userId == it.api.identity.id }
+    }
+    val canBrowseServerSubtitles: Boolean get() = subtitleSourceContext() != null
+
     suspend fun subtitleFiles(path: String, wirePath: String): List<ResourceRef> {
-        val binding = playback ?: error("视频尚未打开")
+        val bound = subtitleSourceContext() ?: error("当前视频没有可用的服务器字幕来源")
+        val request = mediaRequest
         val wire = wirePath.ifEmpty { SearchResult.encodePath(path) }
-        val data = binding.context.api.request("GET", "/api/resources$wire")
-        check(playback === binding && context == binding.context) { "播放来源已切换" }
+        val data = bound.api.request("GET", "/api/resources$wire")
+        check(subtitleSourceContext() === bound && mediaRequest == request) { "播放来源已切换" }
         val items = data.optJSONArray("items") ?: error("不是可读取的目录")
         return (0 until items.length()).map { i -> items.getJSONObject(i).let {
             ResourceRef(it.optString("path"), it.optString("wirePath"), it.optString("name"), it.optBoolean("isDir"), it.optString("type"), it.optLong("size"), it.optString("modified"))
@@ -1303,16 +1334,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     suspend fun addExternalSubtitle(file: ResourceRef) {
         require(!file.directory && isExternalSubtitle(file.name)) { "请选择支持的字幕文件" }
-        val binding = playback ?: error("视频尚未打开")
+        val bound = subtitleSourceContext() ?: error("当前视频没有可用的服务器字幕来源")
         check(player.canAddExternalSubtitle) { "视频仍在加载，请稍后重试添加字幕" }
         val request = mediaRequest
         val epoch = player.state.value.mediaGeneration
         fun current() = mediaRequest == request && player.state.value.mediaGeneration == epoch &&
-            playback === binding && context === binding.context
-        val verified = subtitleVersion(binding.context, file)
+            subtitleSourceContext() === bound && context === bound
+        val verified = subtitleVersion(bound, file)
         check(current()) { "播放来源已切换" }
         val source = DecoderSubtitleSource.Server(java.util.UUID.randomUUID().toString(), file.name,
-            binding.context, verified, "${verified.size}/${verified.modified}")
+            bound, verified, "${verified.size}/${verified.modified}")
         check(importServerSubtitle(source, selectOnReady = true, ::current)) { "播放器未能加载字幕，请确认文件格式后重试" }
     }
     private suspend fun subtitleVersion(bound: SessionContext, file: ResourceRef): ResourceRef {
@@ -1977,10 +2008,13 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) { mutable.value = mutable.value.copy(notice = "上次的续播未能保存，请检查本机存储。") }
             } finally {
                 withContext(Dispatchers.Main) { player.stop() }
-                try { if (oldLease.isNotEmpty()) NativeTransport.call(JSONObject().put("op", "revoke").put("url", oldLease)) }
+                try { videoStreamCache.stop() }
                 finally {
-                    try { catalog?.connection?.release() }
-                    finally { subtitles.forEach { runCatching { it.release() } }; old?.writer?.close() }
+                    try { if (oldLease.isNotEmpty()) NativeTransport.call(JSONObject().put("op", "revoke").put("url", oldLease)) }
+                    finally {
+                        try { catalog?.connection?.release() }
+                        finally { subtitles.forEach { runCatching { it.release() } }; old?.writer?.close() }
+                    }
                 }
             }
         } else player.stop()
@@ -2028,6 +2062,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         sessionRecoveryJob?.cancel(); sessionRecoveryJob = null; sessionRecoveryBound = null
         sessionFlushJob?.cancel(); sessionFlushJob = null
         automaticRecoveryOwner = ""; automaticRecoveryCode = null; automaticRecoveryRevision = Long.MIN_VALUE
+        automaticRecoveryRetryAt = null; automaticRecoveryAttempts = 0
         returnNavigation.clear()
         transferRefresh?.cancel(); transferRefresh = null; transferRefreshPending = false
         pendingDirectory = null
@@ -2129,6 +2164,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val current = mutable.value
         if (current.health != health || current.recoveryNeedsPassword != needsPassword)
             mutable.value = current.copy(health = health, recoveryNeedsPassword = needsPassword)
+        if (health?.code != SessionHealthCode.EXPIRED && automaticRecoveryOwner == bound.owner) {
+            automaticRecoveryOwner = ""; automaticRecoveryCode = null; automaticRecoveryRevision = Long.MIN_VALUE
+            automaticRecoveryRetryAt = null; automaticRecoveryAttempts = 0
+        }
         if (foreground && health?.code == SessionHealthCode.EXPIRED) maybeRecoverExpired(bound)
     }
 
@@ -2188,10 +2227,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (!foreground || !sessionCurrent(bound) || mutable.value.recoveryNeedsPassword) return
         if (sessionRecoveryJob?.isActive == true && sessionRecoveryBound === bound) return
         val revision = bound.api.businessRevision
-        if (automaticRecoveryOwner == bound.owner && automaticRecoveryCode == SessionHealthCode.EXPIRED && automaticRecoveryRevision == revision) return
+        val sameAttempt = automaticRecoveryOwner == bound.owner && automaticRecoveryCode == SessionHealthCode.EXPIRED && automaticRecoveryRevision == revision
+        if (sameAttempt) {
+            val retryAt = automaticRecoveryRetryAt ?: return
+            if (android.os.SystemClock.elapsedRealtime() < retryAt) return
+        } else automaticRecoveryAttempts = 0
         automaticRecoveryOwner = bound.owner
         automaticRecoveryCode = SessionHealthCode.EXPIRED
         automaticRecoveryRevision = revision
+        automaticRecoveryRetryAt = null
         startSessionRecovery(bound, automatic = true)
     }
 
@@ -2240,6 +2284,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     val health = bound.api.sessionHealth.value
                     val rejectedPassword = code in setOf(SessionHealthCode.EXPIRED, SessionHealthCode.ACCOUNT_CHANGED) &&
                         failure is ServiceException && failure.status in setOf(401, 403)
+                    val transient = failure is io.github.kkwans.nasfilebrowser.core.TransportException ||
+                        failure is ServiceException && (failure.status == 408 || failure.status == 429 || failure.status in 500..599)
+                    if (automatic && code == SessionHealthCode.EXPIRED && health?.code == SessionHealthCode.EXPIRED && transient) {
+                        automaticRecoveryAttempts++
+                        val delayMs = if (failure is ServiceException && failure.status == 429) 60_000L else when (automaticRecoveryAttempts) {
+                            1 -> 5_000L; 2 -> 10_000L; 3 -> 20_000L; 4 -> 40_000L; else -> 60_000L
+                        }
+                        automaticRecoveryRetryAt = android.os.SystemClock.elapsedRealtime() + delayMs
+                    }
                     val recoveryError = when {
                         rejectedPassword -> "密码不正确或账号身份已变化，请重新输入"
                         manualPassword != null -> "登录恢复失败，请检查密码后重试"
@@ -2279,6 +2332,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun foreground(active: Boolean) {
+        if (active) videoStreamCache.foreground() else videoStreamCache.background()
         val wasForeground = foreground
         foreground = active
         syncLibraryObservers()
@@ -2311,6 +2365,6 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         catalogClosed = true
         cleanup.launch { catalogRepositoryLock.withLock { catalogJournal?.close(); catalogJournal = null } }
-        operation?.cancel(); networkJob?.cancel(); networkPollJob?.cancel(); sessionSyncJob?.cancel(); sessionRecoveryJob?.cancel(); sessionFlushJob?.cancel(); closeSession(); cache.close(); player.checkpoint = null; player.release(); super.onCleared()
+        operation?.cancel(); networkJob?.cancel(); networkPollJob?.cancel(); sessionSyncJob?.cancel(); sessionRecoveryJob?.cancel(); sessionFlushJob?.cancel(); closeSession(); cache.close(); player.checkpoint = null; player.release(); videoStreamCache.release(); super.onCleared()
     }
 }

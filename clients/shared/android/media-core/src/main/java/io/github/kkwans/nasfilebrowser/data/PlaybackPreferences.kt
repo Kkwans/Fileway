@@ -9,13 +9,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 enum class TextSubtitleArea { PICTURE, STAGE }
+enum class PlayerLevelLayout { VERTICAL, HORIZONTAL }
+enum class HdrDisplayPolicy { SYSTEM, STABLE_HDR, SDR }
 
 data class TextSubtitleAppearance(val scale: Float = 1f, val bottomPadding: Float = .08f,
     val area: TextSubtitleArea = TextSubtitleArea.PICTURE, val backgroundOpacity: Float = 0f,
-    val fontKey: String = "subtitle-default") {
+    val fontKey: String = "subtitle-default", val verticalOffset: Float = 0f) {
     init {
         require(scale.isFinite() && scale in .5f..2f && bottomPadding.isFinite() && bottomPadding in 0f.. .4f)
         require(backgroundOpacity.isFinite() && backgroundOpacity in 0f..1f && fontKey.isNotBlank())
+        require(verticalOffset.isFinite() && verticalOffset in -1f..1f)
     }
 }
 
@@ -26,6 +29,24 @@ enum class VideoDecodePolicy(val label: String) {
 /** Device preference; no account, token or playback snapshot is stored here. */
 class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecodePolicy = VideoDecodePolicy.AUTO) {
     private val prefs = context.getSharedPreferences("playback_preferences", Context.MODE_PRIVATE)
+    private val layoutWrites = Mutex()
+    private val layoutMutable = MutableStateFlow(PlayerLevelLayout.entries.firstOrNull { it.name == prefs.getString("level_layout", "VERTICAL") } ?: PlayerLevelLayout.VERTICAL)
+    val levelLayout = layoutMutable.asStateFlow()
+    suspend fun saveLevelLayout(value: PlayerLevelLayout) = layoutWrites.withLock {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            check(prefs.edit().putString("level_layout", value.name).commit()) { "无法保存提示框位置" }
+            layoutMutable.value = value
+        }
+    }
+    private val hdrWrites = Mutex()
+    private val hdrMutable = MutableStateFlow(HdrDisplayPolicy.entries.firstOrNull { it.name == prefs.getString("hdr_display", "SYSTEM") } ?: HdrDisplayPolicy.SYSTEM)
+    val hdrDisplayPolicy = hdrMutable.asStateFlow()
+    suspend fun saveHdrDisplayPolicy(value: HdrDisplayPolicy) = hdrWrites.withLock {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            check(prefs.edit().putString("hdr_display", value.name).commit()) { "无法保存画面显示设置" }
+            hdrMutable.value = value
+        }
+    }
     private val mutable = MutableStateFlow(prefs.getFloat("hold_rate", 3f).takeIf { it.isFinite() && it in .1f..5f } ?: 3f)
     val holdRate = mutable.asStateFlow()
     private val autoPipMutable = MutableStateFlow(prefs.getBoolean("auto_picture_in_picture", false))
@@ -60,13 +81,14 @@ class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecod
         TextSubtitleArea.entries.firstOrNull { it.name == prefs.getString("subtitle_area", "PICTURE") } ?: TextSubtitleArea.PICTURE,
         prefs.getFloat("subtitle_background", 0f).takeIf { it.isFinite() && it in 0f..1f } ?: 0f,
         prefs.getString("subtitle_font", "subtitle-default")?.takeIf { it.isNotBlank() } ?: "subtitle-default",
+        prefs.getFloat("subtitle_vertical_offset", 0f).takeIf { it.isFinite() && it in -1f..1f } ?: 0f,
     ))
     val textSubtitleAppearance = subtitleMutable.asStateFlow()
     suspend fun saveTextSubtitleAppearance(value: TextSubtitleAppearance) = subtitleWrites.withLock {
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
             check(prefs.edit().putFloat("subtitle_scale", value.scale).putFloat("subtitle_bottom", value.bottomPadding)
                 .putString("subtitle_area", value.area.name).putFloat("subtitle_background", value.backgroundOpacity)
-                .putString("subtitle_font", value.fontKey).commit()) { "无法保存字幕外观" }
+                .putString("subtitle_font", value.fontKey).putFloat("subtitle_vertical_offset", value.verticalOffset).commit()) { "无法保存字幕外观" }
             // Publish the acknowledged value even if the UI owner leaves during commit.
             subtitleMutable.value = value
         }

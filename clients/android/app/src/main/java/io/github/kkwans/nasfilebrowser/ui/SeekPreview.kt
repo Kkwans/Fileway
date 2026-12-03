@@ -96,9 +96,17 @@ import kotlin.math.abs
 }
 
 /** Compact neutral glass feedback. Percent remains available to accessibility. */
-@Composable internal fun PlayerLevelFeedback(brightness: Boolean, level: Float, modifier: Modifier = Modifier) {
+@Composable internal fun PlayerLevelFeedback(brightness: Boolean, level: Float, modifier: Modifier = Modifier, vertical: Boolean = false) {
     val amount = level.coerceIn(0f, 1f)
     PlayerFeedbackWindow(modifier) {
+        if (vertical) Column(Modifier.width(52.dp).padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilewayIcon(if (brightness) R.drawable.ic_theme_light else R.drawable.art_volume, null, Modifier.size(20.dp), tint = Color.White)
+            Box(Modifier.width(4.dp).height(96.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .22f))) {
+                Box(Modifier.fillMaxWidth().fillMaxHeight(amount).align(Alignment.BottomCenter).background(Color.White))
+            }
+            Text("${(amount * 100).toInt()}%", color = Color.White, fontSize = 12.sp, maxLines = 1)
+        } else
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilewayIcon(if (brightness) R.drawable.ic_theme_light else R.drawable.art_volume, null,

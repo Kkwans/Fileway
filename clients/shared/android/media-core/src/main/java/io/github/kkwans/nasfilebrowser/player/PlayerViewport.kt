@@ -34,6 +34,7 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     var onPictureBoundsChanged: ((Rect) -> Unit)? = null
     private var lastPictureBounds = Rect()
     private val content = AspectRatioFrameLayout(context).apply { setAspectRatio(16f / 9f) }
+    private val pictureSubtitles = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
     val video = SurfaceView(context)
     val text = SubtitleView(context)
     val stageText = SubtitleView(context)
@@ -52,6 +53,7 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
             view.setStyle(style)
         }
         updateTextSize()
+        updateSubtitleOffset()
         showCues(cues)
     }
     fun showCues(value: List<Cue>) {
@@ -74,7 +76,9 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     }
     init {
         addView(content, LayoutParams(-1, -1, Gravity.CENTER))
-        content.addView(video, LayoutParams(-1, -1)); content.addView(text, LayoutParams(-1, -1))
+        content.addView(video, LayoutParams(-1, -1))
+        addView(pictureSubtitles, LayoutParams(-1, -1))
+        pictureSubtitles.addView(text, LayoutParams(-1, -1))
         addView(stageText, LayoutParams(-1, -1))
         textAppearance(appearance)
     }
@@ -86,12 +90,21 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         val picture = Rect(content.left, content.top, content.right, content.bottom)
+        pictureSubtitles.measure(MeasureSpec.makeMeasureSpec(picture.width(), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(picture.height(), MeasureSpec.EXACTLY))
+        pictureSubtitles.layout(picture.left, picture.top, picture.right, picture.bottom)
+        updateSubtitleOffset()
         if (picture != lastPictureBounds) {
             lastPictureBounds = picture
             onPictureBoundsChanged?.invoke(Rect(picture))
         }
         updateStageSafeArea(rootWindowInsets)
         updateTextSize()
+    }
+    private fun updateSubtitleOffset() {
+        val offset = appearance.verticalOffset * height
+        pictureSubtitles.translationY = offset
+        stageText.translationY = offset
     }
     private fun updateStageSafeArea(insets: WindowInsets?) {
         val cutout = insets?.displayCutout
@@ -119,11 +132,11 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
     fun subtitles(layer: MediaSubtitleLayer?) {
-        subtitles?.let { content.removeView(it) }
+        subtitles?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         subtitles = layer
         layer?.let {
             (it.parent as? android.view.ViewGroup)?.removeView(it)
-            content.addView(it, LayoutParams(-1, -1))
+            pictureSubtitles.addView(it, LayoutParams(-1, -1))
             it.showText = ::showCues
         }
         showCues(emptyList())

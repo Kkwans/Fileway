@@ -264,18 +264,20 @@ internal fun PlayerSubtitleAdjustments(
         fontLabel = font.label, fontFamily = FontFamily(font.typeface ?: android.graphics.Typeface.DEFAULT),
         fontHint = "字体不可用时使用字幕默认，可重新选择。".takeIf { fonts.failed || fonts.missing(appearance.fontKey) },
         onChooseFont = onChooseFont, modifier = modifier,
-        footer = if (formatNote == null) { {
+        verticalOffset = appearance.verticalOffset,
+        onVerticalOffset = { onAppearance(appearance.copy(verticalOffset = it)) },
+        footer = {
             SubtitleAppearanceActions(
                 onReset = { onAppearance(TextSubtitleAppearance()) }, canReset = appearance != TextSubtitleAppearance(),
                 onSave = onSaveAppearance, canSave = canSave && !saving,
                 modifier = Modifier.onSizeChanged { onFooterHeight(it.height) }.padding(16.dp),
             )
-        } } else null,
+        },
     )
 }
 
-internal const val SubtitleAuthorStyleNote = "ASS / SSA 保留作者字体、位置与动画。时间偏移仍可调整。"
-internal const val SubtitleBitmapStyleNote = "位图字幕使用片源图像，不应用文字外观。时间偏移仍可调整。"
+internal const val SubtitleAuthorStyleNote = "ASS / SSA 保留作者字体与动画，可整体上下移动并调整时间偏移。"
+internal const val SubtitleBitmapStyleNote = "位图字幕使用片源图像，可整体上下移动并调整时间偏移。"
 
 /** Renders appearance supplied by the playback owner. A missing value has no editable text style. */
 @Composable
@@ -299,6 +301,8 @@ internal fun SubtitleAdjustmentContent(
     previewLabel: String = "栖卷 · 字幕预览 Aa",
     status: (@Composable () -> Unit)? = null,
     reset: (@Composable () -> Unit)? = null,
+    verticalOffset: Float? = null,
+    onVerticalOffset: ((Float) -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
     val content = if (mediaSurface) FilewayTheme.status.mediaContent else MaterialTheme.colorScheme.onSurface
@@ -354,6 +358,11 @@ internal fun SubtitleAdjustmentContent(
             }
             offsetError?.let { Text(it, style = FilewayTheme.text.metadata, color = MaterialTheme.colorScheme.error) }
             HorizontalDivider(color = secondary.copy(alpha = .16f))
+            if (verticalOffset != null && onVerticalOffset != null) {
+                SubtitleAppearanceSlider("屏幕垂直位置", "${(verticalOffset * 100).roundToInt()}%", verticalOffset,
+                    -1f, 1f, mediaSurface = mediaSurface, finish = {}) { onVerticalOffset(it) }
+                Text("整体上移或下移，可放到画面外的黑边；范围以整个播放屏幕为准。", style = FilewayTheme.text.metadata, color = secondary)
+            }
             heading("字幕外观")
             if (appearance == null) {
                 formatNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = secondary) }
