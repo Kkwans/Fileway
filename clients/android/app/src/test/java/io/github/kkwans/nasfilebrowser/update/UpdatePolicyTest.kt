@@ -84,6 +84,20 @@ class UpdatePolicyTest {
             asset.url.replace(asset.name, asset.name.uppercase()),
         )) assertFalse(url, UpdatePolicy.trusted(asset.copy(url = url), item.tag))
     }
+    @Test fun assetCaseTolerancePreservesExactUrlAndRejectsNonAsciiHomoglyphs() {
+        val tag = "android-1.8.17"
+        val name = "Fileway-Android-1.8.17.APK"
+        val asset = UpdateAsset(826172049, name, "https://github.com/Kkwans/Fileway/releases/download/$tag/$name", 1024)
+        val published = AppRelease(tag, "1.8.17", "", true, listOf(asset))
+        val abis = listOf("arm64-v8a")
+        assertEquals(asset, UpdatePolicy.latest(listOf(published), "1.8.16", abis)?.asset)
+
+        val mismatchedUrl = asset.copy(url = asset.url.replace(name, name.lowercase()))
+        assertNull(UpdatePolicy.compatible(published.copy(assets = listOf(mismatchedUrl)), abis))
+        val homoglyph = name.replace('i', '\u0131')
+        val nonAscii = asset.copy(name = homoglyph, url = asset.url.replace(name, homoglyph))
+        assertNull(UpdatePolicy.compatible(published.copy(assets = listOf(nonAscii)), abis))
+    }
     @Test fun previewRevisionsSortNumericallyAndStableWinsEverySameCorePreview() {
         val legacy = release("0.7.5")
         val r2 = release("0.7.5", revision = 2).let { it.copy(assets = it.assets.map { asset -> asset.copy(id = 999) }) }

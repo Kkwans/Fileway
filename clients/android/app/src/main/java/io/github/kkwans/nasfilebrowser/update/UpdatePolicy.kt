@@ -80,7 +80,7 @@ internal object UpdatePolicy {
         val uri = URI(asset.url)
         val path = uri.rawPath?.split('/').orEmpty()
         asset.id > 0 && asset.size in 1..MAX_APK_BYTES && tagVersion(tag) != null &&
-            Regex("[A-Za-z0-9._-]+\\.apk").matches(asset.name) &&
+            Regex("[A-Za-z0-9._-]+\\.[aA][pP][kK]").matches(asset.name) &&
             uri.scheme == "https" && uri.host == "github.com" && uri.port in listOf(-1, 443) &&
             uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
             // GitHub owner/repository names are case insensitive. Release tags
@@ -101,7 +101,9 @@ internal object UpdatePolicy {
         // Prefer a supported ABI-specific APK; current releases contain one universal APK.
         val suffixes = abis.filter { it in listOf("arm64-v8a", "x86_64") }.distinct().map { "-$it.apk" } + listOf("-universal.apk", ".apk")
         return suffixes.firstNotNullOfOrNull { suffix -> release.assets.singleOrNull { asset ->
-            prefixes.any { asset.name == it + suffix } && trusted(asset, release.tag)
+            // Asset spelling is packaging metadata; GitHub download paths remain
+            // case-sensitive and are still verified against the original name.
+            prefixes.any { asset.name.equals(it + suffix, ignoreCase = true) } && trusted(asset, release.tag)
         } }
     }
 

@@ -77,3 +77,5 @@
   2. Sign using `clients/android/scripts/sign-release-apk.py` (on the maintainer workstation, invoke the private local wrapper outside Git at `%LOCALAPPDATA%\NfbClientTools\signing\sign-android-release.ps1`, which signs via the private release keystore without storing secrets in this repository).
   3. Confirm both `apksigner verify --print-certs` equals `e29020f3608ffbc943d7c1ff69d07405975b25a649124ad81dfe2ca6ea096ab2` and `zipalign -c -P 16 4` exits `0` before uploading to GitHub Releases.
   4. Never commit `.p12`, `.keystore`, `.jks`, passwords, or private host paths into Git.
+- Publish the Android APK using the canonical lowercase asset name `fileway-android-{version}.apk`, and preserve the exact asset-name case in its download URL.
+- Before and after publication, verify once against real release metadata that `UpdatePolicy` selects the asset.
