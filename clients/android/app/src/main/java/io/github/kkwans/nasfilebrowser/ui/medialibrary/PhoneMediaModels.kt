@@ -43,11 +43,22 @@ internal data class PhoneMediaHomeState(val scopeKey: String, val featured: Medi
     val catalogSort: MediaCatalogSort = MediaCatalogSort.NEWEST, val density: PhoneMediaDensity = PhoneMediaDensity.COMFORTABLE,
     val facetFilter: io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter = io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter(),
     val interactionBlocked: Boolean = false,
+    val selection: PhoneMediaBrowseSelection = PhoneMediaBrowseSelection(),
+    val view: PhoneMediaView = PhoneMediaView.POSTERS,
+    val filtersExpanded: Boolean = false,
+    val queryCapabilities: io.github.kkwans.nasfilebrowser.data.MediaCatalogQueryCapabilities? = null,
+    val facets: io.github.kkwans.nasfilebrowser.data.MediaCatalogFacets? = null,
+    val facetsLoading: Boolean = false,
+    val facetsProblem: MediaProblem? = null,
+    val display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
+    val capabilitiesLoading: Boolean = false,
     val problem: MediaProblem? = null)
 
 internal data class MediaCredit(val id: String, val name: String, val role: String,
     val portrait: MediaArtwork? = null, val personId: String = id)
 internal data class MediaSeason(val id: String, val label: String)
+internal data class MediaDetailLink(val label: String, val url: String)
+internal data class MediaDetailFile(val id: String, val name: String, val summary: String)
 internal data class MediaEpisode(val id: String, val numberLabel: String, val title: String,
     val subtitle: String, val image: MediaArtwork? = null, val progress: Float? = null,
     val playable: Boolean = true, val unavailableReason: String? = null)
@@ -59,7 +70,11 @@ internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, 
     val canChangeUserState: Boolean = false, val canReviewMatch: Boolean = false,
     val userStateRevision: Long? = null, val userStateBusy: Boolean = false, val userStateProblem: MediaProblem? = null,
     val favorite: Boolean = false, val watched: Boolean = false, val busy: Boolean = false,
+    val watchStatePending: Boolean = false,
     val sourceCount: Int? = null, val sourceSummary: String? = null, val playProblem: MediaProblem? = null,
+    val selectedSourceId: String? = null,
+    val sourceItemId: String? = null,
+    val isSeries: Boolean = false,
     val technical: MediaTechnicalObservation? = null,
     val canSelectSources: Boolean = false,
     val collections: List<String> = emptyList(),
@@ -68,7 +83,12 @@ internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, 
     val selectedSeason: String? = null, val episodes: MediaSection<MediaEpisode> = MediaSection(),
     val episodeSummary: String? = null, val loading: Boolean = false, val problem: MediaProblem? = null,
     val jumpBusy: Boolean = false, val jumpProblem: MediaProblem? = null,
-    val downloadBusy: Boolean = false, val downloadProblem: MediaProblem? = null)
+    val downloadBusy: Boolean = false, val downloadProblem: MediaProblem? = null,
+    val titleArtwork: MediaArtwork? = null, val links: List<MediaDetailLink> = emptyList(),
+    val files: List<MediaDetailFile> = emptyList(), val canDownload: Boolean = canSelectSources,
+    val canOpenPeople: Boolean = true, val canOpenEpisodeDetails: Boolean = true,
+    val canSelectEpisodeSources: Boolean = true, val canEditMetadata: Boolean = false,
+    val canRefreshMetadata: Boolean = false)
 
 internal data class MediaSourceOption(val id: String, val editionId: String, val edition: String,
     val name: String, val library: String, val specifications: String, val audio: String? = null,
@@ -76,10 +96,11 @@ internal data class MediaSourceOption(val id: String, val editionId: String, val
     val current: Boolean = false)
 internal data class PhoneMediaSourcesState(val itemId: String, val title: String, val revision: String,
     val entries: List<MediaSourceOption>, val selectedId: String? = null, val loading: Boolean = false,
-    val busy: Boolean = false, val problem: MediaProblem? = null, val hasMore: Boolean = false)
+    val busy: Boolean = false, val problem: MediaProblem? = null, val hasMore: Boolean = false,
+    val playOnConfirm: Boolean = false)
 
 internal data class MediaMatchCandidate(val id: String, val title: String, val metadata: String,
-    val externalIds: String, val evidence: String? = null, val poster: MediaArtwork? = null)
+    val externalIds: String, val evidence: String? = null, val poster: MediaArtwork? = null, val available: Boolean = true)
 internal data class MediaMatchImpact(val candidateId: String, val expectedRevision: String,
     val summary: String, val consequences: List<String>, val canApply: Boolean)
 internal data class PhoneMediaMatchState(val itemId: String, val revision: String, val currentTitle: String,
@@ -126,6 +147,10 @@ internal sealed interface PhoneMediaAction {
     data object ManageLibraries : PhoneMediaAction
     data object CreateLibrary : PhoneMediaAction
     data object Filters : PhoneMediaAction
+    data object Downloads : PhoneMediaAction
+    data object ViewFavorites : PhoneMediaAction
+    data class BrowseSelection(val selection: PhoneMediaBrowseSelection) : PhoneMediaAction
+    data class SetView(val view: PhoneMediaView) : PhoneMediaAction
     data class SetFacetFilter(val filter: io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter) : PhoneMediaAction
     data class Sort(val sort: MediaCatalogSort) : PhoneMediaAction
     data class SetDensity(val density: PhoneMediaDensity) : PhoneMediaAction
@@ -155,7 +180,9 @@ internal sealed interface PhoneMediaAction {
     data class SelectSeason(val id: String) : PhoneMediaAction
     data class JumpToEpisode(val seasonId: String, val number: Int) : PhoneMediaAction
     data class ReviewMatch(val id: String) : PhoneMediaAction
-    data class MatchQuery(val query: String) : PhoneMediaAction
+    data class EditMetadata(val id: String) : PhoneMediaAction
+    data class RefreshMetadata(val id: String) : PhoneMediaAction
+    data class MatchQuery(val query: String, val composing: Boolean = false) : PhoneMediaAction
     data class MatchSeriesMode(val series: Boolean) : PhoneMediaAction
     data class MatchSeason(val value: String) : PhoneMediaAction
     data class MatchEpisodes(val value: String) : PhoneMediaAction

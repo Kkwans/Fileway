@@ -39,7 +39,7 @@ class PhoneMediaSourceSelectionTest {
         val current = source("current")
         val default = source("default", default = true)
         assertEquals("current", phoneMediaDirectPlaySource(listOf(first, current), "current"))
-        assertEquals("default", phoneMediaDirectPlaySource(listOf(first, default), null))
+        assertNull(phoneMediaDirectPlaySource(listOf(first, default), null))
         assertNull(phoneMediaDirectPlaySource(listOf(first, current), null))
         assertNull(phoneMediaDirectPlaySource(emptyList(), null))
     }

@@ -5,10 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -23,15 +26,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.*
-import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.github.kkwans.fileway.design.R as Art
 
 internal enum class MediaSettingsStatusKind { READY, BUSY, WARNING, EMPTY }
 
@@ -61,7 +66,7 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
 @Composable internal fun MediaSettingsGroup(title: String, subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(start = 4.dp).semantics { heading() }, style = PhoneMediaType.sectionTitle,
+        if (title.isNotBlank()) Text(title, Modifier.padding(start = 4.dp).semantics { heading() }, style = PhoneMediaType.sectionTitle,
             color = MaterialTheme.colorScheme.onBackground)
         if (!subtitle.isNullOrBlank()) Text(subtitle, Modifier.padding(start = 4.dp),
             style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,28 +142,14 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
 
 @Composable
 internal fun PhoneMediaSettings(onBack: () -> Unit, onLibraries: () -> Unit, onProvider: () -> Unit,
-    libraries: List<MediaLibrarySummary>, onLibrary: (String) -> Unit, homeState: MediaCatalogHomeState? = null) {
-    val status = remember(libraries.size, homeState) { mediaSettingsStatus(libraries.size, homeState) }
-    MediaSettingsPage("影视设置", onBack) {
-        MediaSettingsStatusCard(status)
-        MediaSettingsGroup("媒体库与扫描") {
-            if (libraries.isEmpty()) {
-                MediaSettingsAction("创建媒体库", "选择影视目录并开始扫描", R.drawable.ic_library, action = onLibraries)
-            } else {
-                libraries.forEach { library ->
-                    MediaSettingsAction(library.name, mediaLibraryRowSubtitle(library), R.drawable.ic_library) { onLibrary(library.id) }
-                }
-                MediaSettingsAction("管理媒体库", "新增媒体库或调整共享权限", R.drawable.ic_settings, action = onLibraries)
-            }
-        }
-        MediaSettingsGroup("资料源") {
-            MediaSettingsAction("TMDB 数据源", "密钥、连接检测与默认中文资料",
-                R.drawable.ic_settings, action = onProvider)
-        }
-        Text("源视频、NFO 与图片不会被改名、移动或回写。",
-            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
-            style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    libraries: List<MediaLibrarySummary>, onLibrary: (String) -> Unit, homeState: MediaCatalogHomeState? = null,
+    preferences: PhoneMediaPreferences? = null, canManageLibraries: Boolean = true,
+    canConfigureProvider: Boolean = true, onPlaybackSettings: (() -> Unit)? = null,
+    onDownloadSettings: (() -> Unit)? = null, onMembers: ((String) -> Unit)? = null,
+    onScanHistory: ((String) -> Unit)? = null) {
+    PhoneMediaSettingsHub(onBack, onLibraries, onProvider, libraries, onLibrary, homeState,
+        preferences, canManageLibraries, canConfigureProvider, onPlaybackSettings, onDownloadSettings,
+        onMembers, onScanHistory)
 }
 
 @Composable

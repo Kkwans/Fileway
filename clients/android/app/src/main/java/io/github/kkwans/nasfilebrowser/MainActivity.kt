@@ -28,6 +28,7 @@ import io.github.kkwans.nasfilebrowser.app.mediaKey
 import io.github.kkwans.nasfilebrowser.ui.ClientApp
 import io.github.kkwans.nasfilebrowser.ui.ClientTheme
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayDarkCanvasOwner
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayDetailFullscreenOwner
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
@@ -70,6 +71,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val darkCanvas = darkCanvasOwners.isNotEmpty()
+            val statusIconOwners = remember { mutableStateMapOf<Any, Boolean>() }
+            val registerStatusIcons = remember {
+                { owner: Any, light: Boolean? ->
+                    if (light == null) statusIconOwners.remove(owner) else statusIconOwners[owner] = light
+                    Unit
+                }
+            }
             val detailFullscreen = detailFullscreenOwners.isNotEmpty()
             val dark = when (appearance.theme) {
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
@@ -83,22 +91,26 @@ class MainActivity : ComponentActivity() {
             // Read media state during composition, not only inside an effect;
             // otherwise entering the viewer does not invalidate this scope.
             val lightBars = !dark && !viewerOwnsGlobalBars && !darkCanvas
-            DisposableEffect(lightBars) {
-                val style = if (lightBars) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            val lightStatusBars = if (viewerOwnsGlobalBars || darkCanvas) false
+                else statusIconOwners.values.lastOrNull()?.let { !it } ?: lightBars
+            DisposableEffect(lightBars, lightStatusBars) {
+                val navigationStyle = if (lightBars) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                     else SystemBarStyle.dark(Color.TRANSPARENT)
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                val statusStyle = if (lightStatusBars) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    else SystemBarStyle.dark(Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = statusStyle, navigationBarStyle = navigationStyle)
                 // Compose paints the surface behind the gesture area. Do not
                 // let a separate system contrast scrim turn it into a gray strip.
                 window.isNavigationBarContrastEnforced = false
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
-                bars.isAppearanceLightStatusBars = lightBars
+                bars.isAppearanceLightStatusBars = lightStatusBars
                 bars.isAppearanceLightNavigationBars = lightBars
                 onDispose { }
             }
             androidx.compose.runtime.SideEffect {
                 if (!viewerOwnsGlobalBars && !darkCanvas) {
                     val bars = WindowCompat.getInsetsController(window, window.decorView)
-                    bars.isAppearanceLightStatusBars = !dark
+                    bars.isAppearanceLightStatusBars = lightStatusBars
                     bars.isAppearanceLightNavigationBars = !dark
                 }
             }
@@ -106,6 +118,7 @@ class MainActivity : ComponentActivity() {
                 LocalFilewayWindowLayout provides windowLayout,
                 LocalTabletLayoutConfig provides tabletConfig,
                 LocalFilewayDarkCanvasOwner provides registerDarkCanvas,
+                LocalFilewayLightStatusIconsOwner provides registerStatusIcons,
                 LocalFilewayDetailFullscreenOwner provides registerDetailFullscreen,
                 LocalPlayerPictureInPicture provides pictureInPicture,
             ) {

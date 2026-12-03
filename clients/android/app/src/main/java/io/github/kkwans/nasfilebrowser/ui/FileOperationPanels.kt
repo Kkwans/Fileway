@@ -49,6 +49,8 @@ internal class FileOperationForeground {
     fun back() { destination = FileOperationDestination.DETAILS; revision++ }
 }
 internal val LocalFileOperationForeground = staticCompositionLocalOf<FileOperationForeground?> { null }
+internal data class FileOperationWindowMotion(val attachedSheetStyle: Int, val floatingDialogStyle: Int)
+internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOperationWindowMotion?> { null }
 
 @Composable internal fun FileOperationSheet(
     title: String,
@@ -76,6 +78,7 @@ internal val LocalFileOperationForeground = staticCompositionLocalOf<FileOperati
     footer: (@Composable RowScope.() -> Unit)?, stableHeight: Boolean, backDescription: String, content: @Composable ColumnScope.() -> Unit,
 ) {
     val windowLayout = LocalFilewayWindowLayout.current
+    val windowMotion = LocalFileOperationWindowMotion.current
     // On tablets/foldables (>= 600dp), convert bottom-attached sheets into centered floating cards
     // so controls never stretch awkwardly across the bottom edge of a wide display.
     val bottomAttached = sheet && !windowLayout.useLargeDialogs
@@ -119,6 +122,7 @@ internal val LocalFileOperationForeground = staticCompositionLocalOf<FileOperati
             dialogWindow?.let { window ->
                 if (bottomAttached) WindowCompat.setDecorFitsSystemWindows(window, false)
                 val attributes = window.attributes
+                windowMotion?.let { attributes.windowAnimations = if (bottomAttached) it.attachedSheetStyle else it.floatingDialogStyle }
                 if (bottomAttached) {
                     attributes.flags = attributes.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS

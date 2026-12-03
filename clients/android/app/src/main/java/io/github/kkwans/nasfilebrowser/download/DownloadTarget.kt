@@ -16,6 +16,17 @@ class DownloadTarget(private val context: Context) {
     private val resolver = context.contentResolver
     private val preferences = context.getSharedPreferences("download-target", Context.MODE_PRIVATE)
     fun selectedTree(): String = preferences.getString("tree", "").orEmpty()
+    /** Only report space when the actual selected volume is known; arbitrary SAF providers may not expose it. */
+    fun availableBytes(tree: String = selectedTree()): Long? = runCatching {
+        if (tree.isEmpty()) return@runCatching Environment.getExternalStorageDirectory().usableSpace.coerceAtLeast(0)
+        val uri = Uri.parse(tree)
+        if (uri.authority != "com.android.externalstorage.documents") return@runCatching null
+        val rootId = DocumentsContract.getTreeDocumentId(uri).substringBefore(':')
+        if (rootId == "primary") return@runCatching Environment.getExternalStorageDirectory().usableSpace.coerceAtLeast(0)
+        if (android.os.Build.VERSION.SDK_INT < 30) return@runCatching null
+        context.getSystemService(android.os.storage.StorageManager::class.java).storageVolumes
+            .firstOrNull { it.uuid.equals(rootId, ignoreCase = true) }?.directory?.usableSpace?.coerceAtLeast(0)
+    }.getOrNull()
     fun selectTree(uri: Uri?) {
         if (uri != null) authorizeTree(uri)
         check(preferences.edit().putString("tree", uri?.toString().orEmpty()).commit()) { "下载目录设置未能保存" }

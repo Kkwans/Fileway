@@ -2,45 +2,32 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.app.SessionContext
@@ -51,14 +38,20 @@ import io.github.kkwans.nasfilebrowser.data.UGreenDetail
 import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
-import io.github.kkwans.nasfilebrowser.data.ugreenVideoSubtitle
-import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
+import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenResumeMs
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.data.ugreenVideoSubtitle
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.ui.readableSize
 import io.github.kkwans.fileway.design.R as Art
-import io.github.kkwans.nasfilebrowser.R
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
+
+private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.id}"
 
 @Composable internal fun PhoneMediaUGreenScreen(
     session: SessionContext,
@@ -68,298 +61,367 @@ import kotlinx.coroutines.launch
     onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
     initialVideo: UGreenVideo? = null,
     onInitialVideoConsumed: () -> Unit = {},
+    display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
 ) {
     val scope = rememberCoroutineScope()
-    var connection by remember { mutableStateOf<UGreenConnection?>(null) }
-    var libraries by remember { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
-    var selectedLibrary by remember { mutableStateOf<UGreenLibrary?>(null) }
-    var videos by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
-    var detail by remember { mutableStateOf<UGreenDetail?>(null) }
-    var searching by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
-    var searched by remember { mutableStateOf(false) }
-    var searchLoading by remember { mutableStateOf(false) }
-    var pendingVideo by remember { mutableStateOf<UGreenVideo?>(null) }
-    var detailError by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var refresh by remember { mutableIntStateOf(0) }
+    val focus = LocalFocusManager.current
+    val pages = rememberSaveableStateHolder()
+    var connection by remember(repository) { mutableStateOf<UGreenConnection?>(null) }
+    var connectionLoading by remember(repository) { mutableStateOf(true) }
+    var connectionError by remember(repository) { mutableStateOf<String?>(null) }
+    var configuring by rememberSaveable(session.owner) { mutableStateOf(false) }
+    var savingConnection by remember(repository) { mutableStateOf(false) }
+    var connectionRefresh by remember(repository) { mutableIntStateOf(0) }
 
+    var libraries by remember(repository) { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
+    var librariesLoading by remember(repository) { mutableStateOf(false) }
+    var librariesError by remember(repository) { mutableStateOf<String?>(null) }
+    var selectedLibraryId by rememberSaveable(session.owner) { mutableStateOf<Long?>(null) }
+    var videos by remember(repository) { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var videoPage by remember(repository) { mutableIntStateOf(0) }
+    var videosHaveMore by remember(repository) { mutableStateOf(false) }
+    var videosLoading by remember(repository) { mutableStateOf(false) }
+    var videosError by remember(repository) { mutableStateOf<String?>(null) }
+
+    var searching by rememberSaveable(session.owner) { mutableStateOf(false) }
+    var query by rememberSaveable(session.owner) { mutableStateOf("") }
+    var submittedQuery by rememberSaveable(session.owner) { mutableStateOf("") }
+    var searchCategory by rememberSaveable(session.owner) { mutableStateOf("all") }
+    var searchRefresh by remember(repository) { mutableIntStateOf(0) }
+    var movies by remember(repository) { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var series by remember(repository) { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var searchLoading by remember(repository) { mutableStateOf(false) }
+    var searchError by remember(repository) { mutableStateOf<String?>(null) }
+
+    var detailLibraryId by rememberSaveable(session.owner) { mutableStateOf<Long?>(null) }
+    var detailVideoId by rememberSaveable(session.owner) { mutableStateOf<Long?>(null) }
+    var detail by remember(repository) { mutableStateOf<UGreenDetail?>(null) }
+    var detailLoading by remember(repository) { mutableStateOf(false) }
+    var detailError by remember(repository) { mutableStateOf<String?>(null) }
+    var detailRefresh by remember(repository) { mutableIntStateOf(0) }
+    var selectedFileId by rememberSaveable(detailLibraryId, detailVideoId) { mutableStateOf<Long?>(null) }
+    var choosingFiles by rememberSaveable(detailLibraryId, detailVideoId) { mutableStateOf("") }
+    var creditsOpen by rememberSaveable(detailLibraryId, detailVideoId) { mutableStateOf(false) }
+
+    var librariesJob by remember(repository) { mutableStateOf<Job?>(null) }
+    var videosJob by remember(repository) { mutableStateOf<Job?>(null) }
+    var librariesGeneration by remember(repository) { mutableLongStateOf(0) }
+    var videosGeneration by remember(repository) { mutableLongStateOf(0) }
+    var searchGeneration by remember(repository) { mutableLongStateOf(0) }
+    var detailGeneration by remember(repository) { mutableLongStateOf(0) }
+
+    fun cancelVideos() {
+        videosGeneration++; videosJob?.cancel(); videosLoading = false
+    }
     fun loadLibraries() {
-        loading = true; error = null
-        scope.launch {
-            when (val result = repository.ugreenLibraries()) {
-                is MediaReadResult.Success -> { libraries = result.value; selectedLibrary = null; videos = emptyList() }
-                is MediaReadResult.Failure -> error = "无法读取绿联媒体库，请检查连接后重试。"
-            }
-            loading = false
+        librariesJob?.cancel()
+        val generation = ++librariesGeneration
+        librariesLoading = true; librariesError = null
+        librariesJob = scope.launch {
+            try {
+                val result = repository.ugreenLibraries()
+                coroutineContext.ensureActive()
+                if (generation != librariesGeneration || result.scope != repository.scope) return@launch
+                when (result) {
+                    is MediaReadResult.Success -> libraries = result.value
+                    is MediaReadResult.Failure -> {
+                        if (result.error.invalidatesVisibleData()) libraries = emptyList()
+                        librariesError = "无法读取绿联媒体库，请检查连接后重试。"
+                    }
+                }
+            } finally { if (generation == librariesGeneration) librariesLoading = false }
         }
     }
-
+    fun loadVideos(reset: Boolean) {
+        val libraryId = selectedLibraryId ?: return
+        if (!reset && (videosLoading || !videosHaveMore)) return
+        videosJob?.cancel()
+        val generation = ++videosGeneration
+        val page = if (reset) 1 else videoPage + 1
+        videosLoading = true; videosError = null
+        videosJob = scope.launch {
+            try {
+                val result = repository.ugreenVideos(libraryId, page)
+                coroutineContext.ensureActive()
+                if (generation != videosGeneration || selectedLibraryId != libraryId || result.scope != repository.scope) return@launch
+                when (result) {
+                    is MediaReadResult.Success -> {
+                        videos = (if (reset) result.value.items else videos + result.value.items).distinctBy(::ugreenKey)
+                        videoPage = page; videosHaveMore = result.value.hasMore
+                    }
+                    is MediaReadResult.Failure -> {
+                        if (result.error.invalidatesVisibleData()) { videos = emptyList(); videosHaveMore = false }
+                        videosError = "绿联影片暂时无法读取，请重试。"
+                    }
+                }
+            } finally { if (generation == videosGeneration) videosLoading = false }
+        }
+    }
     fun openVideo(video: UGreenVideo) {
-        pendingVideo = video; detailError = null; detail = null; loading = true
-        scope.launch {
-            when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
-                is MediaReadResult.Success -> { detail = result.value; detailError = null }
-                is MediaReadResult.Failure -> detailError = "无法读取影视详情，请重试。"
-            }
-            loading = false
-        }
+        detailGeneration++
+        if (detailLibraryId != video.libraryId || detailVideoId != video.id) detail = null
+        detailLibraryId = video.libraryId; detailVideoId = video.id; detailError = null; detailRefresh++
     }
-
-    fun searchVideos() {
-        if (query.isBlank() || searchLoading) return
-        searchLoading = true; error = null
-        scope.launch {
-            when (val result = repository.ugreenSearch(query)) {
-                is MediaReadResult.Success -> { results = result.value.movies + result.value.tv; searched = true; error = null }
-                is MediaReadResult.Failure -> error = "搜索失败，请稍后重试。"
-            }
-            searchLoading = false
-        }
+    fun editQuery(value: String) {
+        if (value.length > 200 || value.any(Char::isISOControl)) return
+        searchGeneration++
+        query = value; submittedQuery = ""; searchLoading = false; searchError = null
+        movies = emptyList(); series = emptyList()
     }
-
-    fun goBack() {
+    fun submitSearch() {
+        val requested = query.trim()
+        if (requested.isEmpty()) return
+        focus.clearFocus()
+        searchGeneration++; submittedQuery = requested; searchError = null; searchRefresh++
+    }
+    fun back() {
         when {
-            detail != null -> { detail = null; detailError = null }
-            searching -> { searching = false; searched = false; results = emptyList(); error = null; detailError = null }
-            selectedLibrary != null -> { selectedLibrary = null; videos = emptyList() }
-            else -> onBack()
+            choosingFiles.isNotEmpty() -> choosingFiles = ""
+            creditsOpen -> creditsOpen = false
+            detailVideoId != null -> {
+                detailGeneration++; detailLibraryId = null; detailVideoId = null; detail = null; detailError = null
+            }
+            searching -> {
+                searchGeneration++; searching = false; query = ""; submittedQuery = ""
+                movies = emptyList(); series = emptyList(); searchLoading = false; searchError = null
+            }
+            selectedLibraryId != null -> {
+                cancelVideos(); selectedLibraryId = null; videos = emptyList(); videosError = null; videosHaveMore = false
+            }
+            configuring -> if (!savingConnection) { configuring = false; connectionError = null }
+            !savingConnection -> onBack()
         }
     }
 
-    LaunchedEffect(repository, refresh) {
-        loading = true; error = null
-        when (val result = repository.ugreenConnection()) {
-            is MediaReadResult.Success -> connection = result.value
-            is MediaReadResult.Failure -> error = "无法读取绿联连接配置。"
+    DisposableEffect(repository) {
+        onDispose { librariesJob?.cancel(); videosJob?.cancel() }
+    }
+    LaunchedEffect(repository, connectionRefresh) {
+        connectionLoading = true
+        val result = repository.ugreenConnection()
+        coroutineContext.ensureActive()
+        if (result.scope != repository.scope) return@LaunchedEffect
+        when (result) {
+            is MediaReadResult.Success -> { connection = result.value; connectionError = null }
+            is MediaReadResult.Failure -> {
+                if (result.error.invalidatesVisibleData()) {
+                    connection = null; libraries = emptyList(); videos = emptyList(); movies = emptyList(); series = emptyList(); detail = null
+                }
+                connectionError = "无法读取绿联连接配置，请重试。"
+            }
         }
-        loading = false
+        connectionLoading = false
         if (connection?.configured == true) loadLibraries()
-        if (initialVideo != null) {
-            openVideo(initialVideo)
-            onInitialVideoConsumed()
+    }
+    LaunchedEffect(repository, connection?.configured, selectedLibraryId) {
+        if (connection?.configured == true && selectedLibraryId != null) loadVideos(reset = true)
+    }
+    LaunchedEffect(repository, searching, submittedQuery, searchRefresh) {
+        if (!searching || submittedQuery.isBlank()) return@LaunchedEffect
+        val requested = submittedQuery
+        val generation = ++searchGeneration
+        searchLoading = true; searchError = null
+        try {
+            val result = repository.ugreenSearch(requested)
+            coroutineContext.ensureActive()
+            if (generation != searchGeneration || !searching || submittedQuery != requested || result.scope != repository.scope) return@LaunchedEffect
+            when (result) {
+                is MediaReadResult.Success -> { movies = result.value.movies; series = result.value.tv }
+                is MediaReadResult.Failure -> {
+                    if (result.error.invalidatesVisibleData()) { movies = emptyList(); series = emptyList() }
+                    searchError = "搜索未完成，请检查连接后重试。"
+                }
+            }
+        } finally { if (generation == searchGeneration) searchLoading = false }
+    }
+    LaunchedEffect(repository, connection?.configured, detailLibraryId, detailVideoId, detailRefresh) {
+        val libraryId = detailLibraryId ?: return@LaunchedEffect
+        val videoId = detailVideoId ?: return@LaunchedEffect
+        if (connection?.configured != true) return@LaunchedEffect
+        val generation = ++detailGeneration
+        detailLoading = true; detailError = null
+        try {
+            val result = repository.ugreenDetail(libraryId, videoId)
+            coroutineContext.ensureActive()
+            if (generation != detailGeneration || detailLibraryId != libraryId || detailVideoId != videoId || result.scope != repository.scope) return@LaunchedEffect
+            when (result) {
+                is MediaReadResult.Success -> detail = result.value
+                is MediaReadResult.Failure -> {
+                    if (result.error.invalidatesVisibleData()) detail = null
+                    detailError = "无法读取影视详情，请重试。"
+                }
+            }
+        } finally { if (generation == detailGeneration) detailLoading = false }
+    }
+    LaunchedEffect(initialVideo) {
+        if (initialVideo != null) { openVideo(initialVideo); onInitialVideoConsumed() }
+    }
+    LaunchedEffect(detail) {
+        val loaded = detail ?: return@LaunchedEffect
+        if (selectedFileId !in loaded.files.map { it.id }) {
+            selectedFileId = loaded.files.firstOrNull { it.id == loaded.progressFileId && loaded.progressMs > 0 }?.id
+                ?: loaded.files.singleOrNull()?.id
         }
     }
-    BackHandler { goBack() }
+    BackHandler { back() }
 
+    val current = detail
+    val immersiveDetail = current != null && !creditsOpen && !configuring
+    Column(Modifier.fillMaxSize().then(if (immersiveDetail) Modifier else Modifier.statusBarsPadding())) {
     when {
-        detail != null -> UGreenDetailContent(detail!!, imageLoader, loading, busy, detailError,
-            onBack = ::goBack, onPlayback = onPlayback, onRetry = { pendingVideo?.let(::openVideo) })
-        searching -> Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar("搜索绿联影视", leadingIcon = R.drawable.ic_arrow_back,
-                leadingDescription = "返回", onLeadingClick = ::goBack)
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(query, { query = it }, label = { Text("片名") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { searchVideos() }),
-                    trailingIcon = if (query.isNotBlank()) {
-                        { TextButton(onClick = { query = "" }, enabled = !searchLoading) { Text("清空") } }
-                    } else null)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(onClick = ::searchVideos, enabled = !searchLoading && query.isNotBlank()) { Text("搜索") }
-                }
-                error?.let { MediaProblemCard(MediaProblem("无法搜索", it, "重试"), ::searchVideos) }
-                detailError?.let { MediaProblemCard(MediaProblem("无法打开影视", it, "重试"), { pendingVideo?.let(::openVideo) }) }
-            }
-            when {
-                searchLoading || loading -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(List(8) { it }, key = { "ugreen-search-skeleton/$it" }) { PhonePosterSkeleton() }
-                }
-                results.isEmpty() && error == null && detailError == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (searched) "没有找到相关影视" else "输入片名搜索绿联媒体库")
-                }
-                else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(results, key = { it.id }) { video ->
-                        MediaPosterCard(ugreenPoster(video), imageLoader) { openVideo(video) }
+        configuring -> UGreenConnectionForm(connection, savingConnection, connectionError, onBack = ::back,
+            onSave = { host, port, username, password, insecure ->
+                if (!savingConnection) {
+                    savingConnection = true; connectionError = null
+                    scope.launch {
+                        try {
+                            val result = repository.saveUGreenConnection(host, port, username, password, connection?.revision ?: 0, insecure)
+                            if (result.scope != repository.scope) return@launch
+                            when (result) {
+                                is MediaReadResult.Success -> {
+                                    connection = result.value; configuring = false
+                                    when (val checked = repository.checkUGreenConnection()) {
+                                        is MediaReadResult.Success -> if (checked.scope == repository.scope && checked.value) loadLibraries()
+                                            else connectionError = "连接已保存，但绿联检查失败，请确认 NAS 服务已启动。"
+                                        is MediaReadResult.Failure -> connectionError = "连接已保存，但暂时无法检查绿联服务，请稍后刷新。"
+                                    }
+                                }
+                                is MediaReadResult.Failure -> connectionError = if (result.error.mutationMayHaveCommitted)
+                                    "保存结果尚未确认，请先刷新连接状态。" else "无法保存绿联连接，请检查地址、账号和密码。"
+                            }
+                        } finally { savingConnection = false }
                     }
+                }
+            })
+        detailVideoId != null && current == null -> Column(Modifier.fillMaxSize()) {
+            FilewayTopAppBar("影视详情", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = ::back)
+            when {
+                detailLoading || connectionLoading -> PhoneDetailLoading("正在读取影视详情", Modifier.padding(20.dp))
+                detailError != null -> MediaProblemCard(MediaProblem("无法打开影视", detailError!!, "重试"), { detailRefresh++ }, Modifier.padding(20.dp))
+                connectionError != null -> MediaProblemCard(MediaProblem("无法连接影视源", connectionError!!, "重试"), { connectionRefresh++ }, Modifier.padding(20.dp))
+                else -> PhoneDetailLoading("正在准备影视详情", Modifier.padding(20.dp))
+            }
+        }
+        current != null && creditsOpen -> UGreenCredits(current, imageLoader, ::back)
+        current != null -> {
+            val state = ugreenDetailState(session.owner, current, detailLoading, detailError)
+            PhoneMediaDetail(state, imageLoader, onAction = { action ->
+                when (action) {
+                    PhoneMediaAction.Back -> back()
+                    is PhoneMediaAction.Play -> {
+                        val direct = if (action.kind == MediaTargetKind.EPISODE) current.files.firstOrNull { it.id.toString() == action.id }
+                            else current.files.firstOrNull { it.id == selectedFileId } ?: current.files.singleOrNull()
+                        if (direct != null) {
+                            choosingFiles = ""
+                            onPlayback(current.video, direct, if (action.fromStart) 0 else ugreenResumeMs(current, direct))
+                        } else if (current.files.isNotEmpty()) choosingFiles = "play"
+                    }
+                    is PhoneMediaAction.Sources -> choosingFiles = "select"
+                    is PhoneMediaAction.AllCredits -> creditsOpen = true
+                    is PhoneMediaAction.Retry -> if (action.section == "detail") detailRefresh++
+                    else -> Unit
+                }
+            }, display = display)
+            if (choosingFiles.isNotEmpty()) UGreenFileChooser(current, selectedFileId, choosingFiles == "play",
+                onDismiss = { choosingFiles = "" }, onSelected = { selectedFileId = it }, onConfirm = { file ->
+                    val play = choosingFiles == "play"
+                    selectedFileId = file.id; choosingFiles = ""
+                    if (play) onPlayback(current.video, file, ugreenResumeMs(current, file))
+                })
+        }
+        searching -> {
+            val result = when (searchCategory) {
+                "movies" -> movies
+                "series" -> series
+                else -> (movies + series).distinctBy(::ugreenKey)
+            }
+            Column(Modifier.fillMaxSize()) {
+                PhoneMediaSearchBar(query, "搜索绿联电影和剧集", ::editQuery, ::submitSearch, ::back,
+                    autoFocus = query.isEmpty() && submittedQuery.isEmpty(), modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp))
+                LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("all" to "全部", "movies" to "电影", "series" to "剧集")) { (key, label) ->
+                        FilterChip(selected = searchCategory == key, onClick = { searchCategory = key },
+                            label = { Text(label, style = PhoneMediaType.action) }, modifier = Modifier.heightIn(min = 48.dp),
+                            shape = MaterialTheme.shapes.medium)
+                    }
+                }
+                pages.SaveableStateProvider("search/$searchCategory") {
+                    UGreenVideoGrid(result, imageLoader, display, searchLoading, searchError, hasMore = false,
+                        searched = submittedQuery.isNotBlank(), emptyText = "没有找到相关影视",
+                        onRetry = { searchRefresh++ }, onMore = {}, onOpen = ::openVideo)
                 }
             }
         }
-        selectedLibrary != null -> Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar(selectedLibrary!!.name, leadingIcon = R.drawable.ic_arrow_back,
-                leadingDescription = "返回", onLeadingClick = ::goBack)
-            when {
-                loading -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(List(8) { it }, key = { "ugreen-library-skeleton/$it" }) { PhonePosterSkeleton() }
-                }
-                detailError != null -> MediaProblemCard(MediaProblem("无法打开影视", detailError!!, "重试"),
-                    { pendingVideo?.let(::openVideo) }, Modifier.padding(16.dp))
-                error != null -> MediaProblemCard(MediaProblem("无法读取影视", error!!, "重试"), {
-                    scope.launch {
-                        loading = true
-                        when (val result = repository.ugreenVideos(selectedLibrary!!.id)) {
-                            is MediaReadResult.Success -> { videos = result.value.items; error = null }
-                            is MediaReadResult.Failure -> error = "绿联影片暂时无法读取，请重试。"
-                        }
-                        loading = false
-                    }
-                }, Modifier.padding(16.dp))
-                videos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("这个媒体库还没有可浏览的影视。") }
-                else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(videos, key = { it.id }) { video ->
-                        MediaPosterCard(ugreenPoster(video), imageLoader) { openVideo(video) }
-                    }
+        selectedLibraryId != null -> {
+            val library = libraries.firstOrNull { it.id == selectedLibraryId }
+            Column(Modifier.fillMaxSize()) {
+                FilewayTopAppBar(library?.name ?: "媒体库", leadingIcon = Art.drawable.fileway_ic_arrow_back,
+                    leadingDescription = "返回", onLeadingClick = ::back)
+                pages.SaveableStateProvider("library/$selectedLibraryId") {
+                    UGreenVideoGrid(videos, imageLoader, display, videosLoading, videosError, videosHaveMore,
+                        searched = true, emptyText = "这个媒体库还没有可浏览的影视。",
+                        onRetry = { loadVideos(reset = videoPage == 0) }, onMore = { loadVideos(reset = false) }, onOpen = ::openVideo)
                 }
             }
+        }
+        connectionLoading && connection == null -> Column(Modifier.fillMaxSize()) {
+            FilewayTopAppBar("绿联影视源", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
+            PhoneDetailLoading("正在读取连接", Modifier.padding(20.dp))
+        }
+        connection == null && connectionError != null -> Column(Modifier.fillMaxSize()) {
+            FilewayTopAppBar("绿联影视源", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
+            MediaProblemCard(MediaProblem("无法读取连接", connectionError!!, "重试"), { connectionRefresh++ }, Modifier.padding(20.dp))
         }
         connection?.configured == true -> Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar("绿联影视源", leadingIcon = R.drawable.ic_arrow_back,
-                leadingDescription = "返回", onLeadingClick = onBack)
-            LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item { MediaSearchEntry(onClick = { query = ""; searched = false; results = emptyList(); searching = true; error = null; detailError = null }, placeholder = "搜索绿联电影和剧集") }
-                item {
-                    MediaSettingsGroup("连接状态") {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("已连接", style = PhoneMediaType.itemTitle, color = MaterialTheme.colorScheme.primary)
-                            Text("${connection!!.username} · ${connection!!.host}:${connection!!.port}", style = PhoneMediaType.secondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { refresh++ }) { Text("刷新") }
-                                TextButton(onClick = { connection = connection!!.copy(configured = false) }) { Text("重新配置") }
-                            }
-                        }
+            FilewayTopAppBar("绿联影视源", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item(key = "search") { MediaSearchEntry(onClick = { searching = true; searchError = null }, placeholder = "搜索绿联电影和剧集") }
+                item(key = "connection") {
+                    MediaSettingsGroup("影视来源") {
+                        MediaSettingsAction("绿联连接", "已配置 · 管理连接和检查状态", Art.drawable.fileway_ic_settings) { configuring = true }
                     }
                 }
-                if (loading) item { PhoneDetailLoading("正在读取媒体库") }
-                error?.let { item { MediaProblemCard(MediaProblem("无法读取媒体库", it, "重试"), ::loadLibraries) } }
-                if (!loading && error == null && libraries.isEmpty()) item {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                        Text("还没有可浏览的绿联媒体库。", style = PhoneMediaType.body)
-                    }
+                connectionError?.let { message -> item(key = "connection-error") {
+                    MediaProblemCard(MediaProblem("连接检查未完成", message, "重试"), { connectionRefresh++ })
+                } }
+                item(key = "library-heading") { MediaHeading("媒体库") }
+                if (librariesLoading && libraries.isEmpty()) item(key = "loading") { PhoneDetailLoading("正在读取媒体库") }
+                librariesError?.let { message -> item(key = "error") {
+                    MediaProblemCard(MediaProblem("无法读取媒体库", message, "重试"), ::loadLibraries)
+                } }
+                if (!librariesLoading && librariesError == null && libraries.isEmpty()) item(key = "empty") {
+                    FilewayEmptyState(Art.drawable.fileway_ic_library, "还没有可浏览的媒体库", "请在绿联影视中心检查媒体库。")
                 }
-                items(libraries, key = { it.id }) { library ->
-                    MediaSettingsAction(library.name, "${library.videoCount} 个视频", R.drawable.ic_library) {
-                        selectedLibrary = library; loading = true; error = null
-                        scope.launch {
-                            when (val result = repository.ugreenVideos(library.id)) {
-                                is MediaReadResult.Success -> { videos = result.value.items; error = null }
-                                is MediaReadResult.Failure -> error = "无法读取这个媒体库，请重试。"
-                            }
-                            loading = false
-                        }
+                items(libraries, key = { "library/${it.id}" }) { library ->
+                    MediaSettingsAction(library.name, if (library.canView) "${library.videoCount} 个视频" else "当前账号无访问权限",
+                        Art.drawable.fileway_ic_library, enabled = library.canView) {
+                        cancelVideos(); videos = emptyList(); videoPage = 0; videosHaveMore = false; videosError = null
+                        selectedLibraryId = library.id
                     }
                 }
             }
         }
-        else -> UGreenConnectionForm(connection, busy, error, onBack = onBack, onSave = { host, port, username, password, insecure ->
-            busy = true; error = null
-            scope.launch {
-                when (val result = repository.saveUGreenConnection(host, port, username, password, connection?.revision ?: 0, insecure)) {
-                    is MediaReadResult.Success -> {
-                        connection = result.value
-                        when (val checked = repository.checkUGreenConnection()) {
-                            is MediaReadResult.Success -> if (checked.value) loadLibraries()
-                                else error = "连接已保存，但绿联检查失败，请确认 NAS 服务已启动。"
-                            is MediaReadResult.Failure -> error = "连接已保存，但暂时无法检查绿联服务，请稍后刷新。"
-                        }
-                    }
-                    is MediaReadResult.Failure -> error = "无法保存绿联连接，请检查地址、账号和密码。"
-                }
-                busy = false
-            }
-        })
-    }
-}
-
-@Composable private fun UGreenConnectionForm(
-    connection: UGreenConnection?, busy: Boolean, error: String?, onBack: () -> Unit,
-    onSave: (String, Int, String, String, Boolean) -> Unit,
-) {
-    var host by remember(connection) { mutableStateOf(connection?.host.orEmpty()) }
-    var port by remember(connection) { mutableStateOf((connection?.port ?: 9443).toString()) }
-    var username by remember(connection) { mutableStateOf(connection?.username.orEmpty()) }
-    var password by remember { mutableStateOf("") }
-    var insecure by remember { mutableStateOf(true) }
-    val valid = host.isNotBlank() && username.isNotBlank() && (password.isNotBlank() || connection?.configured == true) &&
-        port.toIntOrNull() in 1..65535
-    Column(Modifier.fillMaxSize()) {
-        FilewayTopAppBar("连接绿联影视源", leadingIcon = R.drawable.ic_arrow_back,
-            leadingDescription = "返回", onLeadingClick = onBack)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("使用绿联 NAS 账号连接影视中心。密码只保存在 Fileway 服务端的加密凭据中。", style = PhoneMediaType.secondary)
-            OutlinedTextField(host, { host = it }, label = { Text("NAS 地址") }, placeholder = { Text("例如 192.168.1.10") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(port, { port = it }, label = { Text("端口") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(username, { username = it }, label = { Text("账号") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(password, { password = it }, label = { Text(if (connection?.configured == true) "新密码（留空则保持不变）" else "密码") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(insecure, { insecure = it }, enabled = !busy)
-                Text("允许自签名 NAS 证书", style = PhoneMediaType.secondary)
-            }
-            error?.let { MediaProblemCard(MediaProblem("连接未完成", it), {}) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) },
-                    enabled = !busy && valid) { Text("保存并检查") }
-            }
-            if (busy) PhoneDetailLoading("正在连接绿联")
-        }
-    }
-}
-
-@Composable private fun UGreenDetailContent(
-    detail: UGreenDetail, imageLoader: ImageLoader, loading: Boolean, busy: Boolean, error: String?,
-    onBack: () -> Unit, onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit, onRetry: () -> Unit,
-) {
-    val video = detail.video
-    Column(Modifier.fillMaxSize()) {
-        FilewayTopAppBar("影视详情", leadingIcon = R.drawable.ic_arrow_back,
-            leadingDescription = "返回", onLeadingClick = onBack)
-        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item { MediaBackdrop(ugreenPoster(video), imageLoader, Modifier.padding(horizontal = 16.dp)) }
-            item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(ugreenVideoSubtitle(video), style = PhoneMediaType.secondary)
-                    if (video.introduction.isNotBlank()) Text(video.introduction, style = PhoneMediaType.body)
-                    if (video.tagline.isNotBlank()) Text(video.tagline, style = PhoneMediaType.secondary)
-                }
-            }
-            if (error != null) item { MediaProblemCard(MediaProblem("无法读取详情", error, "重试"), onRetry, Modifier.padding(horizontal = 16.dp)) }
-            if (detail.files.isEmpty()) item {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp), contentAlignment = Alignment.Center) {
-                    Text("该作品没有可播放文件。", style = PhoneMediaType.body)
-                }
-            }
-            items(detail.files, key = { it.id }) { file ->
-                MediaSettingsAction(file.name, ugreenFileSubtitle(video.type, file),
-                    Art.drawable.fileway_ic_play_arrow, enabled = !busy && !loading) { onPlayback(video, file, ugreenResumeMs(detail, file)) }
-            }
-            if (detail.actors.isNotEmpty()) item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("演职人员", style = PhoneMediaType.sectionTitle)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        items(detail.actors.take(8), key = { it.id }) { actor ->
-                            Column(Modifier.width(88.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center) {
-                                    val avatar = actor.avatar
-                                    if (avatar != null) MediaImage(MediaArtwork(endpoint = avatar.url), imageLoader, Modifier.fillMaxSize())
-                                    else Text(actor.name.take(1), style = PhoneMediaType.body)
+        else -> UGreenConnectionForm(connection, savingConnection, connectionError, onBack = onBack,
+            onSave = { host, port, username, password, insecure ->
+                savingConnection = true; connectionError = null
+                scope.launch {
+                    try {
+                        when (val result = repository.saveUGreenConnection(host, port, username, password, connection?.revision ?: 0, insecure)) {
+                            is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                                connection = result.value; configuring = false
+                                when (val checked = repository.checkUGreenConnection()) {
+                                    is MediaReadResult.Success -> if (checked.scope == repository.scope && checked.value) loadLibraries()
+                                        else connectionError = "连接已保存，但绿联检查失败，请确认 NAS 服务已启动。"
+                                    is MediaReadResult.Failure -> connectionError = "连接已保存，但暂时无法检查绿联服务，请稍后刷新。"
                                 }
-                                Text(actor.name, style = PhoneMediaType.secondary, maxLines = 1)
-                                Text(ugreenActorRole(actor), style = PhoneMediaType.secondary, maxLines = 1)
                             }
+                            is MediaReadResult.Failure -> if (result.scope == repository.scope) connectionError = if (result.error.mutationMayHaveCommitted)
+                                "保存结果尚未确认，请先刷新连接状态。" else "无法保存绿联连接，请检查地址、账号和密码。"
                         }
-                    }
+                    } finally { savingConnection = false }
                 }
-            }
-        }
+            })
+    }
     }
 }
-
-private fun ugreenPoster(video: UGreenVideo): MediaPoster = MediaPoster(
-    id = video.id.toString(), title = video.name, subtitle = video.year.takeIf { it > 0 }?.toString().orEmpty(),
-    poster = video.poster?.let { MediaArtwork(endpoint = it.url) },
-    backdrop = video.backdrop?.let { MediaArtwork(endpoint = it.url) },
-)

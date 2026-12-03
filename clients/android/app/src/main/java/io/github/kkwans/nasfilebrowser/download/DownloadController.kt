@@ -22,6 +22,7 @@ class DownloadController(private val context: Context, private val scope: Corout
     private val mutable = MutableStateFlow(DownloadsState(tree = target.selectedTree()))
     val state = mutable.asStateFlow()
     private var sampling: Job? = null
+    private val visibleOwners = mutableSetOf<String>()
     private var actionJob: Job? = null
     private var prepared: PreparedFolderDownloads? = null
     private var zipBinding: SessionContext? = null
@@ -64,10 +65,12 @@ class DownloadController(private val context: Context, private val scope: Corout
         "ZIP打包下载已加入任务；恢复时从零重新打包"
     }
     fun refresh() { scope.launch { val rows = dao.observe().first(); mutable.value = mutable.value.copy(items = rows) } }
-    fun visible(active: Boolean) {
-        if (active == (sampling?.isActive == true)) return
+    fun visible(active: Boolean, owner: String = "client") {
+        if (active) visibleOwners.add(owner) else visibleOwners.remove(owner)
+        val needed = visibleOwners.isNotEmpty()
+        if (needed == (sampling?.isActive == true)) return
         sampling?.cancel(); sampling = null
-        if (!active) return
+        if (!needed) return
         sampling = scope.launch {
             val previous = mutableMapOf<String, DownloadTransfer>()
             while (isActive) {
@@ -246,6 +249,8 @@ class DownloadController(private val context: Context, private val scope: Corout
                 } finally {
                     binding.api.action("DELETE", "/api/media-library/v1/playback-sessions/$sessionId")
                 }
+                val available = withContext(Dispatchers.IO) { target.availableBytes() }
+                check(available == null || size <= available) { "本机剩余空间不足以下载此文件，请释放空间或减少下载范围" }
                 val posterKey = "${binding.account.key}/${request.libraryId}/${request.workId}"
                 val poster = posters.getOrPut(posterKey) {
                     request.posterEndpoint?.let { MediaDownloadPoster.cache(context, binding, it, posterKey) }

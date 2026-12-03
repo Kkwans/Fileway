@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,35 +20,43 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaMetadataRefreshPreview
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayEmptyState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 
 /** Controlled search/draft: host cancels obsolete requests and retains inputs after failures.
  * Only a matching, fresh impact preview can authorize the confirmation callback. */
 @Composable internal fun PhoneMediaMatchReview(state: PhoneMediaMatchState, imageLoader: ImageLoader,
     onAction: (PhoneMediaAction) -> Unit, modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState()) {
+    listState: LazyListState = rememberLazyListState(), refreshOnly: Boolean = false) {
     val focus = LocalFocusManager.current
     var confirmUndo by remember(state.itemId, state.revision) { mutableStateOf(false) }
     var confirmMappingUndo by remember(state.itemId, state.revision) { mutableStateOf(false) }
+    var queryField by remember(state.itemId) { mutableStateOf(TextFieldValue(state.query)) }
+    LaunchedEffect(state.query) {
+        if (queryField.text != state.query && queryField.composition == null) {
+            queryField = TextFieldValue(state.query, selection = TextRange(state.query.length))
+        }
+    }
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        FilewayTopAppBar(if (state.suggestionOnly) "提交识别建议" else "纠正识别", leadingIcon = R.drawable.ic_arrow_back,
+        FilewayTopAppBar(if (refreshOnly) "刷新资料" else if (state.suggestionOnly) "提交识别建议" else "纠正识别", leadingIcon = R.drawable.ic_arrow_back,
             leadingDescription = "返回", onLeadingClick = { onAction(PhoneMediaAction.Back) })
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "current") {
-                MediaHeading("当前识别")
+                MediaHeading(if (refreshOnly) "当前资料" else "当前识别")
                 Text(state.currentTitle, style = PhoneMediaType.itemTitle)
                 state.evidence.forEach { Text(it, style = PhoneMediaType.secondary,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
-                if (state.canUndo) TextButton(onClick = { confirmUndo = true }, enabled = !state.busy) { Text("撤销 TMDB 匹配", style = PhoneMediaType.action) }
-                if (state.canUndoMapping) TextButton(onClick = { confirmMappingUndo = true }, enabled = !state.busy) { Text("撤销剧集关联", style = PhoneMediaType.action) }
-                if (state.canRefresh) {
+                if (!refreshOnly && state.canUndo) TextButton(onClick = { confirmUndo = true }, enabled = !state.busy) { Text("撤销 TMDB 匹配", style = PhoneMediaType.action) }
+                if (!refreshOnly && state.canUndoMapping) TextButton(onClick = { confirmMappingUndo = true }, enabled = !state.busy) { Text("撤销剧集关联", style = PhoneMediaType.action) }
+                if (refreshOnly && state.canRefresh) {
                     state.refreshPreview?.let { preview ->
                         Text("资料语言：${preview.currentLanguage.ifBlank { "未记录" }} → ${preview.targetLanguage}",
                             style = PhoneMediaType.body, modifier = Modifier.padding(top = 8.dp))
@@ -55,13 +64,13 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                             style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (preview.protectedFields.isNotEmpty()) Text("保留人工锁定：${preview.protectedFields.joinToString("、")}",
                             style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(onClick = { onAction(PhoneMediaAction.ApplyMetadataRefresh) }, enabled = !state.busy && preview.canRefresh,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("刷新中文资料", style = PhoneMediaType.action) }
+                        Button(onClick = { onAction(PhoneMediaAction.ApplyMetadataRefresh) }, enabled = !state.busy && state.conflict == null && preview.canRefresh,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("刷新资料", style = PhoneMediaType.action) }
                     } ?: TextButton(onClick = { onAction(PhoneMediaAction.PreviewMetadataRefresh) }, enabled = !state.busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("预览资料刷新", style = PhoneMediaType.action) }
                 }
             }
-            if (state.canChooseSeries) item(key = "kind") {
+            if (!refreshOnly && state.canChooseSeries) item(key = "kind") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("内容类型", style = PhoneMediaType.itemTitle)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -72,16 +81,19 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                     }
                 }
             }
-            item(key = "search") {
-                OutlinedTextField(state.query, { onAction(PhoneMediaAction.MatchQuery(it)) }, modifier = Modifier.fillMaxWidth(), enabled = !state.busy,
+            if (!refreshOnly) item(key = "search") {
+                OutlinedTextField(queryField, { value ->
+                    queryField = value
+                    onAction(PhoneMediaAction.MatchQuery(value.text, value.composition != null))
+                }, modifier = Modifier.fillMaxWidth(), enabled = !state.busy,
                     label = { Text("片名") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = {
-                        if (state.query.isNotBlank() && !state.busy && !state.candidates.loading) {
-                            focus.clearFocus(); onAction(PhoneMediaAction.SearchMatches(state.query))
+                        if (queryField.text.isNotBlank() && !state.busy) {
+                            focus.clearFocus(); onAction(PhoneMediaAction.SearchMatches(queryField.text))
                         }
                     }), shape = MaterialTheme.shapes.medium)
                 TextButton(onClick = { focus.clearFocus(); onAction(PhoneMediaAction.SearchMatches(state.query)) },
-                    enabled = state.query.isNotBlank() && !state.busy && !state.candidates.loading, modifier = Modifier.heightIn(min = 48.dp)) { Text("搜索候选", style = PhoneMediaType.action) }
+                    enabled = state.query.isNotBlank() && !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("搜索候选", style = PhoneMediaType.action) }
             }
             state.conflict?.let { conflict -> item(key = "conflict") {
                 // No force-overwrite button. Reload must preserve the query and candidate selection.
@@ -90,6 +102,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
             state.problem?.let { problem -> item(key = "problem") {
                 MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("match")) })
             } }
+            if (!refreshOnly) {
             state.candidates.problem?.let { problem -> item(key = "candidate-problem") {
                 MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("match-candidates")) })
             } }
@@ -99,19 +112,25 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(state.candidates.entries, key = { "candidate/${it.id}" }) { candidate ->
+                var showDiagnostics by remember(state.itemId, candidate.id) { mutableStateOf(false) }
                 Surface(shape = MaterialTheme.shapes.medium,
                     color = if (candidate.id == state.selectedCandidate) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).selectable(candidate.id == state.selectedCandidate, enabled = !state.busy,
+                    Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).selectable(candidate.id == state.selectedCandidate, enabled = !state.busy && candidate.available,
                         role = Role.RadioButton, onClick = { onAction(PhoneMediaAction.PreviewMatch(candidate.id, state.revision)) })
                         .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (candidate.poster != null) MediaImage(candidate.poster, imageLoader, Modifier.width(64.dp).aspectRatio(2f / 3f))
+                        MediaImage(candidate.poster, imageLoader, Modifier.width(64.dp).aspectRatio(2f / 3f))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(candidate.title, style = PhoneMediaType.itemTitle)
                             Text(candidate.metadata, style = PhoneMediaType.secondary)
-                            Text(candidate.externalIds, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            candidate.evidence?.let { Text(it, style = PhoneMediaType.body) }
+                            TextButton(onClick = { showDiagnostics = !showDiagnostics }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(if (showDiagnostics) "收起识别依据" else "识别依据", style = PhoneMediaType.action)
+                            }
+                            if (showDiagnostics) {
+                                Text(candidate.externalIds, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                candidate.evidence?.let { Text(it, style = PhoneMediaType.secondary) }
+                            }
                         }
-                        RadioButton(selected = candidate.id == state.selectedCandidate, onClick = null, enabled = !state.busy)
+                        RadioButton(selected = candidate.id == state.selectedCandidate, onClick = null, enabled = !state.busy && candidate.available)
                     }
                 }
             }
@@ -149,6 +168,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                     }
                 }
             } }
+            }
             if (state.busy) item(key = "busy") { PhoneDetailLoading("正在处理，请稍候") }
         }
     }

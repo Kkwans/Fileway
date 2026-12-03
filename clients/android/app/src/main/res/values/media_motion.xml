@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="MediaSheetWindowAnimation">
+        <item name="android:windowEnterAnimation">@anim/media_sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/media_sheet_exit</item>
+    </style>
+    <style name="MediaDialogWindowAnimation">
+        <item name="android:windowEnterAnimation">@anim/media_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/media_dialog_exit</item>
+    </style>
+</resources>

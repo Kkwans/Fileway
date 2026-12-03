@@ -2,6 +2,7 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -17,6 +18,11 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -34,19 +40,22 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
-import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.readableSize
 import java.util.Locale
 import io.github.kkwans.fileway.design.R as Art
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -61,9 +70,12 @@ internal fun PhoneMediaRoute(
     onHandoff: ((MediaCatalogRef, String) -> Unit)?,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, String?) -> Unit,
     onDownload: (List<io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest>) -> Unit,
+    downloads: io.github.kkwans.nasfilebrowser.download.DownloadController,
+    onOpenDownload: (io.github.kkwans.nasfilebrowser.download.DownloadRecord) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
     ugreenReturnVideo: io.github.kkwans.nasfilebrowser.data.UGreenVideo? = null,
     onUGreenReturnConsumed: () -> Unit = {},
+    onPlaybackSettings: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val route = remember(session, repository, scope) { PhoneMediaRouteState(session, repository, scope) }
@@ -79,6 +91,34 @@ internal fun PhoneMediaRoute(
     var filter by rememberSaveable(session.owner) { mutableStateOf("all") }
     var selectedLibrary by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     val navigationScope = repository.scope.account.let { "${it.profileId}/${it.sourceRevision}/${it.accountKey}/${it.userId}" }
+    val context = LocalContext.current
+    val preferences = remember(repository.scope.account, context) { PhoneMediaPreferences(context, repository.scope.account) }
+    val display by preferences.state.collectAsStateWithLifecycle()
+    val preferenceSaveFailed by preferences.saveFailed.collectAsStateWithLifecycle()
+    val feedback = remember { SnackbarHostState() }
+    LaunchedEffect(preferenceSaveFailed) {
+        if (preferenceSaveFailed) {
+            val result = feedback.showSnackbar("显示偏好未能保存，已恢复原值", "重试", withDismissAction = true, duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) preferences.retry() else preferences.dismissFailure()
+        }
+    }
+    var providerConfigAvailable by remember(repository) { mutableStateOf(true) }
+    val canManageSession = session.api.identity.deviceSessionId.isEmpty()
+    LaunchedEffect(repository) {
+        val status = repository.providerStatus()
+        if (status is MediaReadResult.Success) providerConfigAvailable = status.value.credentialStoreAvailable
+    }
+    DisposableEffect(preferences) { onDispose { preferences.close() } }
+    val browseSaver = remember(navigationScope) { PhoneMediaBrowseSelection.saver(navigationScope) }
+    var librarySelection by rememberSaveable(navigationScope, stateSaver = browseSaver) { mutableStateOf(PhoneMediaBrowseSelection()) }
+    var categorySelection by rememberSaveable(navigationScope, stateSaver = browseSaver) { mutableStateOf(PhoneMediaBrowseSelection()) }
+    val view = display.catalogView
+    var libraryAnchor by rememberSaveable(navigationScope) { mutableStateOf<String?>(null) }
+    var libraryAnchorOffset by rememberSaveable(navigationScope) { mutableStateOf(0) }
+    var categoryAnchor by rememberSaveable(navigationScope) { mutableStateOf<String?>(null) }
+    var categoryAnchorOffset by rememberSaveable(navigationScope) { mutableStateOf(0) }
+    var restoringLibraryAnchor by remember(route) { mutableStateOf(libraryAnchor) }
+    var restoringCategoryAnchor by remember(route) { mutableStateOf(categoryAnchor) }
     val navigationSaver = remember(navigationScope) { PhoneMediaContentNavigation.stateSaver(navigationScope) }
     var navigation by rememberSaveable(navigationScope, stateSaver = navigationSaver) {
         mutableStateOf(PhoneMediaContentNavigation(accountScope = navigationScope))
@@ -86,11 +126,9 @@ internal fun PhoneMediaRoute(
     var managing by rememberSaveable(session.owner) { mutableStateOf(false) }
     var ugreenOpen by rememberSaveable(session.owner) { mutableStateOf(false) }
     var managingLibraryId by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
+    var managingSection by rememberSaveable(session.owner) { mutableStateOf(MediaLibraryManagerSection.LIBRARY) }
     var createLibrary by rememberSaveable(session.owner) { mutableStateOf(false) }
     var settings by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
-    var autoAdvance by rememberSaveable(session.owner) { mutableStateOf(true) }
-    var showFeatured by rememberSaveable(session.owner) { mutableStateOf(true) }
-    var density by rememberSaveable(session.owner) { mutableStateOf(PhoneMediaDensity.COMFORTABLE) }
     var mediaTab by rememberSaveable(session.owner) { mutableStateOf("home") }
     var settingsReturnTab by rememberSaveable(session.owner) { mutableStateOf("home") }
     var filtersOpen by rememberSaveable(session.owner) { mutableStateOf(false) }
@@ -100,16 +138,23 @@ internal fun PhoneMediaRoute(
     var facetYearTo by rememberSaveable(session.owner) { mutableStateOf<Int?>(null) }
     var startFromBeginning by remember(route) { mutableStateOf(false) }
     var sourceSelection by remember(route) { mutableStateOf<PhoneMediaSourceSelection?>(null) }
+    var preferredSource by remember(route, navigation.detail) { mutableStateOf<String?>(null) }
     var pendingDirectPlay by remember(route) { mutableStateOf<Pair<String, Boolean>?>(null) }
     var episodeJumpBusy by remember(route) { mutableStateOf(false) }
     var episodeJumpProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
     var mediaDownloadBusy by remember(route) { mutableStateOf(false) }
     var mediaDownloadProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
+    var downloadProposal by remember(route) { mutableStateOf<PhoneMediaDownloadProposal?>(null) }
+    var downloadPlanVisible by remember(route) { mutableStateOf(false) }
+    var downloadScope by remember(route) { mutableStateOf<Boolean?>(null) }
+    var downloadPlanJob by remember(route) { mutableStateOf<Job?>(null) }
+    var downloadPlanGeneration by remember(route) { mutableStateOf(0) }
+    var downloadDirectory by rememberSaveable(navigationScope) { mutableStateOf(false) }
     val homeGrid = rememberLazyGridState()
-    val libraryGrid = key(phoneMediaCatalogGridKey("libraries", route.libraryFilter, route.filter, route.catalogSort)) {
+    val libraryGrid = key("libraries", librarySelection.scrollKey) {
         rememberLazyGridState()
     }
-    val categoryGrid = key(phoneMediaCatalogGridKey("categories", null, route.filter, route.catalogSort)) {
+    val categoryGrid = key("categories", categorySelection.scrollKey) {
         rememberLazyGridState()
     }
     val pages = rememberSaveableStateHolder()
@@ -117,8 +162,30 @@ internal fun PhoneMediaRoute(
     val detailId = detailDestination?.itemId
     val libraryId = detailDestination?.libraryId
     val matchDestination = navigation.current as? PhoneMediaDestination.Match
+    val editorDestination = navigation.current as? PhoneMediaDestination.Editor
     val personDestination = navigation.current as? PhoneMediaDestination.Person
     val collectionDestination = navigation.current as? PhoneMediaDestination.Collection
+    LaunchedEffect(navigation.current, route.catalogInvalidated, mediaTab) {
+        if (navigation.current == null && mediaTab in setOf("home", "libraries", "categories") && route.catalogInvalidated) {
+            restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
+            route.refreshInvalidatedCatalog()
+        }
+    }
+    LaunchedEffect(mediaTab, navigation.current, route.catalog, route.catalogLoading, route.catalogProblem, route.catalogCursor) {
+        if (navigation.current != null) return@LaunchedEffect
+        val anchor = when (mediaTab) { "libraries" -> restoringLibraryAnchor; "categories" -> restoringCategoryAnchor; else -> null } ?: return@LaunchedEffect
+        val grid = if (mediaTab == "libraries") libraryGrid else categoryGrid
+        val index = route.catalog.indexOfFirst { key(it.ref) == anchor }
+        if (index >= 0) {
+            grid.scrollToItem(index + if (route.catalogProblem != null) 1 else 0,
+                if (mediaTab == "libraries") libraryAnchorOffset else categoryAnchorOffset)
+            if (mediaTab == "libraries") restoringLibraryAnchor = null else restoringCategoryAnchor = null
+        } else if (!route.catalogLoading && route.catalogProblem == null && route.catalogCursor != null) {
+            route.loadCatalog(reset = false)
+        } else if (!route.catalogLoading && route.catalogProblem == null && route.catalogCursor == null && route.catalog.isNotEmpty()) {
+            if (mediaTab == "libraries") restoringLibraryAnchor = null else restoringCategoryAnchor = null
+        }
+    }
     fun playbackTitle(id: String?): String? = when {
         id == null -> null
         libraryId != null && detailId != null && key(repository.catalogRef(libraryId, detailId)) == id -> route.detail?.card?.title
@@ -128,9 +195,10 @@ internal fun PhoneMediaRoute(
     }
     DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
     LaunchedEffect(route) {
-        route.start(if (mediaTab == "categories") filter else "all",
-            MediaCatalogFacetFilter(facetGenre, facetCountry, facetYearFrom, facetYearTo))
-        if (mediaTab == "libraries") route.chooseLibrary(selectedLibrary)
+        route.start(when (mediaTab) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
+    }
+    LaunchedEffect(route.selection, mediaTab) {
+        when (mediaTab) { "libraries" -> librarySelection = route.selection; "categories" -> categorySelection = route.selection }
     }
     LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
     LaunchedEffect(route, route.home?.state, lifecycle) {
@@ -150,6 +218,11 @@ internal fun PhoneMediaRoute(
             navigation = navigation.updateSeason(libraryId, detailId, it)
             episodeJumpProblem = null
         }
+    }
+    val firstPlayableEpisode = route.episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.ref
+    LaunchedEffect(detailId, route.selectedSeason, firstPlayableEpisode) {
+        if (route.detail?.detail?.item?.kind == MediaItemKind.SERIES && firstPlayableEpisode != null && route.sourceRef == null)
+            route.preloadSources(firstPlayableEpisode)
     }
     LaunchedEffect(route, navigation.person) {
         val person = navigation.person
@@ -187,22 +260,23 @@ internal fun PhoneMediaRoute(
         else route.episode(pending.first)?.ref
         if (ref == null) { pendingDirectPlay = null; return@LaunchedEffect }
         if (route.loadingSourcesFor(pending.first)) return@LaunchedEffect
-        val sources = route.sourcesFor(pending.first).map { PhoneMediaPlaybackSource(variantKey(it), it.available, it.isDefault) }
-        val directId = phoneMediaDirectPlaySource(sources, currentSourceId(), route.hasMoreSourcesFor(pending.first))
+        val directId = phoneMediaResolvedSource(route.sourcesFor(pending.first), preferredSource, currentSourceId(),
+            route.hasMoreSourcesFor(pending.first))?.let(::variantKey)
         if (directId != null) {
             route.variant(directId)?.let { onPlayback(it, pending.second, null, playbackTitle(pending.first)) }
             pendingDirectPlay = null
-        } else if (route.sourceProblem(pending.first) != null || !route.hasMoreSourcesFor(pending.first)) {
+        } else if (!route.loadingSourcesFor(pending.first)) {
             pendingDirectPlay = null
             startFromBeginning = pending.second
-            sourceSelection = PhoneMediaSourceSelection(key(ref))
+            sourceSelection = PhoneMediaSourceSelection(key(ref), playOnConfirm = true)
             route.openSources(ref)
         }
     }
 
     fun back() {
         pendingDirectPlay = null
-        if (route.sourceRef != null) route.closeSources()
+        if (navigation.current == null && filtersOpen && mediaTab != "home") filtersOpen = false
+        else if (route.sourceRef != null) route.closeSources()
         else if (navigation.current != null) navigation = navigation.pop()
         else if (mediaTab !in setOf("home", "settings")) {
             mediaTab = "home"
@@ -217,19 +291,48 @@ internal fun PhoneMediaRoute(
     fun restoreSettingsTab() {
         val target = settingsReturnTab.takeIf { it in setOf("home", "libraries", "categories") } ?: "home"
         mediaTab = target
-        route.chooseQuery(if (target == "libraries") selectedLibrary else null,
-            if (target == "categories") filter else "all")
+        route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
     }
 
     BackHandler {
-        if (filtersOpen) filtersOpen = false
-        else if (ugreenOpen) ugreenOpen = false
+        if (ugreenOpen) ugreenOpen = false
         else if (settings != null) closeSettings()
         else if (navigation.current != null || route.sourceRef != null) back()
         else if (managing) { managing = false; managingLibraryId = null }
         else if (mediaTab == "settings") restoreSettingsTab()
         else if (phoneMediaShowsBack(phoneMediaPageForTab(mediaTab))) back()
         else onExit()
+    }
+    fun dismissDownloadPlan() {
+        downloadPlanGeneration++
+        downloadPlanJob?.cancel(); downloadPlanJob = null
+        downloadPlanVisible = false; downloadProposal = null; mediaDownloadBusy = false; mediaDownloadProblem = null
+    }
+    fun prepareDownloadPlan(onlySeason: Boolean, isSeries: Boolean = true) {
+        downloadPlanJob?.cancel()
+        val generation = ++downloadPlanGeneration
+        val expected = if (libraryId != null && detailId != null) repository.catalogRef(libraryId, detailId) else null
+        downloadScope = onlySeason.takeIf { isSeries }
+        downloadPlanVisible = true; downloadProposal = null
+        mediaDownloadBusy = true; mediaDownloadProblem = null
+        downloadPlanJob = scope.launch {
+            try {
+                val proposal = route.prepareMediaDownloads(onlySeason && isSeries)
+                val selected = preferredSource?.let(route::variant)?.takeIf { it.available }
+                val choices = proposal.choices.map { choice ->
+                    if (selected != null && selected.ref.itemId == choice.request.itemId && selected.ref.libraryId == choice.request.libraryId)
+                        choice.copy(request = choice.request.copy(editionId = selected.editionId, variantId = selected.variantId,
+                            bindingId = selected.bindingId, fileRevision = selected.fileRevision, identityEpoch = selected.identityEpoch),
+                            version = selected.editionName.ifBlank { selected.displayName }, size = selected.size)
+                    else choice
+                }
+                if (generation == downloadPlanGeneration && route.isCurrentDetail(expected)) downloadProposal = proposal.copy(choices = choices)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (generation == downloadPlanGeneration && route.isCurrentDetail(expected))
+                    mediaDownloadProblem = MediaProblem("无法读取下载内容", failure.message ?: "请检查片源和网络后重试。", "重试")
+            } finally { if (generation == downloadPlanGeneration) mediaDownloadBusy = false }
+        }
     }
     val action: (PhoneMediaAction) -> Unit = { intent ->
         val detailRef = if (libraryId != null && detailId != null) repository.catalogRef(libraryId, detailId) else null
@@ -238,8 +341,8 @@ internal fun PhoneMediaRoute(
             else route.episode(id)?.ref
             if (ref != null) {
                 if (playDirect) {
-                    val sources = route.sourcesFor(id).map { PhoneMediaPlaybackSource(variantKey(it), it.available, it.isDefault) }
-                    val directId = phoneMediaDirectPlaySource(sources, currentSourceId(), route.hasMoreSourcesFor(id))
+                    val directId = phoneMediaResolvedSource(route.sourcesFor(id), preferredSource, currentSourceId(),
+                        route.hasMoreSourcesFor(id))?.let(::variantKey)
                     directId?.let(route::variant)?.let {
                         onPlayback(it, fromStart, null, playbackTitle(id))
                         return
@@ -251,12 +354,23 @@ internal fun PhoneMediaRoute(
                     }
                 }
                 startFromBeginning = fromStart
-                sourceSelection = PhoneMediaSourceSelection(key(ref))
+                sourceSelection = PhoneMediaSourceSelection(key(ref), selectedId = preferredSource, playOnConfirm = playDirect)
                 route.openSources(ref)
             }
         }
         when (intent) {
             PhoneMediaAction.Back -> back()
+            PhoneMediaAction.Downloads -> navigation = navigation.push(PhoneMediaDestination.Downloads)
+            PhoneMediaAction.ViewFavorites -> {
+                mediaTab = "libraries"
+                route.chooseSelection(PhoneMediaBrowseSelection(favorite = true))
+            }
+            is PhoneMediaAction.SetView -> scope.launch { preferences.update { it.copy(catalogView = intent.view) } }.let { }
+            is PhoneMediaAction.BrowseSelection -> {
+                restoringLibraryAnchor = null; restoringCategoryAnchor = null
+                if (mediaTab == "libraries") libraryAnchor = null else if (mediaTab == "categories") categoryAnchor = null
+                route.chooseSelection(intent.selection)
+            }
             PhoneMediaAction.Search -> navigation = navigation.push(PhoneMediaDestination.Search())
             PhoneMediaAction.Collections -> {
                 route.editSearch(""); route.chooseSearchMode(MediaSearchMode.COLLECTIONS)
@@ -317,7 +431,20 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.ReviewMatch -> detailRef?.let {
                 navigation = navigation.push(PhoneMediaDestination.Match(it.libraryId, it.itemId))
             }
+            is PhoneMediaAction.EditMetadata -> detailRef?.let {
+                navigation = navigation.push(PhoneMediaDestination.Editor(it.libraryId, it.itemId))
+            }
+            is PhoneMediaAction.RefreshMetadata -> detailRef?.let {
+                navigation = navigation.push(PhoneMediaDestination.Match(it.libraryId, it.itemId, refresh = true))
+            }
             is PhoneMediaAction.OpenItem -> {
+                if (navigation.current == null) {
+                    val grid = when (mediaTab) { "libraries" -> libraryGrid; "categories" -> categoryGrid; else -> null }
+                    val anchor = grid?.layoutInfo?.visibleItemsInfo?.firstOrNull { it.key.toString().startsWith("poster/") }
+                        ?.key?.toString()?.removePrefix("poster/")
+                    if (mediaTab == "libraries") { libraryAnchor = anchor; libraryAnchorOffset = grid?.firstVisibleItemScrollOffset ?: 0 }
+                    if (mediaTab == "categories") { categoryAnchor = anchor; categoryAnchorOffset = grid?.firstVisibleItemScrollOffset ?: 0 }
+                }
                 val first = route.home?.hero?.items.orEmpty()
                 val homeItems = route.home?.rows.orEmpty().flatMap { it.items }
                 val episode = route.episodes.firstOrNull { key(it.ref) == intent.id }
@@ -337,49 +464,41 @@ internal fun PhoneMediaRoute(
                 filter = "series"; selectedLibrary = null; mediaTab = "categories"
                 route.chooseQuery(null, "series")
             }
-            is PhoneMediaAction.SetCarouselAutoAdvance -> autoAdvance = intent.enabled
-            is PhoneMediaAction.SetShowFeatured -> showFeatured = intent.show
-            is PhoneMediaAction.SetDensity -> density = intent.density
-            PhoneMediaAction.Filters -> filtersOpen = true
+            is PhoneMediaAction.SetCarouselAutoAdvance -> { scope.launch { preferences.update { it.copy(carouselAutoAdvance = intent.enabled) } } }
+            is PhoneMediaAction.SetShowFeatured -> { scope.launch { preferences.update {
+                it.copy(hiddenHomeSections = if (intent.show) it.hiddenHomeSections - PhoneMediaHomeSection.FEATURED else it.hiddenHomeSections + PhoneMediaHomeSection.FEATURED)
+            } } }
+            is PhoneMediaAction.SetDensity -> scope.launch { preferences.update { it.copy(density = intent.density) } }.let { }
+            PhoneMediaAction.Filters -> filtersOpen = !filtersOpen
             is PhoneMediaAction.SetFacetFilter -> {
                 facetGenre = intent.filter.genre
                 facetCountry = intent.filter.country
                 facetYearFrom = intent.filter.yearFrom
                 facetYearTo = intent.filter.yearTo
                 route.chooseFacetFilter(intent.filter)
-                filtersOpen = false
             }
             PhoneMediaAction.DownloadItem -> {
                 val ref = detailRef
-                val variant = ref?.let { defaultAvailableCatalogVariant(route.sourcesFor(key(it))) }
+                val variants = ref?.let { route.sourcesFor(key(it)) }.orEmpty().filter { it.available }
+                val variant = phoneMediaResolvedSource(variants, preferredSource, currentSourceId(), ref?.let { route.hasMoreSourcesFor(key(it)) } == true)
                 if (ref != null && variant != null) {
                     val work = route.detail?.card
-                    onDownload(listOf(io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest(
+                    val request = io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest(
                         libraryId = ref.libraryId, itemId = ref.itemId, editionId = variant.editionId,
                         variantId = variant.variantId, bindingId = variant.bindingId,
                         fileRevision = variant.fileRevision, identityEpoch = variant.identityEpoch,
                         workId = ref.itemId, workTitle = work?.title ?: "影视下载",
                         posterEndpoint = work?.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() },
-                    )))
+                    )
+                    downloadProposal = PhoneMediaDownloadProposal(request.workTitle, listOf(
+                        PhoneMediaDownloadChoice(request, request.workTitle, variant.editionName.ifBlank { variant.displayName }, variant.size)))
+                    downloadScope = null; downloadPlanVisible = true; mediaDownloadProblem = null
                 } else if (ref != null) {
-                    route.openSources(ref)
-                    mediaDownloadProblem = MediaProblem("请选择下载版本", "在片源列表中点击“下载此版本”。")
+                    prepareDownloadPlan(false, isSeries = false)
                 }
             }
             PhoneMediaAction.DownloadSeason, PhoneMediaAction.DownloadSeries -> {
-                val expected = detailRef
-                mediaDownloadBusy = true
-                mediaDownloadProblem = null
-                scope.launch {
-                    try {
-                        val requests = route.prepareMediaDownloads(intent === PhoneMediaAction.DownloadSeason)
-                        if (detailRef != expected) error("影视详情已变化，请重新打开")
-                        onDownload(requests)
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
-                        mediaDownloadProblem = MediaProblem("无法准备下载", "请检查片源和网络后重试。")
-                    } finally { mediaDownloadBusy = false }
-                }
+                prepareDownloadPlan(intent === PhoneMediaAction.DownloadSeason && route.selectedSeason != null)
             }
             is PhoneMediaAction.Sort -> route.chooseSort(intent.sort)
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
@@ -388,7 +507,7 @@ internal fun PhoneMediaRoute(
                 scope.launch {
                     try {
                         val lookup = route.findEpisode(intent.seasonId, intent.number)
-                        if (detailRef == null || route.selectedSeason != intent.seasonId) {
+                        if (!route.isCurrentDetail(detailRef) || route.selectedSeason != intent.seasonId) {
                             episodeJumpProblem = MediaProblem("当前季已变化", "请重新选择目标季。", "重试")
                         } else if (lookup.episode != null) {
                             source(key(lookup.episode.ref), playDirect = true)
@@ -404,6 +523,15 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.Play -> if (intent.kind == MediaTargetKind.CONTINUE) {
                 watching.items.firstOrNull { it.id == intent.id && watching.removing != it.id }?.let {
                     onPlayback(it.variant, intent.fromStart, it, it.displayTitle)
+                }
+            } else if (intent.kind == MediaTargetKind.ITEM && route.detail?.detail?.item?.kind == MediaItemKind.SERIES) {
+                val selectedEpisode = preferredSource?.let(route::variant)?.ref?.takeIf { selected -> route.episodes.any { it.ref == selected } }
+                val continuing = watching.items.firstOrNull { checkpoint -> checkpoint.card.ref == detailRef &&
+                    route.episodes.any { it.ref == checkpoint.variant.ref } }
+                if (selectedEpisode != null) source(key(selectedEpisode), intent.fromStart, playDirect = true)
+                else if (continuing != null) onPlayback(continuing.variant, intent.fromStart, continuing, continuing.displayTitle)
+                else route.episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.let {
+                    source(key(it.ref), intent.fromStart, playDirect = true)
                 }
             } else source(intent.id, intent.fromStart, playDirect = true)
             is PhoneMediaAction.RemoveContinue -> watching.items.firstOrNull { it.id == intent.id }?.let(watch::remove)
@@ -434,20 +562,31 @@ internal fun PhoneMediaRoute(
                         seasonId = episode?.seasonId, seasonNumber = episode?.seasonNumber,
                         episodeNumber = episode?.episodeNumber,
                     )
-                    onDownload(listOf(request))
+                    downloadProposal = PhoneMediaDownloadProposal(request.workTitle, listOf(
+                        PhoneMediaDownloadChoice(request, episode?.episodeNumber?.let { "第 $it 集" } ?: request.workTitle,
+                            variant.editionName.ifBlank { variant.displayName }, variant.size)))
+                    downloadScope = null; downloadPlanVisible = true; mediaDownloadProblem = null
                 }
             }
             is PhoneMediaAction.ConfirmSource -> {
                 val ref = route.sourceRef
-                val confirmed = sourceSelection?.confirm(intent.id, ref?.let(::key).orEmpty(), intent.expectedRevision, "")
+                val initial = sourceSelection ?: ref?.let { PhoneMediaSourceSelection(key(it)) }
+                val resolved = phoneMediaResolvedSource(route.variants, initial?.selectedId ?: preferredSource, currentSourceId(), route.sourcesCursor != null)
+                val selection = initial?.takeIf { resolved?.let(::variantKey) == intent.id }
+                    ?.select(intent.id, available = resolved?.available == true)
+                val confirmed = selection?.confirm(intent.id, ref?.let(::key).orEmpty(), intent.expectedRevision, "")
                 if (confirmed != null) route.variant(confirmed)?.takeIf { it.available }?.let {
+                    val playNow = sourceSelection?.playOnConfirm == true
+                    preferredSource = confirmed
                     sourceSelection = null
                     route.closeSources()
-                    onPlayback(it, startFromBeginning, null, playbackTitle(ref?.let(::key)))
+                    if (playNow) onPlayback(it, startFromBeginning, null, playbackTitle(ref?.let(::key)))
                 }
+                if (confirmed == null) scope.launch { feedback.showSnackbar("文件源已变化，请重新选择", withDismissAction = true) }
             }
             is PhoneMediaAction.Retry -> when (intent.section) {
-                "home", "featured" -> route.refreshHome()
+                "home", "featured" -> route.refreshHome(refreshCatalog = true)
+                "facets" -> route.loadFacets(reset = route.facets?.nextCursor == null)
                 "continue" -> watch.retry()
                 "catalog" -> route.retryCatalog()
                 "detail" -> route.loadDetail()
@@ -482,8 +621,9 @@ internal fun PhoneMediaRoute(
             else -> Unit
         }
     }
-    fun openLibraryManager(id: String?) {
+    fun openLibraryManager(id: String?, section: MediaLibraryManagerSection = MediaLibraryManagerSection.LIBRARY) {
         managingLibraryId = id
+        managingSection = section
         createLibrary = false
         managing = true
         settings = null
@@ -497,19 +637,26 @@ internal fun PhoneMediaRoute(
             route.refreshHome()
         } else openLibraryManager(id)
     }
-    CompositionLocalProvider(LocalMediaArtworkBinding provides binding) {
+    CompositionLocalProvider(LocalMediaArtworkBinding provides binding) { Box(Modifier.fillMaxSize()) {
         val safe = Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
-        if (ugreenOpen) {
-            Column(subpage) {
+        val detailCanvas = Modifier.fillMaxSize().navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
+        if (navigation.current == PhoneMediaDestination.Downloads) {
+            PhoneMediaDownloads(downloads, session.account.key, ::back, onOpenDownload, subpage)
+        } else if (ugreenOpen) {
+            Column(detailCanvas) {
                 PhoneMediaUGreenScreen(session, repository, imageLoader, { ugreenOpen = false }, onUGreenPlayback,
-                    ugreenReturnVideo, onUGreenReturnConsumed)
+                    ugreenReturnVideo, onUGreenReturnConsumed, display)
             }
         } else if (settings != null) {
             Column(subpage) {
                 if (settings == "provider") PhoneMediaProviderSettings(repository, ::closeSettings)
                 else PhoneMediaSettings(::closeSettings, { openLibraryManager(null) }, { settings = "provider" },
-                    route.home?.libraries.orEmpty(), ::openLibraryFromSettings, route.home?.state)
+                    route.home?.libraries.orEmpty(), ::openLibraryFromSettings, route.home?.state,
+                    preferences = preferences, canManageLibraries = canManageSession && (route.home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true || route.home?.libraries.orEmpty().any { it.role == MediaLibraryRole.OWNER }),
+                    canConfigureProvider = providerConfigAvailable, onPlaybackSettings = onPlaybackSettings, onDownloadSettings = { downloadDirectory = true },
+                    onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
+                    onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null)
             }
         } else if (matchDestination != null) {
             val ref = repository.catalogRef(matchDestination.libraryId, matchDestination.itemId)
@@ -517,12 +664,20 @@ internal fun PhoneMediaRoute(
                 PhoneMediaMatchRoute(repository, ref, imageLoader, onBack = ::back, onMatched = {
                     navigation = navigation.pop()
                     if (navigation.detail != null) route.loadDetail()
+                    route.invalidateCatalog()
+                    restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
                     route.refreshHome()
-                })
+                }, initialRefresh = matchDestination.refresh)
             }
+        } else if (editorDestination != null) {
+            val ref = repository.catalogRef(editorDestination.libraryId, editorDestination.itemId)
+            PhoneMediaMetadataEditor(repository, ref, imageLoader, ::back, onSaved = {
+                navigation = navigation.pop(); route.loadDetail(); route.invalidateCatalog(); route.refreshHome()
+                restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
+            }, modifier = subpage)
         } else if (managing) {
             Column(subpage) {
-                pages.SaveableStateProvider("media-manager/${session.owner}") {
+                pages.SaveableStateProvider("media-manager/${session.owner}/${managingLibraryId}/${managingSection}/${createLibrary}") {
                     PhoneMediaLibraryManager(session, repository, { managing = false; managingLibraryId = null; settings = null }, route::refreshHome,
                         onProvider = { settings = "provider" },
                         onReviewItem = { ref -> navigation = navigation.push(PhoneMediaDestination.Match(ref.libraryId, ref.itemId)) },
@@ -531,7 +686,7 @@ internal fun PhoneMediaRoute(
                             route.chooseLibrary(id); route.refreshHome()
                         },
                         onUGreen = { managing = false; managingLibraryId = null; settings = null; ugreenOpen = true },
-                        createInitially = createLibrary, initiallySelectedLibraryId = managingLibraryId)
+                        createInitially = createLibrary, initiallySelectedLibraryId = managingLibraryId, initialSection = managingSection)
                 }
             }
         } else if (navigation.current == PhoneMediaDestination.Credits && detailId != null && libraryId != null) {
@@ -543,11 +698,11 @@ internal fun PhoneMediaRoute(
             }
         } else if (navigation.current is PhoneMediaDestination.Detail && detailId != null) {
             pages.SaveableStateProvider("media-detail/$libraryId/$detailId") {
-                PhoneMediaDetail(route.detailState(session.owner, "$libraryId/$detailId")
+                PhoneMediaDetail(route.detailState(session.owner, "$libraryId/$detailId", preferredSource)
                     .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
                         jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem,
                         downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem),
-                    imageLoader, action, subpage, rememberLazyListState())
+                    imageLoader, action, detailCanvas, rememberLazyListState(), display)
             }
         } else if (collectionDestination != null) {
             pages.SaveableStateProvider("media-collection/${collectionDestination.libraryId}/${collectionDestination.collectionId}") {
@@ -573,7 +728,7 @@ internal fun PhoneMediaRoute(
                         route.people, route.peopleLoading, route.peopleProblem, route.peopleCursor != null,
                         route.files, route.filesLoading, route.filesProblem, route.filesCursor != null,
                         route.collections, route.collectionsLoading, route.collectionsProblem, route.collectionsCursor != null,
-                        route.home?.capabilities?.get("fileSearch") == true, route.home?.capabilities?.get("collections") == true, imageLoader, action)
+                        route.home?.capabilities?.get("fileSearch") == true, route.home?.capabilities?.get("collections") == true, imageLoader, action, display)
                 }
             }
         } else {
@@ -581,14 +736,27 @@ internal fun PhoneMediaRoute(
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
-            Column(Modifier.fillMaxSize()) {
-              Box(Modifier.weight(1f)) {
+            PhoneMediaNavigationLayout(mediaTab, onSelect = { target ->
+                if (target == "settings" && mediaTab != "settings") settingsReturnTab = mediaTab
+                mediaTab = target
+                route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
+            }, onExit = onExit, modifier = safe) { contentModifier ->
                if (mediaTab == "settings") {
-                Column(safe) {
+                Column(contentModifier) {
                     PhoneMediaSettings(::restoreSettingsTab, { openLibraryManager(null) }, { settings = "provider" },
-                        home?.libraries.orEmpty(), ::openLibraryFromSettings, home?.state)
+                        home?.libraries.orEmpty(), ::openLibraryFromSettings, home?.state,
+                        preferences = preferences, canManageLibraries = canManageSession && (home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true || home?.libraries.orEmpty().any { it.role == MediaLibraryRole.OWNER }),
+                        canConfigureProvider = providerConfigAvailable, onPlaybackSettings = onPlaybackSettings, onDownloadSettings = { downloadDirectory = true },
+                        onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
+                        onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null)
                 }
-               } else PhoneMediaHome(PhoneMediaHomeState(
+               } else Column(contentModifier) {
+                val restoring = if (mediaTab == "libraries") restoringLibraryAnchor else if (mediaTab == "categories") restoringCategoryAnchor else null
+                if (restoring != null) Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("正在恢复浏览位置…", Modifier.weight(1f), style = PhoneMediaType.secondary)
+                    androidx.compose.material3.TextButton({ restoringLibraryAnchor = null; restoringCategoryAnchor = null }) { Text("停止恢复") }
+                }
+                PhoneMediaHome(PhoneMediaHomeState(
                 scopeKey = session.owner,
                 libraryExists = hasLibrary || route.checking,
                 featured = MediaSection(home?.hero?.items.orEmpty().map(::poster), loading = route.checking),
@@ -612,10 +780,14 @@ internal fun PhoneMediaRoute(
                 canManage = home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true,
                 canSearch = home?.capabilities?.get("search") == true,
                 canSearchCollections = home?.capabilities?.get("collections") == true,
-                carouselAutoAdvance = autoAdvance,
-                showFeatured = showFeatured,
+                carouselAutoAdvance = display.carouselAutoAdvance,
+                showFeatured = display.isHomeSectionVisible(PhoneMediaHomeSection.FEATURED),
                 catalogSort = route.catalogSort,
-                density = density,
+                density = display.density,
+                selection = route.selection, view = view, filtersExpanded = filtersOpen,
+                queryCapabilities = home?.queryCapabilities, facets = route.facets, facetsLoading = route.facetsLoading,
+                facetsProblem = route.facetsProblem, display = display,
+                capabilitiesLoading = home == null && route.homeRefreshing,
                 facetFilter = route.facetFilter,
                 filterSummary = listOfNotNull(
                     if (route.filter != "all") "已筛选" else null,
@@ -629,25 +801,16 @@ internal fun PhoneMediaRoute(
                     MediaCatalogHomeState.SERVICE_UNAVAILABLE -> MediaProblem("影视目录暂不可用", "服务器暂时无法提供目录。", "重试")
                     else -> null
                 },
-            ), imageLoader, action, safe, grid, page, home?.libraries.orEmpty(), route.libraryFilter,
-                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back)
-              }
-              PhoneMediaNavigation(mediaTab) { target ->
-                  if (target == "settings" && mediaTab != "settings") settingsReturnTab = mediaTab
-                  mediaTab = target
-                  route.chooseQuery(if (target == "libraries") selectedLibrary else null,
-                      if (target == "categories") filter else "all")
-              }
+            ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
+                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit, navigationPreferences = display)
+               }
             }
-        }
-        if (filtersOpen) PhoneMediaFilterDialog(route.facetFilter, { filtersOpen = false }) { value ->
-            action(PhoneMediaAction.SetFacetFilter(value))
         }
         route.sourceRef?.let { ref ->
             PhoneMediaSourcePicker(PhoneMediaSourcesState(
                 itemId = key(ref), title = route.detail?.card?.title ?: route.detail?.detail?.item?.title ?: "版本与片源",
                 revision = "", selectedId = sourceSelection?.takeIf { it.itemId == key(ref) }?.selectedId
-                    ?: route.variants.firstOrNull { variantKey(it) == currentSourceId() && it.available }?.let(::variantKey),
+                    ?: phoneMediaResolvedSource(route.variants, preferredSource, currentSourceId(), route.sourcesCursor != null)?.let(::variantKey),
                 entries = route.variants.map { variant ->
                     MediaSourceOption(variantKey(variant), variant.editionId, variant.editionName.ifBlank { "原始版本" },
                         variant.displayName, variant.sourceLabel,
@@ -657,52 +820,76 @@ internal fun PhoneMediaRoute(
                         recoveryLabel = sourceRecoveryLabel(variant.recoveryAction),
                         current = variantKey(variant) == currentSourceId())
                 },
-                loading = route.sourcesLoading, busy = route.sourcesRecovering,
+                loading = route.sourcesLoading, busy = route.sourcesRecovering, playOnConfirm = sourceSelection?.playOnConfirm == true,
                 problem = route.sourcesProblem, hasMore = route.sourcesCursor != null,
             ), action, route::closeSources)
         }
-    }
-}
-
-@Composable
-private fun PhoneMediaNavigation(selected: String, onSelect: (String) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
-        listOf(Triple("home", "首页", Art.drawable.fileway_ic_home),
-            Triple("libraries", "媒体库", Art.drawable.fileway_ic_library),
-            Triple("categories", "分类", Art.drawable.fileway_ic_layout_cover),
-            Triple("settings", "设置", Art.drawable.fileway_ic_settings)).forEach { (id, label, icon) ->
-            NavigationBarItem(selected = selected == id, onClick = { onSelect(id) },
-                icon = { FilewayIcon(icon, null, Modifier.size(24.dp)) }, label = { Text(label) },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent,
-                    selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
+        if (downloadPlanVisible) {
+            PhoneMediaDownloadConfirmation(downloadProposal, downloads, mediaDownloadBusy, mediaDownloadProblem, downloadScope,
+                currentSeason = route.seasons.firstOrNull { it.ref.itemId == route.selectedSeason }?.label,
+                onScope = { prepareDownloadPlan(it) }, onRetry = { prepareDownloadPlan(downloadScope == true, downloadScope != null) },
+                onDismiss = ::dismissDownloadPlan) { requests ->
+                onDownload(requests)
+                dismissDownloadPlan()
+                sourceSelection = null
+                route.closeSources()
+                navigation = navigation.push(PhoneMediaDestination.Downloads)
+            }
         }
-    }
+        if (downloadDirectory) PhoneMediaDownloadDirectory(downloads) { downloadDirectory = false }
+        SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp,
+            vertical = if (navigation.current == null && !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) 80.dp else 12.dp))
+    } }
 }
 
-private fun PhoneMediaRouteState.detailState(scope: String, id: String): PhoneMediaDetailState {
+
+private fun PhoneMediaRouteState.detailState(scope: String, id: String, selectedSource: String?): PhoneMediaDetailState {
     val data = detail
     val card = data?.card
     val item = data?.detail
     val playable = card?.actions?.can(MediaCatalogAction.PLAY) == true
+    val seriesPlayable = item?.item?.kind == MediaItemKind.SERIES && episodes.any { it.card.actions.can(MediaCatalogAction.PLAY) }
     val state = card?.userState
-    val detailSources = sourcesFor(id)
+    val selectedEpisode = selectedSource?.let(::variant)?.ref?.takeIf { selected -> episodes.any { it.ref == selected } }
+    val sourceItem = if (playable) id else (selectedEpisode ?: episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.ref)?.let(::key)
+    val detailSources = sourceItem?.let(::sourcesFor).orEmpty()
+    val effectiveSource = phoneMediaResolvedSource(detailSources, selectedSource, hasMore = sourceItem?.let(::hasMoreSourcesFor) == true)
     return PhoneMediaDetailState(scope, id, item?.item?.revision?.toString().orEmpty(),
         title = card?.let { phoneMediaPosterTitle(it.title, it.structureKind, it.matchState == MediaCatalogMatchState.UNMATCHED) }
             ?: item?.item?.title.orEmpty(),
         originalTitle = card?.originalTitle, metadata = card?.let { summary(it, item) }.orEmpty(),
         backdrop = card?.backdrop?.let { MediaArtwork(catalog = it) },
         poster = card?.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
-        overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = playable, canSelectSources = playable,
-        sourceCount = if (playable) detailSources.size else null,
-        sourceSummary = phoneSourceSummary(detailSources) ?: if (loadingSourcesFor(id)) "正在读取片源…" else null,
+        titleArtwork = item?.artwork?.items?.firstOrNull { it.role in setOf("logo", "clearlogo") && it.status == MediaArtworkStatus.DECLARED }
+            ?.let { MediaArtwork(endpoint = "/api/media-library/v1/libraries/${item.item.libraryId}/items/${item.item.id}/artwork/${it.id}") },
+        links = item?.externalIds?.items.orEmpty().mapNotNull { external ->
+            val kind = when (external.entityKind) { "movie" -> "movie"; "series", "tv" -> "tv"; else -> null }
+            if (external.provider.lowercase() == "tmdb" && kind != null && external.value.toLongOrNull()?.let { it > 0 } == true)
+                MediaDetailLink("TMDB", "https://www.themoviedb.org/$kind/${external.value}") else null
+        }.distinctBy { it.url },
+        files = detailSources.map { source -> MediaDetailFile(variantKey(source), source.displayName,
+            listOfNotNull(source.sourceLabel.takeIf(String::isNotBlank), source.resolution,
+                source.size.takeIf { it > 0 }?.let(::readableSize), sourceStateLabel(source.availability)).joinToString(" · ")) },
+        overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = playable || seriesPlayable, canSelectSources = playable || seriesPlayable,
+        selectedSourceId = effectiveSource?.let(::variantKey), sourceItemId = sourceItem, isSeries = item?.item?.kind == MediaItemKind.SERIES,
+        canDownload = playable || seriesPlayable,
+        playLabel = if (seriesPlayable) episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.let { "播放第 ${it.episodeNumber} 集" } ?: "播放" else "播放",
+        sourceCount = if (playable || seriesPlayable) detailSources.size else null,
+        sourceSummary = phoneSourceSummary(detailSources) ?: if (sourceItem?.let(::loadingSourcesFor) == true) "正在读取文件源…" else null,
         playProblem = sourceProblem(id),
         technical = technical,
         canReviewMatch = card?.actions?.can(MediaCatalogAction.EDIT_METADATA) == true && card.structureKind in setOf(
             MediaItemKind.VIDEO, MediaItemKind.MOVIE, MediaItemKind.SERIES, MediaItemKind.EPISODE),
+        canEditMetadata = card?.actions?.can(MediaCatalogAction.EDIT_METADATA) == true,
+        canRefreshMetadata = card?.actions?.can(MediaCatalogAction.EDIT_METADATA) == true && item?.onlineMatch != null,
         canChangeUserState = state != null && card.actions.can(MediaCatalogAction.FAVORITE) && card.actions.can(MediaCatalogAction.MARK_WATCHED),
-        userStateRevision = state?.revision, favorite = state?.favorite == true, watched = state?.manualWatched == true,
+        userStateRevision = state?.revision, favorite = state?.favorite == true,
+        watched = when (card?.effectiveWatchState) {
+            MediaCatalogEffectiveWatchState.WATCHED -> true
+            null -> state?.manualWatched == true
+            else -> false
+        },
+        watchStatePending = card?.effectiveWatchState in setOf(MediaCatalogEffectiveWatchState.CHECKING, MediaCatalogEffectiveWatchState.UNKNOWN),
         userStateBusy = userStateBusy || pendingUserState != null,
         userStateProblem = userStateProblem ?: pendingUserState?.let { MediaProblem("结果尚待确认", "使用原操作确认，避免重复提交。", "确认") },
         ratings = buildList {
@@ -809,7 +996,9 @@ private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
 }
 
 internal fun poster(card: MediaCatalogCard): MediaPoster = MediaPoster(
-    id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED), subtitle = summary(card, null),
+    id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED),
+    subtitle = listOfNotNull(card.year?.toString(), card.episodes?.collected?.let { "收录${it}集" },
+        "未识别".takeIf { card.matchState == MediaCatalogMatchState.UNMATCHED }, "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW }).joinToString(" · "),
     poster = card.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
     backdrop = card.backdrop?.let { MediaArtwork(catalog = it) },
     primaryRating = card.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) },

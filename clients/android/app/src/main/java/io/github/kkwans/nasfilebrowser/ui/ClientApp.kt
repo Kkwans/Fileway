@@ -322,6 +322,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
     }
     val repository = result?.getOrNull()
     if (repository != null) {
+      key(repository.scope.account) { io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTheme {
         PhoneMediaRoute(session, repository, model.previewImageLoader, onExit,
             currentSourceId = model::currentCatalogSourceId,
             onHandoff = LocalMediaTvHandoff.current,
@@ -329,18 +330,22 @@ private fun MediaCatalogDestination(model: ClientModel) {
                 model.openCatalogVideo(repository, variant, fromStart, checkpoint, workTitle)
             },
             onDownload = model::downloadMedia,
+            downloads = model.downloads,
+            onOpenDownload = model::openDownload,
             onUGreenPlayback = { video, file, resumeMs -> model.openUGreenVideo(repository, video, file, resumeMs) },
             ugreenReturnVideo = state.ugreenReturnVideo,
             onUGreenReturnConsumed = model::consumeUGreenReturnVideo,
+            onPlaybackSettings = { model.tab("settings") },
         )
-    } else Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
+      } }
+    } else io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTheme { Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
         FilewayTopAppBar("影视中心", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = onExit)
         if (result == null) MediaLoading("正在打开影视中心")
         else MediaProblemCard(
             MediaProblem("影视中心暂时无法打开", "无法读取本机媒体库操作记录。", "重试"),
             { attempt++ }, Modifier.padding(16.dp),
         )
-    }
+    } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

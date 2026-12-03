@@ -32,11 +32,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogSort
+import io.github.kkwans.nasfilebrowser.data.MediaCatalogQueryCapabilities
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryKind
 import io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary
-import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayEmptyState
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMenuItem
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaMenuItem as FilewayMenuItem
 import io.github.kkwans.fileway.design.R as Art
 
 internal enum class PhoneMediaPage { HOME, LIBRARIES, CATEGORIES }
@@ -73,14 +74,18 @@ internal fun phoneMediaHomeShowsFeatured(showFeatured: Boolean, hasEntries: Bool
 
 internal fun phoneMediaHomeSectionOrder(): List<String> = listOf("continue", "catalog", "updated", "featured")
 
-internal fun phoneMediaCatalogSortOptions(filter: String): List<MediaCatalogSort> =
-    if (filter == "series") listOf(MediaCatalogSort.NEWEST, MediaCatalogSort.ID, MediaCatalogSort.UPDATED)
-    else listOf(MediaCatalogSort.NEWEST, MediaCatalogSort.ID)
+internal fun phoneMediaCatalogSortOptions(filter: String, capabilities: MediaCatalogQueryCapabilities? = null): List<MediaCatalogSort> =
+    (listOf(MediaCatalogSort.NEWEST, MediaCatalogSort.ID) +
+        (if (filter == "series") listOf(MediaCatalogSort.UPDATED) else emptyList()) +
+        capabilities?.sorts.orEmpty().filter { it in setOf(MediaCatalogSort.TITLE, MediaCatalogSort.RELEASED, MediaCatalogSort.RATING) }).distinct()
 
 internal fun phoneMediaCatalogSortLabel(sort: MediaCatalogSort): String = when (sort) {
     MediaCatalogSort.NEWEST -> "最新加入"
     MediaCatalogSort.ID -> "目录顺序"
     MediaCatalogSort.UPDATED -> "最近更新"
+    MediaCatalogSort.TITLE -> "名称"
+    MediaCatalogSort.RELEASED -> "上映时间"
+    MediaCatalogSort.RATING -> "评分"
 }
 
 internal fun phoneMediaCatalogGridKey(page: String, libraryId: String?, category: String, sort: MediaCatalogSort): String =
@@ -90,149 +95,162 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
     MediaCatalogSort.NEWEST -> "最近加入"
     MediaCatalogSort.ID -> "全部影视"
     MediaCatalogSort.UPDATED -> "最近更新"
+    else -> "全部影视"
 }
 
-/** The media workspace owns its system-bar insets and navigation. */
+/** The route owns insets and the actual query. Every visible filter changes that query. */
 @Composable internal fun PhoneMediaHome(state: PhoneMediaHomeState, imageLoader: ImageLoader,
     onAction: (PhoneMediaAction) -> Unit, modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(), page: PhoneMediaPage = PhoneMediaPage.HOME,
-    libraries: List<io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary> = emptyList(),
-    selectedLibrary: String? = null, onLibrary: (String?) -> Unit = {}, onBack: () -> Unit = {}) {
+    libraries: List<MediaLibrarySummary> = emptyList(),
+    selectedLibrary: String? = null, onLibrary: (String?) -> Unit = {}, onBack: () -> Unit = {},
+    onExit: () -> Unit = {}, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences()) {
     key(state.scopeKey) {
+        var sortOpen by remember { mutableStateOf(false) }
+        var continueMenuOpen by remember { mutableStateOf(false) }
         if (page != PhoneMediaPage.HOME) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
             state.catalog.loading, state.catalog.problem != null) { onAction(PhoneMediaAction.LoadMore("catalog")) }
-        var continueMenuOpen by remember { mutableStateOf(false) }
         BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            val grid = phoneMediaGridSpec(maxWidth)
-            val columns = phoneMediaCatalogColumns(grid.columns, state.density)
-            val previewLimit = columns * PHONE_HOME_PREVIEW_ROWS
+            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val spec = phoneMediaGridSpec(maxWidth, fontScale)
+            val columns = if (state.view == PhoneMediaView.DETAILS && page != PhoneMediaPage.HOME) 1
+                else phoneMediaCatalogColumns(spec.columns, state.density).coerceAtMost(if (maxWidth < 360.dp || fontScale > 1.2f) spec.columns else 6)
             val catalog = phoneMediaCatalogForPage(state.catalog.entries, page, columns)
-            LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
-                contentPadding = PaddingValues(start = grid.pageInset, end = grid.pageInset, top = 8.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                item(key = "heading", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (phoneMediaShowsBack(page)) MediaIconAction(Art.drawable.fileway_ic_arrow_back, "返回", onBack)
-                        Text(when (page) {
-                            PhoneMediaPage.HOME -> "影视中心"; PhoneMediaPage.LIBRARIES -> "媒体库"; PhoneMediaPage.CATEGORIES -> "分类"
-                        }, Modifier.weight(1f).semantics { heading() },
-                            style = if (page == PhoneMediaPage.HOME) PhoneMediaType.workTitle else PhoneMediaType.pageTitle,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (phoneMediaHomeUsesCompactHeader(page) && state.canSearch) {
-                            MediaSearchPill({ onAction(PhoneMediaAction.Search) })
-                        }
-                        if (page == PhoneMediaPage.HOME && (state.featured.entries.isNotEmpty() || state.featured.loading || state.featured.problem != null)) {
-                            MediaIconAction(
-                                if (state.showFeatured) Art.drawable.fileway_ic_visibility else Art.drawable.fileway_ic_visibility_off,
-                                if (state.showFeatured) "隐藏精选推荐" else "显示精选推荐",
-                                { onAction(PhoneMediaAction.SetShowFeatured(!state.showFeatured)) })
-                        }
-                        if (page == PhoneMediaPage.LIBRARIES && state.canManage) {
-                            MediaIconAction(R.drawable.ic_settings, "管理媒体库", { onAction(PhoneMediaAction.ManageLibraries) })
-                        }
-                        if (state.canSearchCollections) {
-                            MediaIconAction(Art.drawable.fileway_ic_library, "合集", { onAction(PhoneMediaAction.Collections) })
-                        }
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(start = 23.dp, end = 8.dp).heightIn(min = 60.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(when (page) {
+                        PhoneMediaPage.HOME -> "影视中心"
+                        PhoneMediaPage.LIBRARIES -> "媒体库"
+                        PhoneMediaPage.CATEGORIES -> "分类"
+                    }, Modifier.weight(1f).semantics { heading() }, style = PhoneMediaType.pageTitle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (state.canSearch || state.capabilitiesLoading) MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
+                        { onAction(PhoneMediaAction.Search) }, enabled = state.canSearch)
+                    if (page != PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序", { sortOpen = true })
+                    if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载", { onAction(PhoneMediaAction.Downloads) })
+                    MediaIconAction(R.drawable.media_ic_arrow_counter_clockwise,
+                        if (page == PhoneMediaPage.HOME) "返回 Fileway" else "返回首页",
+                        if (page == PhoneMediaPage.HOME) onExit else onBack)
+                }
+                if (page != PhoneMediaPage.HOME) {
+                    MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
+                    androidx.compose.animation.AnimatedVisibility(state.filtersExpanded) {
+                        PhoneMediaInlineFilters(state.selection, state.queryCapabilities, state.facets,
+                            state.facetsLoading, state.facetsProblem,
+                            onRetry = { onAction(PhoneMediaAction.Retry("facets")) },
+                            onChange = { onAction(PhoneMediaAction.BrowseSelection(it)) })
                     }
                 }
-                if (state.canSearch && !phoneMediaHomeUsesCompactHeader(page)) item(key = "search-entry", span = { GridItemSpan(maxLineSpan) }) {
-                    MediaSearchEntry(onClick = { onAction(PhoneMediaAction.Search) })
-                }
-                state.problem?.let { problem -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
-                    MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("home")) })
-                } }
-                if (!state.libraryExists && state.problem == null) item(key = "first-library", span = { GridItemSpan(maxLineSpan) }) {
-                    FilewayEmptyState(R.drawable.ic_library, "还没有媒体库", "媒体库创建后，影视会显示在这里。",
-                        if (state.canManage) "创建媒体库" else null,
-                        if (state.canManage) ({ onAction(PhoneMediaAction.CreateLibrary) }) else null)
-                }
-                if (page == PhoneMediaPage.HOME && (state.continuing.entries.isNotEmpty() || state.continuing.loading || state.continuing.problem != null || state.continuing.hasMore)) {
-                    item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MediaHeading("继续观看")
-                            state.continuing.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("continue")) }) }
-                            if (state.continuing.loading && state.continuing.entries.isEmpty()) PhoneContinueSkeleton()
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
-                                items(state.continuing.entries, key = { it.id }) { entry ->
-                                    ContinueCard(entry, imageLoader, onAction) { continueMenuOpen = it }
-                                }
+                LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset, top = 16.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                    state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
+                        MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
+                    } }
+                    if (!state.libraryExists && state.problem == null) item(key = "first-library", span = { GridItemSpan(maxLineSpan) }) {
+                        FilewayEmptyState(R.drawable.ic_library, "还没有媒体库", "创建媒体库后，就能在这里浏览和观看。",
+                            if (state.canManage) "创建媒体库" else null,
+                            if (state.canManage) ({ onAction(PhoneMediaAction.CreateLibrary) }) else null)
+                    }
+                    if (page == PhoneMediaPage.HOME) {
+                        if (state.queryCapabilities?.favorites == true) item(key = "favorites-entry", span = { GridItemSpan(maxLineSpan) }) {
+                            TextButton({ onAction(PhoneMediaAction.ViewFavorites) }, Modifier.heightIn(min = 48.dp)) {
+                                FilewayIcon(Art.drawable.fileway_ic_bookmark, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp)); Text("我的收藏", style = PhoneMediaType.action)
                             }
-                            MediaPaging("continue", state.continuing.loading, state.continuing.hasMore, onAction)
                         }
-                    }
-                }
-                if (state.libraryExists && (page == PhoneMediaPage.LIBRARIES || state.categories.isNotEmpty())) {
-                    item(key = "browse-toolbar", span = { GridItemSpan(maxLineSpan) }) {
-                        MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction)
-                    }
-                }
-                if (state.libraryExists) item(key = "catalog-heading", span = { GridItemSpan(maxLineSpan) }) {
-                    val viewAll = page == PhoneMediaPage.HOME &&
-                        (state.catalog.entries.size > previewLimit || state.catalog.hasMore)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MediaHeading(if (page == PhoneMediaPage.HOME) phoneMediaCatalogHeading(state.catalogSort) else
-                            phoneMediaLibraryCatalogTitle(page, selectedLibrary, libraries, state.catalogTitle),
-                            actionLabel = if (viewAll) "查看全部" else null,
-                            onAction = if (viewAll) ({ onAction(PhoneMediaAction.ViewAllCatalog) }) else null)
-                        state.filterSummary?.let { Text(it, style = PhoneMediaType.secondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                }
-                state.catalog.problem?.let { problem -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
-                    MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("catalog")) })
-                } }
-                if (page == PhoneMediaPage.HOME && state.catalog.loading && state.catalog.entries.isEmpty()) {
-                    gridItems(List(previewLimit) { it }, key = { "catalog-skeleton/$it" }) { PhonePosterSkeleton() }
-                }
-                if (state.libraryExists && state.catalog.entries.isEmpty() && !state.catalog.loading && !state.catalog.hasMore && state.catalog.problem == null && state.problem == null) {
-                    item(key = "catalog-empty", span = { GridItemSpan(maxLineSpan) }) {
-                        FilewayEmptyState(R.drawable.ic_video, "这里还没有影视", if (state.filterSummary != null)
-                            "试试调整筛选条件。" else "扫描完成后，已收录的作品会出现在这里。",
-                            if (state.canManage) "查看媒体库" else null,
-                            if (state.canManage) ({ onAction(PhoneMediaAction.ManageLibraries) }) else null)
-                    }
-                }
-                gridItems(catalog, key = { "poster/${it.id}" }) { item ->
-                    MediaPosterCard(item, imageLoader) { onAction(PhoneMediaAction.OpenItem(item.id)) }
-                }
-                if (page != PhoneMediaPage.HOME) item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
-                    MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
-                }
-                if (page == PhoneMediaPage.HOME && (state.updatedSeries.entries.isNotEmpty() || state.updatedSeries.loading)) {
-                    item(key = "updated-series", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MediaHeading("最近更新剧集", actionLabel = "全部剧集") { onAction(PhoneMediaAction.ViewAllSeries) }
-                            if (state.updatedSeries.entries.isEmpty() && state.updatedSeries.loading) {
-                                PhoneLandscapeSkeletonRow()
-                            } else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
-                                items(state.updatedSeries.entries, key = { it.id }) { entry ->
-                                    Box(Modifier.width(264.dp)) {
-                                        Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) },
-                                            shape = MaterialTheme.shapes.medium) {
-                                            MediaBackdrop(entry, imageLoader, Modifier.fillMaxWidth())
+                        state.display.homeSectionOrder.filter(state.display::isHomeSectionVisible).forEach { section ->
+                            when (section) {
+                                PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
+                                    (state.featured.entries.isNotEmpty() || state.featured.loading || state.featured.problem != null)) {
+                                    item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton()
+                                            else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(state, imageLoader,
+                                                gridState.isScrollInProgress || continueMenuOpen, onAction)
+                                            state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
+                                        }
+                                    }
+                                }
+                                PhoneMediaHomeSection.CONTINUE -> if (state.continuing.entries.isNotEmpty() || state.continuing.loading ||
+                                    state.continuing.problem != null || state.continuing.hasMore) {
+                                    item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            MediaHeading("继续观看")
+                                            state.continuing.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("continue")) }) }
+                                            if (state.continuing.loading && state.continuing.entries.isEmpty()) PhoneContinueSkeleton()
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                items(state.continuing.entries, key = { it.id }) { entry ->
+                                                    ContinueCard(entry, imageLoader, onAction) { continueMenuOpen = it }
+                                                }
+                                            }
+                                            MediaPaging("continue", state.continuing.loading, state.continuing.hasMore, onAction)
+                                        }
+                                    }
+                                }
+                                PhoneMediaHomeSection.RECENTLY_ADDED -> {
+                                    if (state.catalog.entries.isNotEmpty() || state.catalog.loading || state.catalog.problem != null) {
+                                        item(key = "recent-title", span = { GridItemSpan(maxLineSpan) }) {
+                                            MediaHeading("最近添加", actionLabel = "查看全部") { onAction(PhoneMediaAction.ViewAllCatalog) }
+                                        }
+                                        state.catalog.problem?.let { issue -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
+                                            MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
+                                        } }
+                                        if (state.catalog.loading && catalog.isEmpty()) gridItems(List(columns * 2) { it }, key = { "skeleton/$it" }) {
+                                            PhonePosterSkeleton()
+                                        }
+                                        gridItems(catalog, key = { "poster/${it.id}" }) { entry ->
+                                            MediaPosterCard(entry, imageLoader, state.display.showCardRatings) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
+                                        }
+                                    }
+                                }
+                                PhoneMediaHomeSection.RECENTLY_UPDATED_SERIES -> if (state.updatedSeries.entries.isNotEmpty() || state.updatedSeries.loading) {
+                                    item(key = "updated", span = { GridItemSpan(maxLineSpan) }) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            MediaHeading("最近更新剧集", actionLabel = "查看全部") { onAction(PhoneMediaAction.ViewAllSeries) }
+                                            if (state.updatedSeries.entries.isEmpty()) PhoneLandscapeSkeletonRow()
+                                            else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                items(state.updatedSeries.entries, key = { it.id }) { entry ->
+                                                    Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) },
+                                                        modifier = Modifier.width(264.dp), shape = MaterialTheme.shapes.medium) {
+                                                        MediaBackdrop(entry, imageLoader)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-                if (page == PhoneMediaPage.HOME && phoneMediaHomeShowsFeatured(state.showFeatured,
-                        state.featured.entries.isNotEmpty(), state.featured.loading)) {
-                    item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MediaHeading("精选推荐")
-                            if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton()
-                            else FeaturedCarousel(state, imageLoader, gridState.isScrollInProgress || continueMenuOpen, onAction)
+                    } else {
+                        state.catalog.problem?.let { issue -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
+                            MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
+                        } }
+                        if (state.catalog.loading && catalog.isEmpty()) gridItems(List(columns * 2) { it }, key = { "skeleton/$it" }) {
+                            PhonePosterSkeleton()
+                        }
+                        gridItems(catalog, key = { "poster/${it.id}" }) { entry ->
+                            if (state.view == PhoneMediaView.DETAILS) MediaPosterListRow(entry, imageLoader, state.display.showCardRatings) {
+                                onAction(PhoneMediaAction.OpenItem(entry.id))
+                            } else MediaPosterCard(entry, imageLoader, state.display.showCardRatings) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
+                        }
+                        if (state.libraryExists && catalog.isEmpty() && !state.catalog.loading && !state.catalog.hasMore && state.catalog.problem == null) {
+                            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                                FilewayEmptyState(R.drawable.ic_video, "没有符合条件的影视",
+                                    if (state.selection.filtered) "可以调整或清除筛选条件。" else "扫描完成后，已收录的作品会出现在这里。",
+                                    if (state.selection.filtered) "清除筛选" else null,
+                                    if (state.selection.filtered) ({ onAction(PhoneMediaAction.BrowseSelection(state.selection.clearFilters())) }) else null)
+                            }
+                        }
+                        item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
+                            MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
                         }
                     }
                 }
-                if (page == PhoneMediaPage.HOME && state.showFeatured) state.featured.problem?.let { problem ->
-                    item(key = "featured-error", span = { GridItemSpan(maxLineSpan) }) {
-                        MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("featured")) })
-                    }
-                }
             }
+            if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)
         }
     }
 }
@@ -243,64 +261,41 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     return if (title == type) listOf(title) else listOf(title, type)
 }
 
-@Composable private fun MediaBrowseToolbar(
-    state: PhoneMediaHomeState,
-    page: PhoneMediaPage,
-    libraries: List<io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary>,
-    selectedLibrary: String?,
-    onLibrary: (String?) -> Unit,
-    onAction: (PhoneMediaAction) -> Unit,
-) {
-    var sortMenu by remember { mutableStateOf(false) }
-    val sortOptions = phoneMediaCatalogSortOptions(state.selectedCategory ?: "all")
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (page == PhoneMediaPage.LIBRARIES) {
-            item {
-                FilterChip(selected = selectedLibrary == null, onClick = { onLibrary(null) },
-                    label = { Text("全部媒体库", maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
-            }
-            items(libraries, key = { "library/${it.id}" }) { library ->
-                FilterChip(selected = selectedLibrary == library.id, onClick = { onLibrary(library.id) },
-                    label = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            mediaLibraryFilterLabels(library.name, library.contentKind).forEachIndexed { index, label ->
-                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = if (index == 0) PhoneMediaType.body else PhoneMediaType.badge)
-                            }
-                        }
-                    }, modifier = Modifier.heightIn(min = 48.dp))
-            }
-        } else {
-            items(state.categories, key = { "category/${it.id}" }) { category ->
-                FilterChip(selected = state.selectedCategory == category.id,
-                    onClick = { onAction(PhoneMediaAction.Category(category.id)) },
-                    label = { Text(category.label) }, modifier = Modifier.heightIn(min = 48.dp))
-            }
-        }
-        item {
-            FilterChip(selected = state.facetFilter.active, onClick = { onAction(PhoneMediaAction.Filters) },
-                label = { Text("筛选") }, modifier = Modifier.heightIn(min = 48.dp))
-        }
-        item {
-            Box {
-                FilterChip(selected = false, onClick = { sortMenu = true },
-                    label = { Text(phoneMediaCatalogSortLabel(state.catalogSort), maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 48.dp))
-                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                    sortOptions.forEach { sort ->
-                        DropdownMenuItem(text = { Text(phoneMediaCatalogSortLabel(sort)) },
-                            onClick = { sortMenu = false; onAction(PhoneMediaAction.Sort(sort)) })
-                    }
+@Composable private fun MediaBrowseToolbar(state: PhoneMediaHomeState, page: PhoneMediaPage,
+    libraries: List<MediaLibrarySummary>, selectedLibrary: String?, onLibrary: (String?) -> Unit,
+    onAction: (PhoneMediaAction) -> Unit, preferences: PhoneMediaDisplayPreferences) {
+    val byId = libraries.associateBy { it.id }
+    val shortcuts = preferences.visibleLibraryIds(libraries.map { it.id }).mapNotNull(byId::get)
+    Row(Modifier.fillMaxWidth().padding(start = 23.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (page == PhoneMediaPage.LIBRARIES) {
+                item { MediaBrowseTab("全部", selectedLibrary == null) { onLibrary(null) } }
+                if (selectedLibrary != null && shortcuts.none { it.id == selectedLibrary }) item(key = "selected-library") {
+                    MediaBrowseTab("${byId[selectedLibrary]?.name ?: "当前媒体库"} · 清除", true) { onLibrary(null) }
                 }
+                items(shortcuts, key = { it.id }) { library ->
+                    MediaBrowseTab(library.name, selectedLibrary == library.id) { onLibrary(library.id) }
+                }
+            } else items(state.categories, key = { it.id }) { category ->
+                MediaBrowseTab(category.label, state.selectedCategory == category.id) { onAction(PhoneMediaAction.Category(category.id)) }
             }
         }
-        item {
-            MediaIconAction(
-                if (state.density == PhoneMediaDensity.COMPACT) Art.drawable.fileway_ic_layout_cover else Art.drawable.fileway_ic_layout_compact,
-                if (state.density == PhoneMediaDensity.COMPACT) "切换为舒适海报" else "切换为紧凑海报",
-                { onAction(PhoneMediaAction.SetDensity(if (state.density == PhoneMediaDensity.COMPACT)
-                    PhoneMediaDensity.COMFORTABLE else PhoneMediaDensity.COMPACT)) })
+        IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },
+            modifier = Modifier.size(48.dp).semantics { contentDescription = if (state.filtersExpanded) "收起影片筛选" else "展开影片筛选" }) {
+            FilewayIcon(Art.drawable.fileway_ic_filter, null, Modifier.size(24.dp),
+                tint = if (state.filtersExpanded || state.selection.filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable private fun MediaBrowseTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        TextButton(onClick, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text(label, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = PhoneMediaType.action, maxLines = 1)
+        }
+        Box(Modifier.width(20.dp).height(3.dp).background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            MaterialTheme.shapes.small))
     }
 }
 

@@ -29,10 +29,10 @@ import io.github.kkwans.nasfilebrowser.ui.DirectoryBreadcrumbItem
 import io.github.kkwans.nasfilebrowser.ui.DirectoryBreadcrumbs
 import io.github.kkwans.nasfilebrowser.ui.FilewayButton
 import io.github.kkwans.nasfilebrowser.ui.FilewayDirectoryRow
-import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayOutlinedButton
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayEmptyState
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -43,6 +43,8 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 /** Creates a private library and binds its selected local sources one at a time. */
+internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY }
+
 @Composable internal fun PhoneMediaLibraryManager(
     session: SessionContext,
     repository: MediaLibraryRepository,
@@ -54,6 +56,7 @@ import kotlin.coroutines.coroutineContext
     onUGreen: () -> Unit,
     createInitially: Boolean = false,
     initiallySelectedLibraryId: String? = null,
+    initialSection: MediaLibraryManagerSection = MediaLibraryManagerSection.LIBRARY,
 ) {
     val health by session.api.sessionHealth.collectAsState()
     if (session.api.identity.id != repository.scope.account.userId || health?.code == SessionHealthCode.ACCOUNT_CHANGED) {
@@ -66,7 +69,7 @@ import kotlin.coroutines.coroutineContext
     key(session.owner, session.generation, session.api.identity.deviceSessionId) {
         val scope = rememberCoroutineScope()
         val initialLibraryId = initiallySelectedLibraryId?.takeIf { it.isNotBlank() }
-        var screen by rememberSaveable { mutableStateOf(mediaLibraryManagerInitialScreen(createInitially, initialLibraryId)) }
+        var screen by rememberSaveable { mutableStateOf(mediaLibraryManagerInitialScreen(createInitially, initialLibraryId, initialSection)) }
         var selectedId by rememberSaveable { mutableStateOf(initialLibraryId.takeIf { !createInitially }) }
         var historyScanId by rememberSaveable { mutableStateOf<String?>(null) }
         var name by rememberSaveable { mutableStateOf("") }
@@ -141,7 +144,15 @@ import kotlin.coroutines.coroutineContext
                     name = ""; contentKind = MediaLibraryKind.MIXED; draftFolders = emptyList(); if (createInitially) onBack() else screen = "libraries"
                 }
                 "policy" -> screen = "library"
-                "history" -> { historyScanId = null; historyReviewOpen = false; screen = "library" }
+                "history" -> {
+                    historyScanId = null; historyReviewOpen = false
+                    if (initialSection == MediaLibraryManagerSection.SCAN_HISTORY && selectedId == initialLibraryId) onBack()
+                    else screen = "library"
+                }
+                "members" -> {
+                    if (initialSection == MediaLibraryManagerSection.MEMBERS && selectedId == initialLibraryId) onBack()
+                    else { screen = "library"; refreshPage() }
+                }
                 "library" -> {
                     if (selectedId == draftLibraryId && draftLibraryId != null) setupPaused = true
                     if (!mediaLibraryManagerBackGoesToList(initiallySelectedLibraryId, selectedId)) onBack()
@@ -151,7 +162,9 @@ import kotlin.coroutines.coroutineContext
             }
         }
         BackHandler(enabled = screen != "libraries" || busy) { leave() }
-        if (screen == "policy" && selectedId != null) {
+        if (screen == "members" && selectedId != null) {
+            PhoneMediaMembers(repository, selectedId!!, ::leave, onChanged)
+        } else if (screen == "policy" && selectedId != null) {
             PhoneMediaPolicySettings(repository, selectedId!!, { screen = "library" }, onProvider) {
                 screen = "library"; notice = "资料优先级已保存。"; onChanged()
             }
@@ -791,6 +804,12 @@ import kotlin.coroutines.coroutineContext
                                             enabled = !busy && pendingId == null && (draftLibraryId == null || setupPaused)) { screen = "policy" }
                                     }
                                 }
+                                item(key = "members") {
+                                    MediaSettingsGroup("权限") {
+                                        MediaSettingsAction("用户权限", "查看和管理此媒体库的成员", R.drawable.ic_person,
+                                            enabled = !busy && pendingId == null) { screen = "members" }
+                                    }
+                                }
                                 if (!loading && !auxiliaryLoading && support?.available != true) item(key = "scan-unavailable") {
                                     Column {
                                         Text(if (support == null) "无法确认扫描服务状态，请重新检查。" else "扫描服务暂不可用，添加来源后可稍后再试。", style = PhoneMediaType.secondary,
@@ -1140,8 +1159,11 @@ private val mediaFolderSaver = listSaver<List<ResourceRef>, String>(
 
 internal fun mediaLibraryShowsCoreLoading(screen: String): Boolean = screen == "libraries" || screen == "library"
 
-internal fun mediaLibraryManagerInitialScreen(createInitially: Boolean, selectedLibraryId: String?): String = when {
+internal fun mediaLibraryManagerInitialScreen(createInitially: Boolean, selectedLibraryId: String?,
+    initialSection: MediaLibraryManagerSection = MediaLibraryManagerSection.LIBRARY): String = when {
     createInitially -> "create"
+    !selectedLibraryId.isNullOrBlank() && initialSection == MediaLibraryManagerSection.MEMBERS -> "members"
+    !selectedLibraryId.isNullOrBlank() && initialSection == MediaLibraryManagerSection.SCAN_HISTORY -> "history"
     !selectedLibraryId.isNullOrBlank() -> "library"
     else -> "libraries"
 }

@@ -9,7 +9,9 @@ internal sealed interface PhoneMediaDestination {
     data class Person(val libraryId: String, val personId: String, val name: String) : PhoneMediaDestination
     data class Collection(val libraryId: String, val collectionId: String, val name: String) : PhoneMediaDestination
     data object Credits : PhoneMediaDestination
-    data class Match(val libraryId: String, val itemId: String) : PhoneMediaDestination
+    data object Downloads : PhoneMediaDestination
+    data class Match(val libraryId: String, val itemId: String, val refresh: Boolean = false) : PhoneMediaDestination
+    data class Editor(val libraryId: String, val itemId: String) : PhoneMediaDestination
 }
 
 /** Only small, session-scoped restoration arguments are saved, never API objects or cursors. */
@@ -58,7 +60,9 @@ internal data class PhoneMediaContentNavigation(
                 is PhoneMediaDestination.Person -> listOf("person", destination.libraryId, destination.personId, destination.name, "")
                 is PhoneMediaDestination.Collection -> listOf("collection", destination.libraryId, destination.collectionId, destination.name, "")
                 PhoneMediaDestination.Credits -> listOf("credits", "", "", "", "")
-                is PhoneMediaDestination.Match -> listOf("match", destination.libraryId, destination.itemId, "", "")
+                PhoneMediaDestination.Downloads -> listOf("downloads", "", "", "", "")
+                is PhoneMediaDestination.Match -> listOf("match", destination.libraryId, destination.itemId, if (destination.refresh) "refresh" else "", "")
+                is PhoneMediaDestination.Editor -> listOf("editor", destination.libraryId, destination.itemId, "", "")
             })
         }
     }
@@ -78,7 +82,9 @@ internal data class PhoneMediaContentNavigation(
                     "person" -> PhoneMediaDestination.Person(fields[1], fields[2], fields[3])
                     "collection" -> PhoneMediaDestination.Collection(fields[1], fields[2], fields[3])
                     "credits" -> PhoneMediaDestination.Credits
-                    "match" -> PhoneMediaDestination.Match(fields[1], fields[2])
+                    "downloads" -> PhoneMediaDestination.Downloads
+                    "match" -> PhoneMediaDestination.Match(fields[1], fields[2], fields[3] == "refresh")
+                    "editor" -> PhoneMediaDestination.Editor(fields[1], fields[2])
                     else -> return null
                 }
             }
