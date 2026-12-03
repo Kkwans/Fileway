@@ -107,8 +107,8 @@ outbox in this slice.
 Authorized cards and complete item details include `userState` and advertise
 `canActions.favorite` and `canActions.markWatched`. Home capability
 `manualUserState` describes this item-level feature. `watchState` describes
-watch sessions and the Continue Watching row. The favorites row remains
-unsupported.
+watch sessions and the Continue Watching row. The favorites row and
+`favorite=true` browse filter use the current account's own state.
 
 ## Home and browse
 
@@ -118,18 +118,18 @@ unsupported.
   `no_libraries`, `empty_library`, `scanning`,
   `ready`, `partial`, `source_offline` or `restricted`.
 - `GET /home/rows/{rowId}` continues `hero`, `recently-added`,
-  `recently-updated-series` or `unmatched`. `continue` and `favorites` return
-  `unsupported` until personal state is connected. A `nextCursor` is only valid
-  for its originating row.
+  `recently-updated-series`, `unmatched`, `continue` or `favorites`. A
+  `nextCursor` is only valid for its originating row.
 - `GET /catalog/items` supports optional `libraryId`, `structureKind`
   (`movie`, `series`, `video`), `matchState`, `sort` (`id`, `newest`,
-  `updated`), `limit` (1–100, default 20), `cursor`, `q`, `genre`,
+  `updated`, `title`, `released`, `rating`), `limit` (1–100, default 20), `cursor`, `q`, `genre`,
   `country`, `yearFrom` and `yearTo`. Unsupported filter parameters are
   rejected instead of silently returning unfiltered results. Genre and
   country use exact normalized matches against authorized metadata; years
   are inclusive and bounded to 1800–2199. `updated` is restricted to series.
-  Work search uses `q`; file search, people, collections and cross-library
-  work groups are not implemented by this slice.
+  Extended ordering and account/source filters are capability-negotiated;
+  see the [catalog query contract](../../docs/media-library-api.md#catalog-query-capabilities)
+  for stable snapshots, facets, source validation and capacity limits.
 
 Pages return `items`, `pageState`, `hasMore`, an opaque `revision`, and a
 `nextCursor` when there is more work. A `partial` page, including an empty
