@@ -44,17 +44,24 @@ type catalogAccess struct {
 	contextOnly             bool
 	sourceFileID, bindingID string
 	proofEpoch              int64
+	sourceScanPending       bool
+	sourceScanAfter         string
+	sourceScanPriorState    mediascan.ReferenceState
+	sourceScanPriorPlayable bool
 }
 
 type catalogView struct {
-	d               *data
-	budget          *catalogBudget
-	checks          map[catalogSourceKey]*catalogSourceCheck
-	coverage        map[catalogCoverageKey]catalogEpisodePlayback
-	counts          map[catalogCountsKey]*catalogEpisodeCounts
-	metadataChecks  map[catalogMetadataKey]catalogMetadataCheck
-	episodeMetadata map[catalogEpisodeMetadataKey]*catalogEpisodeMetadata
-	seasonMetadata  map[catalogEpisodeMetadataKey]*catalogEpisodeMetadata
+	d                 *data
+	budget            *catalogBudget
+	checks            map[catalogSourceKey]*catalogSourceCheck
+	coverage          map[catalogCoverageKey]catalogEpisodePlayback
+	counts            map[catalogCountsKey]*catalogEpisodeCounts
+	metadataChecks    map[catalogMetadataKey]catalogMetadataCheck
+	episodeMetadata   map[catalogEpisodeMetadataKey]*catalogEpisodeMetadata
+	seasonMetadata    map[catalogEpisodeMetadataKey]*catalogEpisodeMetadata
+	queryRevision     *int64
+	includeWatchState bool
+	watchProofs       []catalogWatchProof
 }
 
 func newCatalogView(d *data) *catalogView {
@@ -155,7 +162,7 @@ func runCatalogRevalidations(ctx context.Context, checks []func(context.Context)
 // Recheck each distinct source once before publication. Episode mappings that
 // share a combined file reuse that exact file proof only within this request.
 func (v *catalogView) revalidateSources(ctx context.Context) error {
-	checks := make([]func(context.Context) error, 0, len(v.checks)+len(v.metadataChecks))
+	checks := make([]func(context.Context) error, 0, len(v.checks)+len(v.metadataChecks)+len(v.watchProofs))
 	for _, check := range v.checks {
 		check := check
 		checks = append(checks, func(ctx context.Context) error {
@@ -212,6 +219,19 @@ func (v *catalogView) revalidateSources(ctx context.Context) error {
 			return nil
 		})
 	}
+	for _, proof := range v.watchProofs {
+		proof := proof
+		checks = append(checks, func(ctx context.Context) error {
+			_, stamp, err := openContinueTimeline(ctx, v.d, &proof.access)
+			if err != nil || stamp != proof.stamp {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return medialibrary.ErrRevisionConflict
+			}
+			return nil
+		})
+	}
 	return runCatalogRevalidations(ctx, checks)
 }
 
@@ -223,6 +243,8 @@ func (v *catalogView) leafAccess(ctx context.Context, library *medialibrary.Libr
 	for {
 		if v.budget.remaining <= catalogContinuationReserve {
 			if visible {
+				best.sourceScanPending, best.sourceScanAfter = true, after
+				best.sourceScanPriorState, best.sourceScanPriorPlayable = best.sourceState, best.playable
 				best.sourceState = mediascan.ReferenceState("checking")
 				best.playable = false
 				return best, true, true, "", nil
@@ -263,7 +285,7 @@ func (v *catalogView) leafAccess(ctx context.Context, library *medialibrary.Libr
 				if state == mediascan.ReferenceAvailable {
 					size = entry.SizeBytes
 				}
-				best = catalogAccess{mediaItemAccess: mediaItemAccess{sourceState: state, metadataState: "none", fallbackTitle: mediascan.DisplayFilename(path.Base(string(entry.Locator))), allowedInputs: make(map[string]bool), budget: v.budget, view: v}, size: size, extension: strings.ToLower(strings.TrimPrefix(path.Ext(string(entry.Locator)), ".")), playable: state == mediascan.ReferenceAvailable || state == mediascan.ReferenceUnverified, sourceFileID: entry.SourceFileID, bindingID: entry.BindingID, proofEpoch: entry.Binding.ProofEpoch}
+				best = catalogAccess{mediaItemAccess: mediaItemAccess{sourceState: state, metadataState: "none", fallbackTitle: mediascan.DisplayFilename(path.Base(string(entry.Locator))), allowedInputs: make(map[string]bool), sourceLocator: entry.Locator, sourceRoot: entry.Binding.RootLocator, budget: v.budget, view: v}, size: size, extension: strings.ToLower(strings.TrimPrefix(path.Ext(string(entry.Locator)), ".")), playable: state == mediascan.ReferenceAvailable || state == mediascan.ReferenceUnverified, sourceFileID: entry.SourceFileID, bindingID: entry.BindingID, proofEpoch: entry.Binding.ProofEpoch}
 			}
 			visible = true
 			if state == mediascan.ReferenceAvailable {
@@ -439,6 +461,10 @@ func (v *catalogView) containerAccess(ctx context.Context, library *medialibrary
 				return access, false, false, p, nil
 			}
 			if visible {
+				if access.sourceScanPending {
+					p.SourceAfter = access.sourceScanAfter
+					return access, true, true, p, nil
+				}
 				return access, true, true, nil, nil
 			}
 			p.EpisodeID, p.SourceAfter = "", ""
@@ -565,10 +591,14 @@ type catalogCard struct {
 	Size                     *int64                  `json:"size"`
 	Extension                string                  `json:"extension,omitempty"`
 	UserState                *medialibrary.UserState `json:"userState"`
+	EffectiveWatchState      string                  `json:"effectiveWatchState,omitempty"`
 	CanActions               map[string]bool         `json:"canActions"`
 	ActionReasons            map[string]string       `json:"actionReasons"`
 	classificationIncomplete bool
 	structureRevision        int64
+	sortTitle                string
+	releaseDate              string
+	hasTMDB                  bool
 }
 
 func catalogAvailability(state mediascan.ReferenceState) string {
@@ -654,6 +684,11 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 		return catalogCard{}, err
 	}
 	card := catalogCard{Ref: catalogRef{library.ID, c.ID}, Revision: c.Revision, StructureKind: c.Kind, ContentCategories: catalogFacetValues(filtered.Fields["genre"]), Countries: catalogFacetValues(filtered.Fields["country"]), MatchState: "unmatched", Title: filtered.Item.Title, DisplayMode: "unmatched", Availability: catalogAvailability(access.sourceState), MetadataState: access.metadataState, FirstAddedAt: c.FirstAddedAt, SeriesUpdatedAt: c.SeriesUpdatedAt, Size: access.size, Extension: access.extension, structureRevision: c.StructureRevision}
+	card.sortTitle = card.Title
+	if strings.TrimSpace(card.sortTitle) == "" {
+		card.sortTitle = access.fallbackTitle
+	}
+	card.hasTMDB = filtered.providerMatch != nil
 	if access.contextOnly && card.Availability == "available" {
 		card.Availability = "missing"
 	}
@@ -711,6 +746,7 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 			card.Year = &year
 		}
 	}
+	card.releaseDate = catalogVisibleReleaseDate(filtered.Fields, card.Year)
 	for _, field := range filtered.Fields {
 		if field.InputID != "" && card.MetadataState == "none" {
 			card.MetadataState = "available"
@@ -862,6 +898,12 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 	card.UserState, err = v.d.store.MediaLibrary.GetUserState(ctx, v.d.user.ID, library.ID, c.ID)
 	if err != nil {
 		return catalogCard{}, err
+	}
+	card.EffectiveWatchState = "checking"
+	if v.includeWatchState {
+		if err := v.projectEffectiveWatchState(ctx, library, c, &card); err != nil {
+			return catalogCard{}, err
+		}
 	}
 	card.CanActions, card.ActionReasons = catalogActions(library, card.StructureKind, access.playable, v.d.deviceSession != "", card.Availability)
 	return card, nil

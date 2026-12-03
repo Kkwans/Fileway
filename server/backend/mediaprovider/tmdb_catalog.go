@@ -100,6 +100,9 @@ func fetchQuery(kind Kind, options FetchOptions) (url.Values, error) {
 		name := string(part)
 		switch part {
 		case Images:
+			if kind == Movie || kind == Series {
+				query.Set("include_image_language", "zh,en,null")
+			}
 		case ExternalIDs:
 			if kind == Collection {
 				return nil, &Error{Code: InvalidRequest}

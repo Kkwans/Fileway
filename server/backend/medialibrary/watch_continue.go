@@ -26,13 +26,13 @@ func (c ContinueCandidate) Matches(access *PlaybackAccess, stamp string) bool {
 // same-millisecond update. Hiding preserves the observation for replay.
 func (c ContinueCandidate) Revision() string {
 	value, _ := json.Marshal([]any{c.LibraryID, c.ItemID, c.EditionID, c.VariantID, c.session,
-		c.Sequence, c.resetRevision, c.updatedAt, c.stamp})
+		c.Sequence, c.resetRevision, c.seriesResetRevision, c.updatedAt, c.stamp})
 	sum := sha256.Sum256(value)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 const continueCandidatesQuery = `SELECT w.library_id,w.item_id,w.edition_id,w.variant_id,w.source_file_id,
-w.native_stamp,w.session_id,w.file_revision,w.identity_epoch,w.edition_revision,w.mapping_revision,w.reset_revision,
+w.native_stamp,w.session_id,w.file_revision,w.identity_epoch,w.edition_revision,w.mapping_revision,w.reset_revision,w.series_watch_reset_revision,
 w.sequence,w.position_ms,w.duration_ms,w.completed,w.updated_at
 FROM user_watch_progress w JOIN library l ON l.id=w.library_id
 JOIN item_structure i ON i.library_id=w.library_id AND i.item_id=w.item_id AND i.superseded_by IS NULL
@@ -42,9 +42,11 @@ JOIN variant v ON v.library_id=w.library_id AND v.id=w.variant_id AND v.edition_
 JOIN source_file f ON f.id=w.source_file_id AND f.revision=w.file_revision AND f.identity_epoch=w.identity_epoch AND f.identity_kind='native'
 LEFT JOIN library_member m ON m.library_id=w.library_id AND m.user_id=w.user_id AND m.revoked_at IS NULL
 LEFT JOIN user_item_state s ON s.user_id=w.user_id AND s.library_id=w.library_id AND s.item_id=w.item_id
+LEFT JOIN user_item_state parent ON parent.user_id=w.user_id AND parent.library_id=w.library_id AND parent.item_id=i.series_id AND li.kind='episode'
 WHERE w.user_id=? AND l.archived_at IS NULL AND ` + libraryVisibility + ` AND (?=0 OR l.owner_user_id=w.user_id)
 AND w.continue_hidden=0 AND w.completed=0 AND w.position_ms>0 AND w.updated_at>0
-AND w.reset_revision=COALESCE(s.watch_reset_revision,0) AND COALESCE(s.manual_watched,0)=0
+AND w.reset_revision=COALESCE(s.watch_reset_revision,0) AND w.series_watch_reset_revision=COALESCE(parent.watch_reset_revision,0)
+AND (COALESCE(s.manual_watched,0)=0 OR s.series_watch_reset_revision!=COALESCE(parent.watch_reset_revision,0))
 AND (w.updated_at,w.variant_id) < (?,?)
 ORDER BY w.updated_at DESC,w.variant_id DESC LIMIT ?`
 
@@ -61,7 +63,7 @@ func (store *Store) ListContinueCandidates(ctx context.Context, viewer uint, onl
 	for rows.Next() {
 		var c ContinueCandidate
 		err = rows.Scan(&c.LibraryID, &c.ItemID, &c.EditionID, &c.VariantID, &c.source,
-			&c.stamp, &c.session, &c.fileRevision, &c.identityEpoch, &c.editionRevision, &c.mappingRevision, &c.resetRevision,
+			&c.stamp, &c.session, &c.fileRevision, &c.identityEpoch, &c.editionRevision, &c.mappingRevision, &c.resetRevision, &c.seriesResetRevision,
 			&c.Sequence, &c.PositionMs, &c.DurationMs, &c.Completed, &c.updatedAt)
 		if err != nil {
 			return nil, err
@@ -102,7 +104,7 @@ func (record watchRecord) candidate(access *PlaybackAccess) ContinueCandidate {
 }
 
 func (record watchRecord) canContinue(access *PlaybackAccess, stamp string, state *UserState, revision string) bool {
-	return !record.hidden && !record.Completed && record.PositionMs > 0 && (state.ManualWatched == nil || !*state.ManualWatched) &&
+	return !record.hidden && !record.Completed && record.PositionMs > 0 && (state.ManualWatched == nil || !*state.ManualWatched || state.SeriesWatchResetRevision != access.SeriesWatchResetRevision) &&
 		record.sameTimeline(access, stamp, state.WatchResetRevision) && record.candidate(access).Revision() == revision
 }
 

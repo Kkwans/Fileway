@@ -43,6 +43,12 @@ data class MediaMemberChange(
     val userId: Long, val role: MediaMemberRole, val revision: Long, val libraryRevision: Long, val revoked: Boolean,
 )
 
+/** Owner-only active grants; user IDs are not a server-wide account directory. */
+data class MediaLibraryMember(val userId: Long, val role: MediaMemberRole, val revision: Long)
+data class MediaLibraryMemberPage(
+    val items: List<MediaLibraryMember>, val nextCursor: String?, val libraryRevision: Long, val canGrant: Boolean,
+)
+
 /** Opaque source locator. It is never decoded into a display path or printed in logs. */
 class MediaSourceRoot private constructor(internal val wire: String) {
     override fun toString(): String = "MediaSourceRoot(redacted)"
@@ -100,7 +106,7 @@ data class MediaScanFileResult(val sourceFileId: String, val title: String, val 
 data class MediaScanFileResults(val items: List<MediaScanFileResult>, val nextCursor: String?, val counts: Map<String, Long>)
 
 /** A failure is not a capability declaration. NOT_FOUND can also mean inaccessible. */
-enum class MediaFailureKind { AUTHENTICATION, FORBIDDEN, NOT_FOUND, INVALID, CONFLICT, UNAVAILABLE, SERVER, NETWORK, INVALID_RESPONSE, STORAGE, CURSOR_STALE, CURSOR_EXPIRED, RATE_LIMITED }
+enum class MediaFailureKind { AUTHENTICATION, FORBIDDEN, NOT_FOUND, INVALID, CONFLICT, UNAVAILABLE, SERVER, NETWORK, INVALID_RESPONSE, STORAGE, CURSOR_STALE, CURSOR_EXPIRED, RATE_LIMITED, UPGRADE_REQUIRED }
 data class MediaFailure(val kind: MediaFailureKind, val status: Int? = null, val mutationMayHaveCommitted: Boolean = false)
 
 sealed interface MediaReadResult<out T> {
@@ -162,6 +168,14 @@ internal fun parseMediaMember(row: JSONObject): MediaMemberChange = MediaMemberC
     row.mediaLong("userId", 1).also { require(it <= 0xffff_ffffL) }, memberRole(row.mediaString("role")),
     row.mediaLong("revision", 1), row.mediaLong("libraryRevision", 1), row.mediaBoolean("revoked"),
 )
+
+internal fun parseMediaLibraryMember(row: JSONObject): MediaLibraryMember = MediaLibraryMember(
+    row.mediaLong("userId", 1).also { require(it <= 0xffff_ffffL) }, memberRole(row.mediaString("role")),
+    row.mediaLong("revision", 1),
+)
+
+internal fun parseMediaLibraryMemberPage(row: JSONObject, page: MediaPage<MediaLibraryMember>): MediaLibraryMemberPage =
+    MediaLibraryMemberPage(page.items, page.nextCursor, row.mediaLong("libraryRevision", 1), row.mediaBoolean("canGrant"))
 
 internal fun parseMediaSource(row: JSONObject): MediaLibrarySource {
     val access = when (row.mediaString("access")) {

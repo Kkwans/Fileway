@@ -129,7 +129,7 @@ func mediaMatchConfirmHandler(slots chan struct{}, starts <-chan time.Time) hand
 			return d.store.MediaProviderVault.Open(scope, sealed)
 		})
 		doc, err := client.Fetch(ctx, mediaprovider.EntityRef{Provider: "tmdb", Kind: mediaprovider.Kind(body.Kind), ID: externalID},
-			mediaprovider.FetchOptions{Language: policy.Language, Parts: []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs, mediaprovider.AlternativeTitles}})
+			mediaprovider.FetchOptions{Language: policy.Language, Parts: []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs, mediaprovider.AlternativeTitles, mediaprovider.Images}})
 		if err != nil {
 			return matchProviderError(w, err)
 		}
@@ -138,7 +138,7 @@ func mediaMatchConfirmHandler(slots chan struct{}, starts <-chan time.Time) hand
 			return matchProviderError(w, err)
 		}
 		document, err := withProviderEpisodeDocuments(ctx, store, d.user.ID, library.ID, item.Ref.ItemID, externalID, client, policy.Language,
-			medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath})
+			medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath, LogoPath: projection.LogoPath, LogoChecked: projection.LogoChecked, IdentityConfirmedByUser: true})
 		if err != nil {
 			return matchProviderError(w, err)
 		}

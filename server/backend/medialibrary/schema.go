@@ -111,6 +111,42 @@ func migrateItemArchiveColumn(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// An episode observation remembers its series reset fence. Existing records
+// keep revision zero and remain valid for series which were never reset.
+func migrateSeriesWatchResetColumns(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []string{"user_item_state", "user_watch_progress"} {
+		rows, err := tx.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+		if err != nil {
+			return err
+		}
+		found := false
+		for rows.Next() {
+			var cid, notNull, primary int
+			var name, kind string
+			var defaultValue any
+			if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primary); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			found = found || name == "series_watch_reset_revision"
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if !found {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN series_watch_reset_revision INTEGER NOT NULL DEFAULT 0 CHECK(series_watch_reset_revision>=0)`); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS user_item_favorites ON user_item_state(user_id,library_id,item_id) WHERE favorite=1`)
+	return err
+}
+
 // Duration thresholds are library policy. A skipped target remains in the job
 // manifest so the owner can see why no provider request was made.
 const schemaV22 = `

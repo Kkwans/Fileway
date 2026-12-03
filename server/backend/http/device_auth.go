@@ -48,7 +48,7 @@ func deviceMediaRoute(method, path string, user uint) bool {
 			if parts[2] == "home" && (len(parts) == 3 || len(parts) == 5 && parts[3] == "rows") {
 				return true
 			}
-			if parts[2] == "catalog" && len(parts) == 4 && parts[3] == "items" {
+			if parts[2] == "catalog" && len(parts) == 4 && (parts[3] == "items" || parts[3] == "facets") {
 				return true
 			}
 			if parts[2] == "streams" && len(parts) == 5 && parts[4] == "original" {

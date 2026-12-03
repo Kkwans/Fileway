@@ -20,6 +20,8 @@ class MediaLibraryRepository(
 ) {
     val scope: MediaSessionScope = mediaSessionScope(context)
     private val catalogDeviceSession: String = context.api.identity.deviceSessionId
+    @Volatile private var catalogQueryCapabilities: MediaCatalogQueryCapabilities? = null
+    @Volatile private var catalogQueryCapabilitiesLoaded = false
 
     fun newOperation(): MediaOperation = MediaOperation.new(scope.account)
 
@@ -80,6 +82,35 @@ class MediaLibraryRepository(
 
     suspend fun home(): MediaReadResult<MediaCatalogHome> = catalogRead(null) {
         parseCatalogHome(context.api.request("GET", "/api/media-library/v1/home"), scope, catalogDeviceSession)
+    }.also { result ->
+        if (result is MediaReadResult.Success) {
+            catalogQueryCapabilities = result.value.queryCapabilities
+            catalogQueryCapabilitiesLoaded = true
+        }
+    }
+
+    private suspend fun queryCapabilityFailure(query: MediaCatalogQuery, facets: Boolean = false): MediaReadResult.Failure? {
+        val extended = facets || query.sort in setOf(MediaCatalogSort.TITLE, MediaCatalogSort.RELEASED, MediaCatalogSort.RATING) ||
+            (!query.query.isNullOrBlank() && query.sort != MediaCatalogSort.ID) || query.direction != null ||
+            query.watchState != null || query.identificationSource != null || query.favorite
+        if (!extended) return null
+        if (!catalogQueryCapabilitiesLoaded) {
+            when (val loaded = home()) {
+                is MediaReadResult.Failure -> return loaded
+                is MediaReadResult.Success -> Unit
+            }
+        }
+        checkCurrent()
+        checkCatalogCredential()
+        val feature = catalogQueryCapabilities
+        val supported = feature != null && (!facets || feature.facets) &&
+            (query.sort !in setOf(MediaCatalogSort.TITLE, MediaCatalogSort.RELEASED, MediaCatalogSort.RATING) || query.sort in feature.sorts) &&
+            (query.query.isNullOrBlank() || query.sort == MediaCatalogSort.ID || "searchSort" in feature.filters && query.sort in feature.sorts) &&
+            (query.direction == null || query.direction in feature.directions) &&
+            (query.watchState == null || "watchState" in feature.filters) &&
+            (query.identificationSource == null || "identificationSource" in feature.filters) &&
+            (!query.favorite || "favorite" in feature.filters)
+        return if (supported) null else MediaReadResult.Failure(scope, MediaFailure(MediaFailureKind.UPGRADE_REQUIRED))
     }
 
     suspend fun homeRow(id: MediaCatalogRowId, cursor: MediaCatalogCursor? = null): MediaReadResult<MediaCatalogHomeRow> {
@@ -89,6 +120,7 @@ class MediaLibraryRepository(
     }
 
     suspend fun catalog(query: MediaCatalogQuery = MediaCatalogQuery(), cursor: MediaCatalogCursor? = null): MediaReadResult<MediaCatalogPage<MediaCatalogCard>> {
+        queryCapabilityFailure(query)?.let { return it }
         val base = catalogQueryEndpoint(query)
         val endpoint = catalogContinuation(base, cursor)
         return catalogRead(cursor) {
@@ -96,6 +128,13 @@ class MediaLibraryRepository(
                 parseCatalogCard(row, scope, catalogDeviceSession).also { if (query.libraryId != null) require(it.ref.libraryId == query.libraryId) }
             }
         }
+    }
+
+    suspend fun catalogFacets(query: MediaCatalogQuery = MediaCatalogQuery(), cursor: MediaCatalogCursor? = null): MediaReadResult<MediaCatalogFacets> {
+        queryCapabilityFailure(query, facets = true)?.let { return it }
+        val base = catalogQueryEndpoint(query).replaceFirst("/catalog/items?", "/catalog/facets?")
+        val endpoint = catalogContinuation(base, cursor)
+        return catalogRead(cursor) { parseCatalogFacets(context.api.request("GET", endpoint), scope, catalogDeviceSession, base, cursor) }
     }
 
     suspend fun searchPeople(query: String, libraryId: String? = null, limit: Int = 20, cursor: MediaCatalogCursor? = null): MediaReadResult<MediaCatalogPage<MediaCatalogPerson>> {
@@ -332,6 +371,15 @@ class MediaLibraryRepository(
         return read { parseMediaLibrary(context.api.request("GET", libraryEndpoint(libraryId))).also { require(it.id == libraryId) } }
     }
 
+    suspend fun listLibraryMembers(libraryId: String, limit: Int = 50, cursor: String? = null): MediaReadResult<MediaLibraryMemberPage> {
+        requireMediaRouteId(libraryId)
+        val query = pageQuery(limit, cursor, 64)
+        return catalogRead(null) {
+            val row = context.api.request("GET", "${libraryEndpoint(libraryId)}/members?$query")
+            parseMediaLibraryMemberPage(row, parsePage(row, limit, cursor, 64, ::parseMediaLibraryMember))
+        }
+    }
+
     suspend fun listSources(libraryId: String, limit: Int = 50, cursor: String? = null): MediaReadResult<MediaPage<MediaLibrarySource>> {
         requireMediaRouteId(libraryId)
         val query = pageQuery(limit, cursor, 200)
@@ -509,13 +557,19 @@ class MediaLibraryRepository(
 
     /** Page is an explicit bounded provider query; searching does not change the match. */
     suspend fun searchMatchCandidates(identification: MediaProviderIdentification, kind: MediaProviderMatchKind, page: Int = 1,
-        title: String? = null, year: Int? = null, connectionId: String? = null): MediaReadResult<MediaProviderCandidatePage> {
+        title: String? = null, year: Int? = null, connectionId: String? = null,
+        includePresentation: Boolean = false, requestedSeason: Int? = null): MediaReadResult<MediaProviderCandidatePage> {
         identification.ref.requireBound(scope, catalogDeviceSession)
         require(page in 1..500 && (year == null || year in 1000..9999))
+        require(requestedSeason == null || includePresentation && kind == MediaProviderMatchKind.SERIES && requestedSeason in 0..999)
         connectionId?.let(::requireProviderConnectionId)
         title?.let { require(it.toByteArray(Charsets.UTF_8).size <= 512 && it.none { c -> c.isISOControl() || c == '/' || c == '\\' }) }
         val body = JSONObject().put("itemRevision", identification.itemRevision).put("structureRevision", identification.structureRevision)
             .put("kind", kind.wire).put("page", page).put("title", title ?: "").put("year", year ?: 0).put("connectionId", connectionId ?: "")
+        if (includePresentation) {
+            body.put("includePresentation", true)
+            requestedSeason?.let { body.put("requestedSeason", it) }
+        }
         return catalogRead(null) {
             val row = context.api.request("POST", "${itemEndpoint(identification.ref.libraryId, identification.ref.itemId)}/match-candidates", body)
             parseProviderCandidates(row, identification, kind, page, connectionId)
@@ -586,6 +640,11 @@ class MediaLibraryRepository(
     suspend fun pendingMetadataPolicyOperation(libraryId: String): MediaOperation? {
         requireMediaRouteId(libraryId); checkCurrent(); checkCatalogCredential()
         return journal.firstUnresolved(scope.account, setOf(MediaMutationKind.UPDATE_METADATA_POLICY), libraryId)
+    }
+
+    suspend fun pendingItemMetadataOperation(ref: MediaCatalogRef): MediaOperation? {
+        ref.requireBound(scope, catalogDeviceSession); checkCurrent(); checkCatalogCredential()
+        return journal.firstUnresolved(scope.account, setOf(MediaMutationKind.PATCH_METADATA, MediaMutationKind.UNDO_METADATA), ref.libraryId, ref.itemId)
     }
 
     suspend fun pendingMatchConfirmation(ref: MediaCatalogRef): MediaOperation? {
@@ -786,12 +845,17 @@ class MediaLibraryRepository(
     suspend fun restoreLibrary(operation: MediaOperation, libraryId: String, expectedRevision: Long): MediaWriteResult<MediaLibrarySummary> =
         typedWrite(mutation(operation, MediaMutationKind.RESTORE_LIBRARY, libraryId, body = revisionBody(operation, expectedRevision)))
 
-    suspend fun grantMember(operation: MediaOperation, libraryId: String, expectedRevision: Long, userId: Long, role: MediaMemberRole): MediaWriteResult<MediaMemberChange> =
-        typedWrite(mutation(operation, MediaMutationKind.GRANT_MEMBER, libraryId, userId = userId,
-            body = revisionBody(operation, expectedRevision).put("role", role.name.lowercase())))
+    suspend fun grantMember(operation: MediaOperation, libraryId: String, expectedRevision: Long, userId: Long, role: MediaMemberRole): MediaWriteResult<MediaMemberChange> {
+        checkCatalogCredential()
+        return typedWrite<MediaMemberChange>(mutation(operation, MediaMutationKind.GRANT_MEMBER, libraryId, userId = userId,
+            body = revisionBody(operation, expectedRevision).put("role", role.name.lowercase()))).also { checkCatalogCredential() }
+    }
 
-    suspend fun revokeMember(operation: MediaOperation, libraryId: String, expectedRevision: Long, userId: Long): MediaWriteResult<MediaMemberChange> =
-        typedWrite(mutation(operation, MediaMutationKind.REVOKE_MEMBER, libraryId, userId = userId, body = revisionBody(operation, expectedRevision)))
+    suspend fun revokeMember(operation: MediaOperation, libraryId: String, expectedRevision: Long, userId: Long): MediaWriteResult<MediaMemberChange> {
+        checkCatalogCredential()
+        return typedWrite<MediaMemberChange>(mutation(operation, MediaMutationKind.REVOKE_MEMBER, libraryId, userId = userId,
+            body = revisionBody(operation, expectedRevision))).also { checkCatalogCredential() }
+    }
 
     suspend fun createLocalSource(operation: MediaOperation, libraryId: String, expectedRevision: Long, root: MediaSourceRoot): MediaWriteResult<MediaLibrarySource> =
         typedWrite(mutation(operation, MediaMutationKind.CREATE_SOURCE, libraryId, body = revisionBody(operation, expectedRevision).put("wireRoot", root.wire)))
@@ -844,7 +908,8 @@ class MediaLibraryRepository(
     suspend fun retryOperation(operation: MediaOperation): MediaWriteResult<Any> {
         require(operation.account == scope.account) { "操作不属于当前账号或服务器" }
         val request = journal.replay(operation)
-        val catalogBound = request.kind == MediaMutationKind.PATCH_USER_STATE || request.kind in providerMutationKinds
+        val catalogBound = request.kind == MediaMutationKind.PATCH_USER_STATE || request.kind in providerMutationKinds ||
+            request.kind == MediaMutationKind.GRANT_MEMBER || request.kind == MediaMutationKind.REVOKE_MEMBER
         if (catalogBound) checkCatalogCredential()
         val result = write(request)
         if (catalogBound) { checkCurrent(); checkCatalogCredential() }
@@ -881,6 +946,11 @@ class MediaLibraryRepository(
     suspend fun pendingSetupOperation(): MediaOperation? {
         checkCurrent()
         return journal.firstUnresolved(scope.account, mediaLibrarySetupConfirmationKinds)
+    }
+
+    suspend fun pendingLibraryMemberOperation(libraryId: String): MediaOperation? {
+        requireMediaRouteId(libraryId); checkCurrent(); checkCatalogCredential()
+        return journal.firstUnresolved(scope.account, setOf(MediaMutationKind.GRANT_MEMBER, MediaMutationKind.REVOKE_MEMBER), libraryId)
     }
 
     suspend fun forgetResolvedOperation(operation: MediaOperation) {
@@ -1017,6 +1087,10 @@ internal fun catalogQueryEndpoint(query: MediaCatalogQuery): String = buildStrin
     query.country?.takeIf { it.isNotBlank() }?.let { append("&country=").append(URLEncoder.encode(it.trim(), "UTF-8")) }
     query.yearFrom?.let { append("&yearFrom=").append(it) }
     query.yearTo?.let { append("&yearTo=").append(it) }
+    query.direction?.let { append("&direction=").append(it.wire) }
+    query.watchState?.let { append("&watchState=").append(it.wire) }
+    query.identificationSource?.let { append("&identificationSource=").append(it.wire) }
+    if (query.favorite) append("&favorite=true")
 }
 
 private fun pageQuery(limit: Int, cursor: String?, maxCursorBytes: Int): String {

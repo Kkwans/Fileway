@@ -58,7 +58,11 @@ enum class MediaCatalogFilterKind(internal val wire: String) { MOVIE("movie"), S
 enum class MediaCatalogMatchFilter(internal val wire: String) {
     UNMATCHED("unmatched"), LOCAL_CONFIRMED("local_confirmed"), PROVIDER_CONFIRMED("provider_confirmed"), NEEDS_REVIEW("needs_review")
 }
-enum class MediaCatalogSort(internal val wire: String) { ID("id"), NEWEST("newest"), UPDATED("updated") }
+enum class MediaCatalogSort(internal val wire: String) { ID("id"), NEWEST("newest"), UPDATED("updated"), TITLE("title"), RELEASED("released"), RATING("rating") }
+enum class MediaCatalogDirection(internal val wire: String) { ASC("asc"), DESC("desc") }
+enum class MediaCatalogWatchState(internal val wire: String) { UNWATCHED("unwatched"), IN_PROGRESS("in_progress"), WATCHED("watched") }
+enum class MediaCatalogEffectiveWatchState { UNWATCHED, IN_PROGRESS, WATCHED, CHECKING, UNKNOWN }
+enum class MediaCatalogIdentificationSource(internal val wire: String) { NFO("nfo"), TMDB("tmdb"), UNMATCHED("unmatched") }
 data class MediaCatalogQuery(
     val libraryId: String? = null,
     val structureKind: MediaCatalogFilterKind? = null,
@@ -70,12 +74,16 @@ data class MediaCatalogQuery(
     val country: String? = null,
     val yearFrom: Int? = null,
     val yearTo: Int? = null,
+    val direction: MediaCatalogDirection? = null,
+    val watchState: MediaCatalogWatchState? = null,
+    val identificationSource: MediaCatalogIdentificationSource? = null,
+    val favorite: Boolean = false,
 ) {
     init {
         libraryId?.let(::requireMediaRouteId)
         require(limit in 1..100 && (sort != MediaCatalogSort.UPDATED || structureKind == null || structureKind == MediaCatalogFilterKind.SERIES))
         require(query == null || query.codePointCount(0, query.length) <= 200 && query.toByteArray(Charsets.UTF_8).size <= 800 && query.none(Char::isISOControl))
-        require(query.isNullOrBlank() || sort == MediaCatalogSort.ID)
+        require(direction == null || sort in setOf(MediaCatalogSort.TITLE, MediaCatalogSort.RELEASED, MediaCatalogSort.RATING))
         require(genre == null || genre.codePointCount(0, genre.length) <= 100 && genre.toByteArray(Charsets.UTF_8).size <= 400 && genre.none(Char::isISOControl))
         require(country == null || country.codePointCount(0, country.length) <= 100 && country.toByteArray(Charsets.UTF_8).size <= 400 && country.none(Char::isISOControl))
         require(yearFrom == null || yearFrom in 1800..2199)
@@ -132,6 +140,7 @@ data class MediaCatalogCard(
     val backdrop: MediaCatalogArtwork? = null,
     val userState: MediaCatalogUserState? = null,
     val countries: List<String> = emptyList(),
+    val effectiveWatchState: MediaCatalogEffectiveWatchState? = null,
 ) { override fun toString(): String = "MediaCatalogCard(redacted)" }
 data class MediaCatalogPersonRef(val libraryId: String, val personId: String) {
     init { requireMediaRouteId(libraryId); requireMediaRouteId(personId) }
@@ -158,7 +167,7 @@ data class MediaCatalogFileMatch(val fileId: String, val fileName: String, val c
 
 data class MediaCatalogPage<T>(
     val items: List<T>, val nextCursor: MediaCatalogCursor?, val hasMore: Boolean,
-    val state: MediaCatalogPageState, val revision: String, val orderId: String? = null,
+    val state: MediaCatalogPageState, val revision: String, val orderId: String? = null, val stateReason: String? = null,
 )
 data class MediaCatalogHomeRow(
     val id: MediaCatalogRowId, val kind: String, val state: MediaCatalogPageState,
@@ -177,7 +186,24 @@ data class MediaCatalogHome(
     val schemaVersion: Long, val state: MediaCatalogHomeState, val libraries: List<MediaLibrarySummary>,
     val hero: MediaCatalogHomeRow?, val rows: List<MediaCatalogHomeRow>,
     val capabilities: Map<String, Boolean>, val actions: MediaCatalogActions,
+    val queryCapabilities: MediaCatalogQueryCapabilities? = null,
 ) { override fun toString(): String = "MediaCatalogHome(redacted)" }
+
+data class MediaCatalogQueryCapabilities(
+    val sorts: Set<MediaCatalogSort>,
+    val directions: Set<MediaCatalogDirection>,
+    val filters: Set<String>,
+    val facets: Boolean,
+    val favorites: Boolean,
+)
+
+data class MediaCatalogFacet(val id: String, val label: String)
+data class MediaCatalogFacets(
+    val genres: List<MediaCatalogFacet>, val countries: List<MediaCatalogFacet>,
+    val structureKinds: List<MediaCatalogFilterKind>,
+    val state: MediaCatalogPageState, val nextCursor: MediaCatalogCursor?, val hasMore: Boolean, val revision: String,
+    val stateReason: String? = null,
+)
 
 sealed interface MediaCatalogDetail {
     data class Complete(val detail: MediaItemDetail, val card: MediaCatalogCard?, val state: MediaCatalogDetailState) : MediaCatalogDetail {
@@ -446,11 +472,19 @@ internal fun parseCatalogCard(row: JSONObject, scope: MediaSessionScope, deviceS
     val actions = actionMap(row, "canActions", deviceSession, kind, availability,
         kind != MediaItemKind.UNKNOWN && availability != MediaCatalogAvailability.UNKNOWN && state != MediaCatalogMatchState.UNKNOWN &&
             metadata != MediaCatalogMetadataState.UNKNOWN && mode != MediaCatalogDisplayMode.UNKNOWN)
+    val effectiveWatchState = when (row.optionalTextValue("effectiveWatchState")) {
+        null -> null
+        "unwatched" -> MediaCatalogEffectiveWatchState.UNWATCHED
+        "in_progress" -> MediaCatalogEffectiveWatchState.IN_PROGRESS
+        "watched" -> MediaCatalogEffectiveWatchState.WATCHED
+        "checking" -> MediaCatalogEffectiveWatchState.CHECKING
+        else -> MediaCatalogEffectiveWatchState.UNKNOWN
+    }
     return MediaCatalogCard(ref, row.integerValue("revision", 1), kind, row.getJSONArray("contentCategories").catalogStrings(128), state,
         row.textValue("title"), row.optionalTextValue("originalTitle"), row.optionalIntegerValue("year"), mode, artwork, rating, duration,
         counts, availability, metadata, row.integerValue("firstAddedAt"), row.optionalIntegerValue("seriesUpdatedAt"),
         row.optionalIntegerValue("size"), row.optionalTextValue("extension"), actions, backdrop, userState,
-        if (row.has("countries")) row.getJSONArray("countries").catalogStrings(32) else emptyList())
+        if (row.has("countries")) row.getJSONArray("countries").catalogStrings(32) else emptyList(), effectiveWatchState)
 }
 
 private fun rowQueryKey(id: MediaCatalogRowId): String = "/api/media-library/v1/home/rows/${id.wire}"
@@ -515,8 +549,37 @@ internal fun parseCatalogHome(row: JSONObject, scope: MediaSessionScope, deviceS
     val rows = row.getJSONArray("rows").catalogRows(8) { parseRow(it, scope, deviceSession) }
     val capabilitiesObject = row.getJSONObject("capabilities")
     val capabilities = capabilitiesObject.keys().asSequence().associateWith { capabilitiesObject.booleanValue(it) }
+    val queryCapabilities = if (!row.has("catalogQueryCapabilities") || row.isNull("catalogQueryCapabilities")) null else {
+        val feature = row.getJSONObject("catalogQueryCapabilities")
+        val sorts = feature.getJSONArray("sorts").catalogStrings(32).mapNotNull { value -> MediaCatalogSort.entries.firstOrNull { it.wire == value } }.toSet()
+        val directions = feature.getJSONArray("directions").catalogStrings(8).mapNotNull { value -> MediaCatalogDirection.entries.firstOrNull { it.wire == value } }.toSet()
+        val filters = feature.getJSONArray("filters").catalogStrings(32).onEach { require(it.matches(Regex("[a-zA-Z]{1,64}"))) }.toSet()
+        MediaCatalogQueryCapabilities(sorts, directions, filters, feature.booleanValue("facets"), feature.booleanValue("favorites"))
+    }
     return MediaCatalogHome(row.integerValue("schemaVersion", 1), state, libraries, hero, rows, capabilities,
-        actionMap(row, "canActions", deviceSession, null, null))
+        actionMap(row, "canActions", deviceSession, null, null), queryCapabilities)
+}
+
+internal fun parseCatalogFacets(
+    row: JSONObject, scope: MediaSessionScope, deviceSession: String, queryKey: String, requestedCursor: MediaCatalogCursor?,
+): MediaCatalogFacets {
+    val state = pageState(row.textValue("pageState"))
+    val next = cursorFrom(row, queryKey, scope, deviceSession, requestedCursor)
+    val hasMore = row.booleanValue("hasMore")
+    require(hasMore == (next != null))
+    fun entries(key: String) = row.getJSONArray(key).catalogRows(10_000) {
+        val id = it.textValue("id")
+        val label = it.textValue("label")
+        require(id.isNotBlank() && label.isNotBlank() && id.toByteArray(Charsets.UTF_8).size <= 400 &&
+            label.toByteArray(Charsets.UTF_8).size <= 400 && id.none(Char::isISOControl) && label.none(Char::isISOControl))
+        MediaCatalogFacet(id, label)
+    }.also { items -> require(items.map { it.id }.distinct().size == items.size) }
+    val genres = entries("genres")
+    val countries = entries("countries")
+    val kinds = row.getJSONArray("structureKinds").catalogStrings(8).mapNotNull { value -> MediaCatalogFilterKind.entries.firstOrNull { it.wire == value } }
+    if (state == MediaCatalogPageState.PREPARING) require(genres.isEmpty() && countries.isEmpty() && kinds.isEmpty() && hasMore)
+    return MediaCatalogFacets(genres, countries, kinds, state, next, hasMore, safeShort(row.textValue("revision")),
+        row.optionalTextValue("stateReason")?.let(::safeShort))
 }
 
 internal fun parseCatalogHomeRow(row: JSONObject, scope: MediaSessionScope, deviceSession: String, requested: MediaCatalogRowId, cursor: MediaCatalogCursor?): MediaCatalogHomeRow =
@@ -532,7 +595,8 @@ internal fun <T> parseCatalogPage(
     require(hasMore == (next != null) && (state != MediaCatalogPageState.PARTIAL || hasMore))
     val revision = safeShort(row.textValue("revision"))
     val orderId = row.optionalTextValue("orderId")?.also(::requireMediaRouteId)
-    return MediaCatalogPage(row.getJSONArray("items").catalogRows(limit, parse), next, hasMore, state, revision, orderId)
+    return MediaCatalogPage(row.getJSONArray("items").catalogRows(limit, parse), next, hasMore, state, revision, orderId,
+        row.optionalTextValue("stateReason")?.let(::safeShort))
 }
 
 internal fun parseCatalogDetail(row: JSONObject, ref: MediaCatalogRef, deviceSession: String, queryKey: String, requestedCursor: MediaCatalogCursor?): MediaCatalogDetail {

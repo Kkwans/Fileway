@@ -221,6 +221,7 @@ func acquireArtworkPermit(ctx context.Context, permits chan struct{}) error {
 
 func mediaArtworkHandler(permits chan struct{}) handleFunc {
 	flights := newPreviewCoordinator()
+	misses := &logoMissCache{}
 	return mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		if err := acquireArtworkPermit(r.Context(), permits); err != nil {
 			return mediaAccessError(err)
@@ -232,7 +233,7 @@ func mediaArtworkHandler(permits chan struct{}) handleFunc {
 		}
 		itemID, artID := mux.Vars(r)["itemId"], mux.Vars(r)["artworkId"]
 		if strings.HasPrefix(artID, tmdbArtworkPrefix) {
-			return serveTMDBArtwork(w, r, d, library, itemID, artID, flights)
+			return serveTMDBArtwork(w, r, d, library, itemID, artID, flights, misses)
 		}
 		return serveLocalArtwork(w, r, d, library, itemID, artID)
 	})

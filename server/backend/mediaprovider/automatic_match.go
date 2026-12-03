@@ -25,7 +25,9 @@ type WorkIdentifier struct {
 
 type AutomaticMatchInput struct {
 	Kind            Kind
-	Year            int
+	Year            int // Work premiere year, never a season or episode year.
+	SeasonNumber    *int
+	SeasonYear      int
 	Title           string
 	Aliases         []string
 	FallbackTitle   string
@@ -68,6 +70,10 @@ func (client *TMDBClient) ResolveAutomaticMatch(ctx context.Context, input Autom
 	}
 	if input.Kind != Movie && input.Kind != Series {
 		return review("unsupported_structure")
+	}
+	if input.SeasonNumber != nil && (input.Kind != Series || *input.SeasonNumber < 0 || *input.SeasonNumber > 999) ||
+		input.SeasonYear < 0 || input.SeasonYear > 9999 || input.SeasonYear > 0 && (input.SeasonYear < 1000 || input.SeasonNumber == nil) {
+		return review("invalid_season_evidence")
 	}
 	if input.Incomplete {
 		return review("incomplete_evidence")
@@ -156,7 +162,7 @@ func (client *TMDBClient) ResolveAutomaticMatch(ctx context.Context, input Autom
 				return recovered, nil
 			}
 		}
-		return result, nil
+		return client.verifyAutomaticSeason(ctx, input, language, authorize, result)
 	}
 	entity := EntityRef{Provider: "tmdb", Kind: input.Kind, ID: tmdbID}
 	for _, ref := range external {
@@ -184,7 +190,7 @@ func (client *TMDBClient) ResolveAutomaticMatch(ctx context.Context, input Autom
 	if err := authorize(ctx); err != nil {
 		return AutomaticMatch{}, err
 	}
-	document, err := client.Fetch(ctx, entity, FetchOptions{Language: language, Parts: []Part{Credits, ExternalIDs}})
+	document, err := client.Fetch(ctx, entity, FetchOptions{Language: language, Parts: []Part{Credits, ExternalIDs, Images}})
 	if err != nil {
 		if providerErrorIs(err, NotFound) {
 			return AutomaticMatch{State: AutoNoMatch, Reason: "identifier_not_found"}, nil
@@ -210,9 +216,46 @@ func (client *TMDBClient) ResolveAutomaticMatch(ctx context.Context, input Autom
 	if year := projection.Item.Fields["year"]; input.Year > 0 && len(year) != 0 && year[0] != strconv.Itoa(input.Year) {
 		return review("year_conflict")
 	}
-	return AutomaticMatch{State: AutoMatched, Evidence: []string{"typed_identifier_match"},
+	result := AutomaticMatch{State: AutoMatched, Evidence: []string{"typed_identifier_match"},
 		Candidates: []MatchCandidate{candidateFromDocument(document, projection, []string{"typed_identifier_match"})},
-		Document:   document, Projection: projection}, nil
+		Document:   document, Projection: projection}
+	return client.verifyAutomaticSeason(ctx, input, language, authorize, result)
+}
+
+// Season evidence is checked only after the series itself was uniquely
+// identified. It never chooses between multiple works or substitutes a season
+// ID for the series ID.
+func (client *TMDBClient) verifyAutomaticSeason(ctx context.Context, input AutomaticMatchInput, language string,
+	authorize func(context.Context) error, result AutomaticMatch) (AutomaticMatch, error) {
+	if result.State != AutoMatched || input.SeasonNumber == nil {
+		return result, nil
+	}
+	if err := authorize(ctx); err != nil {
+		return AutomaticMatch{}, err
+	}
+	document, err := client.FetchSeason(ctx, result.Document.Entity, *input.SeasonNumber, FetchOptions{Language: language})
+	if err != nil {
+		if providerErrorIs(err, NotFound) {
+			return AutomaticMatch{State: AutoNeedsReview, Reason: "season_not_found", Candidates: result.Candidates}, nil
+		}
+		return AutomaticMatch{}, err
+	}
+	season, err := ProjectTMDBSeasonMetadata(document)
+	if err != nil {
+		return AutomaticMatch{}, err
+	}
+	if input.SeasonYear > 0 {
+		if len(season.AirDate) < 4 {
+			return AutomaticMatch{State: AutoNeedsReview, Reason: "season_year_unknown", Candidates: result.Candidates}, nil
+		}
+		year, _ := strconv.Atoi(season.AirDate[:4])
+		if year != input.SeasonYear {
+			return AutomaticMatch{State: AutoNeedsReview, Reason: "season_year_conflict", Candidates: result.Candidates}, nil
+		}
+		result.Evidence = append(result.Evidence, "season_year_match")
+	}
+	result.Evidence = append(result.Evidence, "season_number_verified")
+	return result, nil
 }
 
 func (client *TMDBClient) resolveTitleMatch(ctx context.Context, input AutomaticMatchInput, language string,
@@ -255,7 +298,7 @@ func (client *TMDBClient) resolveTitleMatch(ctx context.Context, input Automatic
 			queries = append(queries, alias)
 		}
 	}
-	fetchParts := []Part{Credits, ExternalIDs}
+	fetchParts := []Part{Credits, ExternalIDs, Images}
 	if input.Kind == Series {
 		fetchParts = append(fetchParts, AlternativeTitles)
 	}

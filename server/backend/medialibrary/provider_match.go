@@ -35,11 +35,14 @@ type ProviderEpisodeDocument struct {
 }
 
 type ProviderMatchDocument struct {
-	Item         mediametadata.Item        `json:"item"`
-	PosterPath   string                    `json:"posterPath,omitempty"`
-	BackdropPath string                    `json:"backdropPath,omitempty"`
-	Seasons      []ProviderSeasonDocument  `json:"seasons,omitempty"`
-	Episodes     []ProviderEpisodeDocument `json:"episodes,omitempty"`
+	Item                    mediametadata.Item        `json:"item"`
+	PosterPath              string                    `json:"posterPath,omitempty"`
+	BackdropPath            string                    `json:"backdropPath,omitempty"`
+	LogoPath                string                    `json:"logoPath,omitempty"`
+	LogoChecked             bool                      `json:"logoChecked,omitempty"`
+	IdentityConfirmedByUser bool                      `json:"identityConfirmedByUser,omitempty"`
+	Seasons                 []ProviderSeasonDocument  `json:"seasons,omitempty"`
+	Episodes                []ProviderEpisodeDocument `json:"episodes,omitempty"`
 }
 
 type ProviderMatchAudit struct {
@@ -99,6 +102,10 @@ func (store *Store) ConfirmProviderMatch(ctx context.Context, actor uint, operat
 	if request.Kind != "movie" && request.Kind != "series" || request.job != nil && request.refreshJob != nil {
 		return nil, ErrInvalid
 	}
+	if document.IdentityConfirmedByUser && (request.Automatic || audit.Source != "manual" && audit.Source != "refresh" ||
+		audit.Source == "manual" && request.CandidateSetID == "") {
+		return nil, ErrInvalid
+	}
 	kind, ok := map[string]mediametadata.Kind{"movie": mediametadata.Movie, "series": mediametadata.TVShow}[request.Kind]
 	if !ok || kind != document.Item.Kind || request.ExternalID <= 0 || request.ItemRevision < 1 ||
 		request.StructureRevision < 1 || fetchedAt <= 0 || (request.ConnectionID != "" && request.ConnectionID != authority.ConnectionID) {
@@ -151,6 +158,27 @@ WHERE i.library_id=? AND i.id=? AND st.superseded_by IS NULL`, request.LibraryID
 		}
 		if request.Kind != itemKind && (itemKind != "video" || request.Kind != "movie") {
 			return nil, ErrInvalid
+		}
+		if document.IdentityConfirmedByUser && audit.Source == "refresh" {
+			var priorKind, priorSource, priorJSON string
+			var priorID int64
+			err := tx.QueryRowContext(ctx, `SELECT pm.entity_kind,pm.external_id,COALESCE(a.decision_source,'legacy'),pm.document_json
+FROM item_provider_match pm LEFT JOIN provider_match_provenance a ON a.library_id=pm.library_id AND a.item_id=pm.item_id AND a.match_revision=pm.revision
+WHERE pm.library_id=? AND pm.item_id=? AND pm.provider='tmdb'`, request.LibraryID, request.ItemID).
+				Scan(&priorKind, &priorID, &priorSource, &priorJSON)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrRevisionConflict
+			}
+			if err != nil {
+				return nil, err
+			}
+			var prior ProviderMatchDocument
+			if json.Unmarshal([]byte(priorJSON), &prior) != nil {
+				return nil, ErrInvalid
+			}
+			if priorKind != request.Kind || priorID != request.ExternalID || priorSource != "manual" && !prior.IdentityConfirmedByUser {
+				return nil, ErrRevisionConflict
+			}
 		}
 		if request.Automatic {
 			var existing bool

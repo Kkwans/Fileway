@@ -27,11 +27,12 @@ type watchRecord struct {
 	WatchProgress
 	source, variant, stamp, session                                              string
 	fileRevision, identityEpoch, editionRevision, mappingRevision, resetRevision int64
+	seriesResetRevision                                                          int64
 	updatedAt                                                                    int64
 	hidden                                                                       bool
 }
 
-const watchRecordColumns = `source_file_id,variant_id,native_stamp,session_id,file_revision,identity_epoch,edition_revision,mapping_revision,reset_revision,
+const watchRecordColumns = `source_file_id,variant_id,native_stamp,session_id,file_revision,identity_epoch,edition_revision,mapping_revision,reset_revision,series_watch_reset_revision,
 sequence,position_ms,duration_ms,completed,updated_at,continue_hidden`
 
 func readWatchRecord(ctx context.Context, reader schemaReader, access *PlaybackAccess) (watchRecord, error) {
@@ -39,7 +40,7 @@ func readWatchRecord(ctx context.Context, reader schemaReader, access *PlaybackA
 	err := reader.QueryRowContext(ctx, `SELECT `+watchRecordColumns+` FROM user_watch_progress
 WHERE user_id=? AND library_id=? AND item_id=? AND edition_id=? AND variant_id=?`, access.ViewerUserID, access.LibraryID, access.ItemID, access.EditionID, access.VariantID).
 		Scan(&record.source, &record.variant, &record.stamp, &record.session, &record.fileRevision, &record.identityEpoch, &record.editionRevision,
-			&record.mappingRevision, &record.resetRevision, &record.Sequence, &record.PositionMs, &record.DurationMs, &record.Completed, &record.updatedAt, &record.hidden)
+			&record.mappingRevision, &record.resetRevision, &record.seriesResetRevision, &record.Sequence, &record.PositionMs, &record.DurationMs, &record.Completed, &record.updatedAt, &record.hidden)
 	return record, err
 }
 
@@ -47,7 +48,7 @@ func (record watchRecord) sameTimeline(access *PlaybackAccess, stamp string, res
 	return record.source == access.SourceFileID && record.variant == access.VariantID && record.stamp == stamp &&
 		record.fileRevision == access.FileRevision && record.identityEpoch == access.IdentityEpoch &&
 		record.editionRevision == access.EditionMappingRevision && record.mappingRevision == access.MappingRevision &&
-		record.resetRevision == reset
+		record.resetRevision == reset && record.seriesResetRevision == access.SeriesWatchResetRevision
 }
 
 func validateWatchAccess(ctx context.Context, tx *sql.Tx, access *PlaybackAccess) (*UserState, error) {
@@ -55,7 +56,7 @@ func validateWatchAccess(ctx context.Context, tx *sql.Tx, access *PlaybackAccess
 	if err != nil {
 		return nil, err
 	}
-	if current.MissingSince != nil || !SamePlaybackAccess(access, current) {
+	if current.MissingSince != nil || !SamePlaybackAccess(access, current) || current.SeriesWatchResetRevision != access.SeriesWatchResetRevision {
 		return nil, ErrRevisionConflict
 	}
 	return readUserState(ctx, tx, access.ViewerUserID, access.LibraryID, access.ItemID)
@@ -89,15 +90,15 @@ func (store *Store) BeginWatchProgress(ctx context.Context, access *PlaybackAcce
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO user_watch_progress(user_id,library_id,item_id,source_file_id,edition_id,variant_id,
-file_revision,identity_epoch,edition_revision,mapping_revision,native_stamp,session_id,reset_revision,position_ms,duration_ms,completed,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,library_id,item_id,edition_id,variant_id) DO UPDATE SET
+file_revision,identity_epoch,edition_revision,mapping_revision,native_stamp,session_id,reset_revision,series_watch_reset_revision,position_ms,duration_ms,completed,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,library_id,item_id,edition_id,variant_id) DO UPDATE SET
 source_file_id=excluded.source_file_id,variant_id=excluded.variant_id,file_revision=excluded.file_revision,identity_epoch=excluded.identity_epoch,
 edition_revision=excluded.edition_revision,mapping_revision=excluded.mapping_revision,native_stamp=excluded.native_stamp,session_id=excluded.session_id,
-reset_revision=excluded.reset_revision,sequence=0,continue_hidden=0,position_ms=excluded.position_ms,duration_ms=excluded.duration_ms,completed=excluded.completed,
+reset_revision=excluded.reset_revision,series_watch_reset_revision=excluded.series_watch_reset_revision,sequence=0,continue_hidden=0,position_ms=excluded.position_ms,duration_ms=excluded.duration_ms,completed=excluded.completed,
 updated_at=CASE WHEN excluded.position_ms=0 THEN 0 ELSE user_watch_progress.updated_at END`,
 			access.ViewerUserID, access.LibraryID, access.ItemID, access.SourceFileID, access.EditionID, access.VariantID,
 			access.FileRevision, access.IdentityEpoch, access.EditionMappingRevision, access.MappingRevision, stamp, session,
-			state.WatchResetRevision, progress.PositionMs, progress.DurationMs, progress.Completed, 0)
+			state.WatchResetRevision, access.SeriesWatchResetRevision, progress.PositionMs, progress.DurationMs, progress.Completed, 0)
 		return err
 	})
 	return progress, err

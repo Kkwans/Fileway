@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
+	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 	"github.com/gorilla/mux"
 )
 
@@ -261,11 +262,19 @@ func loadVisibleItemDetail(ctx context.Context, d *data, library *medialibrary.L
 	if err != nil {
 		return result, err
 	}
-	artwork, err := visibleArtwork(ctx, d, library, id, revision, access, "", 20)
+	externalIDs, err := visibleExternalIDs(ctx, d, library, id, revision, access, "", 20)
 	if err != nil {
 		return result, err
 	}
-	externalIDs, err := visibleExternalIDs(ctx, d, library, id, revision, access, "", 20)
+	logo := tmdbCatalogArtwork(library.ID, id, revision, match, mediaprovider.Logo)
+	if !authorizedLogoIdentity(match, externalIDs.Items, externalIDs.NextCursor) {
+		logo = nil
+	}
+	artworkLimit := 20
+	if logo != nil {
+		artworkLimit--
+	}
+	artwork, err := visibleArtwork(ctx, d, library, id, revision, access, "", artworkLimit)
 	if err != nil {
 		return result, err
 	}
@@ -280,6 +289,14 @@ func loadVisibleItemDetail(ctx context.Context, d *data, library *medialibrary.L
 	result.Credits, result.CreditsNextCursor = mediaCredits(library.ID, id, revision, match, credits.Items), credits.NextCursor
 	result.Ratings, result.RatingsNextCursor = ratings.Items, ratings.NextCursor
 	result.Artwork, result.ArtworkNextCursor = artwork.Items, artwork.NextCursor
+	if logo != nil {
+		row := medialibrary.MetadataArtwork{ID: logo.AssetID, Role: "logo", Status: "declared"}
+		if match.OnlineFirst {
+			result.Artwork = append([]medialibrary.MetadataArtwork{row}, result.Artwork...)
+		} else {
+			result.Artwork = append(result.Artwork, row)
+		}
+	}
 	result.ExternalIDs, result.ExternalIDsNextCursor = externalIDs.Items, externalIDs.NextCursor
 	result.Collections, result.CollectionsNextCursor = collections.Items, collections.NextCursor
 	if match != nil {

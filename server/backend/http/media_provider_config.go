@@ -70,15 +70,17 @@ func mediaProviderStatusHandler(scheduler *mediascan.Scheduler) handleFunc {
 			return providerError(w, err)
 		}
 		return renderJSON(w, r, struct {
-			CredentialStoreAvailable   bool `json:"credentialStoreAvailable"`
-			CandidateSearchAvailable   bool `json:"candidateSearchAvailable"`
-			MatchConfirmationAvailable bool `json:"matchConfirmationAvailable"`
-			NetworkJobsAvailable       bool `json:"networkJobsAvailable"`
+			CredentialStoreAvailable       bool `json:"credentialStoreAvailable"`
+			CandidateSearchAvailable       bool `json:"candidateSearchAvailable"`
+			MatchConfirmationAvailable     bool `json:"matchConfirmationAvailable"`
+			NetworkJobsAvailable           bool `json:"networkJobsAvailable"`
+			CandidatePresentationAvailable bool `json:"candidatePresentationAvailable"`
 		}{
-			CredentialStoreAvailable:   d.store.MediaProviderVault != nil,
-			CandidateSearchAvailable:   d.store.MediaProviderVault != nil && d.store.TMDBHTTPClient != nil,
-			MatchConfirmationAvailable: d.store.MediaProviderVault != nil && d.store.TMDBHTTPClient != nil,
-			NetworkJobsAvailable:       scheduler.MetadataAvailable(r.Context()),
+			CredentialStoreAvailable:       d.store.MediaProviderVault != nil,
+			CandidatePresentationAvailable: true,
+			CandidateSearchAvailable:       d.store.MediaProviderVault != nil && d.store.TMDBHTTPClient != nil,
+			MatchConfirmationAvailable:     d.store.MediaProviderVault != nil && d.store.TMDBHTTPClient != nil,
+			NetworkJobsAvailable:           scheduler.MetadataAvailable(r.Context()),
 		})
 	})
 }

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	SchemaVersion  = 26
+	SchemaVersion  = 27
 	applicationID  = 0x46574d43 // FWMC; do not migrate an unrelated SQLite database.
 	maxConnections = 4
 	busyTimeoutMS  = 5000
@@ -32,14 +32,16 @@ var (
 // Store is an instance-local catalog. Its file and WAL must be on reliable local
 // storage, never an SMB/NFS share. Media files themselves may be remote.
 type Store struct {
-	db          *sql.DB
-	identity    *catalogIdentity
-	mu          sync.Mutex
-	writerOnce  sync.Once
-	writerGate  chan struct{}
-	coordinator *ScanCoordinator
-	closed      bool
-	closeErr    error
+	db                  *sql.DB
+	identity            *catalogIdentity
+	mu                  sync.Mutex
+	catalogRevisionMu   sync.Mutex
+	catalogRevisionConn *sql.Conn
+	writerOnce          sync.Once
+	writerGate          chan struct{}
+	coordinator         *ScanCoordinator
+	closed              bool
+	closeErr            error
 }
 
 // Open opens or initializes a catalog at a filesystem path. The parent directory
@@ -125,6 +127,12 @@ func (store *Store) Close() error {
 		return ErrCoordinatorActive
 	}
 	store.closed = true
+	store.catalogRevisionMu.Lock()
+	if store.catalogRevisionConn != nil {
+		_ = store.catalogRevisionConn.Close()
+		store.catalogRevisionConn = nil
+	}
+	store.catalogRevisionMu.Unlock()
 	store.closeErr = store.db.Close()
 	// On close failure keep the identity handle for the rest of the process:
 	// releasing it while a SQLite descriptor may be active is not safe.
@@ -415,6 +423,11 @@ func (store *Store) migrate(ctx context.Context) error {
 		if version < 26 {
 			if err := migrateScanFileResults(ctx, tx); err != nil {
 				return fmt.Errorf("upgrade media catalog to schema 26: %w", err)
+			}
+		}
+		if version < 27 {
+			if err := migrateSeriesWatchResetColumns(ctx, tx); err != nil {
+				return fmt.Errorf("upgrade media catalog to schema 27: %w", err)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d", applicationID, SchemaVersion)); err != nil {

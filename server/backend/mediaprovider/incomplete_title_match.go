@@ -155,7 +155,7 @@ func (client *TMDBClient) resolveIncompleteMovieTitle(ctx context.Context, input
 		if err := authorize(ctx); err != nil {
 			return AutomaticMatch{}, true, err
 		}
-		detail, err := client.Fetch(ctx, document.Entity, FetchOptions{Language: language, Parts: []Part{Credits, ExternalIDs}})
+		detail, err := client.Fetch(ctx, document.Entity, FetchOptions{Language: language, Parts: []Part{Credits, ExternalIDs, Images}})
 		if err != nil {
 			if providerErrorIs(err, NotFound) {
 				continue

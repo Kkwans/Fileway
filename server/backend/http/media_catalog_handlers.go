@@ -75,26 +75,40 @@ func newCatalogCursor(d *data, snapshot catalogSnapshot, query, token string) (c
 }
 
 type catalogCardPage struct {
-	Items      []catalogCard `json:"items"`
-	NextCursor string        `json:"nextCursor,omitempty"`
-	HasMore    bool          `json:"hasMore"`
-	PageState  string        `json:"pageState"`
-	Revision   string        `json:"revision"`
-	sawHidden  bool
+	Items       []catalogCard `json:"items"`
+	NextCursor  string        `json:"nextCursor,omitempty"`
+	HasMore     bool          `json:"hasMore"`
+	PageState   string        `json:"pageState"`
+	StateReason string        `json:"stateReason,omitempty"`
+	Revision    string        `json:"revision"`
+	sawHidden   bool
 }
 
 type browseRequest struct {
 	LibraryID, Kind, MatchState, Sort, Query, Genre, Country string
+	Direction, WatchState, IdentificationSource              string
+	Namespace                                                string
+	Favorite                                                 bool
 	YearFrom, YearTo                                         int
 	Limit                                                    int
 	Hero                                                     bool
 }
 
 func browseQuery(req browseRequest) string {
-	return fmt.Sprintf("browse:%q:%q:%q:%q:%q:%q:%q:%d:%d:%d:%t", req.LibraryID, req.Kind, req.MatchState, req.Sort, req.Query, req.Genre, req.Country, req.YearFrom, req.YearTo, req.Limit, req.Hero)
+	base := fmt.Sprintf("browse:%q:%q:%q:%q:%q:%q:%q:%d:%d:%d:%t", req.LibraryID, req.Kind, req.MatchState, req.Sort, req.Query, req.Genre, req.Country, req.YearFrom, req.YearTo, req.Limit, req.Hero)
+	if req.Direction != "" || req.WatchState != "" || req.IdentificationSource != "" || req.Favorite {
+		base += fmt.Sprintf(":query-v1:%q:%q:%q:%t", req.Direction, req.WatchState, req.IdentificationSource, req.Favorite)
+	}
+	if req.Namespace != "" {
+		base += ":" + req.Namespace
+	}
+	return base
 }
 
 func (v *catalogView) browse(ctx context.Context, snapshot catalogSnapshot, req browseRequest, token string) (catalogCardPage, error) {
+	if needsCatalogQuerySnapshot(req) {
+		return v.browseSnapshot(ctx, snapshot, req, token, false)
+	}
 	if req.Sort == "updated" {
 		return v.browseUpdated(ctx, snapshot, req, token)
 	}
@@ -313,7 +327,7 @@ func (v *catalogView) browseUpdated(ctx context.Context, snapshot catalogSnapsho
 				page.PageState = "deferred"
 				return page, nil
 			}
-			if card.SeriesUpdatedAt != nil && (req.MatchState == "" || req.MatchState == card.MatchState) && catalogFacetMatches(req, card) {
+			if card.SeriesUpdatedAt != nil && (req.MatchState == "" || req.MatchState == card.MatchState) && catalogSearchMatches(req.Query, card.Title, card.OriginalTitle) && catalogFacetMatches(req, card) {
 				cards = append(cards, card)
 			}
 			after = candidate.ID
@@ -430,7 +444,7 @@ func parseBrowseYear(raw string) (int, error) {
 }
 
 func parseBrowseRequest(r *http.Request) (browseRequest, error) {
-	req := browseRequest{LibraryID: r.URL.Query().Get("libraryId"), Kind: r.URL.Query().Get("structureKind"), MatchState: r.URL.Query().Get("matchState"), Sort: r.URL.Query().Get("sort"), Query: strings.TrimSpace(r.URL.Query().Get("q")), Genre: strings.TrimSpace(r.URL.Query().Get("genre")), Country: strings.TrimSpace(r.URL.Query().Get("country")), Limit: 20}
+	req := browseRequest{LibraryID: r.URL.Query().Get("libraryId"), Kind: r.URL.Query().Get("structureKind"), MatchState: r.URL.Query().Get("matchState"), Sort: r.URL.Query().Get("sort"), Query: strings.TrimSpace(r.URL.Query().Get("q")), Genre: strings.TrimSpace(r.URL.Query().Get("genre")), Country: strings.TrimSpace(r.URL.Query().Get("country")), Direction: r.URL.Query().Get("direction"), WatchState: r.URL.Query().Get("watchState"), IdentificationSource: r.URL.Query().Get("identificationSource"), Limit: 20}
 	var err error
 	if req.YearFrom, err = parseBrowseYear(r.URL.Query().Get("yearFrom")); err != nil {
 		return req, err
@@ -441,6 +455,22 @@ func parseBrowseRequest(r *http.Request) (browseRequest, error) {
 	if req.Sort == "" {
 		req.Sort = "id"
 	}
+	if req.Sort == "title" || req.Sort == "released" || req.Sort == "rating" {
+		if req.Direction == "" {
+			req.Direction = "desc"
+			if req.Sort == "title" {
+				req.Direction = "asc"
+			}
+		}
+	} else if req.Direction != "" {
+		return req, medialibrary.ErrInvalid
+	}
+	if raw, present := r.URL.Query()["favorite"]; present {
+		if len(raw) != 1 || raw[0] != "true" {
+			return req, medialibrary.ErrInvalid
+		}
+		req.Favorite = true
+	}
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 1 || value > 100 {
@@ -448,15 +478,18 @@ func parseBrowseRequest(r *http.Request) (browseRequest, error) {
 		}
 		req.Limit = value
 	}
-	if len(req.LibraryID) > 128 || req.Sort != "id" && req.Sort != "newest" && req.Sort != "updated" || req.Kind != "" && req.Kind != "movie" && req.Kind != "series" && req.Kind != "video" || req.MatchState != "" && req.MatchState != "unmatched" && req.MatchState != "local_confirmed" && req.MatchState != "provider_confirmed" && req.MatchState != "needs_review" ||
+	if len(req.LibraryID) > 128 || req.Sort != "id" && req.Sort != "newest" && req.Sort != "updated" && req.Sort != "title" && req.Sort != "released" && req.Sort != "rating" || req.Direction != "" && req.Direction != "asc" && req.Direction != "desc" ||
+		req.WatchState != "" && req.WatchState != "unwatched" && req.WatchState != "in_progress" && req.WatchState != "watched" ||
+		req.IdentificationSource != "" && req.IdentificationSource != "nfo" && req.IdentificationSource != "tmdb" && req.IdentificationSource != "unmatched" ||
+		req.Kind != "" && req.Kind != "movie" && req.Kind != "series" && req.Kind != "video" || req.MatchState != "" && req.MatchState != "unmatched" && req.MatchState != "local_confirmed" && req.MatchState != "provider_confirmed" && req.MatchState != "needs_review" ||
 		utf8.RuneCountInString(req.Query) > 200 || len(req.Query) > 800 || strings.IndexFunc(req.Query, unicode.IsControl) >= 0 ||
 		utf8.RuneCountInString(req.Genre) > 100 || len(req.Genre) > 400 || strings.IndexFunc(req.Genre, unicode.IsControl) >= 0 ||
 		utf8.RuneCountInString(req.Country) > 100 || len(req.Country) > 400 || strings.IndexFunc(req.Country, unicode.IsControl) >= 0 ||
 		req.YearFrom > 0 && req.YearTo > 0 && req.YearFrom > req.YearTo {
 		return req, medialibrary.ErrInvalid
 	}
-	for key := range r.URL.Query() {
-		if key != "libraryId" && key != "structureKind" && key != "matchState" && key != "sort" && key != "limit" && key != "cursor" && key != "q" && key != "genre" && key != "country" && key != "yearFrom" && key != "yearTo" {
+	for key, values := range r.URL.Query() {
+		if len(values) != 1 || key != "libraryId" && key != "structureKind" && key != "matchState" && key != "sort" && key != "direction" && key != "limit" && key != "cursor" && key != "q" && key != "genre" && key != "country" && key != "yearFrom" && key != "yearTo" && key != "watchState" && key != "identificationSource" && key != "favorite" {
 			return req, medialibrary.ErrInvalid
 		}
 	}
@@ -492,6 +525,9 @@ var mediaCatalogItemsHandler = catalogLibraryRead(func(w http.ResponseWriter, r 
 	if err == nil {
 		err = verifyCatalogSnapshot(r.Context(), d, snapshot)
 	}
+	if err == nil {
+		err = view.verifyQueryRevision(r.Context())
+	}
 	if err != nil {
 		return catalogError(w, err)
 	}
@@ -499,29 +535,47 @@ var mediaCatalogItemsHandler = catalogLibraryRead(func(w http.ResponseWriter, r 
 })
 
 type catalogHomeRow struct {
-	ID         string                `json:"id"`
-	Kind       string                `json:"kind"`
-	State      string                `json:"state"`
-	Endpoint   string                `json:"endpoint"`
-	Items      []catalogCard         `json:"items,omitempty"`
-	Continuing []catalogContinueItem `json:"continuing,omitempty"`
-	NextCursor string                `json:"nextCursor,omitempty"`
-	HasMore    bool                  `json:"hasMore"`
-	Revision   string                `json:"revision"`
+	ID          string                `json:"id"`
+	Kind        string                `json:"kind"`
+	State       string                `json:"state"`
+	Endpoint    string                `json:"endpoint"`
+	Items       []catalogCard         `json:"items,omitempty"`
+	Continuing  []catalogContinueItem `json:"continuing,omitempty"`
+	NextCursor  string                `json:"nextCursor,omitempty"`
+	HasMore     bool                  `json:"hasMore"`
+	Revision    string                `json:"revision"`
+	StateReason string                `json:"stateReason,omitempty"`
 }
 type catalogHome struct {
-	SchemaVersion int                   `json:"schemaVersion"`
-	State         string                `json:"state"`
-	Libraries     []mediaLibrarySummary `json:"libraries"`
-	Hero          *catalogHomeRow       `json:"hero,omitempty"`
-	Rows          []catalogHomeRow      `json:"rows"`
-	Capabilities  map[string]bool       `json:"capabilities"`
-	CanActions    map[string]bool       `json:"canActions"`
-	ActionReasons map[string]string     `json:"actionReasons"`
+	SchemaVersion            int                      `json:"schemaVersion"`
+	State                    string                   `json:"state"`
+	Libraries                []mediaLibrarySummary    `json:"libraries"`
+	Hero                     *catalogHomeRow          `json:"hero,omitempty"`
+	Rows                     []catalogHomeRow         `json:"rows"`
+	Capabilities             map[string]bool          `json:"capabilities"`
+	CatalogQueryCapabilities catalogQueryCapabilities `json:"catalogQueryCapabilities"`
+	CanActions               map[string]bool          `json:"canActions"`
+	ActionReasons            map[string]string        `json:"actionReasons"`
+}
+
+type catalogQueryCapabilities struct {
+	Sorts              []string `json:"sorts"`
+	Directions         []string `json:"directions"`
+	Filters            []string `json:"filters"`
+	Facets             bool     `json:"facets"`
+	Favorites          bool     `json:"favorites"`
+	SnapshotItemLimit  int      `json:"snapshotItemLimit"`
+	SnapshotProofLimit int      `json:"snapshotProofLimit"`
+}
+
+func localCatalogQueryCapabilities() catalogQueryCapabilities {
+	return catalogQueryCapabilities{Sorts: []string{"id", "newest", "updated", "title", "released", "rating"},
+		Directions: []string{"asc", "desc"}, Filters: []string{"searchSort", "watchState", "identificationSource", "favorite", "genre", "country", "year", "structureKind"}, Facets: true, Favorites: true,
+		SnapshotItemLimit: maxCatalogSnapshotCards, SnapshotProofLimit: maxCatalogSnapshotProofs}
 }
 
 func homeRow(id string, page catalogCardPage) catalogHomeRow {
-	return catalogHomeRow{ID: id, Kind: strings.ReplaceAll(id, "-", "_"), State: page.PageState, Endpoint: "/api/media-library/v1/home/rows/" + id, Items: page.Items, NextCursor: page.NextCursor, HasMore: page.HasMore, Revision: page.Revision}
+	return catalogHomeRow{ID: id, Kind: strings.ReplaceAll(id, "-", "_"), State: page.PageState, StateReason: page.StateReason, Endpoint: "/api/media-library/v1/home/rows/" + id, Items: page.Items, NextCursor: page.NextCursor, HasMore: page.HasMore, Revision: page.Revision}
 }
 
 var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -529,7 +583,7 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 	if err != nil {
 		return catalogError(w, err)
 	}
-	result := catalogHome{SchemaVersion: 1, State: "no_libraries", Libraries: []mediaLibrarySummary{}, Rows: []catalogHomeRow{}, Capabilities: map[string]bool{"watchState": true, "favorites": false, "manualUserState": true, "search": true, "fileSearch": true, "collections": true, "sourceStates": true, "categories": false, "localCatalog": true}, CanActions: map[string]bool{"createLibrary": d.deviceSession == ""}, ActionReasons: map[string]string{}}
+	result := catalogHome{SchemaVersion: 1, State: "no_libraries", Libraries: []mediaLibrarySummary{}, Rows: []catalogHomeRow{}, Capabilities: map[string]bool{"watchState": true, "favorites": true, "manualUserState": true, "search": true, "fileSearch": true, "collections": true, "sourceStates": true, "categories": false, "localCatalog": true}, CatalogQueryCapabilities: localCatalogQueryCapabilities(), CanActions: map[string]bool{"createLibrary": d.deviceSession == ""}, ActionReasons: map[string]string{}}
 	if d.deviceSession != "" {
 		result.ActionReasons["createLibrary"] = "not_granted"
 	}
@@ -562,12 +616,22 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 				Revision: catalogPublicRevision(d, snapshot, "continue", nil)}
 		}
 		result.Rows = append(result.Rows, continuing)
-		addedView, heroView, updatedView := newCatalogView(d), newCatalogView(d), newCatalogView(d)
-		var added, hero, updated catalogCardPage
+		addedView, heroView, updatedView, favoritesView := newCatalogView(d), newCatalogView(d), newCatalogView(d), newCatalogView(d)
+		var added, hero, updated, favorites catalogCardPage
 		group, groupCtx := errgroup.WithContext(r.Context())
 		group.Go(func() error {
 			var err error
 			added, err = addedView.browse(groupCtx, snapshot, browseRequest{Sort: "newest", Limit: 12}, "")
+			return err
+		})
+		group.Go(func() error {
+			var err error
+			favorites, err = favoritesView.browse(groupCtx, snapshot, browseRequest{Sort: "newest", Limit: 12, Favorite: true, Namespace: "home:favorites"}, "")
+			if errors.Is(err, errCatalogCursorStale) || errors.Is(err, errCatalogWorkPending) {
+				favorites = catalogCardPage{Items: []catalogCard{}, PageState: "deferred", StateReason: "catalog_changed", Revision: catalogPublicRevision(d, snapshot, "home:favorites", nil)}
+				favoritesView = newCatalogView(d)
+				return nil
+			}
 			return err
 		})
 		group.Go(func() error {
@@ -582,6 +646,13 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 		})
 		if err := group.Wait(); err != nil {
 			return catalogError(w, err)
+		}
+		if err := favoritesView.verifyQueryRevision(r.Context()); err != nil {
+			if !errors.Is(err, errCatalogCursorStale) {
+				return catalogError(w, err)
+			}
+			favorites = catalogCardPage{Items: []catalogCard{}, PageState: "deferred", StateReason: "catalog_changed", Revision: catalogPublicRevision(d, snapshot, "home:favorites", nil)}
+			favoritesView = newCatalogView(d)
 		}
 		mergeChecks := func(source *catalogView) {
 			for key, check := range source.checks {
@@ -600,6 +671,7 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 		mergeChecks(addedView)
 		mergeChecks(heroView)
 		mergeChecks(updatedView)
+		mergeChecks(favoritesView)
 		if len(added.Items) > 0 || added.PageState != "ready" {
 			result.Rows = append(result.Rows, homeRow("recently-added", added))
 		}
@@ -609,6 +681,9 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 		}
 		if len(updated.Items) > 0 || updated.PageState != "ready" {
 			result.Rows = append(result.Rows, homeRow("recently-updated-series", updated))
+		}
+		if len(favorites.Items) > 0 || favorites.PageState != "ready" {
+			result.Rows = append(result.Rows, homeRow("favorites", favorites))
 		}
 		result.State = "ready"
 		if added.PageState == "partial" {
@@ -645,11 +720,24 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 		if active && result.State != "restricted" && result.State != "partial" {
 			result.State = "scanning"
 		}
-		if hero.PageState != "ready" || updated.PageState != "ready" {
+		if hero.PageState != "ready" || updated.PageState != "ready" || favorites.PageState != "ready" {
 			result.State = "partial"
 		}
 		if err = view.revalidateSources(r.Context()); err != nil {
 			return catalogError(w, err)
+		}
+		if err = favoritesView.verifyQueryRevision(r.Context()); err != nil {
+			if !errors.Is(err, errCatalogCursorStale) {
+				return catalogError(w, err)
+			}
+			// A busy scan may invalidate only the strict favorites ranking after
+			// the ordinary home rows were read. Never discard those usable rows.
+			for index := range result.Rows {
+				if result.Rows[index].ID == "favorites" {
+					result.Rows[index] = homeRow("favorites", catalogCardPage{Items: []catalogCard{}, PageState: "deferred", StateReason: "catalog_changed", Revision: catalogPublicRevision(d, snapshot, "home:favorites", nil)})
+				}
+			}
+			result.State = "partial"
 		}
 	}
 	if err = verifyCatalogSnapshot(r.Context(), d, snapshot); err != nil {
@@ -660,16 +748,6 @@ var mediaCatalogHomeHandler = catalogLibraryRead(func(w http.ResponseWriter, r *
 
 var mediaCatalogHomeRowHandler = catalogLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	id := mux.Vars(r)["rowId"]
-	if id == "favorites" {
-		snapshot, err := beginCatalogSnapshot(r.Context(), d, "")
-		if err == nil {
-			err = verifyCatalogSnapshot(r.Context(), d, snapshot)
-		}
-		if err != nil {
-			return catalogError(w, err)
-		}
-		return renderJSON(w, r, catalogHomeRow{ID: id, Kind: id, State: "unsupported", Endpoint: "/api/media-library/v1/home/rows/" + id, Revision: catalogPublicRevision(d, snapshot, id, nil)})
-	}
 	req := browseRequest{Limit: 12, Sort: "newest"}
 	switch id {
 	case "continue":
@@ -677,6 +755,9 @@ var mediaCatalogHomeRowHandler = catalogLibraryRead(func(w http.ResponseWriter, 
 		req.Hero = true
 		req.Limit = 5
 	case "recently-added":
+	case "favorites":
+		req.Favorite = true
+		req.Namespace = "home:favorites"
 	case "recently-updated-series":
 		req.Sort = "updated"
 		req.Kind = "series"
@@ -710,6 +791,9 @@ var mediaCatalogHomeRowHandler = catalogLibraryRead(func(w http.ResponseWriter, 
 	}
 	if err == nil {
 		err = verifyCatalogSnapshot(r.Context(), d, snapshot)
+	}
+	if err == nil {
+		err = view.verifyQueryRevision(r.Context())
 	}
 	if err != nil {
 		return catalogError(w, err)

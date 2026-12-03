@@ -60,6 +60,7 @@ type catalogCursor struct {
 	AfterNumber           *int                     `json:"p,omitempty"`
 	OrderID               string                   `json:"oid,omitempty"`
 	OrderRevision         int64                    `json:"or,omitempty"`
+	SnapshotID            string                   `json:"ss,omitempty"`
 	OrderPrefix           string                   `json:"op,omitempty"`
 	Parent                *catalogVisibilityCursor `json:"r,omitempty"`
 	SeasonParent          *catalogVisibilityCursor `json:"q,omitempty"`

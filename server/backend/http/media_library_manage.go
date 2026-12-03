@@ -171,6 +171,43 @@ func mediaLibraryMemberHandler(grant bool) handleFunc {
 	})
 }
 
+// Only active grants on a library owned by this account are returned. Account
+// names and the server-wide user directory are intentionally not projected.
+var mediaLibraryMembersHandler = mediaScanManagement(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+	options, err := mediaSourceListOptions(r)
+	if err != nil {
+		return http.StatusBadRequest, fmt.Errorf("成员分页参数无效")
+	}
+	page, err := d.store.MediaLibrary.ListLibraryMembers(r.Context(), d.user.ID, mux.Vars(r)["id"], options.cursor, options.limit)
+	if err != nil {
+		switch {
+		case errors.Is(err, medialibrary.ErrNotFound):
+			return http.StatusNotFound, fmt.Errorf("媒体库不存在或不可访问")
+		case errors.Is(err, medialibrary.ErrInvalid):
+			return http.StatusBadRequest, fmt.Errorf("成员分页参数无效")
+		case errors.Is(err, medialibrary.ErrRevisionConflict):
+			return http.StatusConflict, fmt.Errorf("媒体库成员已变化，请重新读取")
+		default:
+			return mediaScanError(err)
+		}
+	}
+	type memberSummary struct {
+		UserID   uint                    `json:"userId"`
+		Role     medialibrary.MemberRole `json:"role"`
+		Revision int64                   `json:"revision"`
+	}
+	items := make([]memberSummary, 0, len(page.Items))
+	for _, member := range page.Items {
+		items = append(items, memberSummary{UserID: member.UserID, Role: member.Role, Revision: member.Revision})
+	}
+	return renderJSON(w, r, struct {
+		Items           []memberSummary `json:"items"`
+		NextCursor      string          `json:"nextCursor,omitempty"`
+		LibraryRevision int64           `json:"libraryRevision"`
+		CanGrant        bool            `json:"canGrant"`
+	}{items, page.NextCursor, page.LibraryRevision, !page.Archived && !mediaSharingDisabled(d)})
+})
+
 var mediaLibraryCreateSourceHandler = mediaScanManagement(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	var body mediaLibrarySourceBody
 	if decodeMediaScanBody(w, r, &body) != nil || !validScanID(body.OperationID) || body.ExpectedRevision < 1 || body.WireRoot == "" {

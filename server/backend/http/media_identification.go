@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
+	"sort"
+	"strings"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
 	"github.com/Kkwans/nas-file-browser/backend/mediametadata"
@@ -37,6 +40,10 @@ type mediaIdentificationResponse struct {
 	Title               string                            `json:"title"`
 	Aliases             []string                          `json:"aliases,omitempty"`
 	Year                int                               `json:"year,omitempty"`
+	YearScope           string                            `json:"yearScope,omitempty"`
+	RequestedSeason     *int                              `json:"requestedSeason,omitempty"`
+	SeasonYear          int                               `json:"seasonYear,omitempty"`
+	ProtectedFields     []string                          `json:"protectedFields,omitempty"`
 	StructureKind       string                            `json:"structureKind"`
 	MatchState          string                            `json:"matchState"`
 	StructureRevision   int64                             `json:"structureRevision"`
@@ -123,12 +130,76 @@ func identifyCatalogItem(ctx context.Context, d *data, library *medialibrary.Lib
 	if card.Year != nil {
 		result.Year = *card.Year
 	}
-	if card.StructureKind == "series" {
-		aliases, err := d.store.MediaLibrary.GetSeriesFilenameAliases(ctx, d.user.ID, library.ID, itemID)
-		if err != nil {
-			return result, nil, err
+	filtered, err := itemDetailFields(ctx, d, library, detail, &access.mediaItemAccess)
+	if err != nil {
+		return result, nil, err
+	}
+	result.incompleteEvidence = result.incompleteEvidence || access.metadataState == "restricted" || access.metadataState == "offline" || access.metadataState == "partial"
+	for name, field := range filtered.Fields {
+		if field.Locked || field.ExplicitClear {
+			result.ProtectedFields = append(result.ProtectedFields, name)
 		}
-		result.Aliases = aliases
+	}
+	sort.Strings(result.ProtectedFields)
+	if card.StructureKind == "series" {
+		// A directory-derived year can belong to the season which generated
+		// the local series, not to the series premiere. Only expose the season
+		// association after authorizing that exact structure node.
+		if year, ok := filtered.Fields["year"]; ok && year.Source == "filename" && result.Year > 0 {
+			result.YearScope = "unresolved"
+			season, err := d.store.MediaLibrary.GetSeriesFilenameYearContext(ctx, d.user.ID, library.ID, itemID)
+			if err != nil {
+				return result, nil, err
+			}
+			if season != nil {
+				seasonItem, err := d.store.MediaLibrary.GetCatalogItem(ctx, d.user.ID, library.ID, season.SeasonID)
+				if err != nil {
+					return result, nil, err
+				}
+				seasonAccess, visible, complete, _, err := view.itemAccess(ctx, library, seasonItem, nil)
+				if err != nil {
+					return result, nil, err
+				}
+				if visible && complete {
+					seasonCard, err := view.structureCard(ctx, library, season.SeasonID, seasonAccess)
+					if err != nil {
+						return result, nil, err
+					}
+					authorizedEvidence := 0
+					for _, evidence := range season.Evidence {
+						episode, err := d.store.MediaLibrary.GetCatalogItem(ctx, d.user.ID, library.ID, evidence.ItemID)
+						if err != nil {
+							return result, nil, err
+						}
+						episodeAccess, visible, complete, _, err := view.itemAccess(ctx, library, episode, nil)
+						if err != nil {
+							return result, nil, err
+						}
+						if visible && complete && episodeAccess.sourceFileID == evidence.SourceFileID &&
+							episodeAccess.bindingID == evidence.BindingID && episodeAccess.proofEpoch == evidence.BindingEpoch {
+							authorizedEvidence++
+						}
+						if authorizedEvidence >= 2 {
+							break
+						}
+					}
+					if !seasonCard.classificationIncomplete && seasonCard.StructureKind == "season" && authorizedEvidence >= 2 {
+						result.YearScope, result.RequestedSeason, result.SeasonYear = "season", &season.Number, result.Year
+					}
+				}
+			}
+		} else if result.Year > 0 {
+			result.YearScope = "work"
+		}
+		// Do not enumerate aliases from other descendants: their source may be
+		// hidden. The selected source was independently authorized above and
+		// is revalidated before this response is published.
+		if len(access.sourceLocator) != 0 && (access.sourceState == mediascan.ReferenceAvailable || access.sourceState == mediascan.ReferenceUnverified) {
+			alias := strings.TrimSpace(mediametadata.ParseName(path.Base(string(access.sourceLocator))).Title)
+			if alias != "" && !strings.EqualFold(alias, result.Title) {
+				result.Aliases = []string{alias}
+			}
+		}
 	}
 	// A container's accessible descendant proves visibility. Its filename
 	// cannot supply the container's own candidate query or explicit IDs.

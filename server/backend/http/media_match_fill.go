@@ -41,6 +41,8 @@ type fillMatchDecision struct {
 	Candidates         []fillMatchCandidate `json:"candidates,omitempty"`
 	InputTitle         string               `json:"inputTitle,omitempty"`
 	InputYear          int                  `json:"inputYear,omitempty"`
+	SeasonNumber       *int                 `json:"seasonNumber,omitempty"`
+	SeasonYear         int                  `json:"seasonYear,omitempty"`
 	Aliases            []string             `json:"aliases,omitempty"`
 	DurationMs         int64                `json:"durationMs,omitempty"`
 	Incomplete         bool                 `json:"incomplete"`
@@ -284,7 +286,7 @@ func fillCatalogMatch(ctx context.Context, d *data, library *medialibrary.Librar
 	}
 	request.ExternalID = decision.Document.Entity.ID
 	document, err := withProviderEpisodeDocuments(ctx, store, d.user.ID, library.ID, itemID, request.ExternalID, client, policy.Language,
-		medialibrary.ProviderMatchDocument{Item: decision.Projection.Item, PosterPath: decision.Projection.PosterPath, BackdropPath: decision.Projection.BackdropPath})
+		medialibrary.ProviderMatchDocument{Item: decision.Projection.Item, PosterPath: decision.Projection.PosterPath, BackdropPath: decision.Projection.BackdropPath, LogoPath: decision.Projection.LogoPath, LogoChecked: decision.Projection.LogoChecked})
 	if err != nil {
 		return fillMatchResult{}, err
 	}
@@ -311,6 +313,7 @@ func newFillMatchDecision(input mediaprovider.AutomaticMatchInput, policy medial
 	return &fillMatchDecision{
 		DryRun: true, Provider: "tmdb", Kind: string(input.Kind), Language: policy.Language, Region: policy.Region,
 		InputTitle: input.Title, InputYear: input.Year, Aliases: append([]string(nil), input.Aliases...), DurationMs: input.DurationMs,
+		SeasonNumber: input.SeasonNumber, SeasonYear: input.SeasonYear,
 		Incomplete: input.Incomplete, Ambiguities: append([]string(nil), input.Ambiguities...), ItemRevision: itemRevision,
 		StructureRevision: structureRevision, PolicyRevision: policy.Revision, LocalRulesRevision: mediascan.LocalRulesRevision,
 		AutoTitleMatch: input.AllowTitleMatch,
@@ -349,6 +352,15 @@ var embeddedTitleYearSuffix = regexp.MustCompile(`(?i)[ ._\-]+((?:18|19|20|21)[0
 
 func automaticMatchInput(item mediaIdentificationResponse, allowTitleMatch bool) mediaprovider.AutomaticMatchInput {
 	input := mediaprovider.AutomaticMatchInput{Kind: mediaprovider.Kind(item.StructureKind), Year: item.Year, Aliases: append([]string(nil), item.Aliases...), Incomplete: item.ExternalIDsCursor != "" || item.incompleteEvidence, AllowTitleMatch: allowTitleMatch}
+	if item.StructureKind == "series" {
+		switch item.YearScope {
+		case "season":
+			input.Year, input.SeasonNumber, input.SeasonYear = 0, item.RequestedSeason, item.SeasonYear
+		case "unresolved":
+			input.Year = 0
+			input.Ambiguities = append(input.Ambiguities, "series_year_scope_unknown")
+		}
+	}
 	if item.StructureKind == "video" {
 		input.Kind = mediaprovider.Movie
 	}

@@ -429,7 +429,7 @@ func TestCatalogHTTPRealOfflineJourneyAndSourceFiltering(t *testing.T) {
 }
 
 func TestCatalogDeviceRouteAndUnauthorizedState(t *testing.T) {
-	for _, path := range []string{"/api/media-library/v1/home", "/api/media-library/v1/home/rows/recently-added", "/api/media-library/v1/catalog/items", "/api/media-library/v1/libraries/lib/items/series/seasons", "/api/media-library/v1/libraries/lib/items/series/episodes", "/api/media-library/v1/libraries/lib/items/series/episode-counts"} {
+	for _, path := range []string{"/api/media-library/v1/home", "/api/media-library/v1/home/rows/recently-added", "/api/media-library/v1/catalog/items", "/api/media-library/v1/catalog/facets", "/api/media-library/v1/libraries/lib/items/series/seasons", "/api/media-library/v1/libraries/lib/items/series/episodes", "/api/media-library/v1/libraries/lib/items/series/episode-counts"} {
 		if !deviceMediaRoute(http.MethodGet, path, 7) {
 			t.Fatalf("device route not permitted: %s", path)
 		}
@@ -447,7 +447,7 @@ func TestCatalogDeviceRouteAndUnauthorizedState(t *testing.T) {
 	if empty.Code != http.StatusOK || json.Unmarshal(empty.Body.Bytes(), &home) != nil || home.State != "no_libraries" || !home.CanActions["createLibrary"] {
 		t.Fatalf("no library state: %d %s", empty.Code, empty.Body)
 	}
-	invalid := f.call(t, f.owner.ID, http.MethodGet, "/api/media-library/v1/catalog/items?sort=title", nil)
+	invalid := f.call(t, f.owner.ID, http.MethodGet, "/api/media-library/v1/catalog/items?sort=unsupported", nil)
 	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), `"code":"invalid_request"`) {
 		t.Fatalf("unsupported sort accepted: %d %s", invalid.Code, invalid.Body)
 	}

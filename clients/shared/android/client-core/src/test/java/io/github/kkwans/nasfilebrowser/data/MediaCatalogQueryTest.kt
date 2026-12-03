@@ -29,6 +29,21 @@ class MediaCatalogQueryTest {
     fun workSearchRejectsOversizedOrControlQuery() {
         assertThrows(IllegalArgumentException::class.java) { MediaCatalogQuery(query = "x".repeat(201)) }
         assertThrows(IllegalArgumentException::class.java) { MediaCatalogQuery(query = "bad\nquery") }
-        assertThrows(IllegalArgumentException::class.java) { MediaCatalogQuery(query = "Echo", sort = MediaCatalogSort.NEWEST) }
+        assertEquals(MediaCatalogSort.NEWEST, MediaCatalogQuery(query = "Echo", sort = MediaCatalogSort.NEWEST).sort)
+    }
+
+    @Test
+    fun extendedQueryEncodesEveryConditionAndLeavesLegacyQueryUnchanged() {
+        val legacy = catalogQueryEndpoint(MediaCatalogQuery(query = "Echo"))
+        assertEquals("/api/media-library/v1/catalog/items?limit=20&sort=id&q=Echo", legacy)
+        val endpoint = catalogQueryEndpoint(MediaCatalogQuery(sort = MediaCatalogSort.TITLE, direction = MediaCatalogDirection.DESC,
+            query = "Echo", watchState = MediaCatalogWatchState.IN_PROGRESS,
+            identificationSource = MediaCatalogIdentificationSource.NFO, favorite = true))
+        assertTrue(endpoint.contains("sort=title"))
+        assertTrue(endpoint.contains("direction=desc"))
+        assertTrue(endpoint.contains("watchState=in_progress"))
+        assertTrue(endpoint.contains("identificationSource=nfo"))
+        assertTrue(endpoint.contains("favorite=true"))
+        assertThrows(IllegalArgumentException::class.java) { MediaCatalogQuery(sort = MediaCatalogSort.ID, direction = MediaCatalogDirection.ASC) }
     }
 }

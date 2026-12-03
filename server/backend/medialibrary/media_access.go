@@ -56,17 +56,18 @@ func SameArtworkAccess(left, right *ArtworkAccess) bool {
 // administrator policy and safely opened file before delivering media bytes.
 type PlaybackAccess struct {
 	ItemSourceAccess
-	LibraryID              string     `json:"-"`
-	ItemID                 string     `json:"-"`
-	EditionID              string     `json:"-"`
-	VariantID              string     `json:"-"`
-	ViewerUserID           uint       `json:"-"`
-	MembershipRole         MemberRole `json:"-"`
-	MembershipRevision     int64      `json:"-"` // owner has sentinel 0
-	LibraryAccessRevision  int64      `json:"-"` // archive/restore and owner ABA fence
-	MappingRevision        int64      `json:"-"` // variant -> edition/file
-	EditionMappingRevision int64      `json:"-"` // edition -> item
-	FileRevision           int64      `json:"-"`
+	LibraryID                string     `json:"-"`
+	ItemID                   string     `json:"-"`
+	EditionID                string     `json:"-"`
+	VariantID                string     `json:"-"`
+	ViewerUserID             uint       `json:"-"`
+	MembershipRole           MemberRole `json:"-"`
+	MembershipRevision       int64      `json:"-"` // owner has sentinel 0
+	LibraryAccessRevision    int64      `json:"-"` // archive/restore and owner ABA fence
+	MappingRevision          int64      `json:"-"` // variant -> edition/file
+	EditionMappingRevision   int64      `json:"-"` // edition -> item
+	FileRevision             int64      `json:"-"`
+	SeriesWatchResetRevision int64      `json:"-"`
 }
 
 type PlaybackAccessPage struct {
@@ -98,7 +99,7 @@ s.id,s.owner_user_id,s.configuration_ref,s.authorization_revision,s.created_at,
 ls.root_locator,ls.revision,lf.locator,lf.missing_since,f.object_key,f.identity_kind,f.identity_epoch,f.source_version,lf.locator_revision,
 ls.proof_epoch,ls.proof_version,ls.mapping_digest,ls.root_identity_kind,ls.root_identity,ls.attested_at,
 e.id,v.id,CASE WHEN l.owner_user_id=? THEN 'owner' ELSE m.role END,CASE WHEN l.owner_user_id=? THEN 0 ELSE m.revision END,
-v.mapping_revision,e.mapping_revision,f.revision,l.access_revision
+v.mapping_revision,e.mapping_revision,f.revision,l.access_revision,COALESCE(series_state.watch_reset_revision,0)
 FROM library l JOIN library_item i ON i.library_id=l.id
 JOIN edition e ON e.library_id=i.library_id AND e.item_id=i.id
 JOIN variant v ON v.library_id=e.library_id AND v.edition_id=e.id
@@ -108,6 +109,8 @@ JOIN library_source ls ON ls.library_id=lf.library_id AND ls.source_id=lf.source
 JOIN file_item_mapping fm ON fm.library_id=v.library_id AND fm.variant_id=v.id AND fm.item_id=e.item_id AND fm.source_file_id=v.source_file_id AND fm.binding_id=ls.binding_id AND fm.binding_epoch=ls.proof_epoch AND fm.active=1 AND (i.kind!='episode' OR fm.confirmed_by='manual' OR fm.evidence_id IS NULL OR EXISTS(SELECT 1 FROM identification_evidence ie WHERE ie.id=fm.evidence_id AND ie.match_state!='needs_review'))
 JOIN source s ON s.id=lf.source_id
 LEFT JOIN library_member m ON m.library_id=l.id AND m.user_id=? AND m.revoked_at IS NULL
+LEFT JOIN item_structure episode_structure ON episode_structure.library_id=i.library_id AND episode_structure.item_id=i.id AND i.kind='episode'
+LEFT JOIN user_item_state series_state ON series_state.library_id=episode_structure.library_id AND series_state.item_id=episode_structure.series_id AND series_state.user_id=?
 WHERE l.id=? AND i.id=? AND e.id=? AND v.id=? AND ` + libraryVisibility + ` AND l.archived_at IS NULL
 AND i.kind IN ('movie','episode','video') AND s.owner_user_id=l.owner_user_id AND s.kind='local'
 AND lf.binding_epoch=ls.proof_epoch AND ls.proof_epoch>0 AND ls.proof_version=1`
@@ -118,7 +121,7 @@ func scanPlaybackAccess(row rowScanner, viewer uint, libraryID, itemID string) (
 	err := row.Scan(&access.ID, &access.SourceFileID, &access.BindingID, &access.Source.ID, &access.Source.OwnerUserID, &access.Source.ConfigurationRef, &access.Source.AuthorizationRevision, &access.Source.CreatedAt,
 		&access.Binding.RootLocator, &access.Binding.BindingRevision, &access.Locator, &access.MissingSince, &access.ObjectKey, &access.IdentityKind, &access.IdentityEpoch, &access.SourceVersion, &access.LocatorRevision,
 		&access.Binding.ProofEpoch, &proof.Version, &proof.MappingDigest, &proof.RootIdentityKind, &proof.RootIdentity, &proof.AttestedAt,
-		&access.EditionID, &access.VariantID, &access.MembershipRole, &access.MembershipRevision, &access.MappingRevision, &access.EditionMappingRevision, &access.FileRevision, &access.LibraryAccessRevision)
+		&access.EditionID, &access.VariantID, &access.MembershipRole, &access.MembershipRevision, &access.MappingRevision, &access.EditionMappingRevision, &access.FileRevision, &access.LibraryAccessRevision, &access.SeriesWatchResetRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -147,7 +150,7 @@ func resolvePlayback(ctx context.Context, reader schemaReader, viewer uint, libr
 	if libraryID == "" || itemID == "" || editionID == "" || variantID == "" || bindingID == "" {
 		return nil, fmt.Errorf("%w: playback reference", ErrInvalid)
 	}
-	return scanPlaybackAccess(reader.QueryRowContext(ctx, playbackAccessSelection+` AND ls.binding_id=?`, viewer, viewer, viewer, libraryID, itemID, editionID, variantID, viewer, bindingID), viewer, libraryID, itemID)
+	return scanPlaybackAccess(reader.QueryRowContext(ctx, playbackAccessSelection+` AND ls.binding_id=?`, viewer, viewer, viewer, viewer, libraryID, itemID, editionID, variantID, viewer, bindingID), viewer, libraryID, itemID)
 }
 
 func (store *Store) ListPlaybackAccess(ctx context.Context, viewer uint, libraryID, itemID, editionID, variantID, afterBindingID string, limit int) (*PlaybackAccessPage, error) {
@@ -163,7 +166,7 @@ func (store *Store) ListPlaybackAccess(ctx context.Context, viewer uint, library
 	if limit < 1 || limit > 100 {
 		return nil, fmt.Errorf("%w: playback page limit", ErrInvalid)
 	}
-	rows, err := store.db.QueryContext(ctx, playbackAccessSelection+` AND ls.binding_id>? ORDER BY ls.binding_id LIMIT ?`, viewer, viewer, viewer, libraryID, itemID, editionID, variantID, viewer, afterBindingID, limit+1)
+	rows, err := store.db.QueryContext(ctx, playbackAccessSelection+` AND ls.binding_id>? ORDER BY ls.binding_id LIMIT ?`, viewer, viewer, viewer, viewer, libraryID, itemID, editionID, variantID, viewer, afterBindingID, limit+1)
 	if err != nil {
 		return nil, err
 	}

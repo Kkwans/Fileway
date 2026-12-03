@@ -43,7 +43,7 @@ func mediaMetadataLibraryRefreshPreviewHandler() handleFunc {
 }
 
 func metadataRefreshParts(_ string) []mediaprovider.Part {
-	return []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs, mediaprovider.AlternativeTitles}
+	return []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs, mediaprovider.AlternativeTitles, mediaprovider.Images}
 }
 
 func mediaMetadataRefreshHandler(preview bool, slots chan struct{}, starts <-chan time.Time) handleFunc {
@@ -142,8 +142,13 @@ func mediaMetadataRefreshHandler(preview bool, slots chan struct{}, starts <-cha
 		if err != nil {
 			return matchProviderError(w, err)
 		}
+		if !projection.LogoChecked {
+			projection.LogoPath, projection.LogoChecked = match.Document.LogoPath, match.Document.LogoChecked
+		}
+		confirmed := document.Entity.Provider == "tmdb" && string(document.Entity.Kind) == match.Kind && document.Entity.ID == match.ExternalID &&
+			(match.Audit.Source == "manual" || match.Document.IdentityConfirmedByUser)
 		matchDocument, err := withProviderEpisodeDocuments(ctx, store, d.user.ID, library.ID, item.Ref.ItemID, match.ExternalID, client, policy.Language,
-			medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath})
+			medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath, LogoPath: projection.LogoPath, LogoChecked: projection.LogoChecked, IdentityConfirmedByUser: confirmed})
 		if err != nil {
 			return matchProviderError(w, err)
 		}
@@ -160,7 +165,7 @@ func mediaMetadataRefreshHandler(preview bool, slots chan struct{}, starts <-cha
 		if !reflect.DeepEqual(match.Document.Item.Credits, projection.Item.Credits) {
 			changed = append(changed, "credits")
 		}
-		if match.Document.PosterPath != projection.PosterPath || match.Document.BackdropPath != projection.BackdropPath {
+		if match.Document.PosterPath != projection.PosterPath || match.Document.BackdropPath != projection.BackdropPath || match.Document.LogoPath != projection.LogoPath {
 			changed = append(changed, "artwork")
 		}
 		seasonsChanged := !reflect.DeepEqual(match.Document.Seasons, matchDocument.Seasons)

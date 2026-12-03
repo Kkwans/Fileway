@@ -16,6 +16,8 @@ type TMDBProjection struct {
 	Item         mediametadata.Item
 	PosterPath   string
 	BackdropPath string
+	LogoPath     string
+	LogoChecked  bool
 }
 
 type tmdbProjectionPerson struct {
@@ -101,6 +103,7 @@ func ProjectTMDB(document Document) (TMDBProjection, error) {
 	addTMDBField(result.Item.Fields, "plot", source.Overview)
 	if parsed, err := time.Parse(time.DateOnly, strings.TrimSpace(date)); err == nil && parsed.Year() > 0 {
 		addTMDBField(result.Item.Fields, "year", strconv.Itoa(parsed.Year()))
+		addTMDBField(result.Item.Fields, "premiered", parsed.Format(time.DateOnly))
 	}
 	for _, genre := range source.Genres {
 		addTMDBField(result.Item.Fields, "genre", genre.Name)
@@ -166,6 +169,7 @@ func ProjectTMDB(document Document) (TMDBProjection, error) {
 			*image.out = image.path
 		}
 	}
+	result.LogoPath, result.LogoChecked = SelectTMDBLogo(document.Fields["images"], document.Entity.ID)
 	return result, nil
 }
 

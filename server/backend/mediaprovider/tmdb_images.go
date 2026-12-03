@@ -2,6 +2,7 @@ package mediaprovider
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ const (
 	Backdrop ArtworkKind = "backdrop"
 	Profile  ArtworkKind = "profile"
 	Still    ArtworkKind = "still"
+	Logo     ArtworkKind = "logo"
 )
 
 const tmdbImageBase = "https://image.tmdb.org/t/p/"
@@ -28,10 +30,94 @@ func CatalogArtworkURL(kind ArtworkKind, filePath string) (string, error) {
 		size = "w780"
 	case Profile:
 		size = "w185"
+	case Logo:
+		if !strings.HasSuffix(filePath, ".png") {
+			return "", &Error{Code: InvalidRequest}
+		}
 	default:
 		return "", &Error{Code: InvalidRequest}
 	}
 	return tmdbImageURL(tmdbImageBase, size, filePath)
+}
+
+// SelectTMDBLogo selects only a bounded PNG logo from a provider images
+// response. Chinese, English and language-neutral assets are distinct
+// priorities; within a language prefer provider rating and resolution.
+func SelectTMDBLogo(raw json.RawMessage, expectedID int64) (string, bool) {
+	var images struct {
+		ID    *int64          `json:"id"`
+		Logos json.RawMessage `json:"logos"`
+	}
+	var logos []struct {
+		Path     string  `json:"file_path"`
+		Language *string `json:"iso_639_1"`
+		Width    int     `json:"width"`
+		Height   int     `json:"height"`
+		Vote     float64 `json:"vote_average"`
+	}
+	if expectedID < 1 || json.Unmarshal(raw, &images) != nil || images.ID != nil && *images.ID != expectedID ||
+		len(images.Logos) == 0 || string(images.Logos) == "null" || json.Unmarshal(images.Logos, &logos) != nil || len(logos) > 512 {
+		return "", false
+	}
+	best, priority, score, area := "", 4, -1.0, int64(0)
+	for _, logo := range logos {
+		p := 3
+		if logo.Language != nil {
+			switch strings.ToLower(*logo.Language) {
+			case "zh":
+				p = 0
+			case "en":
+				p = 1
+			default:
+				continue
+			}
+		} else {
+			p = 2
+		}
+		pixels := int64(logo.Width) * int64(logo.Height)
+		if logo.Width < 1 || logo.Height < 1 || logo.Width > 8192 || logo.Height > 8192 || pixels > 16<<20 || logo.Vote < 0 || logo.Vote > 10 {
+			continue
+		}
+		if _, err := CatalogArtworkURL(Logo, logo.Path); err != nil {
+			continue
+		}
+		if p < priority || p == priority && (logo.Vote > score || logo.Vote == score && pixels > area) {
+			best, priority, score, area = logo.Path, p, logo.Vote, pixels
+		}
+	}
+	return best, true
+}
+
+// FetchLogoPath reads image metadata for one confirmed work; it does not save
+// or publish a match. The caller must enforce provider-use and source fences.
+func (client *TMDBClient) FetchLogoPath(ctx context.Context, ref EntityRef, language string) (string, error) {
+	if ref.Kind != Movie && ref.Kind != Series {
+		return "", &Error{Code: InvalidRequest}
+	}
+	route, err := entityPath(ref)
+	if err != nil {
+		return "", err
+	}
+	query, err := languageQuery(language)
+	if err != nil {
+		return "", err
+	}
+	query.Set("include_image_language", "zh,en,null")
+	var payload json.RawMessage
+	if err := client.get(ctx, route+"/images", query, &payload); err != nil {
+		return "", err
+	}
+	var identity struct {
+		ID *int64 `json:"id"`
+	}
+	if json.Unmarshal(payload, &identity) != nil || identity.ID == nil || *identity.ID != ref.ID {
+		return "", &Error{Code: InvalidResponse}
+	}
+	path, valid := SelectTMDBLogo(payload, ref.ID)
+	if !valid {
+		return "", &Error{Code: InvalidResponse}
+	}
+	return path, nil
 }
 
 // ImageConfiguration is validated provider configuration, not a caller-defined

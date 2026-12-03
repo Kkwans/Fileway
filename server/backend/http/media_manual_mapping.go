@@ -144,7 +144,7 @@ func mediaMappingPreviewHandler(slots chan struct{}, starts <-chan time.Time) ha
 				return catalogError(w, err)
 			}
 			client := mediaprovider.NewTMDBClient(d.store.TMDBHTTPClient, func(context.Context) (string, error) { return d.store.MediaProviderVault.Open(scope, sealed) })
-			doc, err := client.Fetch(r.Context(), mediaprovider.EntityRef{Provider: "tmdb", Kind: mediaprovider.Series, ID: id}, mediaprovider.FetchOptions{Language: policy.Language, Parts: []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs}})
+			doc, err := client.Fetch(r.Context(), mediaprovider.EntityRef{Provider: "tmdb", Kind: mediaprovider.Series, ID: id}, mediaprovider.FetchOptions{Language: policy.Language, Parts: []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs, mediaprovider.Images}})
 			if err != nil {
 				return matchProviderError(w, err)
 			}
@@ -158,7 +158,7 @@ func mediaMappingPreviewHandler(slots chan struct{}, starts <-chan time.Time) ha
 			request.NewSeriesTitle = projection.Item.Fields["title"][0]
 			request.ConnectionID = connection
 			request.ExternalID = id
-			document = &medialibrary.SeriesMappingProviderDocument{ProviderMatchDocument: medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath}, Language: doc.Language, Region: policy.Region, FetchedAt: doc.FetchedAt.UnixMilli()}
+			document = &medialibrary.SeriesMappingProviderDocument{ProviderMatchDocument: medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath, LogoPath: projection.LogoPath, LogoChecked: projection.LogoChecked, IdentityConfirmedByUser: true}, Language: doc.Language, Region: policy.Region, FetchedAt: doc.FetchedAt.UnixMilli()}
 			authority = fence
 		} else if body.ConnectionID != "" {
 			return catalogError(w, medialibrary.ErrInvalid)

@@ -67,7 +67,7 @@ func TestAutomaticMatchInputUsesContainerYear(t *testing.T) {
 	}
 }
 
-func TestMediaIdentificationCarriesLocalSeriesYear(t *testing.T) {
+func TestMediaIdentificationWithholdsUnverifiedSeriesFilenameYear(t *testing.T) {
 	f := newMediaScanHTTPFixture(t)
 	catalogFixtureWrite(t, f, "signal/tvshow.nfo", `<tvshow><title>信号</title><year>2016</year></tvshow>`)
 	catalogFixtureWrite(t, f, "signal/信号.S01E01.mkv", "episode")
@@ -96,8 +96,8 @@ func TestMediaIdentificationCarriesLocalSeriesYear(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := fixtureDetail(t, f, f.owner.ID, library.ID, seriesID)
-	if year := detail.Fields["year"]; len(year.Values) != 1 || year.Values[0] != "2016" {
-		t.Fatalf("series detail year filtered: %+v", detail.Fields)
+	if _, visible := detail.Fields["year"]; visible {
+		t.Fatalf("unverified series filename year was visible: %+v", detail.Fields)
 	}
 	response := f.call(t, f.owner.ID, http.MethodGet,
 		"/api/media-library/v1/libraries/"+library.ID+"/items/"+seriesID+"/identification", nil)
@@ -105,11 +105,52 @@ func TestMediaIdentificationCarriesLocalSeriesYear(t *testing.T) {
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &identification) != nil {
 		t.Fatalf("identification: %d %s", response.Code, response.Body)
 	}
-	if identification.Title != "信号" || identification.Year != 2016 || identification.File != nil {
-		t.Fatalf("local series identity lost: %+v", identification)
+	if identification.Title != "信号" || identification.Year != 0 || identification.File != nil {
+		t.Fatalf("unverified filename year was exposed: %+v", identification)
 	}
-	if input := automaticMatchInput(identification, true); input.Year != 2016 || input.Title != "信号" || input.Kind != mediaprovider.Series {
-		t.Fatalf("automatic series input lost year: %+v", input)
+	// The wire response intentionally does not disclose that a hidden year
+	// exists. The HTTP handler's in-request evidence fence still prevents an
+	// automatic match; JSON round-tripping cannot carry that private fence.
+	if input := automaticMatchInput(identification, true); input.Year != 0 || input.Title != "信号" || input.Kind != mediaprovider.Series {
+		t.Fatalf("unverified filename year became a premiere: %+v", input)
+	}
+}
+
+func TestMediaIdentificationAssociatesDirectoryYearWithAuthorizedSeason(t *testing.T) {
+	f := newMediaScanHTTPFixture(t)
+	catalogFixtureWrite(t, f, "Loki (2023)/Loki.S02E01.mkv", "episode one")
+	catalogFixtureWrite(t, f, "Loki (2023)/Loki.S02E02.mkv", "episode two")
+	library, source := f.libraryAndSource(t)
+	scanFixtureLibrary(t, f, library, source, "season-year-identification")
+	items, _ := fixtureItems(t, f, f.owner.ID, library.ID, "")
+	if len(items) == 0 {
+		t.Fatal("missing episodes")
+	}
+	season, err := f.store.GetItemDetail(t.Context(), f.owner.ID, library.ID, items[0].ParentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := f.call(t, f.owner.ID, http.MethodGet, "/api/media-library/v1/libraries/"+library.ID+"/items/"+season.Item.ParentID+"/identification", nil)
+	var identified mediaIdentificationResponse
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &identified) != nil {
+		t.Fatalf("identification: %d %s", response.Code, response.Body)
+	}
+	input := automaticMatchInput(identified, true)
+	if identified.YearScope != "season" || identified.SeasonYear != 2023 || identified.RequestedSeason == nil || *identified.RequestedSeason != 2 ||
+		input.Year != 0 || input.SeasonYear != 2023 || input.SeasonNumber == nil || *input.SeasonNumber != 2 {
+		t.Fatalf("season evidence not separated: identified=%+v input=%+v", identified, input)
+	}
+	if err := f.store.WithTx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE item_field SET locked=1 WHERE library_id=? AND item_id=? AND field='year'`, library.ID, season.Item.ParentID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response = f.call(t, f.owner.ID, http.MethodGet, "/api/media-library/v1/libraries/"+library.ID+"/items/"+season.Item.ParentID+"/identification", nil)
+	var locked mediaIdentificationResponse
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &locked) != nil || locked.YearScope != "unresolved" ||
+		!slices.Contains(locked.ProtectedFields, "year") || !slices.Contains(automaticMatchInput(locked, true).Ambiguities, "series_year_scope_unknown") {
+		t.Fatalf("locked year was reinterpreted or hidden: %d %s", response.Code, response.Body)
 	}
 }
 

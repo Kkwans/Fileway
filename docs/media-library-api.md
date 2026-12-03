@@ -99,6 +99,16 @@ Member roles are `viewer` or `editor`. Only the owner can change members; an
 editor is not implicitly allowed to share. Archives preserve library data and
 do not revive revoked memberships when restored.
 
+`GET /libraries/{id}/members` is available only to the library owner using a
+non-device session. It returns the current library's active grants as
+`{items: [{userId, role, revision}], libraryRevision, canGrant, nextCursor?}`;
+it does not enumerate accounts or disclose names. Use `limit` 1–100 (default
+50) and the returned opaque `cursor`. The cursor is tied to the library revision;
+if that revision changes between pages the response is 409 and the caller must
+restart the list. `canGrant` is false when sharing is disabled or the library
+is archived; the owner can still revoke an existing grant. Membership never
+replaces the separate source and playback authorization checks.
+
 ## Local sources
 
 `POST /libraries/{id}/sources/local` accepts `operationId`, `expectedRevision`
@@ -332,3 +342,75 @@ nor retry a mutation against a legacy file endpoint. Inaccessible local media
 and artwork return a deliberately non-disclosing 404. Lease capacity or artwork
 decode saturation returns 503. The local read routes above do not imply complete
 player, watch-state or handoff compatibility.
+
+## Catalog query capabilities
+
+`GET /home` optionally returns `catalogQueryCapabilities` at the top level.
+The existing `capabilities` map remains boolean-only for older clients. Detailed
+capabilities apply to the local catalog; they do not advertise equivalent UGreen
+upstream queries. Clients must retain the selected query and explain a required
+server upgrade rather than silently retry without unsupported parameters.
+
+`GET /catalog/items` retains the existing `id`, `newest` and series-only `updated`
+ordering. It also accepts `sort=title|released|rating` with `direction=asc|desc`.
+Title defaults to ascending; release date and rating default to descending.
+Search, library, kind, genre, country and year constraints can be combined with
+the declared ordering and these optional filters:
+
+- `watchState=unwatched|in_progress|watched` uses the authenticated account's
+  manual decisions and valid native playback timelines. A reset invalidates
+  earlier progress; a new timeline after that reset can count again. Series
+  aggregation includes every authorized collected episode, not one loaded page.
+- `identificationSource=nfo|tmdb|unmatched` uses authorized, effective source
+  evidence. Match confidence and automatic/manual decisions are separate concepts.
+- `favorite=true` filters the current account's catalog favorites. The optional
+  home favorites row uses the same global query instead of filtering a page.
+
+New orderings and personal/source filters prepare an authorized result snapshot
+before returning any ranked items. Title uses fixed Simplified Chinese collation;
+ties use library/item IDs. Release ordering uses visible premiere dates, falling
+back to the available year. Rating ordering uses the card's comparable
+`user_average` value in its original scale; approval percentages and unknown
+ratings sort last. A snapshot freezes that order across its pages.
+
+Preparation returns empty `items`, `pageState=preparing` and a continuation.
+Continue with exactly the same query. Cursors bind the account, device session,
+authorization scope, complete normalized query, snapshot and preparation
+generation. Catalog writes invalidate a strict snapshot with the existing stale
+cursor response; clients rebuild rather than append new results to old pages.
+Source and native timeline proofs are rechecked before each page is returned.
+Legacy browse pagination keeps its existing append-scan behavior. An invalidated
+favorites projection can become a deferred home row while other home rows remain
+available.
+
+Cards may include `effectiveWatchState` (`unwatched`, `in_progress`, `watched`,
+or `checking`). It is separate from the unchanged `userState.manualWatched`
+decision. Item details compute it from the current authorized episode set and
+verified native timelines when the bounded check completes; `checking` is not
+a watched or unwatched decision. Older servers omit the field. A snapshot
+filtered by watch state returns its verified state on the matching cards.
+
+`GET /catalog/facets` accepts the same declared query and returns visible
+`genres`/`countries` ID-label pairs and `structureKinds`. Values for a dimension
+are computed using the other dimensions. Preparation uses the same continuation
+and authorization rules; hidden metadata cannot contribute options or counts.
+
+The current in-memory implementation bounds concurrent snapshots to eight,
+visible cards per snapshot to 10,000, and source/metadata/timeline proofs to
+50,000. The advertised `snapshotItemLimit` and `snapshotProofLimit` describe those
+limits. `deferred` with `stateReason=snapshot_capacity_busy` means retry later;
+`snapshot_capacity_exceeded` requires a narrower query. Neither response is an
+empty successful result or a partial global ranking. These limits do not prove
+large-library acceptance beyond that capacity.
+`source_checking` means a source needs verification; `projection_deferred`
+means a single projection exceeded the bounded authorization work. Both are
+deferred without a continuation and can be retried after the underlying issue
+has been resolved. Narrowing metadata filters may not reduce source proofs,
+because candidate sources are authorized before those filters are applied.
+
+Schema 27 adds episode decisions/checkpoints' parent-series reset revision and a
+favorites index without removing old rows. Existing observations default to
+revision zero. Old sessions cannot reintroduce progress across a series reset;
+new sessions bind the current parent fence. Migration is transactional and checks
+for already-present columns. Backup/restore and physical-client acceptance remain
+separate operational gates from the schema's isolated regression tests.

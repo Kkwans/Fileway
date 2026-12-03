@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
+	"github.com/Kkwans/nas-file-browser/backend/mediametadata"
 	"github.com/Kkwans/nas-file-browser/backend/mediascan"
 	"github.com/Kkwans/nas-file-browser/backend/mediasource"
 	"github.com/gorilla/mux"
@@ -83,11 +84,45 @@ type mediaItemAccess struct {
 	allowedInputs                      map[string]bool
 	size                               *int64
 	extension, sourceFileID, bindingID string
+	sourceLocator, sourceRoot          []byte
 	proofEpoch                         int64
 	playable                           bool
 	budget                             *catalogBudget
 	budgetExhausted                    bool
 	view                               *catalogView
+}
+
+// A series may merge multiple directory contexts. A stored filename-derived
+// value is publishable only when the particular authorized episode selected
+// for this request independently proves that value in its own path. A source
+// that is hidden, ambiguous, or unavailable for comparison cannot contribute
+// a title/year merely because another episode made the series visible.
+func seriesFilenameFieldVisible(access *mediaItemAccess, name string, field medialibrary.MetadataField) bool {
+	if len(field.Values) == 0 || len(access.sourceLocator) == 0 || len(access.sourceRoot) == 0 {
+		return false
+	}
+	file, root := string(access.sourceLocator), string(access.sourceRoot)
+	if path.Clean(file) != file || path.Clean(root) != root || file == root || !strings.HasPrefix(file, strings.TrimSuffix(root, "/")+"/") {
+		return false
+	}
+	wanted := strings.TrimSpace(field.Values[0])
+	fileTitle := strings.TrimSpace(mediametadata.ParseName(path.Base(file)).Title)
+	if name == "title" && wanted != "" && strings.EqualFold(wanted, fileTitle) {
+		return true
+	}
+	for dir := path.Dir(file); dir != root && dir != "/" && dir != "."; dir = path.Dir(dir) {
+		evidence := mediametadata.ParseDirectoryName(path.Base(dir))
+		if name == "title" && wanted != "" && strings.EqualFold(wanted, strings.TrimSpace(evidence.Title)) {
+			return true
+		}
+		// Episode titles are used to identify the series directory; season
+		// directories and episode years must not become the series premiere.
+		if name == "year" && evidence.Year != nil && fileTitle != "" &&
+			strings.EqualFold(strings.TrimSpace(evidence.Title), fileTitle) && wanted == strconv.Itoa(*evidence.Year) {
+			return true
+		}
+	}
+	return false
 }
 
 func itemSummary(item medialibrary.CatalogItem, access mediaItemAccess) mediaItemSummary {
@@ -101,7 +136,11 @@ func itemDetailFields(ctx context.Context, d *data, library *medialibrary.Librar
 		if field.InputID == "" && field.Source == "filename" {
 			if name == "title" {
 				if detail.Item.Kind == "series" {
-					fields[name] = field
+					if seriesFilenameFieldVisible(access, name, field) {
+						fields[name] = field
+					} else {
+						access.metadataState = "partial"
+					}
 				} else {
 					// Stored filename evidence may belong to another binding whose
 					// permission was revoked. Reconstruct only from the selected,
@@ -111,7 +150,11 @@ func itemDetailFields(ctx context.Context, d *data, library *medialibrary.Librar
 				}
 			}
 			if name == "year" && detail.Item.Kind == "series" {
-				fields[name] = field
+				if seriesFilenameFieldVisible(access, name, field) {
+					fields[name] = field
+				} else {
+					access.metadataState = "partial"
+				}
 			}
 			continue
 		}
@@ -363,6 +406,7 @@ func itemAccess(ctx context.Context, d *data, library *medialibrary.Library, ite
 				}
 				access.extension = strings.ToLower(strings.TrimPrefix(path.Ext(string(entry.Locator)), "."))
 				access.sourceFileID, access.bindingID, access.proofEpoch = entry.SourceFileID, entry.BindingID, entry.Binding.ProofEpoch
+				access.sourceLocator, access.sourceRoot = entry.Locator, entry.Binding.RootLocator
 				access.playable = state == mediascan.ReferenceAvailable || state == mediascan.ReferenceUnverified
 			}
 			visible = true
@@ -598,6 +642,7 @@ var mediaItemGetHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.R
 		if err != nil {
 			return mediaScanError(err)
 		}
+		view.includeWatchState = true
 		card, err := view.structureCard(r.Context(), library, itemID, catalogAccess{mediaItemAccess: access, size: access.size, extension: access.extension, playable: access.playable, sourceFileID: access.sourceFileID, bindingID: access.bindingID, proofEpoch: access.proofEpoch})
 		if err != nil {
 			return catalogError(w, err)
@@ -621,6 +666,9 @@ var mediaItemGetHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.R
 			return catalogError(w, err)
 		}
 		if err = verifyCatalogSnapshot(r.Context(), d, snapshot); err != nil {
+			return catalogError(w, err)
+		}
+		if err = view.verifyQueryRevision(r.Context()); err != nil {
 			return catalogError(w, err)
 		}
 		return renderJSON(w, r, filtered)
@@ -674,6 +722,7 @@ var mediaItemGetHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.R
 		return mediaScanError(err)
 	}
 	result.mediaItemAccess = access
+	view.includeWatchState = true
 	card, err := view.structureCard(r.Context(), library, itemID, result)
 	if err != nil {
 		return catalogError(w, err)
@@ -697,6 +746,9 @@ var mediaItemGetHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.R
 		return catalogError(w, err)
 	}
 	if err = verifyCatalogSnapshot(r.Context(), d, snapshot); err != nil {
+		return catalogError(w, err)
+	}
+	if err = view.verifyQueryRevision(r.Context()); err != nil {
 		return catalogError(w, err)
 	}
 	return renderJSON(w, r, filtered)

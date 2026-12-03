@@ -15,23 +15,28 @@ import (
 )
 
 type matchCandidateSearch struct {
-	ConnectionID      string `json:"connectionId"`
-	Title             string `json:"title"`
-	Kind              string `json:"kind"`
-	Year              int    `json:"year"`
-	Page              int    `json:"page"`
-	ItemRevision      int64  `json:"itemRevision"`
-	StructureRevision int64  `json:"structureRevision"`
+	ConnectionID        string `json:"connectionId"`
+	Title               string `json:"title"`
+	Kind                string `json:"kind"`
+	Year                int    `json:"year"`
+	Page                int    `json:"page"`
+	ItemRevision        int64  `json:"itemRevision"`
+	StructureRevision   int64  `json:"structureRevision"`
+	IncludePresentation bool   `json:"includePresentation"`
+	RequestedSeason     *int   `json:"requestedSeason,omitempty"`
 }
 
 type matchCandidateRow struct {
-	Provider      string             `json:"provider"`
-	Kind          mediaprovider.Kind `json:"kind"`
-	ExternalID    string             `json:"externalId"`
-	Title         string             `json:"title"`
-	OriginalTitle string             `json:"originalTitle,omitempty"`
-	Year          int                `json:"year,omitempty"`
-	Evidence      []string           `json:"evidence"`
+	Provider       string                `json:"provider"`
+	Kind           mediaprovider.Kind    `json:"kind"`
+	ExternalID     string                `json:"externalId"`
+	Title          string                `json:"title"`
+	OriginalTitle  string                `json:"originalTitle,omitempty"`
+	Year           int                   `json:"year,omitempty"`
+	Evidence       []string              `json:"evidence"`
+	PosterEndpoint string                `json:"posterEndpoint,omitempty"`
+	Cast           []string              `json:"cast,omitempty"`
+	Season         *matchCandidateSeason `json:"season,omitempty"`
 }
 
 // Browsing candidates is a deliberate provider lookup, not a scan job or a
@@ -43,6 +48,7 @@ func mediaMatchCandidatesHandler(slots chan struct{}, starts <-chan time.Time) h
 		if decodeMediaScanBody(w, r, &input) != nil || input.ItemRevision < 1 ||
 			input.StructureRevision < 1 || input.Page < 1 || input.Page > 500 ||
 			input.Year < 0 || input.Year > 9999 || (input.Year > 0 && input.Year < 1000) ||
+			input.RequestedSeason != nil && (*input.RequestedSeason < 0 || *input.RequestedSeason > 999 || input.Kind != "series") ||
 			len(input.Title) > 512 || !utf8.ValidString(input.Title) || strings.ContainsAny(input.Title, "/\\") ||
 			strings.IndexFunc(input.Title, unicode.IsControl) >= 0 {
 			return catalogError(w, medialibrary.ErrInvalid)
@@ -107,7 +113,7 @@ func mediaMatchCandidatesHandler(slots chan struct{}, starts <-chan time.Time) h
 			return catalogError(w, medialibrary.ErrInvalid)
 		}
 		year := input.Year
-		if year == 0 && item.File != nil && item.File.Year != nil {
+		if year == 0 && kind == mediaprovider.Movie && item.File != nil && item.File.Year != nil {
 			year = *item.File.Year
 		}
 		hint := mediaprovider.MatchHint{Kind: kind, Title: title, Year: year}
@@ -173,13 +179,34 @@ func mediaMatchCandidatesHandler(slots chan struct{}, starts <-chan time.Time) h
 			return matchProviderError(w, err)
 		}
 		ranked := mediaprovider.RankCandidates(hint, page.Items)
+		var presentation []matchCandidatePresentation
+		if input.IncludePresentation {
+			season := input.RequestedSeason
+			if item.RequestedSeason != nil {
+				season = item.RequestedSeason
+			}
+			presentation, err = projectMatchCandidates(r.Context(), client, page.Items, ranked, season, policy.Language, starts, check)
+			if err != nil {
+				var failure *mediaprovider.Error
+				if errors.As(err, &failure) {
+					return matchProviderError(w, err)
+				}
+				return catalogError(w, err)
+			}
+		}
 		items := make([]matchCandidateRow, 0, len(ranked))
 		records := make([]medialibrary.MatchCandidateRecord, 0, len(ranked))
-		for _, candidate := range ranked {
-			items = append(items, matchCandidateRow{candidate.Entity.Provider, candidate.Entity.Kind,
-				strconv.FormatInt(candidate.Entity.ID, 10), candidate.Title, candidate.OriginalTitle, candidate.Year, candidate.Evidence})
+		for i, candidate := range ranked {
+			row := matchCandidateRow{Provider: candidate.Entity.Provider, Kind: candidate.Entity.Kind,
+				ExternalID: strconv.FormatInt(candidate.Entity.ID, 10), Title: candidate.Title,
+				OriginalTitle: candidate.OriginalTitle, Year: candidate.Year, Evidence: candidate.Evidence}
+			var poster string
+			if input.IncludePresentation {
+				row.Cast, row.Season, poster = presentation[i].Cast, presentation[i].Season, presentation[i].PosterPath
+			}
+			items = append(items, row)
 			records = append(records, medialibrary.MatchCandidateRecord{Provider: candidate.Entity.Provider, Kind: string(candidate.Entity.Kind),
-				ExternalID: candidate.Entity.ID, Title: candidate.Title, OriginalTitle: candidate.OriginalTitle, Year: candidate.Year, Evidence: candidate.Evidence})
+				ExternalID: candidate.Entity.ID, Title: candidate.Title, OriginalTitle: candidate.OriginalTitle, Year: candidate.Year, Evidence: candidate.Evidence, PosterPath: poster})
 		}
 		candidateSetID, err := d.store.MediaLibrary.SaveMatchCandidates(r.Context(), d.user.ID, *fence,
 			medialibrary.MatchCandidateSearch{LibraryID: library.ID, ItemID: item.Ref.ItemID, ConnectionID: input.ConnectionID,
@@ -187,6 +214,15 @@ func mediaMatchCandidatesHandler(slots chan struct{}, starts <-chan time.Time) h
 				StructureRevision: item.StructureRevision, Language: policy.Language, Region: policy.Region, RulesVersion: "tmdb-match-v1"}, records)
 		if err != nil {
 			return catalogError(w, err)
+		}
+		if err := check(r.Context()); err != nil {
+			return catalogError(w, err)
+		}
+		for i := range items {
+			if records[i].PosterPath != "" {
+				items[i].PosterEndpoint = "/api/media-library/v1/libraries/" + library.ID + "/items/" + item.Ref.ItemID +
+					"/match-candidates/" + candidateSetID + "/" + string(items[i].Kind) + "/" + items[i].ExternalID + "/poster"
+			}
 		}
 		return renderJSON(w, r, struct {
 			Ref               catalogRef          `json:"ref"`

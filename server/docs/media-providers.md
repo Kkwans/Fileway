@@ -64,10 +64,39 @@ series using the library's approved connection. Use `itemRevision` and
 `structureRevision` from `GET .../identification`; send `kind` (`movie` or
 `series`), `page` (1–500), and optionally `title`, `year` and `connectionId`.
 An omitted title uses the parsed title or displayed title; `year` narrows the
-provider results only when supplied. Rows contain typed TMDB IDs, titles, years
+provider results only when supplied (a movie may also use its parsed filename
+year). A series search never substitutes a file's season year for the series
+premiere year. Rows contain typed TMDB IDs, titles, years
 and match evidence. The lookup leaves the saved match and metadata untouched.
 Policy, permissions or source changes during lookup invalidate its result.
 The server may respond to a busy or rate-limited request with `Retry-After`.
+
+Provider status advertises `candidatePresentationAvailable` when the server
+accepts the optional `includePresentation: true` request. Older servers omit
+the capability and must receive the original request shape. An optional
+`requestedSeason` (0–999) is valid for series presentation; a season already
+established by the item's authorized context takes precedence. Presentation
+can add up to three cast names, a verified provider season number/title/year,
+and a `posterEndpoint` bound to the returned candidate set and typed ID. The
+first six candidates receive at most two concurrent detail/season lookups;
+missing optional provider data falls back to the basic row. Cancellation,
+authority changes, provider credential failure and rate limiting are not
+silently converted into successful results. Posters contain no third-party URL:
+the service rechecks the ticket, actor, item/structure revisions, policy and
+source access, then uses the authorized TMDB artwork cache and transport.
+Tickets expire after 15 minutes; search again for a fresh poster and selection.
+
+Identification may return `yearScope` (`work`, `season`, or `unresolved`) with
+the existing `year`, and `protectedFields` for currently visible locked or
+explicitly cleared fields. A `season` value additionally supplies `requestedSeason`
+and `seasonYear`: the year originated from a directory linked to that local
+season and at least two currently authorized files with explicit consistent
+season numbering. An unresolved filename-derived year is not assumed to be
+the premiere or silently discarded: automatic matching holds it for review.
+Automatic matching first establishes one series identity, then independently
+verifies the requested season and its year against that series. Missing,
+conflicting or unauthorized evidence remains reviewable; explicit ID and
+locked/manual metadata protections still apply.
 
 `POST /libraries/{id}/items/{itemId}/match-confirmation` confirms the selected
 `kind` and string `externalId`. Send `operationId`, `itemRevision`,
@@ -84,6 +113,30 @@ image if the CDN request fails. Image fetches run on demand through the same
 TMDB network routing, with no credentials attached to CDN requests. Detail
 and `/credits` use the preferred complete credit list when available, with the
 other source as a fallback. TMDB continuations are bound to the policy revision.
+
+The existing detail `artwork` list can also declare `role=logo` with an ID of
+the form `tmdb_logo_<matchRevision>`. Its normal authenticated artwork endpoint
+serves a sanitized PNG with transparency retained, or returns not found when no
+logo is available; clients should keep the text title as the fallback. New
+provider documents optionally retain the selected logo path and whether the
+image inventory was successfully checked. Selection prefers Chinese, then
+English, then language-neutral PNGs; it never accepts an arbitrary URL or SVG.
+For older documents with no image inventory, the image endpoint can look up the
+confirmed work on demand without mutating metadata, only when the current user
+already has provider-use permission. Cached bytes remain subject to the current
+library, work, source, policy and match-revision checks on every access.
+
+Manual matches use the existing confirmed work-level library visibility rule.
+New manual confirmations and explicitly confirmed series mappings retain an
+optional `identityConfirmedByUser` flag in the internal provider document.
+A refresh carries it only for the same provider, work type and ID if the prior
+match was manual or already carried the flag; the storage transaction checks
+the prior identity again. Automatic matching cannot set or inherit the flag.
+Historical refreshes without proof, and automatic or legacy matches, expose a
+logo only when currently authorized local evidence contains the same typed
+TMDB ID, with no conflicting or unread IDs. Otherwise the client retains the
+text title. This conservative fallback does not alter or reassign the saved
+match, and no library-wide scan or metadata rewrite is performed.
 
 When identification includes `undoMatchRevision`, an editor or owner can
 submit `POST .../match-confirmation/undo` with `operationId`, `itemRevision`,

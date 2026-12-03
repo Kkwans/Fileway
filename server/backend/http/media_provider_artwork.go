@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
@@ -20,7 +21,8 @@ const tmdbArtworkPrefix = "tmdb_"
 const tmdbSeasonPosterRole mediaprovider.ArtworkKind = "seasonposter"
 
 func tmdbCatalogArtwork(libraryID, itemID string, itemRevision int64, match *medialibrary.ProviderMatch, role mediaprovider.ArtworkKind) *catalogArtwork {
-	if match == nil || tmdbArtworkPath(match, role) == "" {
+	if match == nil || role != mediaprovider.Logo && tmdbArtworkPath(match, role) == "" ||
+		role == mediaprovider.Logo && (match.ExternalID < 1 || match.Kind != "movie" && match.Kind != "series" || match.Document.LogoChecked && match.Document.LogoPath == "") {
 		return nil
 	}
 	id := tmdbArtworkPrefix + string(role) + "_" + strconv.FormatInt(match.Revision, 10)
@@ -74,9 +76,39 @@ func tmdbArtworkPath(match *medialibrary.ProviderMatch, role mediaprovider.Artwo
 		return match.Document.PosterPath
 	case mediaprovider.Backdrop:
 		return match.Document.BackdropPath
+	case mediaprovider.Logo:
+		return match.Document.LogoPath
 	default:
 		return ""
 	}
+}
+
+// A manual match is an explicitly confirmed work-level library association.
+// Automatic/legacy matches lack replayable source proof, so require a currently
+// visible, typed local TMDB ID and no conflicting or unread IDs for a logo.
+func authorizedLogoIdentity(match *medialibrary.ProviderMatch, ids []medialibrary.MetadataExternalID, next string) bool {
+	if match == nil {
+		return false
+	}
+	if match.Audit.Source == "manual" || match.Document.IdentityConfirmedByUser {
+		return true
+	}
+	if next != "" {
+		return false
+	}
+	want := strconv.FormatInt(match.ExternalID, 10)
+	found := false
+	for _, id := range ids {
+		kindMatches := id.EntityKind == match.Kind || match.Kind == "series" && id.EntityKind == "tvshow"
+		if id.Provider != "tmdb" || !kindMatches {
+			continue
+		}
+		if id.Value != want {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 func mediaCredits(libraryID, itemID string, itemRevision int64, match *medialibrary.ProviderMatch, credits []medialibrary.MetadataCredit) []mediaCredit {
@@ -134,10 +166,40 @@ func tmdbPortraitArtwork(libraryID, itemID string, itemRevision int64, match *me
 	return artwork, tmdbPortraitPath(match, position)
 }
 
-func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *medialibrary.Library, itemID, artID string, flights *previewCoordinator) (int, error) {
+type logoMissCache struct {
+	mu      sync.Mutex
+	expires map[string]time.Time
+}
+
+func (c *logoMissCache) missing(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	until := c.expires[key]
+	if !until.After(time.Now()) {
+		delete(c.expires, key)
+		return false
+	}
+	return true
+}
+func (c *logoMissCache) remember(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expires == nil {
+		c.expires = make(map[string]time.Time)
+	}
+	if len(c.expires) >= 512 {
+		for k := range c.expires {
+			delete(c.expires, k)
+			break
+		}
+	}
+	c.expires[key] = time.Now().Add(5 * time.Minute)
+}
+
+func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *medialibrary.Library, itemID, artID string, flights *previewCoordinator, misses *logoMissCache) (int, error) {
 	role, _, _ := strings.Cut(strings.TrimPrefix(artID, tmdbArtworkPrefix), "_")
 	kind := mediaprovider.ArtworkKind(role)
-	if kind != mediaprovider.Poster && kind != mediaprovider.Backdrop && kind != mediaprovider.Profile && kind != tmdbSeasonPosterRole {
+	if kind != mediaprovider.Poster && kind != mediaprovider.Backdrop && kind != mediaprovider.Profile && kind != mediaprovider.Logo && kind != tmdbSeasonPosterRole {
 		return mediaAccessError(fs.ErrPermission)
 	}
 	ctx := r.Context()
@@ -157,6 +219,7 @@ func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *
 	store := d.store.MediaLibrary
 	var art *catalogArtwork
 	var artworkPath string
+	var workMatch *medialibrary.ProviderMatch
 	if kind == tmdbSeasonPosterRole {
 		structure, err := store.GetItemStructure(ctx, d.user.ID, library.ID, itemID)
 		if err != nil || structure.Kind != "season" {
@@ -179,6 +242,21 @@ func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *
 		if err != nil {
 			return mediaAccessError(err)
 		}
+		workMatch = match
+		if kind == mediaprovider.Logo && (match == nil || match.Audit.Source != "manual" && !match.Document.IdentityConfirmedByUser) {
+			// Record the independently authorized metadata source in this
+			// request's view so it is revalidated before and while serving.
+			access.mediaItemAccess.view = view
+			access.mediaItemAccess.budget = view.budget
+			access.mediaItemAccess.allowedInputs = make(map[string]bool)
+			ids, err := visibleExternalIDs(ctx, d, library, itemID, item.Revision, &access.mediaItemAccess, "", 20)
+			if err != nil {
+				return mediaAccessError(err)
+			}
+			if !authorizedLogoIdentity(match, ids.Items, ids.NextCursor) {
+				return mediaAccessError(fs.ErrPermission)
+			}
+		}
 		if kind == mediaprovider.Profile {
 			art, artworkPath = tmdbPortraitArtwork(library.ID, itemID, item.Revision, match, artID)
 		} else {
@@ -200,12 +278,28 @@ func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *
 		if err == nil && (superseded || revision != item.Revision) {
 			return medialibrary.ErrRevisionConflict
 		}
+		if err == nil && kind == mediaprovider.Logo {
+			current, currentErr := store.VisibleProviderMatch(ctx, d.user.ID, library.ID, itemID, item.Revision)
+			if currentErr != nil {
+				return currentErr
+			}
+			if current == nil || workMatch == nil || current.Revision != workMatch.Revision || current.PolicyRevision != workMatch.PolicyRevision ||
+				current.Kind != workMatch.Kind || current.ExternalID != workMatch.ExternalID || current.Audit.Source != workMatch.Audit.Source ||
+				current.Document.LogoPath != workMatch.Document.LogoPath || current.Document.LogoChecked != workMatch.Document.LogoChecked ||
+				current.Document.IdentityConfirmedByUser != workMatch.Document.IdentityConfirmedByUser {
+				return medialibrary.ErrRevisionConflict
+			}
+		}
 		return err
 	}
 	if err := check(); err != nil {
 		return mediaAccessError(err)
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
+	if kind == mediaprovider.Logo {
+		access.mediaItemAccess.view, access.mediaItemAccess.budget = view, view.budget
+		return serveTMDBLogo(w, r, d, library, itemID, artID, item.Revision, workMatch, &access.mediaItemAccess, check, flights, misses)
+	}
 	imageKind := kind
 	if kind == tmdbSeasonPosterRole {
 		imageKind = mediaprovider.Poster

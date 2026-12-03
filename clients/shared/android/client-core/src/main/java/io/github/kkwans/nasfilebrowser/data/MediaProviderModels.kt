@@ -5,6 +5,7 @@ import org.json.JSONObject
 data class MediaProviderStatus(
     val credentialStoreAvailable: Boolean, val candidateSearchAvailable: Boolean,
     val matchConfirmationAvailable: Boolean, val networkJobsAvailable: Boolean,
+    val candidatePresentationAvailable: Boolean = false,
 )
 
 enum class MediaProviderOwner { USER, INSTANCE, UNKNOWN }
@@ -102,10 +103,14 @@ object MediaTechnicalFormatter {
     }
 }
 
+data class MediaProviderSeasonEpisode(val season: Int, val episode: Int)
 data class MediaProviderIdentificationFile(
     val filename: String, val parsedTitle: String, val year: Int?, val typeHint: String,
     val providerIds: List<MediaProviderDeclaredId>, val state: String, val issues: List<String>, val revision: Long,
     val technical: MediaTechnicalObservation? = null,
+    val directoryTitle: String? = null, val directoryYear: Int? = null,
+    val seasonEpisodes: List<MediaProviderSeasonEpisode> = emptyList(), val absoluteEpisodes: List<Int> = emptyList(),
+    val parts: List<Int> = emptyList(), val dateHint: String? = null,
 ) {
     override fun toString(): String = "MediaProviderIdentificationFile(redacted)"
 }
@@ -114,16 +119,21 @@ class MediaProviderIdentification internal constructor(
     val itemRevision: Long, val structureRevision: Long, val externalIds: List<MediaExternalId>,
     val externalIdsNextCursor: String?, val file: MediaProviderIdentificationFile?,
     val undoMatchRevision: Long? = null, val undoMappingRevision: String? = null,
+    val year: Int? = null, val yearScope: String? = null, val requestedSeason: Int? = null, val seasonYear: Int? = null,
+    val protectedFields: List<String> = emptyList(),
 ) {
     override fun toString(): String = "MediaProviderIdentification(redacted)"
 }
 
 /** Candidates retain the exact item revisions and connection selected for this search. */
+data class MediaProviderCandidateSeason(val number: Int, val title: String?, val year: Int?)
 class MediaProviderCandidate internal constructor(
     val ref: MediaCatalogRef, val kind: MediaProviderMatchKind, val externalId: String,
     val title: String, val originalTitle: String?, val year: Int?, val evidence: List<String>,
     val itemRevision: Long, val structureRevision: Long, val canConfirm: Boolean, internal val connectionId: String?,
     val candidateSetId: String = "",
+    val provider: String = "tmdb", val posterEndpoint: String? = null, val cast: List<String> = emptyList(),
+    val season: MediaProviderCandidateSeason? = null,
 ) {
     override fun toString(): String = "MediaProviderCandidate(redacted)"
 }
@@ -203,6 +213,7 @@ private fun JSONObject.providerStrings(key: String, maxItems: Int, maxBytes: Int
 internal fun parseProviderStatus(row: JSONObject): MediaProviderStatus = MediaProviderStatus(
     row.providerBoolean("credentialStoreAvailable"), row.providerBoolean("candidateSearchAvailable"),
     row.providerBoolean("matchConfirmationAvailable"), row.providerBoolean("networkJobsAvailable"),
+    if (row.has("candidatePresentationAvailable")) row.providerBoolean("candidatePresentationAvailable") else false,
 )
 
 internal fun parseProviderConnection(row: JSONObject, scope: MediaSessionScope): MediaProviderConnection {
@@ -267,12 +278,37 @@ internal fun parseProviderIdentification(row: JSONObject, ref: MediaCatalogRef):
         val providerIds = if (file.has("providerIds") && !file.isNull("providerIds")) file.getJSONArray("providerIds") else null
         require(providerIds == null || providerIds.length() <= 128)
         val technical = file.providerOptionalObject("technical")?.let(::parseMediaTechnicalObservation)
+        fun numbers(key: String, max: Int): List<Int> {
+            if (!file.has(key) || file.isNull(key)) return emptyList()
+            val values = file.getJSONArray(key)
+            require(values.length() <= 128)
+            return (0 until values.length()).map { index ->
+                val value = (values.get(index) as? Number)?.toString()?.toIntOrNull()
+                require(value != null && value in 0..max); value
+            }
+        }
+        val positions = if (file.has("seasonEpisodes") && !file.isNull("seasonEpisodes")) file.getJSONArray("seasonEpisodes") else null
+        require(positions == null || positions.length() <= 128)
+        val seasonEpisodes = (0 until (positions?.length() ?: 0)).map { index ->
+            val position = requireNotNull(positions).getJSONObject(index)
+            MediaProviderSeasonEpisode(position.providerLong("season").also { require(it <= 999) }.toInt(),
+                position.providerLong("episode").also { require(it <= 9999) }.toInt())
+        }
         MediaProviderIdentificationFile(file.providerText("filename", 8192), file.providerText("parsedTitle", 4096), year,
             file.providerText("typeHint", 64), (0 until (providerIds?.length() ?: 0)).map { i ->
                 val id = requireNotNull(providerIds).getJSONObject(i)
                 MediaProviderDeclaredId(id.providerText("provider", 64), id.providerOptionalText("mediaType", 64), id.providerText("id", 256))
-            }, file.providerText("state", 64), file.providerStrings("issues", 128), file.providerLong("revision", 1), technical)
+            }, file.providerText("state", 64), file.providerStrings("issues", 128), file.providerLong("revision", 1), technical,
+            file.providerOptionalText("directoryTitle", 4096),
+            if (file.has("directoryYear") && !file.isNull("directoryYear")) file.providerLong("directoryYear", 1).also { require(it <= 9999) }.toInt() else null,
+            seasonEpisodes, numbers("absoluteEpisodes", 9999), numbers("parts", 9999), file.providerOptionalText("dateHint", 64))
     }
+    fun optionalInt(key: String, minimum: Long, maximum: Long): Int? =
+        if (row.has(key) && !row.isNull(key)) row.providerLong(key, minimum).also { require(it <= maximum) }.toInt() else null
+    val yearScope = row.providerOptionalText("yearScope", 32)?.also { require(it in setOf("work", "season", "unresolved")) }
+    val requestedSeason = optionalInt("requestedSeason", 0, 999)
+    val seasonYear = optionalInt("seasonYear", 1000, 9999)
+    require(yearScope != "season" || requestedSeason != null && seasonYear != null)
     return MediaProviderIdentification(ref, row.providerText("title", 4096), kind, state, row.providerLong("itemRevision", 1),
         row.providerLong("structureRevision", 1), (0 until ids.length()).map { index ->
             parseMediaExternalId(ids.getJSONObject(index)).also {
@@ -281,7 +317,8 @@ internal fun parseProviderIdentification(row: JSONObject, ref: MediaCatalogRef):
         },
         row.providerOptionalText("externalIdsNextCursor", 256)?.also(::mediaCursor), file,
         if (row.has("undoMatchRevision")) row.providerLong("undoMatchRevision", 1) else null,
-        row.providerOptionalText("undoMappingRevision", 200)?.also(::requireMediaRouteId))
+        row.providerOptionalText("undoMappingRevision", 200)?.also(::requireMediaRouteId),
+        optionalInt("year", 1, 9999), yearScope, requestedSeason, seasonYear, row.providerStrings("protectedFields", 128, 128))
 }
 
 internal fun parseMediaTechnicalObservation(row: JSONObject): MediaTechnicalObservation {
@@ -321,20 +358,32 @@ internal fun parseProviderCandidates(
     require(!more || page < 500)
     val rows = row.getJSONArray("items")
     require(rows.length() <= 100)
+    val candidateSetId = row.providerOptionalText("candidateSetId", 200)?.also(::requireMediaRouteId) ?: ""
     val items = (0 until rows.length()).map { index ->
         val candidate = rows.getJSONObject(index)
-        require(candidate.providerText("provider", 64) == "tmdb" && providerKind(candidate.providerText("kind", 32)) == kind)
+        val provider = candidate.providerText("provider", 64)
+        require(provider == "tmdb" && providerKind(candidate.providerText("kind", 32)) == kind)
         val id = candidate.providerText("externalId", 32).also(::requireProviderExternalId)
         val year = if (candidate.has("year") && !candidate.isNull("year")) candidate.providerLong("year", 1).also { require(it <= 9999) }.toInt() else null
         val canConfirm = when (kind) {
             MediaProviderMatchKind.MOVIE -> identification.structureKind in setOf(MediaItemKind.MOVIE, MediaItemKind.VIDEO)
             MediaProviderMatchKind.SERIES -> identification.structureKind == MediaItemKind.SERIES
         }
+        val poster = candidate.providerOptionalText("posterEndpoint", 1024)?.also {
+            require(candidateSetId.isNotBlank() && it == "/api/media-library/v1/libraries/${identification.ref.libraryId}/items/${identification.ref.itemId}/match-candidates/$candidateSetId/${kind.wire}/$id/poster")
+        }
+        val cast = candidate.providerStrings("cast", 3, 512).also { names -> require(names.all { it.isNotBlank() && it.none(Char::isISOControl) }) }
+        val season = candidate.providerOptionalObject("season")?.let { value ->
+            require(kind == MediaProviderMatchKind.SERIES)
+            MediaProviderCandidateSeason(value.providerLong("number").also { require(it <= 999) }.toInt(),
+                value.providerOptionalText("title", 512)?.also { require(it.none(Char::isISOControl)) },
+                if (value.has("year") && !value.isNull("year")) value.providerLong("year", 1).also { require(it <= 9999) }.toInt() else null)
+        }
         MediaProviderCandidate(identification.ref, kind, id, candidate.providerText("title", 4096), candidate.providerOptionalText("originalTitle", 4096),
             year, candidate.providerStrings("evidence", 32, 128), identification.itemRevision, identification.structureRevision, canConfirm, connectionId,
-            row.providerOptionalText("candidateSetId", 200)?.also(::requireMediaRouteId) ?: "")
+            candidateSetId, provider, poster, cast, season)
     }
-    return MediaProviderCandidatePage(items, page, more, row.providerOptionalText("candidateSetId", 200)?.also(::requireMediaRouteId) ?: "")
+    return MediaProviderCandidatePage(items, page, more, candidateSetId)
 }
 
 internal fun parseProviderMatchReceipt(row: JSONObject): MediaProviderMatchReceipt = MediaProviderMatchReceipt(

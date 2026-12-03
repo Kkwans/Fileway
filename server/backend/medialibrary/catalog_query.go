@@ -19,14 +19,15 @@ type BrowseCandidate struct {
 }
 
 type BrowseCandidateOptions struct {
-	LibraryID  string
-	OnlyOwned  bool
-	Sort       string // id, newest, updated
-	Kind       string // optional movie, series or video
-	Query      string
-	AfterID    string
-	AfterValue *int64
-	Limit      int
+	LibraryID    string
+	OnlyOwned    bool
+	FavoriteOnly bool
+	Sort         string // id, newest, updated
+	Kind         string // optional movie, series or video
+	Query        string
+	AfterID      string
+	AfterValue   *int64
+	Limit        int
 }
 
 type BrowseCandidatePage struct {
@@ -102,7 +103,7 @@ func (store *Store) ListBrowseCandidates(ctx context.Context, viewer uint, optio
 	}
 	order := "i.id ASC"
 	filter := "i.id > ?"
-	args := []any{viewer, viewer, options.OnlyOwned, viewer, options.LibraryID, options.LibraryID, options.Kind, options.Kind}
+	args := []any{viewer, viewer, options.OnlyOwned, viewer, options.LibraryID, options.LibraryID, options.Kind, options.Kind, options.FavoriteOnly, viewer}
 	if options.Sort == "id" {
 		args = append(args, options.AfterID)
 	} else {
@@ -124,7 +125,7 @@ func (store *Store) ListBrowseCandidates(ctx context.Context, viewer uint, optio
 	args = append(args, options.Query, pattern, pattern, options.Limit+1)
 	rows, err := store.db.QueryContext(ctx, `SELECT i.id,i.library_id,i.kind,i.revision,st.match_state,st.structure_revision,st.first_added_at,st.series_updated_at
 FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id JOIN library l ON l.id=i.library_id LEFT JOIN library_member m ON m.library_id=l.id AND m.user_id=? AND m.revoked_at IS NULL
-WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?=0 OR l.owner_user_id=?) AND (?='' OR i.library_id=?) AND (?='' OR i.kind=?) AND i.kind IN ('movie','series','video') AND st.superseded_by IS NULL AND `+libraryContentKindFence+` AND `+filter+`
+WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?=0 OR l.owner_user_id=?) AND (?='' OR i.library_id=?) AND (?='' OR i.kind=?) AND (?=0 OR EXISTS(SELECT 1 FROM user_item_state favorite WHERE favorite.user_id=? AND favorite.library_id=i.library_id AND favorite.item_id=i.id AND favorite.favorite=1)) AND i.kind IN ('movie','series','video') AND st.superseded_by IS NULL AND `+libraryContentKindFence+` AND `+filter+`
 AND (?='' OR i.title LIKE ? ESCAPE '\' OR EXISTS(SELECT 1 FROM item_field f WHERE f.library_id=i.library_id AND f.item_id=i.id AND f.field IN ('title','originaltitle','sorttitle')
 AND EXISTS(SELECT 1 FROM json_each(f.value_json) v WHERE v.type='text' AND v.value LIKE ? ESCAPE '\'))) ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {

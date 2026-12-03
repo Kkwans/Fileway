@@ -103,7 +103,7 @@ func newMetadataRefreshWorker(store *storage.Storage, server *settings.Server, s
 			case slots <- struct{}{}:
 			}
 			document, fetchErr := client.Fetch(ctx, mediaprovider.EntityRef{Provider: "tmdb", Kind: mediaprovider.Kind(match.Kind), ID: match.ExternalID},
-				mediaprovider.FetchOptions{Language: job.Language, Parts: []mediaprovider.Part{mediaprovider.Credits, mediaprovider.ExternalIDs, mediaprovider.AlternativeTitles}})
+				mediaprovider.FetchOptions{Language: job.Language, Parts: metadataRefreshParts(match.Kind)})
 			<-slots
 			if fetchErr != nil {
 				var upstream *mediaprovider.Error
@@ -138,8 +138,13 @@ func newMetadataRefreshWorker(store *storage.Storage, server *settings.Server, s
 				job.Attempt = 0
 				continue
 			}
+			if !projection.LogoChecked {
+				projection.LogoPath, projection.LogoChecked = match.Document.LogoPath, match.Document.LogoChecked
+			}
+			confirmed := document.Entity.Provider == "tmdb" && string(document.Entity.Kind) == match.Kind && document.Entity.ID == match.ExternalID &&
+				(match.Audit.Source == "manual" || match.Document.IdentityConfirmedByUser)
 			matchDocument, err := withProviderEpisodeDocuments(ctx, store.MediaLibrary, job.OwnerUserID, job.LibraryID, target.ItemID, match.ExternalID, client, job.Language,
-				medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath})
+				medialibrary.ProviderMatchDocument{Item: projection.Item, PosterPath: projection.PosterPath, BackdropPath: projection.BackdropPath, LogoPath: projection.LogoPath, LogoChecked: projection.LogoChecked, IdentityConfirmedByUser: confirmed})
 			if err != nil {
 				if resolveErr := coordinator.ResolveMetadataRefreshJobTarget(ctx, job, target.ItemID, "failed", "episode_metadata_unavailable"); resolveErr != nil {
 					finish("failed", "metadata_unavailable", nil)
@@ -173,7 +178,7 @@ func newMetadataRefreshWorker(store *storage.Storage, server *settings.Server, s
 			if !reflect.DeepEqual(match.Document.Item.Credits, projection.Item.Credits) {
 				changed = append(changed, "credits")
 			}
-			if match.Document.PosterPath != projection.PosterPath || match.Document.BackdropPath != projection.BackdropPath {
+			if match.Document.PosterPath != projection.PosterPath || match.Document.BackdropPath != projection.BackdropPath || match.Document.LogoPath != projection.LogoPath {
 				changed = append(changed, "artwork")
 			}
 			protected, preserved := []string{}, []string{}

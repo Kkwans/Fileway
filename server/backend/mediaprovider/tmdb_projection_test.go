@@ -42,7 +42,7 @@ func TestProjectTMDBMovie(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := projection.Item
-	wantFields := map[string][]string{"title": {"海风"}, "originaltitle": {"Sea Wind"}, "plot": {"一段旅程。"}, "year": {"2022"}, "genre": {"剧情", "冒险"}}
+	wantFields := map[string][]string{"title": {"海风"}, "originaltitle": {"Sea Wind"}, "plot": {"一段旅程。"}, "year": {"2022"}, "premiered": {"2022-04-03"}, "genre": {"剧情", "冒险"}}
 	if item.Kind != mediametadata.Movie || !reflect.DeepEqual(item.Fields, wantFields) {
 		t.Fatalf("descriptive fields = %#v", item)
 	}
@@ -110,7 +110,7 @@ func TestProjectTMDBSeriesAggregateCredits(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := projection.Item
-	if item.Kind != mediametadata.TVShow || !reflect.DeepEqual(item.Fields, map[string][]string{"title": {"星途"}, "originaltitle": {"Star Road"}, "year": {"2020"}}) {
+	if item.Kind != mediametadata.TVShow || !reflect.DeepEqual(item.Fields, map[string][]string{"title": {"星途"}, "originaltitle": {"Star Road"}, "year": {"2020"}, "premiered": {"2020-10-01"}}) {
 		t.Fatalf("series fields = %#v", item.Fields)
 	}
 	if len(item.ExternalIDs) != 2 || item.ExternalIDs[1].Value != "tt7654321" {
