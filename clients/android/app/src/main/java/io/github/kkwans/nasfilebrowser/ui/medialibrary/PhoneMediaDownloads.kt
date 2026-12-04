@@ -381,6 +381,10 @@ private fun phoneDownloadResolution(value: String?): String? {
     onDismiss: () -> Unit, onProgress: () -> Unit, onConfirm: (List<MediaDownloadRequest>) -> Unit,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    LifecycleStartEffect(controller) {
+        controller.visible(true, "media-download-confirmation")
+        onStopOrDispose { controller.visible(false, "media-download-confirmation") }
+    }
     val context = LocalContext.current
     val directory = state.tree
     val directoryState by key(directory) {
@@ -410,6 +414,7 @@ private fun phoneDownloadResolution(value: String?): String? {
         }
     }
     var processing by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Set<PhoneDownloadIdentity>>(emptySet()) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackError by remember { mutableStateOf(false) }
     LaunchedEffect(feedback) { if (feedback != null) { delay(5_000); feedback = null } }
@@ -428,6 +433,7 @@ private fun phoneDownloadResolution(value: String?): String? {
     fun start(requests: List<MediaDownloadRequest>, resume: List<DownloadRecord>) {
         if (processing || controller.state.value.busy || requests.isEmpty() && resume.isEmpty()) return
         processing = true; feedback = null
+        pending = requests.map(::phoneDownloadIdentity).toSet() + resume.map(::phoneDownloadIdentity)
         operationScope.launch {
             val failures = mutableListOf<String>()
             var notice: String? = null
@@ -452,7 +458,7 @@ private fun phoneDownloadResolution(value: String?): String? {
             catch (failure: Exception) {
                 feedbackError = true; feedback = failure.message ?: "下载操作失败，请重试"
                 controller.reportError(feedback.orEmpty())
-            } finally { processing = false }
+            } finally { processing = false; pending = emptySet() }
         }
     }
 
@@ -488,8 +494,10 @@ private fun phoneDownloadResolution(value: String?): String? {
         if (proposal != null) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 620.dp).weight(1f, fill = false)) {
             items(choices, key = { it.id }) { choice ->
                 val record = records[phoneDownloadIdentity(choice.request)]
+                val preparing = phoneDownloadIdentity(choice.request) in pending && record?.active != true
                 val fileState = record?.takeIf { it.complete }?.let { checkedFiles[phoneDownloadFileKey(it)] }
                 val status = when {
+                    preparing -> "正在准备下载"
                     record == null && directoryState.accessible == null -> "正在检查下载目录"
                     record == null && directoryState.accessible == false -> "下载目录不可用"
                     record == null && available != null && choice.size > available -> "可用空间不足"
@@ -515,6 +523,9 @@ private fun phoneDownloadResolution(value: String?): String? {
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     when {
+                        preparing -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
                         record?.active == true -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             if (record.expectedSize > 0) CircularProgressIndicator(
                                 { (record.downloaded.toDouble() / record.expectedSize).toFloat().coerceIn(0f, 1f) },
