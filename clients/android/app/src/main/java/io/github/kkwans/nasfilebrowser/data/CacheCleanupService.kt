@@ -13,7 +13,7 @@ class CacheCleanupService : JobService() {
         work = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             var retry = false
             try {
-                NativeTransport.call(cacheCommand(applicationContext, readCacheSettings(applicationContext)))
+                configureTransportFromStoredSettings(applicationContext)
                 NativeTransport.call(JSONObject().put("op", "cache_cleanup").put("clear", true))
             } catch (e: Exception) { if (e is CancellationException) throw e; retry = true }
             jobFinished(params, retry)

@@ -359,9 +359,9 @@ internal fun SubtitleAdjustmentContent(
             offsetError?.let { Text(it, style = FilewayTheme.text.metadata, color = MaterialTheme.colorScheme.error) }
             HorizontalDivider(color = secondary.copy(alpha = .16f))
             if (verticalOffset != null && onVerticalOffset != null) {
-                SubtitleAppearanceSlider("屏幕垂直位置", "${(verticalOffset * 100).roundToInt()}%", verticalOffset,
+                SubtitleAppearanceSlider("播放器垂直位置", "${(verticalOffset * 100).roundToInt()}%", verticalOffset,
                     -1f, 1f, mediaSurface = mediaSurface, finish = {}) { onVerticalOffset(it) }
-                Text("整体上移或下移，可放到画面外的黑边；范围以整个播放屏幕为准。", style = FilewayTheme.text.metadata, color = secondary)
+                Text("整体上移或下移，可放入播放器黑边；始终限制在播放器内。", style = FilewayTheme.text.metadata, color = secondary)
             }
             heading("字幕外观")
             if (appearance == null) {

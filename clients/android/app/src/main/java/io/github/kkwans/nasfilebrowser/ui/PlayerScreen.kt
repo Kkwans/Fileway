@@ -37,9 +37,13 @@ import io.github.kkwans.nasfilebrowser.data.TextSubtitleAppearance
 import io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy
 import io.github.kkwans.nasfilebrowser.data.PlayerLevelLayout
 import io.github.kkwans.nasfilebrowser.data.HdrDisplayPolicy
+import io.github.kkwans.nasfilebrowser.data.VideoPictureAdjustments
+import io.github.kkwans.nasfilebrowser.data.VideoPicturePhase
 import io.github.kkwans.nasfilebrowser.data.isExternalSubtitle
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -113,7 +117,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import androidx.compose.foundation.BorderStroke
 
-private enum class PlayerSheet { AUDIO, SUBTITLE, SUBTITLE_ADJUST, SUBTITLE_FONT, SPEED, SPEED_EDIT, SPEED_PRESETS, SOURCE, DECODER, EXTERNAL, QUEUE }
+private enum class PlayerSheet { AUDIO, SUBTITLE, SUBTITLE_ADJUST, SUBTITLE_FONT, SPEED, SPEED_EDIT, SPEED_PRESETS, SOURCE, DECODER, PICTURE, EXTERNAL, QUEUE }
 private enum class PlayerDisplayMode { AUTOMATIC, PORTRAIT_FULLSCREEN, LANDSCAPE_FULLSCREEN }
 private tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
@@ -139,6 +143,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val pageColors = artwork.scheme
     val state by model.player.state.collectAsStateWithLifecycle()
     val streamCache by model.videoStreamCache.state.collectAsStateWithLifecycle()
+    val playbackBudgetMB by remember(model) { model.cache.state.map { it.settings.playbackMB }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(initialValue = model.cache.state.value.settings.playbackMB)
     val client by model.state.collectAsStateWithLifecycle()
     val downloads by model.downloads.state.collectAsStateWithLifecycle()
     val queue = client.mediaQueue
@@ -146,9 +152,22 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val holdRate by model.playbackPreferences.holdRate.collectAsStateWithLifecycle()
     val ratePresets by model.playbackPreferences.ratePresets.collectAsStateWithLifecycle()
     val savedSubtitleAppearance by model.playbackPreferences.textSubtitleAppearance.collectAsStateWithLifecycle()
-    val subtitleReadProgress by model.player.subtitleReadProgress.collectAsStateWithLifecycle()
+    val picture by model.player.pictureState.collectAsStateWithLifecycle()
+    val sdrToneMapping by model.player.sdrToneMappingRequested.collectAsStateWithLifecycle()
     val levelLayout by model.playbackPreferences.levelLayout.collectAsStateWithLifecycle()
-    val hdrPolicy by model.playbackPreferences.hdrDisplayPolicy.collectAsStateWithLifecycle()
+    val hdrSettings by model.playbackPreferences.hdrDisplaySettings.collectAsStateWithLifecycle()
+    val hdrPolicy = hdrSettings.policy
+    var hdrHeadroomPreview by remember(file.mediaKey) { mutableFloatStateOf(hdrSettings.headroom) }
+    var hdrHeadroomDirty by remember(file.mediaKey) { mutableStateOf(false) }
+    var hdrHeadroomRevision by remember(file.mediaKey) { mutableIntStateOf(0) }
+    var hdrHeadroomQueuedRevision by remember(file.mediaKey) { mutableIntStateOf(-1) }
+    var hdrHeadroomSaves by remember(file.mediaKey) { mutableIntStateOf(0) }
+    var savingHdrPolicy by remember { mutableStateOf(false) }
+    var savingHdrBrightnessLock by remember { mutableStateOf(false) }
+    val currentMediaKey by rememberUpdatedState(file.mediaKey)
+    LaunchedEffect(file.mediaKey, hdrSettings.headroom) {
+        if (!hdrHeadroomDirty) hdrHeadroomPreview = hdrSettings.headroom
+    }
     // A save acknowledgement must not replace edits made while the write was in flight.
     var subtitlePreview by remember(file.mediaKey) { mutableStateOf(savedSubtitleAppearance) }
     var savingSubtitle by remember { mutableStateOf(false) }
@@ -212,8 +231,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
     val nativeOutput = io.github.kkwans.nasfilebrowser.player.activeVideoOutput(state.videoOutput, hdrDisplay, state.firstFrameRendered)
-    val activeOutput = if (hdrPolicy == HdrDisplayPolicy.SDR && android.os.Build.VERSION.SDK_INT >= 35)
-        io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.UNKNOWN else nativeOutput
+    val activeOutput = nativeOutput
     val accessibility = remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager }
     var exploration by remember { mutableStateOf(accessibility.isTouchExplorationEnabled) }
     var visible by remember(file) { mutableStateOf(true) }
@@ -228,12 +246,18 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     var gestureMeter by remember(file) { mutableStateOf<Pair<Boolean, Float>?>(null) }
     var interaction by remember { mutableIntStateOf(0) }
     var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
+    LaunchedEffect(file.mediaKey, sheet, hdrPolicy, hdrHeadroomSaves) {
+        if ((sheet != PlayerSheet.PICTURE || hdrPolicy != HdrDisplayPolicy.STABLE_HDR) && hdrHeadroomSaves == 0 && hdrHeadroomDirty) {
+            hdrHeadroomPreview = model.playbackPreferences.hdrHeadroom.value
+            hdrHeadroomDirty = false
+        }
+    }
     var seek by remember(file) { mutableStateOf<Float?>(null) }
     var timelineStart by remember(file) { mutableLongStateOf(0L) }
     var pictureSeek by remember(file, state.mediaGeneration) { mutableStateOf<Long?>(null) }
     var dragSession by remember(file, state.mediaGeneration) { mutableStateOf<SeekDragSession?>(null) }
     val seekPreview = rememberSeekPreview(model, file, state.mediaGeneration, seek != null || pictureSeek != null)
-    val showControls = !pipMode && (!fullscreen || visible && sheet == null && !holding) && pictureSeek == null && !touchLocked
+    val showControls = !pipMode && visible && sheet == null && !holding && !draggingVertical && pictureSeek == null && !touchLocked
     val controlsEnabled = !client.busy && !touchLocked
     var showRequest by remember(file) { mutableStateOf(false) }
     var showBuffering by remember(file) { mutableStateOf(false) }
@@ -269,9 +293,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     if (requestedGeneration != model.player.state.value.mediaGeneration) return@launch
                     if (!isExternalSubtitle(name)) {
                         feedback.showSnackbar("请选择 SRT、VTT、ASS、SSA、TTML/DFXP、SAMI/SMI 或 SUP 字幕")
-                    } else if (!model.player.addSubtitle(uri.toString(), name)) {
-                        feedback.showSnackbar("视频仍在加载，请稍后重试添加字幕")
-                    }
+                    } else if (!model.player.canAddExternalSubtitle) feedback.showSnackbar("视频仍在加载，请稍后再添加字幕")
+                    else model.player.addSubtitle(uri.toString(), name)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
                     if (requestedGeneration == model.player.state.value.mediaGeneration) feedback.showSnackbar("无法读取所选字幕，请重新选择文件")
@@ -279,8 +302,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             }
         }
     }
-    LaunchedEffect(state.operationError) {
-        state.operationError?.let { message -> feedback.showSnackbar(message); model.player.clearOperationError(message) }
+    LaunchedEffect(state.operationError, sheet) {
+        if (sheet != PlayerSheet.EXTERNAL) state.operationError?.let { message ->
+            model.player.clearOperationError(message)
+            feedback.showSnackbar(message, withDismissAction = true)
+        }
     }
     LaunchedEffect(state.subtitleFontNotice) {
         state.subtitleFontNotice?.let { feedback.showSnackbar(it) }
@@ -354,7 +380,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(visible, interaction, sheet, seek != null, pictureSeek != null, blocked, state.playing, exploration, draggingVertical) {
-        if (blocked || exploration || sheet != null || seek != null || pictureSeek != null || draggingVertical) visible = true
+        if (draggingVertical) visible = false
+        else if (blocked || exploration || sheet != null || seek != null || pictureSeek != null) visible = true
         else if (visible && state.playing) {
             val timeout = accessibility.getRecommendedTimeoutMillis(3000,
                 AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_ICONS)
@@ -377,19 +404,19 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
     val hdrFrame = nativeOutput != io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.UNKNOWN &&
         nativeOutput != io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR
-    LaunchedEffect(window, hdrPolicy, hdrFrame) {
-        if (hdrFrame && hdrPolicy != HdrDisplayPolicy.SYSTEM && brightness < 0f) {
+    LaunchedEffect(window, hdrSettings.brightnessLock, nativeOutput) {
+        if (window != null && hdrFrame && hdrSettings.brightnessLock && brightness < 0f) {
             beforeHdrBrightness = brightness
             changeBrightness(actualBrightness(), hdrLock = true)
             hdrBrightnessLocked = true
-        } else if ((!hdrFrame || hdrPolicy == HdrDisplayPolicy.SYSTEM) && hdrBrightnessLocked) {
+        } else if ((!hdrSettings.brightnessLock || nativeOutput == io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR) && hdrBrightnessLocked) {
             changeBrightness(beforeHdrBrightness)
         }
     }
     SideEffect {
         model.player.videoHeadroom(if (android.os.Build.VERSION.SDK_INT >= 35) when (hdrPolicy) {
             HdrDisplayPolicy.SYSTEM -> 0f
-            HdrDisplayPolicy.STABLE_HDR -> 2f
+            HdrDisplayPolicy.STABLE_HDR -> hdrHeadroomPreview
             HdrDisplayPolicy.SDR -> 1f
         } else 0f)
     }
@@ -461,7 +488,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         fullscreen,
         harmoniousHostScheme = useTabletTheater,
     ) {
-        CompositionLocalProvider(LocalContentColor provides activeContentColor) {
+        CompositionLocalProvider(LocalContentColor provides activeContentColor, LocalPlayerHdrFeedback provides
+            (state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界")) {
             // Retain one movable PlayerViewport node across tablet-theater / phone-portrait / fullscreen transitions
             // so switching display modes never detaches Media3's Surface or causes black-frame flicker.
             val latestFullscreen by rememberUpdatedState(fullscreen)
@@ -539,7 +567,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     gestureForeground && !exploration && !touchLocked && !holding && !client.busy && sheet == null,
                                     gestureEdge,
                                     start = { left ->
-                                        dragLeft = left; draggingVertical = true
+                                        dragLeft = left; draggingVertical = true; visible = false
                                         dragStart = if (left) actualBrightness()
                                         else audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maximumVolume
                                     },
@@ -581,18 +609,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 .pointerInput(file, exploration, touchLocked, gestureForeground, isFullscreen, isTabletStage) {
                                     detectTapGestures(
                                         onTap = {
-                                            if (isFullscreen) {
-                                                if (!liveBlocked && !exploration) visible = !visible else touch()
-                                                interaction++
-                                            } else if (isTabletStage) {
-                                                if (!exploration && !touchLocked && !model.state.value.busy && model.state.value.selected == file) {
-                                                    model.togglePlayback()
-                                                }
-                                                touch()
-                                            } else {
-                                                if (!liveBlocked && !exploration) visible = !visible else touch()
-                                                interaction++
-                                            }
+                                            if (!liveBlocked && !exploration) visible = !visible else touch()
+                                            interaction++
                                         },
                                         onDoubleTap = { point ->
                                             if (!exploration && !touchLocked && !model.state.value.busy && model.state.value.selected == file) {
@@ -879,7 +897,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         iconAlphaEnabled && queue != null,
                                         description = queue?.let { "第 ${it.index + 1} 项，共 ${it.items.size} 项" } ?: "无播放列表",
                                     )
-                                    PlayerIcon(R.drawable.ic_settings, "视频解码器", { touch(); sheet = PlayerSheet.DECODER }, iconAlphaEnabled && !changingDecoder)
+                                    PlayerIcon(R.drawable.ic_settings, "播放设置", { touch(); sheet = PlayerSheet.DECODER }, iconAlphaEnabled && !changingDecoder)
                                 }
                                 val display: @Composable RowScope.() -> Unit = {
                                     if (pictureInPicture?.supported == true) {
@@ -1246,7 +1264,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
                                     networkStatus?.let { PlayerNetworkStatus(it) }
                                     PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
-                                    PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
+                                        PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
                                 }
                                 FilewaySessionNotice(model)
                             }
@@ -1371,19 +1389,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             }
                         }
                     }
-                if (sheet == null && (state.subtitleLoading || readingDocument)) Surface(
-                    Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = FilewayTheme.status.mediaSurface, contentColor = FilewayTheme.status.mediaContent,
-                    shape = RoundedCornerShape(12.dp)) {
-                    Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(subtitleReadProgress.phase + if (subtitleReadProgress.bytes > 0) " · ${readableSize(subtitleReadProgress.bytes)}" else "…",
-                            Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
-                        TextButton({ model.player.cancelSubtitleReading() }) { Text("取消") }
-                    }
-                }
-                if (sheet == null) SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp)
+                if (sheet == null) PlayerSnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp)
                     .then(if (touchLocked) Modifier.clearAndSetSemantics {} else Modifier))
                 if (touchLocked && !pipMode) {
                     // The topmost input layer covers controls as well as the picture. System Back unlocks first.
@@ -1403,13 +1409,15 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     }
                 }
                 if (sheet != null && !pipMode) io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaTheme(
-                    pageColors, fullscreen) { PlayerPanel(windowLayout.widthDp > windowLayout.heightDp, fullscreen && !exploration, when (sheet) { PlayerSheet.AUDIO -> "音轨"; PlayerSheet.SUBTITLE -> "字幕"; PlayerSheet.SUBTITLE_ADJUST -> "字幕调整"; PlayerSheet.SUBTITLE_FONT -> "字幕字体"; PlayerSheet.SPEED -> "播放速度"; PlayerSheet.SPEED_PRESETS -> "倍速预设"; PlayerSheet.SPEED_EDIT -> if (editingHoldRate) "长按倍速" else "自定义倍速"; PlayerSheet.EXTERNAL -> "外挂字幕"; PlayerSheet.QUEUE -> "播放列表"; PlayerSheet.DECODER -> "视频解码器"; else -> "播放信息" }, { sheet = null; touch() }, back = if (sheet == PlayerSheet.SUBTITLE_ADJUST) {
+                    pageColors, fullscreen) { PlayerPanel(windowLayout.widthDp > windowLayout.heightDp, fullscreen && !exploration, when (sheet) { PlayerSheet.AUDIO -> "音轨"; PlayerSheet.SUBTITLE -> "字幕"; PlayerSheet.SUBTITLE_ADJUST -> "字幕调整"; PlayerSheet.SUBTITLE_FONT -> "字幕字体"; PlayerSheet.SPEED -> "播放速度"; PlayerSheet.SPEED_PRESETS -> "倍速预设"; PlayerSheet.SPEED_EDIT -> if (editingHoldRate) "长按倍速" else "自定义倍速"; PlayerSheet.EXTERNAL -> "外挂字幕"; PlayerSheet.QUEUE -> "播放列表"; PlayerSheet.DECODER -> "播放设置"; PlayerSheet.PICTURE -> "画面设置"; else -> "播放信息" }, { sheet = null; touch() }, back = if (sheet == PlayerSheet.SUBTITLE_ADJUST) {
                     { sheet = PlayerSheet.SUBTITLE; touch() }
+                } else if (sheet == PlayerSheet.PICTURE) {
+                    { sheet = PlayerSheet.DECODER; touch() }
                 } else if (sheet == PlayerSheet.SUBTITLE_FONT) {
                     { sheet = PlayerSheet.SUBTITLE_ADJUST; touch() }
                 } else if (sheet == PlayerSheet.SPEED_EDIT || sheet == PlayerSheet.SPEED_PRESETS) {
                     { sheet = PlayerSheet.SPEED; speedError = null; touch() }
-                } else null, feedback = feedback, backLabel = when (sheet) { PlayerSheet.SPEED_EDIT, PlayerSheet.SPEED_PRESETS -> "返回播放速度"; PlayerSheet.SUBTITLE_FONT -> "返回字幕调整"; else -> "返回字幕轨道" },
+                } else null, feedback = feedback, backLabel = when (sheet) { PlayerSheet.PICTURE -> "返回播放设置"; PlayerSheet.SPEED_EDIT, PlayerSheet.SPEED_PRESETS -> "返回播放速度"; PlayerSheet.SUBTITLE_FONT -> "返回字幕调整"; else -> "返回字幕轨道" },
                     floating = useTabletTheater && isTabletWindow,
                     lightPanel = useTabletTheater && isTabletWindow && hostColors.background.luminance() > .5f,
                     headerDetail = if (sheet == PlayerSheet.QUEUE) queue?.let { "${it.index + 1} / ${it.items.size}" } else null,
@@ -1428,13 +1436,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 pending = if (audio) state.pendingAudio else state.pendingSubtitle,
                                 subtitle = !audio,
                                 header = if (audio) null else { {
-                                    if (state.subtitleLoading) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        Text(subtitleReadProgress.phase + if (subtitleReadProgress.bytes > 0) " · ${readableSize(subtitleReadProgress.bytes)}" else "…",
-                                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                        TextButton({ model.player.cancelSubtitleReading() }) { Text("取消") }
-                                    }
                                     PlayerSubtitleHomeActions(
                                         downloadLocal = !model.canBrowseServerSubtitles,
                                         loading = state.subtitleLoading,
@@ -1578,6 +1579,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         )
                         PlayerSheet.DECODER -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Choice("画面设置", "亮度、对比度与动态范围", false) { sheet = PlayerSheet.PICTURE; touch() }
                             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1597,7 +1599,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     VideoDecodePolicy.AUTO -> "解码故障时尝试可用的软件解码器"
                                     VideoDecodePolicy.HARDWARE -> "不自动回退到软件解码"
                                     VideoDecodePolicy.SOFTWARE -> "使用设备提供的软件视频解码器"
-                                }, state.videoDecodePolicy == policy, enabled = !catalog && !changingDecoder && !client.busy) {
+                                }, state.videoDecodePolicy == policy, enabled = !catalog && !changingDecoder && !client.busy && picture.phase in setOf(VideoPicturePhase.ORIGINAL, VideoPicturePhase.ACTIVE)) {
                                     if (state.videoDecodePolicy != policy) {
                                         changingDecoder = true
                                         uiScope.launch {
@@ -1611,21 +1613,103 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             }
                             Text(if (catalog) "此片源使用打开时的解码策略。" else if (changingDecoder) "正在切换解码器…" else "切换将保留进度并重新打开视频，后续视频沿用此策略。",
                                 Modifier.padding(horizontal = 24.dp), style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+                        }
+                        PlayerSheet.PICTURE -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.sourceDynamicRange == "SDR") PlayerPictureSettings(picture,
+                                onEnabledChange = { model.setVideoPictureAdjustments(it, picture.adjustments, picture.mediaGeneration) },
+                                onAdjust = { model.setVideoPictureAdjustments(true, it, picture.mediaGeneration) },
+                                onReset = { model.setVideoPictureAdjustments(true, VideoPictureAdjustments(), picture.mediaGeneration) })
+                            else {
                             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                            Text("画面动态范围", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleSmall)
+                            Text("HDR 显示设置", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleSmall)
+                            Choice("解码器转为 SDR", "重新打开视频并请求解码器色调映射；不支持时保留原动态范围并提示。",
+                                sdrToneMapping, enabled = android.os.Build.VERSION.SDK_INT >= 31 && !client.busy &&
+                                    (state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界") &&
+                                    picture.phase == VideoPicturePhase.ORIGINAL) {
+                                model.setSdrToneMapping(!sdrToneMapping, state.mediaGeneration)
+                            }
                             HdrDisplayPolicy.entries.forEach { policy ->
-                                Choice(when (policy) { HdrDisplayPolicy.SYSTEM -> "跟随系统"; HdrDisplayPolicy.STABLE_HDR -> "稳定 HDR"; HdrDisplayPolicy.SDR -> "SDR 显示映射" },
+                                Choice(when (policy) { HdrDisplayPolicy.SYSTEM -> "动态范围跟随系统"; HdrDisplayPolicy.STABLE_HDR -> "限制 HDR 显示余量"; HdrDisplayPolicy.SDR -> "请求 SDR 显示余量" },
                                     when (policy) {
-                                        HdrDisplayPolicy.SYSTEM -> "使用系统自动 HDR 亮度与环境调节"
-                                        HdrDisplayPolicy.STABLE_HDR -> if (android.os.Build.VERSION.SDK_INT >= 35) "限制 HDR 亮度余量并锁定本次播放亮度，可继续手动调节" else "锁定本次 HDR 播放亮度，可继续手动调节"
-                                        HdrDisplayPolicy.SDR -> "Android 15 及以上使用系统色调映射限制到 SDR 显示范围；不改源文件"
-                                    }, hdrPolicy == policy, enabled = policy != HdrDisplayPolicy.SDR || android.os.Build.VERSION.SDK_INT >= 35) {
-                                    uiScope.launch {
-                                        try { model.playbackPreferences.saveHdrDisplayPolicy(policy) }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (_: Exception) { feedback.showSnackbar("画面设置未能保存，请重试") }
+                                        HdrDisplayPolicy.SYSTEM -> "动态范围由系统决定；播放亮度锁独立设置"
+                                        HdrDisplayPolicy.STABLE_HDR -> if (android.os.Build.VERSION.SDK_INT >= 35) "向系统请求指定的 HDR 显示余量" else "需要 Android 15 或更高版本"
+                                        HdrDisplayPolicy.SDR -> "仅限制屏幕显示余量，不会把视频转成 SDR；设备可能不采纳"
+                                    }, hdrPolicy == policy, enabled = !savingHdrPolicy && (policy == HdrDisplayPolicy.SYSTEM || android.os.Build.VERSION.SDK_INT >= 35)) {
+                                    if (policy != hdrPolicy && !savingHdrPolicy) {
+                                        savingHdrPolicy = true
+                                        uiScope.launch {
+                                            try { model.playbackPreferences.saveHdrDisplayPolicy(policy) }
+                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (_: Exception) { uiScope.launch { feedback.showSnackbar("画面设置未能保存，请重试") } }
+                                            finally { savingHdrPolicy = false }
+                                        }
                                     }
                                 }
+                            }
+                            if (hdrPolicy == HdrDisplayPolicy.STABLE_HDR) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("请求 HDR 显示余量", style = MaterialTheme.typography.bodyMedium)
+                                        Text(String.format(java.util.Locale.ROOT, "%.2f×", hdrHeadroomPreview), style = FilewayTheme.text.metadata)
+                                    }
+                                    PlayerSlider(value = hdrHeadroomPreview, minimum = 1.1f, maximum = 8f, label = "请求 HDR 显示余量",
+                                        enabled = android.os.Build.VERSION.SDK_INT >= 35,
+                                        description = String.format(java.util.Locale.ROOT, "%.2f 倍", hdrHeadroomPreview),
+                                        change = { value ->
+                                            hdrHeadroomPreview = value.coerceIn(1.1f, 8f)
+                                            hdrHeadroomDirty = true
+                                            hdrHeadroomRevision++
+                                        },
+                                        finish = {
+                                            if (hdrHeadroomDirty && hdrHeadroomQueuedRevision != hdrHeadroomRevision) {
+                                                val requested = hdrHeadroomPreview
+                                                val revision = hdrHeadroomRevision
+                                                val sourceKey = file.mediaKey
+                                                hdrHeadroomQueuedRevision = revision
+                                                hdrHeadroomSaves++
+                                                uiScope.launch {
+                                                    try {
+                                                        model.playbackPreferences.saveHdrHeadroom(requested)
+                                                        if (currentMediaKey == sourceKey && hdrHeadroomRevision == revision) hdrHeadroomDirty = false
+                                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                                    catch (_: Exception) {
+                                                        if (currentMediaKey == sourceKey && hdrHeadroomRevision == revision) {
+                                                            hdrHeadroomPreview = model.playbackPreferences.hdrHeadroom.value
+                                                            hdrHeadroomDirty = false
+                                                        }
+                                                        uiScope.launch { feedback.showSnackbar("HDR 显示余量未能保存，请重试") }
+                                                    } finally {
+                                                        if (currentMediaKey == sourceKey) hdrHeadroomSaves--
+                                                    }
+                                                }
+                                            }
+                                        })
+                                    Text("请求值由系统和设备决定如何呈现；不会修改片源。", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+                                    Text("当前系统 HDR/SDR 比：" + (hdrDisplay.ratio?.let { String.format(java.util.Locale.ROOT, "%.2f×", it) } ?: "系统未报告"),
+                                        style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 24.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("锁定 HDR 播放亮度", style = MaterialTheme.typography.bodyMedium)
+                                    Text("HDR 播放时保持亮度设置；手动调节优先。", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+                                }
+                                Switch(checked = hdrSettings.brightnessLock, enabled = !savingHdrBrightnessLock,
+                                    onCheckedChange = { value ->
+                                        if (!savingHdrBrightnessLock) {
+                                            savingHdrBrightnessLock = true
+                                            uiScope.launch {
+                                                try { model.playbackPreferences.saveHdrBrightnessLock(value) }
+                                                catch (cancelled: CancellationException) { throw cancelled }
+                                                catch (_: Exception) { uiScope.launch { feedback.showSnackbar("HDR 亮度锁未能保存，请重试") } }
+                                                finally { savingHdrBrightnessLock = false }
+                                            }
+                                        }
+                                    }, modifier = Modifier.semantics { contentDescription = "锁定 HDR 播放亮度" })
+                            }
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
                             }
                             Text("音量与亮度提示位置", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleSmall)
                             PlayerLevelLayout.entries.forEach { layout ->
@@ -1643,14 +1727,26 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             item { SourceField("持续预缓存", "${readableSize(streamCache.usedBytes)} / ${readableSize(streamCache.limitBytes)}" +
                                 if (streamCache.bytesPerSecond > 0) " · ${readableSize(streamCache.bytesPerSecond)}/s" else "") }
                             streamCache.error?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
-                            item { Text("独立预读窗口，退出播放后回收；播放进度条按真实已缓存区间显示。", style = MaterialTheme.typography.bodySmall,
+                            item { SourceField("视频缓存总上限", readableSize(playbackBudgetMB * 1024L * 1024L)) }
+                            item { Text("使用设置中的视频播放缓存额度，与传输缓存共用总上限；进度条显示真实缓存区间。", style = MaterialTheme.typography.bodySmall,
                                 color = FilewayTheme.status.mediaSecondary) }
                             item { SourceField("显示映射策略", when {
                                 android.os.Build.VERSION.SDK_INT < 35 && hdrPolicy == HdrDisplayPolicy.SDR -> "本机系统不支持手动 SDR 显示映射"
-                                hdrPolicy == HdrDisplayPolicy.SDR -> "SDR 显示映射（系统色调映射请求，源文件不变）"
-                                hdrPolicy == HdrDisplayPolicy.STABLE_HDR -> "稳定 HDR（固定播放亮度）"
-                                else -> "跟随系统"
+                                android.os.Build.VERSION.SDK_INT < 35 && hdrPolicy == HdrDisplayPolicy.STABLE_HDR -> "本机系统不支持请求 HDR 显示余量"
+                                hdrPolicy == HdrDisplayPolicy.SDR -> "SDR 显示余量请求（不是视频格式转换）"
+                                hdrPolicy == HdrDisplayPolicy.STABLE_HDR -> "限制 HDR 显示余量（系统请求）"
+                                else -> "动态范围跟随系统"
                             }) }
+                            item { SourceField("解码器 SDR 映射", if (!sdrToneMapping) "未请求" else if (activeOutput == io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR)
+                                "已确认 SDR 输出" else "已请求，尚未确认 SDR 输出") }
+                            item { SourceField("请求 HDR 显示余量", when {
+                                android.os.Build.VERSION.SDK_INT < 35 -> "本机系统不支持"
+                                hdrPolicy == HdrDisplayPolicy.STABLE_HDR -> String.format(java.util.Locale.ROOT, "%.2f×", hdrHeadroomPreview)
+                                hdrPolicy == HdrDisplayPolicy.SDR -> "1.00×（SDR 显示映射请求）"
+                                else -> "系统自动"
+                            }) }
+                            item { SourceField("当前系统 HDR/SDR 亮度比", hdrDisplay.ratio?.let { String.format(java.util.Locale.ROOT, "%.2f×", it) } ?: "系统未报告") }
+                            item { SourceField("HDR 播放亮度锁", if (hdrSettings.brightnessLock) "开（HDR 播放时生效）" else "关") }
                             item { SourceField("读取来源", playbackSourceLabel) }
                             if (!catalog) item { SourceField("路径", file.path) }
                             if (file.downloadId.isEmpty() && !model.isTemporaryContent(file)) item {
@@ -1877,7 +1973,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             }
             // The active dialog owns feedback while open; keep the same state
             // so failed track requests remain visible and accessible above it.
-            SnackbarHost(feedback, Modifier.align(if (landscape) Alignment.BottomEnd else Alignment.BottomCenter)
+            PlayerSnackbarHost(feedback, Modifier.align(if (landscape) Alignment.BottomEnd else Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() })
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = feedbackBottomInset + 16.dp))
@@ -1900,5 +1996,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
         SelectionContainer { Text(value.ifBlank { "尚未提供" }, fontSize = 15.sp, lineHeight = 22.sp) }
+    }
+}
+
+@Composable private fun PlayerSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(state, modifier) { data ->
+        Snackbar(data, containerColor = FilewayTheme.colors.surfaceContainerHigh.copy(alpha = .92f),
+            contentColor = FilewayTheme.colors.onSurface, actionColor = FilewayTheme.colors.primary,
+            dismissActionContentColor = FilewayTheme.colors.onSurfaceVariant,
+            shape = RoundedCornerShape(12.dp))
     }
 }

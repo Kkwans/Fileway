@@ -9,9 +9,15 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
+import io.github.kkwans.nasfilebrowser.player.PlaybackCacheLimits
+import io.github.kkwans.nasfilebrowser.player.PlaybackCacheState
+import io.github.kkwans.nasfilebrowser.player.PlaybackStreamCache
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okio.Path.Companion.toOkioPath
@@ -27,7 +33,8 @@ data class CacheSettings(val thumbnailMB: Long = 500, val playbackMB: Long = 102
 }
 data class CacheState(val settings: CacheSettings = CacheSettings(), val loading: Boolean = true, val busy: Boolean = false,
     val revision: Int = 0, val thumbnails: Long = 0, val playback: Long = 0, val images: Long = 0,
-    val protected: Int = 0, val error: String? = null)
+    val protected: Int = 0, val error: String? = null, val playbackPaused: Boolean = false, val playbackClearing: Boolean = false,
+    val playbackPrefetchEnabled: Boolean = false)
 data class CachedImage(val key: String, val account: String, val name: String, val path: String, val wirePath: String,
     val modified: String, val size: Long, val bytes: Long, val cachedAt: Long = 0,
     val width: Int = 0, val height: Int = 0, val mimeType: String = "")
@@ -36,15 +43,39 @@ class CachedImageLease internal constructor(val file: File, private val snapshot
     override fun close() { snapshot.close() }
 }
 
-internal fun readCacheSettings(context: Context): CacheSettings {
+private fun readCacheSettings(context: Context): CacheSettings {
     val p = context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE)
     return CacheSettings(p.getLong("thumbnail_mb", 500), p.getLong("playback_mb", 1024), p.getInt("cleanup_hours", 24),
         p.getLong("image_mb", 1024), runCatching { ImageQuality.valueOf(p.getString("image_quality", "ORIGINAL")!!) }.getOrDefault(ImageQuality.ORIGINAL))
         .also { it.validate() }
 }
-internal fun cacheCommand(context: Context, settings: CacheSettings) = JSONObject().put("op", "cache_configure")
+// A single user budget covers both the Go transport's version-checked chunks
+// and Media3 prefetch. Retaining a small transport share keeps that contract.
+internal fun playbackTransportBudget(total: Long): Long {
+    require(total >= 0L)
+    return if (total == 0L) 0L else minOf(total, maxOf(CACHE_MB, minOf(32L * CACHE_MB, total / 16L)))
+}
+internal fun playbackPrefetchBudget(settings: CacheSettings): Long {
+    val total = settings.playbackMB * CACHE_MB
+    return total - playbackTransportBudget(total)
+}
+private fun cacheCommand(context: Context, settings: CacheSettings) = JSONObject().put("op", "cache_configure")
     .put("cacheConfig", JSONObject().put("directory", File(context.filesDir, "media-cache").absolutePath)
-        .put("maxBytes", settings.playbackMB * CACHE_MB).put("hours", settings.cleanupHours))
+        .put("maxBytes", playbackTransportBudget(settings.playbackMB * CACHE_MB)).put("hours", settings.cleanupHours))
+
+// Configuration and its persisted settings must move together across the UI,
+// download runtime and scheduled maintenance within this process.
+private val cacheConfigurationLock = Mutex()
+internal suspend fun configureTransportFromStoredSettings(context: Context) {
+    cacheConfigurationLock.withLock {
+        // NativeTransport requests outlive a cancelled caller. Do not release
+        // the lock until this particular configure request has actually ended.
+        withContext(NonCancellable) {
+            val settings = withContext(Dispatchers.IO) { readCacheSettings(context) }
+            NativeTransport.call(cacheCommand(context, settings))
+        }
+    }
+}
 internal fun scheduleCacheCleanup(context: Context, hours: Int) {
     val scheduler = context.getSystemService(JobScheduler::class.java)
     if (scheduler.getPendingJob(73003)?.intervalMillis == hours * 3_600_000L) return
@@ -58,6 +89,14 @@ class CacheController(private val context: Context, private val scope: Coroutine
     private val mutable = MutableStateFlow(CacheState())
     val state = mutable.asStateFlow()
     private val lock = Mutex()
+    // The persisted playback_mb setting belongs to this controller. The
+    // shared stream cache must neither read nor write its old limit preference.
+    val playbackStreams = PlaybackStreamCache(context, scope, directoryName = "phone-video-streams",
+        preferencesName = "phone-video-stream-cache", limits = PlaybackCacheLimits(
+            defaultBytes = CacheSettings().playbackMB * CACHE_MB, minimumBytes = CACHE_MB,
+            maximumBytes = 10240L * CACHE_MB, fragmentBytes = CACHE_MB),
+        persistLimit = false, initialPrefetchEnabled = false)
+    private val legacyPlayback = MutableStateFlow(0L to 0)
     // The index is owned by this controller and all access is under lock.
     private var imageIndex: List<CachedImage>? = null
     private var ready = CompletableDeferred<Unit>()
@@ -72,20 +111,39 @@ class CacheController(private val context: Context, private val scope: Coroutine
     val thumbnailLoader = mutableStateOf(loader(null, 16))
     val imageLoader = mutableStateOf(loader(null, 32))
     private val index = File(context.filesDir, "image-cache-index.json")
-    init { initialize() }
-    fun retry() { if (!mutable.value.loading && !mutable.value.busy) { ready = CompletableDeferred(); mutable.value = mutable.value.copy(loading = true, error = null); initialize() } }
+    init {
+        scope.launch {
+            combine(playbackStreams.state, legacyPlayback) { stream, legacy -> stream to legacy }.collect { (stream, legacy) ->
+                updatePlaybackUsage(stream, legacy)
+            }
+        }
+        initialize()
+    }
+    private fun updatePlaybackUsage(stream: PlaybackCacheState, legacy: Pair<Long, Int>) {
+        mutable.update { it.copy(playback = stream.usedBytes + legacy.first,
+            protected = legacy.second + if (stream.clearing) 1 else 0,
+            playbackPaused = stream.prefetchPaused, playbackClearing = stream.clearing,
+            playbackPrefetchEnabled = stream.prefetchEnabled) }
+    }
+    fun retry() { if (!mutable.value.loading && !mutable.value.busy) { ready = CompletableDeferred(); mutable.update { it.copy(loading = true, error = null) }; initialize() } }
     private fun initialize() {
         scope.launch {
             try {
-                val settings = withContext(Dispatchers.IO) { readCacheSettings(context) }
-                NativeTransport.call(cacheCommand(context, settings))
+                val settings = cacheConfigurationLock.withLock {
+                    withContext(NonCancellable) {
+                        val stored = withContext(Dispatchers.IO) { readCacheSettings(context) }
+                        NativeTransport.call(cacheCommand(context, stored))
+                        playbackStreams.applyRuntimeLimit(playbackPrefetchBudget(stored))
+                        stored
+                    }
+                }
                 withContext(Dispatchers.IO) { TemporaryImages.cleanupAbandoned(context); resize(settings); scheduleCacheCleanup(context, settings.cleanupHours) }
-                mutable.value = CacheState(settings, loading = false, revision = mutable.value.revision + 1)
+                mutable.update { it.copy(settings = settings, loading = false, error = null, revision = it.revision + 1) }
                 ready.complete(Unit)
                 refresh()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                mutable.value = mutable.value.copy(loading = false, error = "缓存初始化失败，请重试")
+                mutable.update { it.copy(loading = false, error = "缓存初始化失败，请重试") }
                 ready.completeExceptionally(e)
             }
         }
@@ -108,57 +166,90 @@ class CacheController(private val context: Context, private val scope: Coroutine
     private suspend fun edit(settings: CacheSettings) = lock.withLock {
         if (mutable.value.loading || mutable.value.busy) return@withLock
         val old = mutable.value.settings
-        mutable.value = mutable.value.copy(busy = true, error = null)
+        val wasPlaybackPaused = playbackStreams.state.value.prefetchPaused
+        mutable.update { it.copy(busy = true, error = null) }
         try {
             settings.validate(); awaitReady()
-            NativeTransport.call(cacheCommand(context, settings))
-            withContext(Dispatchers.IO) {
-                val ok = context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE).edit()
-                    .putLong("thumbnail_mb", settings.thumbnailMB).putLong("playback_mb", settings.playbackMB)
-                    .putInt("cleanup_hours", settings.cleanupHours).putLong("image_mb", settings.imageMB)
-                    .putString("image_quality", settings.imageQuality.name).commit()
-                check(ok) { "cannot save cache settings" }
-                if (old.thumbnailMB != settings.thumbnailMB || old.imageMB != settings.imageMB) resize(settings)
-                scheduleCacheCleanup(context, settings.cleanupHours)
-            }
-            mutable.value = mutable.value.copy(settings = settings, busy = false, revision = mutable.value.revision + 1)
-            refreshLocked()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            runCatching {
-                NativeTransport.call(cacheCommand(context, old))
-                withContext(Dispatchers.IO) {
-                    context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE).edit()
-                        .putLong("thumbnail_mb", old.thumbnailMB).putLong("playback_mb", old.playbackMB)
-                        .putInt("cleanup_hours", old.cleanupHours).putLong("image_mb", old.imageMB).putString("image_quality", old.imageQuality.name).commit()
-                    if (old.thumbnailMB != settings.thumbnailMB || old.imageMB != settings.imageMB) resize(old)
-                    scheduleCacheCleanup(context, old.cleanupHours)
+            var applied = false
+            cacheConfigurationLock.withLock { withContext(NonCancellable) {
+                try {
+                    NativeTransport.call(cacheCommand(context, settings))
+                    if (old.playbackMB != settings.playbackMB) playbackStreams.applyRuntimeLimit(playbackPrefetchBudget(settings))
+                    withContext(Dispatchers.IO) {
+                        val ok = context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE).edit()
+                            .putLong("thumbnail_mb", settings.thumbnailMB).putLong("playback_mb", settings.playbackMB)
+                            .putInt("cleanup_hours", settings.cleanupHours).putLong("image_mb", settings.imageMB)
+                            .putString("image_quality", settings.imageQuality.name).commit()
+                        check(ok) { "cannot save cache settings" }
+                        if (old.thumbnailMB != settings.thumbnailMB || old.imageMB != settings.imageMB) resize(settings)
+                        scheduleCacheCleanup(context, settings.cleanupHours)
+                    }
+                    mutable.update { it.copy(settings = settings, busy = false, revision = it.revision + 1) }
+                    applied = true
+                } catch (failure: Exception) {
+                    var rollbackFailed = false
+                    try { NativeTransport.call(cacheCommand(context, old)) } catch (_: Exception) { rollbackFailed = true }
+                    if (old.playbackMB != settings.playbackMB) {
+                        try {
+                            playbackStreams.applyRuntimeLimit(playbackPrefetchBudget(old))
+                            if (wasPlaybackPaused && playbackPrefetchBudget(settings) == 0L) playbackStreams.clear()
+                        } catch (_: Exception) { rollbackFailed = true }
+                    }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            check(context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE).edit()
+                                .putLong("thumbnail_mb", old.thumbnailMB).putLong("playback_mb", old.playbackMB)
+                                .putInt("cleanup_hours", old.cleanupHours).putLong("image_mb", old.imageMB)
+                                .putString("image_quality", old.imageQuality.name).commit())
+                            if (old.thumbnailMB != settings.thumbnailMB || old.imageMB != settings.imageMB) resize(old)
+                            scheduleCacheCleanup(context, old.cleanupHours)
+                        }
+                    } catch (_: Exception) { rollbackFailed = true }
+                    mutable.update { it.copy(busy = false, error = if (rollbackFailed) "缓存设置未能应用，部分回退失败，请重试" else "缓存设置未能应用，请重试") }
+                    if (failure is CancellationException) throw failure
                 }
-            }
-            mutable.value = mutable.value.copy(busy = false, error = "缓存设置未能应用，请重试")
+            } }
+            if (applied) refreshLocked()
+        } catch (e: Exception) {
+            if (e is CancellationException) { mutable.update { it.copy(busy = false) }; throw e }
+            mutable.update { it.copy(busy = false, error = "缓存设置未能应用，请重试") }
         }
     }
     suspend fun refresh() = lock.withLock { if (!mutable.value.loading) refreshLocked() }
     private suspend fun refreshLocked() {
         try {
             val stats = NativeTransport.call(JSONObject().put("op", "cache_cleanup")) as JSONObject
-            mutable.value = mutable.value.copy(thumbnails = thumbnailDisk?.size ?: 0, images = imageDisk?.size ?: 0,
-                playback = stats.optLong("bytes"), protected = stats.optInt("protected"))
-        } catch (e: Exception) { if (e is CancellationException) throw e; mutable.value = mutable.value.copy(error = "无法读取播放缓存，请重试") }
+            val legacy = stats.optLong("bytes").coerceAtLeast(0L) to stats.optInt("protected").coerceAtLeast(0)
+            legacyPlayback.value = legacy
+            mutable.update { it.copy(thumbnails = thumbnailDisk?.size ?: 0, images = imageDisk?.size ?: 0,
+                error = if (it.error == "无法读取播放缓存，请重试") null else it.error) }
+            updatePlaybackUsage(playbackStreams.state.value, legacy)
+        } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "无法读取播放缓存，请重试") } }
     }
     suspend fun clear(kind: String) = lock.withLock {
-        awaitReady(); mutable.value = mutable.value.copy(busy = true, error = null)
+        awaitReady(); mutable.update { it.copy(busy = true, error = null) }
         try {
-            withContext(Dispatchers.IO) {
-                when (kind) {
-                    "thumbnail" -> { thumbnailLoader.value.memoryCache?.clear(); thumbnailDisk?.clear() }
-                    "image" -> { imageLoader.value.memoryCache?.clear(); imageDisk?.clear(); if (index.exists()) check(index.delete()) }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) {
+                    when (kind) {
+                        "thumbnail" -> { thumbnailLoader.value.memoryCache?.clear(); thumbnailDisk?.clear() }
+                        "image" -> { imageLoader.value.memoryCache?.clear(); imageDisk?.clear(); if (index.exists()) check(index.delete()) }
+                    }
                 }
+                if (kind == "playback") {
+                    playbackStreams.clear()
+                    val stats = NativeTransport.call(JSONObject().put("op", "cache_cleanup").put("clear", true)) as JSONObject
+                    legacyPlayback.value = stats.optLong("bytes").coerceAtLeast(0L) to stats.optInt("protected").coerceAtLeast(0)
+                    updatePlaybackUsage(playbackStreams.state.value, legacyPlayback.value)
+                }
+                mutable.update { it.copy(busy = false, revision = it.revision + 1) }
+                refreshLocked()
             }
-            if (kind == "playback") NativeTransport.call(JSONObject().put("op", "cache_cleanup").put("clear", true))
-            mutable.value = mutable.value.copy(busy = false, revision = mutable.value.revision + 1)
-            refreshLocked()
-        } catch (e: Exception) { if (e is CancellationException) throw e; mutable.value = mutable.value.copy(busy = false, error = "缓存未能清理，请重试"); throw e }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            mutable.update { it.copy(error = "缓存未能清理，请重试") }
+            throw e
+        } finally { mutable.update { it.copy(busy = false) } }
     }
     fun key(account: String, path: String, identity: String): String = MessageDigest.getInstance("SHA-256")
         .digest("$account\u0000$path\u0000$identity".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
@@ -306,5 +397,11 @@ class CacheController(private val context: Context, private val scope: Coroutine
             throw failure
         } finally { owned?.close() }
     }
-    fun close() { thumbnailLoader.value.shutdown(); imageLoader.value.shutdown(); thumbnailDisk?.shutdown(); imageDisk?.shutdown() }
+    suspend fun resumePlaybackPrefetch() = lock.withLock {
+        awaitReady()
+        check(playbackPrefetchBudget(mutable.value.settings) > 0L) { "当前缓存额度不足以开启预读" }
+        playbackStreams.resumePrefetch()
+        updatePlaybackUsage(playbackStreams.state.value, legacyPlayback.value)
+    }
+    fun close() { playbackStreams.release(); thumbnailLoader.value.shutdown(); imageLoader.value.shutdown(); thumbnailDisk?.shutdown(); imageDisk?.shutdown() }
 }

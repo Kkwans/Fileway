@@ -54,7 +54,8 @@ data class PlaybackCacheRetention(val rewindMinutes: Int, val exitMinutes: Int) 
 
 data class PlaybackCacheState(val limitBytes:Long,val usedBytes:Long=0,val bytesPerSecond:Long=0,
     val ranges:List<CachedPlaybackRange> = emptyList(),val error:String?=null,val releasing:Boolean=false,
-    val clearing:Boolean=false,val prefetchPaused:Boolean=false,val retention: PlaybackCacheRetention? = null)
+    val clearing:Boolean=false,val prefetchPaused:Boolean=false,val retention: PlaybackCacheRetention? = null,
+    val prefetchEnabled:Boolean=true)
 
 /** One bounded writer, independent foreground reads, and per-open-generation
  * ownership. Nothing here owns a player, account, subtitle or UI component. */
@@ -62,17 +63,19 @@ data class PlaybackCacheState(val limitBytes:Long,val usedBytes:Long=0,val bytes
 class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     directoryName:String="playback-streams",preferencesName:String="playback-cache",
     private val limits:PlaybackCacheLimits=PlaybackCacheLimits(),
+    private val persistLimit:Boolean=true,
+    initialPrefetchEnabled:Boolean=true,
 ) {
     private val app=context.applicationContext
     private val prefs=app.getSharedPreferences(preferencesName,0)
     private val retentionPrefs = app.getSharedPreferences("$preferencesName-retired", 0)
     private var expiryJob: Job? = null
     private val root=File(app.cacheDir,directoryName)
-    private val mutable=MutableStateFlow(PlaybackCacheState(prefs.getLong("limit",limits.defaultBytes).coerceIn(limits.minimumBytes,limits.maximumBytes),
+    private val mutable=MutableStateFlow(PlaybackCacheState((if (persistLimit) prefs.getLong("limit",limits.defaultBytes) else limits.defaultBytes).coerceIn(limits.minimumBytes,limits.maximumBytes),
         retention = limits.retention?.let {
             PlaybackCacheRetention(prefs.getInt("rewindMinutes", it.rewindMinutes).coerceIn(0,30),
                 prefs.getInt("exitMinutes", it.exitMinutes).coerceIn(0,1440))
-        }))
+        }, prefetchEnabled = initialPrefetchEnabled))
     val state=mutable.asStateFlow()
     // The settings floor limits user input, while low disk space only limits the effective cache.
     private val minimumOperationalBytes = minOf(limits.minimumBytes, 64L * 1024 * 1024)
@@ -90,6 +93,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     @Volatile private var current:Reading?=null
     @Volatile private var displayed:Reading?=null
     @Volatile private var foreground=true
+    @Volatile private var prefetchEnabled=initialPrefetchEnabled
     @Volatile private var closing=false
     private var worker:Job?=null
     @Volatile private var pausedMedia: Media? = null
@@ -200,7 +204,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     at=spec.position;cacheKey=key(reading,spec.uri)
                     return try{
                         if(!activate(reading)){retire(reading);throw IOException("Playback generation retired")}
-                        val delegate=if(reading.hls&&spec.uri.lastPathSegment?.endsWith(".m3u8")==true)reading.foreground.createDataSource() else playback.createDataSource()
+                        val delegate=if(!prefetchEnabled || reading.hls&&spec.uri.lastPathSegment?.endsWith(".m3u8")==true)reading.foreground.createDataSource() else playback.createDataSource()
                         source=delegate;listeners.forEach(delegate::addTransferListener)
                         evictor.pin(cache,token,cacheKey,at,limits.readGuardBytes)
                         try { delegate.open(spec) } finally { evictor.unpin(cache,token) }
@@ -262,7 +266,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             stopWorker();current?.let(::retire)
             current=reading;evictor.activate(reading.cache,reading.prefix)
             startTelemetry(reading.cache)
-            if(foreground)startWorker(reading)
+            if(foreground&&prefetchEnabled)startWorker(reading)
         }}
         return true
     }
@@ -314,7 +318,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     }
 
     private fun startWorker(reading:Reading){
-        if (displayed !== reading || pausedMedia == reading.media || !foreground) return
+        if (displayed !== reading || pausedMedia == reading.media || !foreground || !prefetchEnabled) return
         val network=CancellableHttpSources(downloading,reading.meter)
         reading.network=network
         reading.writing=CacheDataSource.Factory().setCache(reading.cache).setUpstreamDataSourceFactory(network)
@@ -325,9 +329,9 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         synchronized(reading){reading.writers++}
         worker=scope.launch(Dispatchers.IO){
             val buffer=ByteArray(64*1024)
-            while(isActive&&foreground&&displayed===reading&&!reading.ready())delay(100)
+            while(isActive&&foreground&&prefetchEnabled&&displayed===reading&&!reading.ready())delay(100)
             var playlist:HlsMediaPlaylist?=null;var nextPlaylistRefresh=0L;var failures=0
-            while(isActive&&displayed===reading&&!reading.retired&&foreground){
+            while(isActive&&displayed===reading&&!reading.retired&&foreground&&prefetchEnabled){
                 val pending=reading.pendingSeek.get()
                 val position=reading.position().coerceAtLeast(0)
                 if(pending!=null){
@@ -489,7 +493,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     fun seek(positionMs:Long){
         val reading=displayed?:return
         reading.pendingSeek.set(positionMs.coerceAtLeast(0) to SystemClock.elapsedRealtime())
-        scope.launch(Dispatchers.IO){workerLock.withLock{if(current===reading&&displayed===reading&&!reading.retired){stopWorker();if(foreground)startWorker(reading)}}}
+        scope.launch(Dispatchers.IO){workerLock.withLock{if(current===reading&&displayed===reading&&!reading.retired){stopWorker();if(foreground&&prefetchEnabled)startWorker(reading)}}}
     }
     fun setLimit(bytes: Long) {
         require(bytes in limits.minimumBytes..limits.maximumBytes)
@@ -501,6 +505,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     }
 
     suspend fun setLimitConfirmed(bytes: Long) = withContext(Dispatchers.IO) {
+        check(persistLimit) { "Cache limit is controlled by external settings" }
         require(bytes in limits.minimumBytes..limits.maximumBytes)
         workerLock.withLock {
             check(!closing) { "Playback cache is closing" }
@@ -517,6 +522,48 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     mutable.update { it.copy(limitBytes = bytes, usedBytes = cache.cacheSpace) }
                 }
                 refreshTelemetry(cache, displayed)
+            }
+        }
+    }
+
+    /** Apply a caller-owned budget without writing a second preference. Zero
+     * stops prefetch and clears unpinned spans while leaving active readers
+     * and their factories usable. Re-enabling resumes the current source. */
+    suspend fun applyRuntimeLimit(bytes: Long) = withContext(Dispatchers.IO) {
+        require(!persistLimit) { "Runtime limit requires an externally owned preference" }
+        require(bytes == 0L || bytes in limits.minimumBytes..limits.maximumBytes)
+        workerLock.withLock {
+            check(!closing) { "Playback cache is closing" }
+            val cache = storage()
+            if (bytes == 0L) {
+                prefetchEnabled = false
+                stopWorker()
+                evictor.clearUnpinned(cache)
+                synchronized(lifecycle) {
+                    pausedMedia = null
+                    mutable.update { it.copy(limitBytes = 0L, prefetchEnabled = false, prefetchPaused = false, bytesPerSecond = 0L) }
+                }
+                refreshTelemetry(cache, displayed, 0L)
+            } else {
+                val available = StatFs(root.absolutePath).availableBytes + cache.cacheSpace - limits.reserveFreeBytes
+                val capacity = minOf(bytes, available.coerceAtLeast(minimumOperationalBytes))
+                val wasEnabled = prefetchEnabled
+                stopWorker()
+                synchronized(cache) {
+                    evictor.resize(cache, capacity)
+                    // HLS initialization spans and active file handles can
+                    // prevent normal eviction after a shrink. Queue any
+                    // remaining pinned spans for removal as they are released.
+                    if (cache.cacheSpace > capacity) evictor.clearUnpinned(cache)
+                }
+                synchronized(lifecycle) {
+                    if (!wasEnabled) pausedMedia = null
+                    prefetchEnabled = true
+                    mutable.update { it.copy(limitBytes = bytes, prefetchEnabled = true, prefetchPaused = pausedMedia != null) }
+                }
+                refreshTelemetry(cache, displayed)
+                val reading = current
+                if (reading != null && reading === displayed && foreground && !reading.retired) startWorker(reading)
             }
         }
     }
@@ -560,7 +607,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 mutable.update { it.copy(prefetchPaused = false) }
             }
             val reading = current
-            if (reading != null && reading === displayed && foreground && !reading.retired && worker?.isActive != true) {
+            if (reading != null && reading === displayed && foreground && prefetchEnabled && !reading.retired && worker?.isActive != true) {
                 stopWorker()
                 startWorker(reading)
             }
@@ -571,7 +618,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         mutable.update { it.copy(bytesPerSecond = 0) }
         scope.launch(Dispatchers.IO) { workerLock.withLock { if (!foreground) stopWorker() } }
     }
-    fun foreground(){foreground=true;scope.launch(Dispatchers.IO){workerLock.withLock{val reading=current;if(!closing&&foreground&&reading!=null&&reading===displayed&&!reading.retired&&worker?.isActive!=true){stopWorker();startWorker(reading)}}}}
+    fun foreground(){foreground=true;scope.launch(Dispatchers.IO){workerLock.withLock{val reading=current;if(!closing&&foreground&&prefetchEnabled&&reading!=null&&reading===displayed&&!reading.retired&&worker?.isActive!=true){stopWorker();startWorker(reading)}}}}
 
     private fun retire(reading:Reading){synchronized(reading){
         if (!reading.retired) {

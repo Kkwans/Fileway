@@ -22,6 +22,9 @@ import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
 import io.github.kkwans.nasfilebrowser.data.directoryTrail
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -35,6 +38,10 @@ import kotlinx.coroutines.launch
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var details by remember { mutableStateOf<ResourceRef?>(null) }
+    var selected by remember(movie) { mutableStateOf<String?>(null) }
+    var userCancelled by remember(movie) { mutableStateOf(false) }
+    var failed by remember(movie) { mutableStateOf<Pair<String, String>?>(null) }
+    val progress by model.player.subtitleReadProgress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LaunchedEffect(movie, path, wire, attempt) {
         busy = true; error = null; files = emptyList()
@@ -43,34 +50,36 @@ import kotlinx.coroutines.launch
         finally { busy = false }
     }
     Column {
-        if (busy && files.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text("正在读取字幕…", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = chosen) { Text("取消") }
-        }
         DirectoryBreadcrumbs(path, wire, busy, {
             val previous = directoryTrail(path, wire).dropLast(1).lastOrNull()
             if (previous?.wirePath != null) { path = previous.path; wire = previous.wirePath!! }
         }, { crumb -> if (!busy && crumb.wirePath != null) { path = crumb.path; wire = crumb.wirePath!! } })
         SubtitlePickerList {
             item {
-                if (busy) SubtitlePickerNotice("正在加载", loading = true)
+                if (busy && files.isEmpty()) SubtitlePickerNotice("正在加载", loading = true)
                 error?.let { SubtitlePickerNotice(it, error = true, actionLabel = "重试") { attempt++ } }
                 if (!busy && error == null && files.isEmpty()) SubtitlePickerNotice("这个目录没有支持的字幕文件")
             }
             items(files, key = { it.wirePath.ifEmpty { it.path } }) { file ->
+                val key = file.wirePath.ifEmpty { file.path }
+                val loading = selected == key
                 SubtitlePickerRow(file.name, file.directory, !busy, {
                     if (file.directory) { path = file.path; wire = file.wirePath }
                     else scope.launch {
-                        busy = true; error = null
+                        busy = true; error = null; selected = key; failed = null; userCancelled = false
                         try { model.addExternalSubtitle(file); chosen() }
-                        catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "字幕加载失败，请重试" }
-                        finally { busy = false }
+                        catch (e: Exception) { if (e is CancellationException) throw e; if (!userCancelled) failed = key to (e.message ?: "字幕加载失败，点击重试") }
+                        finally { busy = false; selected = null }
                     }
-                }, icon = fileArtworkIcon(file.name, file.directory, file.type), onDetails = { details = file }) {
+                }, icon = fileArtworkIcon(file.name, file.directory, file.type), onDetails = { details = file },
+                    loading = loading, loadProgress = progress.total?.takeIf { it > 0 && progress.bytes < it }
+                        ?.let { progress.bytes.toFloat() / it },
+                    onCancel = if (loading) ({ userCancelled = true; model.player.cancelSubtitleReading() }) else null) {
                     val colors = FilewayTheme.colors
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    val failure = failed?.takeIf { it.first == key }?.second
+                    if (failure != null) Text("$failure · 点击重试", style = FilewayTheme.text.metadata,
+                        color = colors.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         displayModified(file.modified)?.let { modified ->
                             Text(modified, Modifier.weight(1f), style = FilewayTheme.text.metadata,
@@ -98,6 +107,9 @@ import kotlinx.coroutines.launch
     onOpen: () -> Unit,
     icon: Int = fileArtworkIcon(name, directory),
     onDetails: (() -> Unit)? = null,
+    loading: Boolean = false,
+    loadProgress: Float? = null,
+    onCancel: (() -> Unit)? = null,
     metadata: (@Composable () -> Unit)? = null,
 ) {
     val colors = FilewayTheme.colors
@@ -108,7 +120,12 @@ import kotlinx.coroutines.launch
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(44.dp).background(colors.surfaceContainer, MaterialTheme.shapes.medium),
                 contentAlignment = Alignment.Center) {
-                FilewayIcon(icon, null, Modifier.size(28.dp), tint = if (directory) colors.primary else colors.onSurfaceVariant)
+                if (loading) {
+                    val tint = if (colors.surface.luminance() < .5f) Color.White else colors.primary
+                    if (loadProgress != null) CircularProgressIndicator(progress = { loadProgress.coerceIn(0f, .99f) },
+                        modifier = Modifier.size(30.dp), color = tint, strokeWidth = 2.dp)
+                    else CircularProgressIndicator(Modifier.size(30.dp), color = tint, strokeWidth = 2.dp)
+                } else FilewayIcon(icon, null, Modifier.size(28.dp), tint = if (directory) colors.primary else colors.onSurfaceVariant)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FileNameText(name, style = FilewayTheme.text.fileName, color = colors.onSurface,
@@ -116,9 +133,10 @@ import kotlinx.coroutines.launch
                 metadata?.invoke()
             }
             if (onDetails != null) {
-                FilewayIconButton(onClick = onDetails, enabled = enabled,
+                FilewayIconButton(onClick = onCancel ?: onDetails, enabled = enabled || onCancel != null,
                     modifier = Modifier.size(48.dp).semantics { contentDescription = "文件操作：$name" }) {
-                    FilewayIcon(R.drawable.ic_more_actions, null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+                    FilewayIcon(if (onCancel != null) R.drawable.art_close else R.drawable.ic_more_actions,
+                        if (onCancel != null) "取消字幕读取" else null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
                 }
             } else {
                 Spacer(Modifier.width(12.dp))

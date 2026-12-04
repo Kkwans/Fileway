@@ -102,7 +102,9 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
         val drawerWidth = minOf(320.dp, (maxWidth - 56.dp).coerceAtLeast(0.dp))
         ModalNavigationDrawer(
             drawerState = drawer,
-            gesturesEnabled = gestures,
+            // Disabling edge-opening must not disable the open drawer's scrim
+            // or its closing swipe on Settings/search/media pages.
+            gesturesEnabled = gestures || drawer.isOpen || drawer.targetValue == DrawerValue.Open,
             drawerContent = {
                 val drawerShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
                 ModalDrawerSheet(Modifier.width(drawerWidth).clip(drawerShape)

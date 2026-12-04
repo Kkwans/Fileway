@@ -75,6 +75,10 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
         stageText.setCues(if (appearance.area == TextSubtitleArea.STAGE) words else emptyList())
     }
     init {
+        // Subtitles may cross the picture's letterbox edge, never the player's
+        // edge (AndroidView parents need not clip translated children).
+        clipChildren = true
+        clipToPadding = true
         addView(content, LayoutParams(-1, -1, Gravity.CENTER))
         content.addView(video, LayoutParams(-1, -1))
         addView(pictureSubtitles, LayoutParams(-1, -1))
@@ -102,9 +106,19 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
         updateTextSize()
     }
     private fun updateSubtitleOffset() {
-        val offset = appearance.verticalOffset * height
-        pictureSubtitles.translationY = offset
-        stageText.translationY = offset
+        clipBounds = Rect(0, 0, width, height)
+        val line = max(1f, content.height * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.scale)
+        // Keep the normal bottom subtitle baseline reachable at both ends.
+        // Clipping remains the hard boundary for authored ASS/PGS positions.
+        fun offset(bottom: Int, subtitleHeight: Int): Float {
+            val baseline = bottom - subtitleHeight * appearance.bottomPadding
+            val minimum = (line * 2.5f - baseline).coerceAtMost(0f)
+            val maximum = (height - line * .5f - baseline).coerceAtLeast(0f)
+            return if (appearance.verticalOffset < 0f) -appearance.verticalOffset * minimum
+                else appearance.verticalOffset * maximum
+        }
+        pictureSubtitles.translationY = offset(content.bottom, content.height)
+        stageText.translationY = offset(height, height)
     }
     private fun updateStageSafeArea(insets: WindowInsets?) {
         val cutout = insets?.displayCutout

@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 enum class TextSubtitleArea { PICTURE, STAGE }
 enum class PlayerLevelLayout { VERTICAL, HORIZONTAL }
 enum class HdrDisplayPolicy { SYSTEM, STABLE_HDR, SDR }
+data class HdrDisplaySettings(val policy: HdrDisplayPolicy, val headroom: Float, val brightnessLock: Boolean)
 
 data class TextSubtitleAppearance(val scale: Float = 1f, val bottomPadding: Float = .08f,
     val area: TextSubtitleArea = TextSubtitleArea.PICTURE, val backgroundOpacity: Float = 0f,
@@ -41,10 +42,46 @@ class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecod
     private val hdrWrites = Mutex()
     private val hdrMutable = MutableStateFlow(HdrDisplayPolicy.entries.firstOrNull { it.name == prefs.getString("hdr_display", "SYSTEM") } ?: HdrDisplayPolicy.SYSTEM)
     val hdrDisplayPolicy = hdrMutable.asStateFlow()
+    private val hdrHeadroomMutable = MutableStateFlow(prefs.getFloat("hdr_headroom", 2f).takeIf { it.isFinite() && it in 1.1f..8f } ?: 2f)
+    val hdrHeadroom = hdrHeadroomMutable.asStateFlow()
+    private var hdrBrightnessLockExplicit = prefs.getBoolean("hdr_brightness_lock_explicit", false)
+    private val hdrBrightnessLockMutable = MutableStateFlow(if (hdrBrightnessLockExplicit)
+        prefs.getBoolean("hdr_brightness_lock", false) else hdrMutable.value != HdrDisplayPolicy.SYSTEM)
+    val hdrBrightnessLock = hdrBrightnessLockMutable.asStateFlow()
+    private val hdrSettingsMutable = MutableStateFlow(HdrDisplaySettings(hdrMutable.value, hdrHeadroomMutable.value, hdrBrightnessLockMutable.value))
+    val hdrDisplaySettings = hdrSettingsMutable.asStateFlow()
+
+    // All HDR writes share one mutex and publish the composite state only
+    // after the corresponding preferences commit has been acknowledged.
+    private fun publishHdrSettings(value: HdrDisplaySettings) {
+        hdrSettingsMutable.value = value
+        hdrMutable.value = value.policy
+        hdrHeadroomMutable.value = value.headroom
+        hdrBrightnessLockMutable.value = value.brightnessLock
+    }
+
     suspend fun saveHdrDisplayPolicy(value: HdrDisplayPolicy) = hdrWrites.withLock {
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-            check(prefs.edit().putString("hdr_display", value.name).commit()) { "无法保存画面显示设置" }
-            hdrMutable.value = value
+            val current = hdrSettingsMutable.value
+            val lock = if (hdrBrightnessLockExplicit) current.brightnessLock else value != HdrDisplayPolicy.SYSTEM
+            val editor = prefs.edit().putString("hdr_display", value.name)
+            if (!hdrBrightnessLockExplicit) editor.putBoolean("hdr_brightness_lock", lock)
+            check(editor.commit()) { "无法保存画面显示设置" }
+            publishHdrSettings(current.copy(policy = value, brightnessLock = lock))
+        }
+    }
+    suspend fun saveHdrHeadroom(value: Float) = hdrWrites.withLock {
+        require(value.isFinite() && value in 1.1f..8f)
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            check(prefs.edit().putFloat("hdr_headroom", value).commit()) { "无法保存 HDR 显示余量" }
+            publishHdrSettings(hdrSettingsMutable.value.copy(headroom = value))
+        }
+    }
+    suspend fun saveHdrBrightnessLock(value: Boolean) = hdrWrites.withLock {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            check(prefs.edit().putBoolean("hdr_brightness_lock", value).putBoolean("hdr_brightness_lock_explicit", true).commit()) { "无法保存 HDR 亮度锁" }
+            hdrBrightnessLockExplicit = true
+            publishHdrSettings(hdrSettingsMutable.value.copy(brightnessLock = value))
         }
     }
     private val mutable = MutableStateFlow(prefs.getFloat("hold_rate", 3f).takeIf { it.isFinite() && it in .1f..5f } ?: 3f)

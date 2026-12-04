@@ -36,6 +36,12 @@ object ExternalPgs {
     private fun u16(data: ByteArray, at: Int) = ((data[at].toInt() and 255) shl 8) or (data[at + 1].toInt() and 255)
     private fun u32(data: ByteArray, at: Int) = (0..3).fold(0L) { n, i -> (n shl 8) or (data[at + i].toLong() and 255) }
     private fun segment(type: Int, data: ByteArray): ByteArray = byteArrayOf(type.toByte(), (data.size shr 8).toByte(), data.size.toByte()) + data
+    // Some SUP encoders reverse the two object-id bytes only on the last ODS
+    // fragment. Accept that form solely for the immediately preceding object,
+    // when this fragment completes its declared length exactly.
+    private fun swappedFinalId(id: Int, flags: Int, previousId: Int?, received: Int, expected: Int, bytes: Int): Boolean =
+        flags == 0x40 && previousId != null && id == ((previousId and 255) shl 8 or (previousId ushr 8)) &&
+            received.toLong() + bytes == expected.toLong()
 
     class FilePart(val offset: Long, val length: Int)
     class FilePicture(val width: Int, val height: Int, val parts: List<FilePart>)
@@ -144,6 +150,7 @@ object ExternalPgs {
         private var wraps = 0L
         private var lastAvailable = 0L
         private var committedOffset = 0L
+        private var previousPictureId: Int? = null
         private var sealed = false
         private var closed = false
         private val header = ByteArray(13)
@@ -172,6 +179,7 @@ object ExternalPgs {
                 if (end > available) {
                     require(!finished) { "Truncated SUP segment" }; break
                 }
+                if (type != 0x15) previousPictureId = null
                 when (type) {
                     0x16 -> {
                         require(presentation == null && size >= 11)
@@ -212,13 +220,19 @@ object ExternalPgs {
                             reserve(256)
                             pictures[id] = IndexedPicture(lead[2].toInt() and 255, width, height, objectLength - 4)
                         }
-                        val picture = requireNotNull(pictures[id])
+                        val previousId = previousPictureId
+                        val previous = previousId?.let(pictures::get)
+                        val resolvedId = if (pictures[id] == null && !base && previous != null &&
+                            !previous.complete && previous.version == (lead[2].toInt() and 255) &&
+                            swappedFinalId(id, flags, previousId, previous.received, previous.expected, size - 4)) previousId else id
+                        val picture = requireNotNull(pictures[resolvedId])
                         require(!picture.complete && picture.version == (lead[2].toInt() and 255))
                         picture.received += size - if (base) 11 else 4
                         require(picture.received <= picture.expected)
                         reserve(64)
                         picture.parts.add(FilePart(offset + 10, size + 3))
                         if (flags and 0x40 != 0) { require(picture.received == picture.expected); picture.complete = true }
+                        previousPictureId = if (picture.complete) null else resolvedId
                         require(pictures.size <= 64)
                     }
                     0x80 -> {
@@ -309,6 +323,7 @@ object ExternalPgs {
         var ptsUs = 0L
         var lastPts = -1L
         var wraps = 0L
+        var previousPictureId: Int? = null
         while (offset < data.size) {
             currentCoroutineContext().ensureActive()
             require(data.size - offset >= 13 && data[offset] == 'P'.code.toByte() && data[offset + 1] == 'G'.code.toByte()) { "Invalid SUP header" }
@@ -317,6 +332,7 @@ object ExternalPgs {
             val end = offset + 13 + size
             require(end <= data.size) { "Truncated SUP segment" }
             val payload = data.copyOfRange(offset + 13, end)
+            if (type != 0x15) previousPictureId = null
             when (type) {
                 0x16 -> {
                     require(presentation == null && size >= 11 && u16(payload, 0) in 1..8192 && u16(payload, 2) in 1..8192)
@@ -346,12 +362,18 @@ object ExternalPgs {
                         require(length in 5..4 * 1024 * 1024 && width > 0 && height > 0 && width.toLong() * height <= 4_000_000)
                         pictures[id] = Picture(payload[2].toInt() and 255, width, height, length - 4)
                     }
-                    val picture = requireNotNull(pictures[id])
+                    val previousId = previousPictureId
+                    val previous = previousId?.let(pictures::get)
+                    val resolvedId = if (pictures[id] == null && !base && previous != null &&
+                        !previous.complete && previous.version == (payload[2].toInt() and 255) &&
+                        swappedFinalId(id, flags, previousId, previous.received, previous.expected, size - 4)) previousId else id
+                    val picture = requireNotNull(pictures[resolvedId])
                     require(!picture.complete && picture.version == (payload[2].toInt() and 255))
                     picture.received += size - if (base) 11 else 4
                     require(picture.received <= picture.expected)
                     picture.segments.add(segment(type, payload))
                     if (flags and 0x40 != 0) { require(picture.received == picture.expected); picture.complete = true }
+                    previousPictureId = if (picture.complete) null else resolvedId
                     require(pictures.size <= 64)
                 }
                 0x80 -> {

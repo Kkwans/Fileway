@@ -52,7 +52,7 @@ class DownloadRuntime private constructor(private val context: Context) {
             val state = network.start()
             check(state.connected) { "内嵌网络尚未连接，请先完成登录或批准后恢复下载" }
         }
-        NativeTransport.call(cacheCommand(context, readCacheSettings(context)))
+        configureTransportFromStoredSettings(context)
         val wire = record.wirePath.ifEmpty { SearchResult.encodePath(record.path) }
         val verification = if (record.mediaDownload) "/api/media-library/v1/libraries/${record.mediaLibraryId}"
         else "/api/resources$wire?metadata=1"

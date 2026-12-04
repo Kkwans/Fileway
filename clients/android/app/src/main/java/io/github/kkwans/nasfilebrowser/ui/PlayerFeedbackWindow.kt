@@ -35,9 +35,19 @@ private tailrec fun Context.feedbackActivity(): Activity? = when(this) {
     else -> null
 }
 
+// HDR uses the existing activity layer: creating a blurred compositor window
+// on each gesture can change the device's HDR composition/brightness policy.
+internal val LocalPlayerHdrFeedback = staticCompositionLocalOf { false }
+
 /** A bounded compositor window. Set input flags BEFORE show so an ongoing gesture keeps its owner. */
 @Composable internal fun PlayerFeedbackWindow(modifier: Modifier = Modifier, topAligned: Boolean = false,
     content: @Composable () -> Unit) {
+    if (LocalPlayerHdrFeedback.current) {
+        val shape = RoundedCornerShape(12.dp)
+        Box(modifier.clip(shape).background(Color(0xE020252D))
+            .border(1.dp, Color.White.copy(alpha = .16f), shape)) { content() }
+        return
+    }
     val owner = LocalContext.current.feedbackActivity() ?: return
     val parent = rememberCompositionContext()
     val latest by rememberUpdatedState(content)

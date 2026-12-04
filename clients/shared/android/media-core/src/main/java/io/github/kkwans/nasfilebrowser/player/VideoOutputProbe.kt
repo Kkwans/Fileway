@@ -9,9 +9,9 @@ import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
-/** Observes the stock adapter and renderer. It never changes codec configuration or video pixels. */
+/** Observe actual renderer output; an explicit SDR request asks the decoder to tone-map pixels. */
 @androidx.annotation.OptIn(UnstableApi::class)
-class VideoOutputProbe(private val changed: (RenderedVideoOutput) -> Unit) : VideoFrameMetadataListener {
+class VideoOutputProbe(private val requestSdr: Boolean = false, private val changed: (RenderedVideoOutput) -> Unit) : VideoFrameMetadataListener {
     private data class Codec(val sequence: Long, val name: String, val mime: String, val configuredMime: String)
     private val sequence = AtomicLong()
     private val codec = AtomicReference<Codec?>()
@@ -19,6 +19,9 @@ class VideoOutputProbe(private val changed: (RenderedVideoOutput) -> Unit) : Vid
     private var lastOutput: RenderedVideoOutput? = null
 
     fun observe(factory: MediaCodecAdapter.Factory): MediaCodecAdapter.Factory = MediaCodecAdapter.Factory { configuration ->
+        if (requestSdr && android.os.Build.VERSION.SDK_INT >= 31 && MimeTypes.isVideo(configuration.codecInfo.mimeType)) {
+            configuration.mediaFormat.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+        }
         val adapter = factory.createAdapter(configuration)
         if (MimeTypes.isVideo(configuration.codecInfo.mimeType)) {
             codec.set(Codec(sequence.incrementAndGet(), configuration.codecInfo.name, configuration.codecInfo.mimeType,
