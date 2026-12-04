@@ -221,7 +221,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val useTabletTheater = !fullscreen && (embedded || isTabletWindow)
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
-    val nativeOutput = io.github.kkwans.nasfilebrowser.player.activeVideoOutput(state.videoOutput, hdrDisplay, state.firstFrameRendered)
+    val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
     val activeOutput = nativeOutput
     val accessibility = remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager }
     var exploration by remember { mutableStateOf(accessibility.isTouchExplorationEnabled) }
@@ -1681,7 +1681,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 } }
                                 SourceField("当前屏幕 HDR 能力", names?.joinToString(" / ")?.ifEmpty { "系统未报告 HDR 支持" } ?: "未知")
                             }
-                            item { SourceField("实际画面输出", activeOutput.label) }
+                            item { SourceField("播放器输出格式", activeOutput.label) }
                             state.videoOutput?.let { output ->
                                 item { SourceField("实际解码配置", output.configuredMime) }
                                 item { SourceField("解码输出色彩", io.github.kkwans.nasfilebrowser.player.videoOutputColors(output)) }

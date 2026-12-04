@@ -36,6 +36,25 @@ enum class ActiveVideoOutput(val label: String) {
     UNKNOWN("尚未确认"), SDR("SDR"), HDR("HDR"), HDR10("HDR10"), HLG("HDR · HLG"), DOLBY_VISION("HDR · 杜比视界")
 }
 
+/** Format of frames emitted by the current renderer, not a panel-luminance
+ * measurement. Display brightness headroom may be unavailable or change with
+ * ambient light without changing this frame format. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+fun renderedVideoFormat(output: RenderedVideoOutput?, firstFrame: Boolean): ActiveVideoOutput {
+    if (output == null || !firstFrame) return ActiveVideoOutput.UNKNOWN
+    if (output.colorTransfer == C.COLOR_TRANSFER_SDR) return ActiveVideoOutput.SDR
+    val pq = output.colorTransfer == C.COLOR_TRANSFER_ST2084
+    val hlg = output.colorTransfer == C.COLOR_TRANSFER_HLG
+    if (!pq && !hlg) return ActiveVideoOutput.UNKNOWN
+    val dolby = output.decoderMime == "video/dolby-vision" && output.configuredMime.isNotBlank() &&
+        output.configuredMime !in setOf("video/hevc", "video/avc", "video/av01")
+    return when {
+        dolby -> ActiveVideoOutput.DOLBY_VISION
+        pq -> if (output.staticHdrMetadata) ActiveVideoOutput.HDR10 else ActiveVideoOutput.HDR
+        else -> ActiveVideoOutput.HLG
+    }
+}
+
 /** Source Dolby tags, decoder names and display support alone never activate a badge. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun activeVideoOutput(output: RenderedVideoOutput?, display: HdrDisplayInfo, firstFrame: Boolean): ActiveVideoOutput {
