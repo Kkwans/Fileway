@@ -354,7 +354,8 @@ internal fun PhoneMediaRoute(
                     }
                 }
                 startFromBeginning = fromStart
-                sourceSelection = PhoneMediaSourceSelection(key(ref), selectedId = preferredSource, playOnConfirm = playDirect)
+                val watchedSource = watching.items.firstOrNull { it.variant.ref == ref }?.variant?.let(::variantKey)
+                sourceSelection = PhoneMediaSourceSelection(key(ref), selectedId = preferredSource ?: watchedSource, playOnConfirm = playDirect)
                 route.openSources(ref)
             }
         }
@@ -863,7 +864,9 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
     val card = data?.card
     val item = data?.detail
     val playable = card?.actions?.can(MediaCatalogAction.PLAY) == true
-    val seriesPlayable = item?.item?.kind == MediaItemKind.SERIES && episodes.any { it.card.actions.can(MediaCatalogAction.PLAY) }
+    val isSeries = item?.item?.kind == MediaItemKind.SERIES
+    val seriesPlayable = isSeries && episodes.any { it.card.actions.can(MediaCatalogAction.PLAY) }
+    val canStart = if (isSeries) seriesPlayable else playable
     val state = card?.userState
     val selectedEpisode = selectedSource?.let(::variant)?.ref?.takeIf { selected -> episodes.any { it.ref == selected } }
     // Reuse the same admitted checkpoint and source priority as the existing
@@ -872,9 +875,12 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
     val playEpisode = episodes.firstOrNull { it.ref == selectedEpisode }
         ?: checkpoint?.let { saved -> episodes.firstOrNull { it.ref == saved.variant.ref } }
         ?: episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
-    val sourceItem = if (playable) id else playEpisode?.ref?.let(::key)
-    val detailSources = sourceItem?.let(::sourcesFor).orEmpty()
-    val effectiveSource = phoneMediaResolvedSource(detailSources, selectedSource, hasMore = sourceItem?.let(::hasMoreSourcesFor) == true)
+    val sourceItem = if (isSeries) playEpisode?.ref?.let(::key) else if (playable) id else null
+    val loadedSources = sourceItem?.let(::sourcesFor).orEmpty()
+    val checkpointSource = checkpoint?.variant?.takeIf { sourceItem == key(it.ref) }
+    val detailSources = (loadedSources + listOfNotNull(checkpointSource)).distinctBy(::variantKey)
+    val preferred = if (isSeries && selectedEpisode == null) checkpointSource?.let(::variantKey) else selectedSource
+    val effectiveSource = phoneMediaResolvedSource(detailSources, preferred, hasMore = sourceItem?.let(::hasMoreSourcesFor) == true)
     return PhoneMediaDetailState(scope, id, item?.item?.revision?.toString().orEmpty(),
         title = card?.let { phoneMediaPosterTitle(it.title, it.structureKind, it.matchState == MediaCatalogMatchState.UNMATCHED) }
             ?: item?.item?.title.orEmpty(),
@@ -891,7 +897,7 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
         files = detailSources.map { source -> MediaDetailFile(variantKey(source), source.displayName,
             listOfNotNull(source.sourceLabel.takeIf(String::isNotBlank), source.resolution,
                 source.size.takeIf { it > 0 }?.let(::readableSize), sourceStateLabel(source.availability)).joinToString(" · ")) },
-        overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = playable || seriesPlayable, canSelectSources = playable || seriesPlayable,
+        overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = canStart, canSelectSources = canStart,
         selectedSourceId = effectiveSource?.let(::variantKey), sourceItemId = sourceItem, isSeries = item?.item?.kind == MediaItemKind.SERIES,
         canDownload = playable || seriesPlayable,
         playLabel = if (seriesPlayable) playEpisode?.let {
@@ -900,7 +906,7 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
         } ?: "播放" else "播放",
         resumeProgress = if (seriesPlayable) checkpoint?.progress?.takeIf { it > 0f && it < 1f } else null,
         resumeLabel = if (seriesPlayable && checkpoint != null) playEpisode?.let { "第${it.episodeNumber}集" } else null,
-        sourceCount = if (playable || seriesPlayable) detailSources.size else null,
+        sourceCount = if (canStart && loadedSources.isNotEmpty() && sourceItem?.let(::hasMoreSourcesFor) != true) loadedSources.size else null,
         sourceSummary = phoneSourceSummary(detailSources) ?: if (sourceItem?.let(::loadingSourcesFor) == true) "正在读取文件源…" else null,
         playProblem = sourceProblem(id),
         technical = technical,
@@ -946,7 +952,8 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
                 unavailableReason = availability(episode.card), overview = episode.overview, progress = episode.progress)
         }, episodesLoading, episodesProblem, episodesCursor != null),
         episodeSummary = card?.episodes?.collected?.let { "已收录 $it 集" },
-        problem = detailProblem, loading = detailLoading || data == null && detailProblem == null,
+        problem = detailProblem, loading = detailLoading || data == null && detailProblem == null ||
+            isSeries && episodes.isEmpty() && (seasonsLoading || episodesLoading),
     )
 }
 
