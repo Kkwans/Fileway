@@ -507,7 +507,8 @@ private fun phoneDownloadResolution(value: String?): String? {
                     record.complete && fileState == PhoneDownloadFileState.CHANGED -> "本机文件大小异常，请在下载管理中处理"
                     record.complete -> "本机文件不存在或无法读取，请在下载管理中处理"
                     record.status == "queued" -> "等待下载"
-                    record.status == "running" -> "正在下载"
+                    record.status == "running" -> if (record.expectedSize > 0)
+                        "正在下载 ${(record.downloaded.toDouble() * 100 / record.expectedSize).toInt().coerceIn(0, 100)}%" else "正在下载"
                     record.status == "paused" -> "已暂停"
                     record.status == "failed" -> "下载失败，点按继续"
                     record.status == "interrupted" -> "下载中断，点按继续"
@@ -527,10 +528,7 @@ private fun phoneDownloadResolution(value: String?): String? {
                             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                         }
                         record?.active == true -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            if (record.expectedSize > 0) CircularProgressIndicator(
-                                { (record.downloaded.toDouble() / record.expectedSize).toFloat().coerceIn(0f, 1f) },
-                                Modifier.size(24.dp).semantics { stateDescription = status.orEmpty() }, strokeWidth = 2.dp)
-                            else CircularProgressIndicator(Modifier.size(24.dp).semantics { stateDescription = status.orEmpty() }, strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(24.dp).semantics { stateDescription = status.orEmpty() }, strokeWidth = 2.dp)
                         }
                         record?.complete == true && fileState == PhoneDownloadFileState.PRESENT -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             PhoneMediaIcon(R.drawable.media_ic_check, "${choice.title}已下载", Modifier.size(22.dp), MaterialTheme.colorScheme.primary)
