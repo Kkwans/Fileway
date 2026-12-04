@@ -21,7 +21,7 @@ import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.fileway.design.R as Art
 
 /** Use Fileway's native system face; the web prototype supplies the hierarchy, not a separate Android font. */
-internal val LocalPhoneMediaFont = staticCompositionLocalOf<FontFamily> { FontFamily.SansSerif }
+internal val LocalPhoneMediaFont = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
 
 @Composable internal fun rememberPhoneMediaFont(): FontFamily = FontFamily.Default
 

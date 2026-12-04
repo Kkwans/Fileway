@@ -51,29 +51,17 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
     key(state.scopeKey, state.id) {
         var fullTitle by rememberSaveable { mutableStateOf(false) }
         var expanded by rememberSaveable { mutableStateOf(false) }
-        var compact by rememberSaveable { mutableStateOf(true) }
+        var episodesOpen by rememberSaveable { mutableStateOf(false) }
+        val episodesGrid = display.episodeNumbers
+        var episodeAnchor by rememberSaveable { mutableStateOf<String?>(null) }
         var menu by remember { mutableStateOf(false) }
         var ratingsOpen by remember { mutableStateOf(false) }
         var technicalOpen by remember { mutableStateOf(false) }
         val workScroll = rememberLazyListState()
-        val seasonScroll = rememberLazyListState()
         val creditsScroll = rememberLazyListState()
         val latestAction by rememberUpdatedState(onAction)
         val hasEpisodes = state.seasons.isNotEmpty() || state.seasonsLoading || state.seasonsHasMore || state.seasonsProblem != null ||
             state.episodes.entries.isNotEmpty() || state.episodes.loading || state.episodes.hasMore || state.episodes.problem != null
-        LaunchedEffect(listState, state.episodes.hasMore, state.episodes.loading, state.episodes.problem) {
-            if (!state.episodes.hasMore || state.episodes.loading || state.episodes.problem != null) return@LaunchedEffect
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "episodes-paging" } }.collect {
-                if (it) latestAction(PhoneMediaAction.LoadMore("episodes"))
-            }
-        }
-        LaunchedEffect(seasonScroll, state.seasonsHasMore, state.seasonsLoading, state.seasonsProblem) {
-            if (state.seasonsHasMore && !state.seasonsLoading && state.seasonsProblem == null) snapshotFlow {
-                (seasonScroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to seasonScroll.layoutInfo.totalItemsCount
-            }.collect { (last, count) ->
-                if (phoneMediaShouldLoadMore(last, count, true, false)) latestAction(PhoneMediaAction.LoadMore("seasons"))
-            }
-        }
         LaunchedEffect(creditsScroll, state.credits.hasMore, state.credits.loading, state.credits.problem, display.showCredits) {
             if (display.showCredits && state.credits.hasMore && !state.credits.loading && state.credits.problem == null) snapshotFlow {
                 (creditsScroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to creditsScroll.layoutInfo.totalItemsCount
@@ -83,9 +71,11 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
         }
         BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val split = maxWidth >= 840.dp && maxHeight >= 480.dp && maxWidth >= (300.dp + 360.dp) * font.coerceAtMost(1.6f)
-            val workWidth = if (split) (maxWidth * .4f).coerceIn(300.dp * font.coerceAtMost(1.4f), 500.dp) else maxWidth
-            val heroHeight = if (state.backdrop != null) (workWidth * 1.12f).coerceAtMost(maxHeight * .64f).coerceAtLeast(180.dp)
+            val split = (hasEpisodes || display.showCredits || display.showFiles || state.collections.isNotEmpty()) &&
+                maxWidth >= 840.dp && maxHeight >= 480.dp && maxWidth >= (300.dp + 360.dp) * font.coerceAtMost(1.6f)
+            val workWidth = if (split) (maxWidth * .4f).coerceIn(300.dp * font.coerceAtMost(1.4f), 500.dp)
+                else if (maxWidth >= 840.dp) minOf(maxWidth, 720.dp) else maxWidth
+            val heroHeight = if (state.backdrop != null) (workWidth * 1.12f).coerceAtMost(maxHeight * .72f).coerceAtLeast(240.dp)
                 else if (state.poster != null) 252.dp else 180.dp
             val activeWorkScroll = if (split) workScroll else listState
             val collapseThreshold = with(LocalDensity.current) { (heroHeight * .55f).roundToPx() }
@@ -97,7 +87,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             } }
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
-            SideEffect { statusIcons(statusOwner, true.takeIf { !split && !collapsed && state.backdrop != null }) }
+            SideEffect { statusIcons(statusOwner, true.takeIf { !split && workWidth == maxWidth && !collapsed && state.backdrop != null }) }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val inset = if (split) 24.dp else 23.dp
@@ -119,67 +109,19 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 state.playProblem?.let { issue -> item(key = "play-problem") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("playback")) }, Modifier.padding(horizontal = inset)) } }
                 if (display.showOverview && !state.overview.isNullOrBlank()) item(key = "overview") {
-                    Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        var overflow by remember(state.overview) { mutableStateOf(false) }
-                        Text(state.overview, style = PhoneDetailType.body,
-                            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                            onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
-                        if (overflow || expanded) TextButton({ expanded = !expanded }, Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
-                            Text(if (expanded) "收起" else "更多", style = PhoneMediaType.action)
-                        }
-                    }
+                    PhoneMediaOverview(state.overview, expanded, { expanded = !expanded }, Modifier.padding(horizontal = inset))
                 }
             }
             fun LazyListScope.contentItems() {
-                if (hasEpisodes) {
-                    item(key = "seasons") {
-                        Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PhoneDetailHeading("选集") {
-                                TextButton({ compact = !compact }) {
-                                    Text(if (state.episodes.hasMore) "更多集数" else "${state.episodes.entries.size}集", style = PhoneDetailType.metadata)
-                                    FilewayIcon(Art.drawable.fileway_ic_arrow_forward, if (compact) "展开剧集列表" else "显示集数", Modifier.size(20.dp))
-                                }
-                            }
-                            state.episodeSummary?.takeIf(String::isNotBlank)?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            LazyRow(state = seasonScroll, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(state.seasons, key = { it.id }) { season ->
-                                    TextButton({ onAction(PhoneMediaAction.SelectSeason(season.id)) }, Modifier.heightIn(min = 48.dp),
-                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)) {
-                                        Text(season.label, style = phoneMediaTextStyle(16, 24, androidx.compose.ui.text.font.FontWeight.SemiBold),
-                                            color = if (state.selectedSeason == season.id) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                            state.seasonsProblem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("seasons")) }) }
-                            DetailPaging("seasons", state.seasonsLoading, state.seasonsHasMore, onAction)
+                if (hasEpisodes) item(key = "episodes-paging") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PhoneDetailHeading("选集", Modifier.padding(horizontal = inset)) {
+                            PhoneDetailAction(if (!state.episodes.hasMore && state.episodes.entries.isNotEmpty())
+                                "${state.episodes.entries.size}集" else "全部", Art.drawable.fileway_ic_arrow_forward, { episodesOpen = true })
                         }
+                        PhoneMediaSeasonTabs(state, onAction, Modifier.padding(horizontal = inset))
+                        PhoneMediaEpisodeRail(state, imageLoader, onAction, inset, numbers = episodesGrid)
                     }
-                    state.episodes.problem?.let { issue -> item(key = "episodes-error") { MediaProblemCard(issue,
-                        { onAction(PhoneMediaAction.Retry("episodes")) }, Modifier.padding(horizontal = inset)) } }
-                    if (compact) items(state.episodes.entries.chunked(columns), key = { "episode-row/${it.first().id}" }) { row ->
-                        Row(Modifier.padding(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { episode ->
-                                FilledTonalButton({ onAction(PhoneMediaAction.Play(episode.id, kind = MediaTargetKind.EPISODE)) },
-                                    Modifier.weight(1f).heightIn(min = 56.dp).semantics {
-                                        contentDescription = listOfNotNull(episode.numberLabel, episode.title, episode.unavailableReason).joinToString("，")
-                                    }, enabled = episode.playable && !state.busy, shape = MaterialTheme.shapes.medium,
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 16.dp)) {
-                                    Text(episode.numberLabel.removePrefix("第 ").removeSuffix(" 集"), style = PhoneMediaType.itemTitle)
-                                }
-                            }
-                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    } else items(state.episodes.entries, key = { "episode/${it.id}" }) { episode ->
-                        EpisodeRow(episode, imageLoader, onAction, state.busy, inset, state.canOpenEpisodeDetails, state.canSelectEpisodeSources)
-                    }
-                    if (compact) items(state.episodes.entries.filter { !it.playable }, key = { "unavailable/${it.id}" }) {
-                        EpisodeRow(it, imageLoader, onAction, state.busy, inset, state.canOpenEpisodeDetails, state.canSelectEpisodeSources)
-                    }
-                    if (state.episodes.entries.isEmpty() && !state.episodes.loading && !state.episodes.hasMore && state.episodes.problem == null)
-                        item(key = "episodes-empty") { Text("本季尚未收录单集", Modifier.padding(horizontal = inset),
-                            style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    item(key = "episodes-paging") { DetailPaging("episodes", state.episodes.loading, state.episodes.hasMore, onAction, Modifier.padding(horizontal = inset)) }
                 }
                 if (display.showCredits && (state.credits.entries.isNotEmpty() || state.credits.loading || state.credits.problem != null || state.credits.hasMore))
                     item(key = "credits") {
@@ -224,20 +166,18 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
 
             if (split) Row(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.width(workWidth).fillMaxHeight(), state = workScroll,
-                    contentPadding = PaddingValues(top = 56.dp + statusTop, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) { workItems() }
-                VerticalDivider(Modifier.padding(top = 64.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+                    contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) { workItems() }
+                VerticalDivider(Modifier.padding(top = statusTop), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState,
                     contentPadding = PaddingValues(top = 64.dp + statusTop, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     contentItems()
-                    if (!hasEpisodes && !display.showCredits && !display.showFiles)
-                        item(key = "work-context") { Text(state.title, Modifier.padding(horizontal = inset), style = PhoneDetailType.title) }
                 }
-            } else LazyColumn(Modifier.fillMaxSize(), state = listState,
+            } else LazyColumn(Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter), state = listState,
                 contentPadding = PaddingValues(bottom = if (state.canPlay) 88.dp else 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) { workItems(); contentItems() }
 
             DetailAppBar(state, if (split) true else collapsed, menu, { menu = it }, onAction,
-                imageLoader, Modifier.fillMaxWidth(), overArtwork = !split && state.backdrop != null && !collapsed,
+                imageLoader, Modifier.fillMaxWidth(), overArtwork = !split && workWidth == maxWidth && state.backdrop != null && !collapsed,
                 onTechnical = if (display.showTechnical && state.technical != null) ({ technicalOpen = true }) else null,
                 onRatings = if (display.showRatings && state.ratings.isNotEmpty()) ({ ratingsOpen = true }) else null)
             if (!split && stickyPlayback && state.canPlay) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -247,6 +187,9 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     DetailPlayback(state, onAction, Modifier.padding(horizontal = inset, vertical = 8.dp), showProblem = false)
                 }
             }
+            if (episodesOpen) PhoneMediaEpisodePicker(state, imageLoader, onAction,
+                grid = episodesGrid, onGrid = { onAction(PhoneMediaAction.SetEpisodeNumbers(it)) }, anchor = episodeAnchor,
+                onAnchor = { episodeAnchor = it }, onDismiss = { episodesOpen = false })
             if (ratingsOpen) io.github.kkwans.nasfilebrowser.ui.FileOperationSheet("评分信息", { ratingsOpen = false }) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     state.ratings.forEach { rating ->
@@ -300,6 +243,13 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), content = states)
             } else Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                 states(); play(Modifier.weight(1f))
+            }
+        }
+        state.resumeProgress?.takeIf { it > 0f && it < 1f }?.let { progress ->
+            Text(listOfNotNull(state.resumeLabel, "${(progress * 100).toInt()}%").joinToString("  "),
+                style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary))
             }
         }
         if (!state.canPlay && !state.loading && state.problem == null) Text("暂无可播放片源", style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -404,9 +354,9 @@ private fun DetailHero(state: PhoneMediaDetailState, imageLoader: ImageLoader, h
                     Text(state.title, style = PhoneDetailType.title, color = MaterialTheme.colorScheme.onBackground,
                         maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.semantics { heading() }, onTextLayout = { if (!fullTitle) overflows = it.hasVisualOverflow })
-                    if (overflows || fullTitle) PhoneDetailAction(if (fullTitle) "收起片名" else "完整片名",
-                        if (fullTitle) Art.drawable.fileway_ic_expand_less else Art.drawable.fileway_ic_expand_more, onFullTitle)
+                        modifier = Modifier.semantics { heading() }.then(if (overflows || fullTitle)
+                            Modifier.clickable(onClickLabel = if (fullTitle) "收起片名" else "展开片名", onClick = onFullTitle) else Modifier),
+                        onTextLayout = { if (!fullTitle) overflows = it.hasVisualOverflow })
                 }
                 state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
                     Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -456,7 +406,7 @@ private fun DetailFavoriteButton(state: PhoneMediaDetailState, onAction: (PhoneM
 @Composable
 private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: (Boolean) -> Unit,
     onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null) {
-    if (state.canReviewMatch || state.canEditMetadata || state.canDownload || state.canRefreshMetadata || state.canHandoff || state.canSelectSources || onTechnical != null || onRatings != null) Box {
+    if (state.canChangeUserState || state.canReviewMatch || state.canEditMetadata || state.canDownload || state.canRefreshMetadata || state.canHandoff || state.canSelectSources || onTechnical != null || onRatings != null) Box {
         IconButton({ onMenu(true) }, Modifier.size(48.dp)) {
             FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多操作", Modifier.size(24.dp), tint = LocalContentColor.current)
         }
@@ -466,7 +416,7 @@ private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: 
                     MediaImage(state.poster, imageLoader, Modifier.width(48.dp).aspectRatio(2f / 3f))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(state.title, style = PhoneMediaType.itemTitle)
-                        Text(state.metadata, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (state.metadata.isNotBlank()) Text(state.metadata, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -539,7 +489,7 @@ private fun DetailPlayback(state: PhoneMediaDetailState, onAction: (PhoneMediaAc
                 if (state.canPlay) play(Modifier.weight(1f))
             }
         }
-        if (state.canSelectSources && state.playLabel == "继续播放") PhoneDetailAction("从头播放", Art.drawable.fileway_ic_restore,
+        if (state.canSelectSources && (state.playLabel == "继续播放" || state.resumeProgress != null)) PhoneDetailAction("从头播放", Art.drawable.fileway_ic_restore,
             { onAction(PhoneMediaAction.Play(state.id, fromStart = true)) }, enabled = state.canPlay && !state.busy)
         if (showProblem) state.playProblem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("playback")) }) }
         if (!state.canPlay && state.playProblem == null && !state.loading) Text("暂无可播放片源",
@@ -556,7 +506,7 @@ private fun DetailSourceRow(state: PhoneMediaDetailState, onAction: (PhoneMediaA
             Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(state.sourceCount?.let { "片源与版本 · $it" } ?: "片源与版本", style = PhoneDetailType.item)
+                    Text(state.sourceCount?.let { "文件源 · $it" } ?: "文件源", style = PhoneDetailType.item)
                     Text(state.sourceSummary?.takeIf(String::isNotBlank) ?: "查看可用片源与版本",
                         style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -677,7 +627,7 @@ internal fun phoneMediaEpisodeImage(artwork: MediaArtwork?, backdrop: MediaArtwo
 private val mediaEpisodeFilename = Regex("""(?i)(?:^|[._\s-])(?:S\d{1,2})?EP?(\d{1,3})(?=$|[._\s-])""")
 
 internal fun phoneMediaEpisodeTitle(numberLabel: String, title: String): String =
-    if (title.isBlank() || mediaEpisodeFilename.containsMatchIn(title)) numberLabel else "$numberLabel · $title"
+    if (title.isBlank() || title.replace(" ", "") == numberLabel.replace(" ", "") || mediaEpisodeFilename.containsMatchIn(title)) numberLabel else "$numberLabel · $title"
 
 @Composable
 private fun EpisodeRow(episode: MediaEpisode, loader: ImageLoader, onAction: (PhoneMediaAction) -> Unit, busy: Boolean, inset: Dp,

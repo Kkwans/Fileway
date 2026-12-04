@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -27,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.data.MediaAccountScope
 import io.github.kkwans.nasfilebrowser.download.*
 import io.github.kkwans.nasfilebrowser.ui.FileOperationSheet
 import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
@@ -35,21 +39,22 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
 import io.github.kkwans.nasfilebrowser.ui.downloadDirectoryLabel
 import io.github.kkwans.nasfilebrowser.ui.readableSize
 import java.io.File
+import java.io.FileNotFoundException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class PhoneMediaDownloadChoice(
     val request: MediaDownloadRequest, val title: String, val version: String, val size: Long,
+    val resolution: String? = null,
 ) { val id get() = "${request.itemId}/${request.editionId}/${request.variantId}/${request.bindingId}" }
 
 internal data class PhoneMediaDownloadProposal(val title: String, val choices: List<PhoneMediaDownloadChoice>)
-
-private data class PhoneDownloadScopeSelection(val defaultSelected: Boolean = true, val exceptions: Set<String> = emptySet()) {
-    fun contains(id: String): Boolean = if (defaultSelected) id !in exceptions else id in exceptions
-    fun toggle(id: String): PhoneDownloadScopeSelection = copy(exceptions =
-        if (id in exceptions) exceptions - id else exceptions + id)
-}
 
 /** A view over the existing durable downloads, never a second queue or a copy of the files. */
 @Composable internal fun PhoneMediaDownloads(
@@ -321,84 +326,213 @@ private fun mediaDownloadSeasonNumber(item: DownloadRecord) =
     }
 }
 
-@Composable internal fun PhoneMediaDownloadConfirmation(proposal: PhoneMediaDownloadProposal?, controller: DownloadController,
-    loading: Boolean, problem: MediaProblem?, onlySeason: Boolean?, currentSeason: String?, onScope: (Boolean) -> Unit,
-    onRetry: () -> Unit, onDismiss: () -> Unit, onConfirm: (List<MediaDownloadRequest>) -> Unit) {
-    val state by controller.state.collectAsStateWithLifecycle()
-    val directory = state.tree
-    val available by produceState<Long?>(null, directory) { value = withContext(Dispatchers.IO) { controller.target.availableBytes(directory) } }
-    val choices = proposal?.choices.orEmpty()
-    val scopeKey = when (onlySeason) {
-        true -> "season/${currentSeason.orEmpty()}"
-        false -> "series"
-        null -> "item"
+private data class PhoneDownloadIdentity(
+    val library: String, val item: String, val edition: String, val variant: String, val binding: String,
+    val revision: Long, val epoch: Long,
+)
+
+private fun phoneDownloadIdentity(request: MediaDownloadRequest) = PhoneDownloadIdentity(
+    request.libraryId, request.itemId, request.editionId, request.variantId, request.bindingId, request.fileRevision, request.identityEpoch,
+)
+
+private fun phoneDownloadIdentity(record: DownloadRecord) = PhoneDownloadIdentity(
+    record.mediaLibraryId, record.mediaItemId, record.mediaEditionId, record.mediaVariantId, record.mediaBindingId,
+    record.mediaFileRevision, record.mediaIdentityEpoch,
+)
+
+private data class PhoneDownloadFileKey(val id: String, val uri: String, val tree: String, val size: Long)
+private fun phoneDownloadFileKey(record: DownloadRecord) = PhoneDownloadFileKey(record.id, record.localUri, record.treeUri, record.expectedSize)
+private enum class PhoneDownloadFileState { PRESENT, MISSING, UNREADABLE, CHANGED }
+private data class PhoneDownloadDirectoryState(val accessible: Boolean? = null, val available: Long? = null)
+
+private fun phoneDownloadFileState(context: Context, controller: DownloadController, file: PhoneDownloadFileKey): PhoneDownloadFileState {
+    if (file.uri.isBlank()) return PhoneDownloadFileState.MISSING
+    return try {
+        if (!controller.target.hasAccess(file.tree)) PhoneDownloadFileState.UNREADABLE
+        else context.contentResolver.openFileDescriptor(Uri.parse(file.uri), "r")?.use { descriptor ->
+            if (descriptor.statSize >= 0 && file.size > 0 && descriptor.statSize != file.size) PhoneDownloadFileState.CHANGED
+            else PhoneDownloadFileState.PRESENT
+        } ?: PhoneDownloadFileState.UNREADABLE
+    } catch (_: FileNotFoundException) {
+        PhoneDownloadFileState.MISSING
+    } catch (_: Exception) {
+        PhoneDownloadFileState.UNREADABLE
     }
-    // The proposal itself is route-owned transient state. Keep only user changes in
-    // memory, so a large series never serializes every candidate into a Bundle.
-    val selections = remember { mutableStateMapOf<String, PhoneDownloadScopeSelection>() }
-    val selection = selections[scopeKey] ?: PhoneDownloadScopeSelection()
-    val selected = choices.filter { selection.contains(it.id) }
-    val total = if (selected.any { it.size < 0 }) null else selected.sumOf { it.size }
-    FileOperationSheet("下载", onDismiss, footer = {
-        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消", style = PhoneMediaType.action) }
-        if (proposal != null) Button(onClick = {
-            val current = selections[scopeKey] ?: PhoneDownloadScopeSelection()
-            val requests = choices.filter { current.contains(it.id) }.map { it.request }
-            if (requests.isNotEmpty()) onConfirm(requests)
-        },
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(9.dp),
-            enabled = selected.isNotEmpty() && !state.busy && !loading && problem == null) {
-            Text("下载 ${selected.size} 项", style = PhoneMediaType.action, maxLines = 1)
+}
+
+private fun phoneDownloadResolution(value: String?): String? {
+    val text = value?.trim()?.uppercase() ?: return null
+    if (text.matches(Regex("(?:480|720|1080|1440|2160)P|4K"))) return text
+    val dimensions = Regex("(\\d{3,5})[X×](\\d{3,5})").matchEntire(text) ?: return null
+    val width = dimensions.groupValues[1].toIntOrNull() ?: return null
+    val height = dimensions.groupValues[2].toIntOrNull() ?: return null
+    if (width <= 0 || height <= 0) return null
+    return when {
+        width >= 3840 && height == 2160 -> "4K"
+        width == 1920 && height == 1080 -> "1080P"
+        width == 1280 && height == 720 -> "720P"
+        else -> "$width×$height"
+    }
+}
+
+@Composable internal fun PhoneMediaDownloadConfirmation(
+    proposal: PhoneMediaDownloadProposal?, controller: DownloadController, account: MediaAccountScope,
+    operationScope: CoroutineScope, loading: Boolean, problem: MediaProblem?, onRetry: () -> Unit,
+    onDismiss: () -> Unit, onProgress: () -> Unit, onConfirm: (List<MediaDownloadRequest>) -> Unit,
+) {
+    val state by controller.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val directory = state.tree
+    val directoryState by key(directory) {
+        produceState(PhoneDownloadDirectoryState(), controller) {
+            while (isActive) {
+                value = withContext(Dispatchers.IO) {
+                    val accessible = try { controller.target.hasAccess(directory) } catch (_: Exception) { false }
+                    PhoneDownloadDirectoryState(accessible, if (accessible) controller.target.availableBytes(directory) else null)
+                }
+                delay(5_000)
+            }
+        }
+    }
+    val choices = proposal?.choices.orEmpty()
+    val records = remember(state.items, account) {
+        state.items.asReversed().asSequence().filter {
+            it.mediaDownload && it.accountKey == account.accountKey && it.profileId == account.profileId && it.sourceRevision == account.sourceRevision
+        }.associateBy(::phoneDownloadIdentity)
+    }
+    val completeFiles = remember(choices, records) {
+        choices.mapNotNull { records[phoneDownloadIdentity(it.request)]?.takeIf(DownloadRecord::complete)?.let(::phoneDownloadFileKey) }.distinct()
+    }
+    val checkedFiles by produceState<Map<PhoneDownloadFileKey, PhoneDownloadFileState>>(emptyMap(), completeFiles, controller) {
+        while (isActive) {
+            value = withContext(Dispatchers.IO) { completeFiles.associateWith { phoneDownloadFileState(context, controller, it) } }
+            delay(5_000)
+        }
+    }
+    var processing by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var feedbackError by remember { mutableStateOf(false) }
+    LaunchedEffect(feedback) { if (feedback != null) { delay(5_000); feedback = null } }
+    val busy = state.busy || processing || loading
+    val available = directoryState.available
+    val newChoices = choices.filter { records[phoneDownloadIdentity(it.request)] == null }
+    val eligibleNew = newChoices.filter { directoryState.accessible == true && (available == null || it.size < 0 || it.size <= available) }
+    val resumable = choices.mapNotNull { records[phoneDownloadIdentity(it.request)] }
+        .filter { !it.complete && !it.active && it.status in setOf("paused", "failed", "interrupted") }.distinctBy { it.id }
+    val required = newChoices.takeIf { it.all { choice -> choice.size >= 0 } }?.fold(0L) { total, choice ->
+        if (Long.MAX_VALUE - total < choice.size) Long.MAX_VALUE else total + choice.size
+    }
+    val resolution = choices.map { phoneDownloadResolution(it.resolution) }.takeIf { it.isNotEmpty() && it.all { value -> value != null } }
+        ?.distinct()?.singleOrNull()
+
+    fun start(requests: List<MediaDownloadRequest>, resume: List<DownloadRecord>) {
+        if (processing || controller.state.value.busy || requests.isEmpty() && resume.isEmpty()) return
+        processing = true; feedback = null
+        operationScope.launch {
+            val failures = mutableListOf<String>()
+            var notice: String? = null
+            try {
+                if (requests.isNotEmpty()) {
+                    onConfirm(requests)
+                    val result = controller.state.first { !it.busy }
+                    result.error?.let(failures::add); notice = result.notice
+                }
+                if (resume.isNotEmpty()) {
+                    controller.batch(resume, "resume")
+                    val result = controller.state.first { !it.busy }
+                    result.error?.let(failures::add); if (result.notice != null) notice = result.notice
+                }
+                if (failures.isNotEmpty()) {
+                    feedbackError = true; feedback = failures.distinct().joinToString("；")
+                    controller.reportError(feedback.orEmpty())
+                } else {
+                    feedbackError = false; feedback = notice
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                feedbackError = true; feedback = failure.message ?: "下载操作失败，请重试"
+                controller.reportError(feedback.orEmpty())
+            } finally { processing = false }
+        }
+    }
+
+    FileOperationSheet("选择下载", onDismiss, headerActions = {
+        Text(listOfNotNull("原画", resolution).joinToString(" "), style = PhoneMediaType.secondary,
+            color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }, footer = {
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onProgress, Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface)) { Text("查看进度", style = PhoneMediaType.action, maxLines = 1) }
+                Button({ start(eligibleNew.map { it.request }, resumable) }, Modifier.weight(1f).heightIn(min = 48.dp),
+                    enabled = !busy && problem == null && (eligibleNew.isNotEmpty() || resumable.isNotEmpty()),
+                    shape = RoundedCornerShape(12.dp)) { Text("下载全部", style = PhoneMediaType.action, maxLines = 1) }
+            }
+            Text(available?.let { "可用 ${readableSize(it)}" } ?: "可用空间未知", style = PhoneMediaType.secondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (proposal != null) Text(proposal.title, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (onlySeason != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton({ if (!onlySeason) onScope(true) }, enabled = currentSeason != null, modifier = Modifier.weight(1f)) {
-                    Text(currentSeason ?: "本季", color = if (onlySeason) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (loading) Row(Modifier.fillMaxWidth().heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp)); Text("正在读取可下载的集数与文件…", style = PhoneMediaType.secondary)
+        }
+        if (problem != null) MediaProblemCard(problem, onRetry)
+        feedback?.let { message -> FilewayStatusBanner(message,
+            if (feedbackError) FilewayStatusKind.ERROR else FilewayStatusKind.SUCCESS, onDismiss = { feedback = null }) }
+        if (directoryState.accessible == false) Text("下载目录权限不可用，请在下载管理中重新选择目录。",
+            style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.error)
+        if (required != null && available != null && required > available) Text("剩余文件总大小超过可用空间，可按集分批下载。",
+            style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.error)
+        if (proposal != null) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 620.dp).weight(1f, fill = false)) {
+            items(choices, key = { it.id }) { choice ->
+                val record = records[phoneDownloadIdentity(choice.request)]
+                val fileState = record?.takeIf { it.complete }?.let { checkedFiles[phoneDownloadFileKey(it)] }
+                val status = when {
+                    record == null && directoryState.accessible == null -> "正在检查下载目录"
+                    record == null && directoryState.accessible == false -> "下载目录不可用"
+                    record == null && available != null && choice.size > available -> "可用空间不足"
+                    record == null -> null
+                    record.complete && fileState == null -> "正在检查本机文件"
+                    record.complete && fileState == PhoneDownloadFileState.PRESENT -> "已下载"
+                    record.complete && fileState == PhoneDownloadFileState.CHANGED -> "本机文件大小异常，请在下载管理中处理"
+                    record.complete -> "本机文件不存在或无法读取，请在下载管理中处理"
+                    record.status == "queued" -> "等待下载"
+                    record.status == "running" -> "正在下载"
+                    record.status == "paused" -> "已暂停"
+                    record.status == "failed" -> "下载失败，点按继续"
+                    record.status == "interrupted" -> "下载中断，点按继续"
+                    else -> "状态待查看"
                 }
-                TextButton({ if (onlySeason) onScope(false) }, modifier = Modifier.weight(1f)) {
-                    Text("整剧", color = if (!onlySeason) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (loading) Row(Modifier.fillMaxWidth().heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(12.dp)); Text("正在读取可下载的集数与文件…", style = PhoneMediaType.secondary)
-            }
-            if (problem != null) MediaProblemCard(problem, onRetry)
-            if (proposal != null) {
-                Text("保存到：${downloadDirectoryLabel(directory)}", style = PhoneMediaType.secondary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("已选择 ${selected.size} 项 · " + (total?.let(::readableSize) ?: "总大小未知"),
-                    style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                available?.let { bytes ->
-                    Text("当前可用 ${readableSize(bytes)}" + if (total != null && total > bytes)
-                        "，所选总量超出可用空间，可减少集数或分批下载。" else "",
-                        style = PhoneMediaType.secondary, color = if (total != null && total > bytes)
-                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(onClick = {
-                    val current = selections[scopeKey] ?: PhoneDownloadScopeSelection()
-                    selections[scopeKey] = PhoneDownloadScopeSelection(defaultSelected = !choices.all { current.contains(it.id) })
-                },
-                    enabled = choices.isNotEmpty() && !loading && !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (choices.isNotEmpty() && selected.size == choices.size) "取消全选" else "全选", style = PhoneMediaType.action)
-                }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).weight(1f, fill = false)) {
-                    items(choices, key = { it.id }) { choice ->
-                        val checked = choice in selected
-                        Row(Modifier.fillMaxWidth().toggleable(checked, enabled = !loading && !state.busy, role = Role.Checkbox) {
-                            selections[scopeKey] = (selections[scopeKey] ?: PhoneDownloadScopeSelection()).toggle(choice.id)
-                        }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked, onCheckedChange = null, enabled = !loading && !state.busy)
-                            Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(choice.title, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(listOf(choice.version, readableSize(choice.size)).filter { it.isNotBlank() }.joinToString(" · "),
-                                    style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
+                Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(choice.title, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(readableSize(choice.size), status).joinToString(" · "), style = PhoneMediaType.secondary,
+                            color = if (record?.complete == true && fileState != null && fileState != PhoneDownloadFileState.PRESENT ||
+                                record == null && (directoryState.accessible == false || available != null && choice.size > available))
+                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    when {
+                        record?.active == true -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            if (record.expectedSize > 0) CircularProgressIndicator(
+                                { (record.downloaded.toDouble() / record.expectedSize).toFloat().coerceIn(0f, 1f) },
+                                Modifier.size(24.dp).semantics { stateDescription = status.orEmpty() }, strokeWidth = 2.dp)
+                            else CircularProgressIndicator(Modifier.size(24.dp).semantics { stateDescription = status.orEmpty() }, strokeWidth = 2.dp)
+                        }
+                        record?.complete == true && fileState == PhoneDownloadFileState.PRESENT -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            PhoneMediaIcon(R.drawable.media_ic_check, "${choice.title}已下载", Modifier.size(22.dp), MaterialTheme.colorScheme.primary)
+                        }
+                        record?.complete == true && fileState == null -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                        record?.complete == true -> Spacer(Modifier.size(48.dp))
+                        else -> IconButton(onClick = {
+                            if (record == null) start(listOf(choice.request), emptyList()) else start(emptyList(), listOf(record))
+                        }, enabled = !busy && problem == null && (if (record == null) choice in eligibleNew else record in resumable),
+                            modifier = Modifier.size(48.dp)) {
+                            PhoneMediaIcon(R.drawable.media_ic_download_simple, if (record == null) "下载${choice.title}" else "继续下载${choice.title}")
                         }
                     }
                 }

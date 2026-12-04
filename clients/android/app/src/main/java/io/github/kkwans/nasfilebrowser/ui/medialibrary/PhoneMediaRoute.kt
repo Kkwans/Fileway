@@ -323,7 +323,7 @@ internal fun PhoneMediaRoute(
                     if (selected != null && selected.ref.itemId == choice.request.itemId && selected.ref.libraryId == choice.request.libraryId)
                         choice.copy(request = choice.request.copy(editionId = selected.editionId, variantId = selected.variantId,
                             bindingId = selected.bindingId, fileRevision = selected.fileRevision, identityEpoch = selected.identityEpoch),
-                            version = selected.editionName.ifBlank { selected.displayName }, size = selected.size)
+                            version = selected.editionName.ifBlank { selected.displayName }, size = selected.size, resolution = selected.resolution)
                     else choice
                 }
                 if (generation == downloadPlanGeneration && route.isCurrentDetail(expected)) downloadProposal = proposal.copy(choices = choices)
@@ -469,6 +469,9 @@ internal fun PhoneMediaRoute(
                 it.copy(hiddenHomeSections = if (intent.show) it.hiddenHomeSections - PhoneMediaHomeSection.FEATURED else it.hiddenHomeSections + PhoneMediaHomeSection.FEATURED)
             } } }
             is PhoneMediaAction.SetDensity -> scope.launch { preferences.update { it.copy(density = intent.density) } }.let { }
+            is PhoneMediaAction.SetEpisodeNumbers -> scope.launch {
+                if (!preferences.update { it.copy(episodeNumbers = intent.numbers) }) feedback.showSnackbar("选集布局未能保存，请重试")
+            }.let { }
             PhoneMediaAction.Filters -> filtersOpen = !filtersOpen
             is PhoneMediaAction.SetFacetFilter -> {
                 facetGenre = intent.filter.genre
@@ -491,15 +494,14 @@ internal fun PhoneMediaRoute(
                         posterEndpoint = work?.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() },
                     )
                     downloadProposal = PhoneMediaDownloadProposal(request.workTitle, listOf(
-                        PhoneMediaDownloadChoice(request, request.workTitle, variant.editionName.ifBlank { variant.displayName }, variant.size)))
+                        PhoneMediaDownloadChoice(request, request.workTitle, variant.editionName.ifBlank { variant.displayName }, variant.size, variant.resolution)))
                     downloadScope = null; downloadPlanVisible = true; mediaDownloadProblem = null
                 } else if (ref != null) {
                     prepareDownloadPlan(false, isSeries = false)
                 }
             }
-            PhoneMediaAction.DownloadSeason, PhoneMediaAction.DownloadSeries -> {
-                prepareDownloadPlan(intent === PhoneMediaAction.DownloadSeason && route.selectedSeason != null)
-            }
+            PhoneMediaAction.DownloadSeason -> prepareDownloadPlan(true)
+            PhoneMediaAction.DownloadSeries -> prepareDownloadPlan(false)
             is PhoneMediaAction.Sort -> route.chooseSort(intent.sort)
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
             is PhoneMediaAction.JumpToEpisode -> {
@@ -562,9 +564,12 @@ internal fun PhoneMediaRoute(
                         seasonId = episode?.seasonId, seasonNumber = episode?.seasonNumber,
                         episodeNumber = episode?.episodeNumber,
                     )
+                    val episodeLabel = episode?.episodeNumber?.let { "第 $it 集" }
+                    val episodeTitle = episode?.card?.title?.trim()?.takeIf { it.isNotBlank() && it != episodeLabel }
+                    val title = listOfNotNull(episodeLabel, episodeTitle.takeIf { episodeLabel != null }).joinToString(" · ").ifBlank { request.workTitle }
                     downloadProposal = PhoneMediaDownloadProposal(request.workTitle, listOf(
-                        PhoneMediaDownloadChoice(request, episode?.episodeNumber?.let { "第 $it 集" } ?: request.workTitle,
-                            variant.editionName.ifBlank { variant.displayName }, variant.size)))
+                        PhoneMediaDownloadChoice(request, title,
+                            variant.editionName.ifBlank { variant.displayName }, variant.size, variant.resolution)))
                     downloadScope = null; downloadPlanVisible = true; mediaDownloadProblem = null
                 }
             }
@@ -646,7 +651,8 @@ internal fun PhoneMediaRoute(
         } else if (ugreenOpen) {
             Column(detailCanvas) {
                 PhoneMediaUGreenScreen(session, repository, imageLoader, { ugreenOpen = false }, onUGreenPlayback,
-                    ugreenReturnVideo, onUGreenReturnConsumed, display)
+                    ugreenReturnVideo, onUGreenReturnConsumed, display,
+                    onEpisodeNumbers = { action(PhoneMediaAction.SetEpisodeNumbers(it)) })
             }
         } else if (settings != null) {
             Column(subpage) {
@@ -698,7 +704,16 @@ internal fun PhoneMediaRoute(
             }
         } else if (navigation.current is PhoneMediaDestination.Detail && detailId != null) {
             pages.SaveableStateProvider("media-detail/$libraryId/$detailId") {
-                PhoneMediaDetail(route.detailState(session.owner, "$libraryId/$detailId", preferredSource)
+                val visibleRef = libraryId?.let { repository.catalogRef(it, detailId) }
+                val details = route.detailState(session.owner, "$libraryId/$detailId", preferredSource,
+                    watching.items.firstOrNull { checkpoint -> checkpoint.card.ref == visibleRef && route.episodes.any { it.ref == checkpoint.variant.ref } })
+                LaunchedEffect(details.sourceItemId) {
+                    val id = details.sourceItemId ?: return@LaunchedEffect
+                    val sourceRef = if (visibleRef != null && id == key(visibleRef)) visibleRef else route.episode(id)?.ref
+                    if (route.sourcesFor(id).isEmpty() && !route.loadingSourcesFor(id) && route.sourceProblem(id) == null)
+                        sourceRef?.let(route::preloadSources)
+                }
+                PhoneMediaDetail(details
                     .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
                         jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem,
                         downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem),
@@ -825,16 +840,16 @@ internal fun PhoneMediaRoute(
             ), action, route::closeSources)
         }
         if (downloadPlanVisible) {
-            PhoneMediaDownloadConfirmation(downloadProposal, downloads, mediaDownloadBusy, mediaDownloadProblem, downloadScope,
-                currentSeason = route.seasons.firstOrNull { it.ref.itemId == route.selectedSeason }?.label,
-                onScope = { prepareDownloadPlan(it) }, onRetry = { prepareDownloadPlan(downloadScope == true, downloadScope != null) },
-                onDismiss = ::dismissDownloadPlan) { requests ->
-                onDownload(requests)
-                dismissDownloadPlan()
-                sourceSelection = null
-                route.closeSources()
-                navigation = navigation.push(PhoneMediaDestination.Downloads)
-            }
+            PhoneMediaDownloadConfirmation(downloadProposal, downloads, repository.scope.account, scope,
+                mediaDownloadBusy, mediaDownloadProblem,
+                onRetry = { prepareDownloadPlan(downloadScope == true, downloadScope != null) },
+                onDismiss = ::dismissDownloadPlan,
+                onProgress = {
+                    dismissDownloadPlan()
+                    sourceSelection = null
+                    route.closeSources()
+                    navigation = navigation.push(PhoneMediaDestination.Downloads)
+                }, onConfirm = onDownload)
         }
         if (downloadDirectory) PhoneMediaDownloadDirectory(downloads) { downloadDirectory = false }
         SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp,
@@ -843,7 +858,7 @@ internal fun PhoneMediaRoute(
 }
 
 
-private fun PhoneMediaRouteState.detailState(scope: String, id: String, selectedSource: String?): PhoneMediaDetailState {
+private fun PhoneMediaRouteState.detailState(scope: String, id: String, selectedSource: String?, continuing: MediaCatalogContinue?): PhoneMediaDetailState {
     val data = detail
     val card = data?.card
     val item = data?.detail
@@ -851,13 +866,19 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
     val seriesPlayable = item?.item?.kind == MediaItemKind.SERIES && episodes.any { it.card.actions.can(MediaCatalogAction.PLAY) }
     val state = card?.userState
     val selectedEpisode = selectedSource?.let(::variant)?.ref?.takeIf { selected -> episodes.any { it.ref == selected } }
-    val sourceItem = if (playable) id else (selectedEpisode ?: episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.ref)?.let(::key)
+    // Reuse the same admitted checkpoint and source priority as the existing
+    // Play action. A percentage from another edition must not choose a source.
+    val checkpoint = continuing?.takeIf { selectedEpisode == null || variantKey(it.variant) == selectedSource }
+    val playEpisode = episodes.firstOrNull { it.ref == selectedEpisode }
+        ?: checkpoint?.let { saved -> episodes.firstOrNull { it.ref == saved.variant.ref } }
+        ?: episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
+    val sourceItem = if (playable) id else playEpisode?.ref?.let(::key)
     val detailSources = sourceItem?.let(::sourcesFor).orEmpty()
     val effectiveSource = phoneMediaResolvedSource(detailSources, selectedSource, hasMore = sourceItem?.let(::hasMoreSourcesFor) == true)
     return PhoneMediaDetailState(scope, id, item?.item?.revision?.toString().orEmpty(),
         title = card?.let { phoneMediaPosterTitle(it.title, it.structureKind, it.matchState == MediaCatalogMatchState.UNMATCHED) }
             ?: item?.item?.title.orEmpty(),
-        originalTitle = card?.originalTitle, metadata = card?.let { summary(it, item) }.orEmpty(),
+        originalTitle = card?.originalTitle, metadata = card?.let { detailSummary(it, item) }.orEmpty(),
         backdrop = card?.backdrop?.let { MediaArtwork(catalog = it) },
         poster = card?.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
         titleArtwork = item?.artwork?.items?.firstOrNull { it.role in setOf("logo", "clearlogo") && it.status == MediaArtworkStatus.DECLARED }
@@ -873,7 +894,12 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
         overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = playable || seriesPlayable, canSelectSources = playable || seriesPlayable,
         selectedSourceId = effectiveSource?.let(::variantKey), sourceItemId = sourceItem, isSeries = item?.item?.kind == MediaItemKind.SERIES,
         canDownload = playable || seriesPlayable,
-        playLabel = if (seriesPlayable) episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.let { "播放第 ${it.episodeNumber} 集" } ?: "播放" else "播放",
+        playLabel = if (seriesPlayable) playEpisode?.let {
+            if (checkpoint != null && checkpoint.progress?.let { p -> p > 0f && p < 1f } == true)
+                "继续第 ${it.episodeNumber} 集" else "播放第 ${it.episodeNumber} 集"
+        } ?: "播放" else "播放",
+        resumeProgress = if (seriesPlayable) checkpoint?.progress?.takeIf { it > 0f && it < 1f } else null,
+        resumeLabel = if (seriesPlayable && checkpoint != null) playEpisode?.let { "第${it.episodeNumber}集" } else null,
         sourceCount = if (playable || seriesPlayable) detailSources.size else null,
         sourceSummary = phoneSourceSummary(detailSources) ?: if (sourceItem?.let(::loadingSourcesFor) == true) "正在读取文件源…" else null,
         playProblem = sourceProblem(id),
@@ -917,7 +943,7 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
                 image = phoneMediaEpisodeImage(episode.card.artwork?.let { MediaArtwork(catalog = it) },
                     episode.card.backdrop?.let { MediaArtwork(catalog = it) }),
                 playable = episode.card.actions.can(MediaCatalogAction.PLAY),
-                unavailableReason = availability(episode.card))
+                unavailableReason = availability(episode.card), overview = episode.overview, progress = episode.progress)
         }, episodesLoading, episodesProblem, episodesCursor != null),
         episodeSummary = card?.episodes?.collected?.let { "已收录 $it 集" },
         problem = detailProblem, loading = detailLoading || data == null && detailProblem == null,
@@ -1004,6 +1030,19 @@ internal fun poster(card: MediaCatalogCard): MediaPoster = MediaPoster(
     primaryRating = card.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) },
     availability = availability(card),
 )
+
+private fun detailSummary(card: MediaCatalogCard, detail: MediaItemDetail?): String {
+    val countries = card.countries.ifEmpty {
+        detail?.fields?.get("country")?.values?.let(::phoneMediaGenreLabels).orEmpty()
+    }.filter(String::isNotBlank).joinToString("/")
+    val year = card.year?.toString()
+    return listOfNotNull(
+        if (year != null && countries.isNotEmpty()) "$year($countries)" else year ?: countries.takeIf(String::isNotBlank),
+        detail?.fields?.get("genre")?.values?.let { phoneMediaGenreLabels(it).joinToString(" · ").takeIf(String::isNotBlank) },
+        "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW },
+        "未匹配".takeIf { card.matchState == MediaCatalogMatchState.UNMATCHED },
+    ).joinToString("  ")
+}
 
 private fun summary(card: MediaCatalogCard, detail: MediaItemDetail?) = listOfNotNull(
     card.year?.toString(),

@@ -42,6 +42,7 @@ internal data class PhoneMediaDisplayPreferences(
     val showTechnical: Boolean = true,
     val showExternalLinks: Boolean = true,
     val showFiles: Boolean = true,
+    val episodeNumbers: Boolean = false,
 ) {
     fun isHomeSectionVisible(section: PhoneMediaHomeSection): Boolean = section !in hiddenHomeSections
 
@@ -98,6 +99,7 @@ private const val KEY_RATINGS = "detail_ratings"
 private const val KEY_TECHNICAL = "detail_technical"
 private const val KEY_EXTERNAL = "detail_external"
 private const val KEY_FILES = "detail_files"
+private const val KEY_EPISODE_NUMBERS = "episode_numbers"
 
 internal class PhoneMediaPreferenceSync {
     val writes = Mutex()
@@ -149,6 +151,7 @@ internal fun readPhoneMediaDisplayPreferences(values: Map<String, *>): PhoneMedi
         density = PhoneMediaDensity.entries.firstOrNull { it.name == values[KEY_DENSITY] } ?: PhoneMediaDensity.COMFORTABLE,
         showOverview = flag(KEY_OVERVIEW), showCredits = flag(KEY_CREDITS), showRatings = flag(KEY_RATINGS),
         showTechnical = flag(KEY_TECHNICAL), showExternalLinks = flag(KEY_EXTERNAL), showFiles = flag(KEY_FILES),
+        episodeNumbers = values[KEY_EPISODE_NUMBERS] as? Boolean ?: false,
     )
 }
 
@@ -187,6 +190,7 @@ private fun displayChanges(
     if (old.showTechnical != new.showTechnical) put(KEY_TECHNICAL, new.showTechnical)
     if (old.showExternalLinks != new.showExternalLinks) put(KEY_EXTERNAL, new.showExternalLinks)
     if (old.showFiles != new.showFiles) put(KEY_FILES, new.showFiles)
+    if (old.episodeNumbers != new.episodeNumbers) put(KEY_EPISODE_NUMBERS, new.episodeNumbers)
     if (isNotEmpty() && ((raw[KEY_VERSION] as? Int) ?: 0) < DISPLAY_SCHEMA) put(KEY_VERSION, DISPLAY_SCHEMA)
 }
 
@@ -210,6 +214,7 @@ private fun applyDisplayFields(
     showTechnical = if (KEY_TECHNICAL in fields) desired.showTechnical else current.showTechnical,
     showExternalLinks = if (KEY_EXTERNAL in fields) desired.showExternalLinks else current.showExternalLinks,
     showFiles = if (KEY_FILES in fields) desired.showFiles else current.showFiles,
+    episodeNumbers = if (KEY_EPISODE_NUMBERS in fields) desired.episodeNumbers else current.episodeNumbers,
 )
 
 private fun SharedPreferences.Editor.putValue(key: String, value: Any?): SharedPreferences.Editor = when (value) {

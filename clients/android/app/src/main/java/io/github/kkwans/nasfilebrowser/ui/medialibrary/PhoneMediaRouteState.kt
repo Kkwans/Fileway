@@ -578,6 +578,7 @@ internal class PhoneMediaRouteState(
             }
             is MediaReadResult.Failure -> error(problem(result.error, "无法准备下载").message)
         }
+        val episodeTitles = episodes.associate { it.ref.itemId to it.card.title.trim() }
         val choices = plan.items.distinctBy { "${it.itemId}/${it.editionId}/${it.variantId}/${it.bindingId}" }
             .sortedWith(compareBy<MediaDownloadPlanEntry> { it.seasonNumber ?: -1 }.thenBy { it.episodeNumber ?: -1 }).map { entry ->
             val request = io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest(
@@ -588,10 +589,18 @@ internal class PhoneMediaRouteState(
                 seasonId = entry.seasonId, seasonNumber = entry.seasonNumber,
                 episodeNumber = entry.episodeNumber,
             )
-            PhoneMediaDownloadChoice(request,
-                listOfNotNull(entry.seasonNumber?.let { if (it == 0L) "特别篇" else "第 $it 季" }, entry.episodeNumber?.let { "第 $it 集" })
-                    .joinToString(" · ").ifBlank { card.title },
-                entry.editionName.ifBlank { entry.displayName }, entry.size)
+            val episodeLabel = entry.episodeNumber?.let { "第 $it 集" }
+            val episodeTitle = episodeTitles[entry.itemId]?.takeIf { it.isNotBlank() && it != episodeLabel }
+            val title = listOfNotNull(
+                entry.seasonNumber?.takeIf { !onlySeason }?.let { if (it == 0L) "特别篇" else "第 $it 季" },
+                episodeLabel, episodeTitle.takeIf { episodeLabel != null },
+            ).joinToString(" · ").ifBlank { card.title }
+            val knownVariant = variants.firstOrNull { variant ->
+                variant.ref.libraryId == series.libraryId && variant.ref.itemId == entry.itemId &&
+                    variant.editionId == entry.editionId && variant.variantId == entry.variantId && variant.bindingId == entry.bindingId &&
+                    variant.fileRevision == entry.fileRevision && variant.identityEpoch == entry.identityEpoch
+            }
+            PhoneMediaDownloadChoice(request, title, entry.editionName.ifBlank { entry.displayName }, entry.size, knownVariant?.resolution)
         }
         check(choices.isNotEmpty()) { "所选范围没有可下载的片源" }
         return PhoneMediaDownloadProposal(card.title, choices)

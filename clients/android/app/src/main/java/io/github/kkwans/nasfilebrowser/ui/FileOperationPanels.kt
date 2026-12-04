@@ -60,8 +60,10 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
     footer: (@Composable RowScope.() -> Unit)? = null,
     stableHeight: Boolean = false,
     backDescription: String = "返回文件详情",
+    headerDetail: String? = null,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = FileOperationSurface(title, onDismiss, canDismiss, back, sheet = true, footer, stableHeight, backDescription, content)
+) = FileOperationSurface(title, onDismiss, canDismiss, back, sheet = true, footer, stableHeight, backDescription, headerDetail, headerActions, content)
 
 @Composable internal fun FileOperationDialog(
     title: String,
@@ -69,13 +71,14 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
     canDismiss: Boolean = true,
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = FileOperationSurface(title, onDismiss, canDismiss, back = false, sheet = false, footer, false, "返回", content)
+) = FileOperationSurface(title, onDismiss, canDismiss, back = false, sheet = false, footer, false, "返回", null, null, content)
 
 /** Operation windows are bounded native floating dialogs. The body owns its one scroll container. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun FileOperationSurface(
     title: String, onDismiss: () -> Unit, canDismiss: Boolean, back: Boolean, sheet: Boolean,
-    footer: (@Composable RowScope.() -> Unit)?, stableHeight: Boolean, backDescription: String, content: @Composable ColumnScope.() -> Unit,
+    footer: (@Composable RowScope.() -> Unit)?, stableHeight: Boolean, backDescription: String,
+    headerDetail: String?, headerActions: (@Composable RowScope.() -> Unit)?, content: @Composable ColumnScope.() -> Unit,
 ) {
     val windowLayout = LocalFilewayWindowLayout.current
     val windowMotion = LocalFileOperationWindowMotion.current
@@ -164,6 +167,7 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                 .onSizeChanged { if (stableHeight && firstHeight == null && it.height > 0) firstHeight = it.height }
                 .filewayGlassFrame(panelShape),
             color = glassColor,
+            contentColor = FilewayTheme.colors.onSurface,
             shape = panelShape,
             tonalElevation = 0.dp,
         ) {
@@ -172,8 +176,14 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                     if (back) FilewayIconButton(::requestBack, enabled = canDismiss, modifier = Modifier.size(48.dp)) {
                         FilewayIcon(R.drawable.ic_arrow_back, backDescription, Modifier.size(22.dp))
                     }
-                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge,
+                            maxLines = if (headerDetail == null && headerActions == null) 2 else 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        headerDetail?.let { Text(it, style = FilewayTheme.text.metadata, maxLines = 1,
+                            color = FilewayTheme.colors.onSurfaceVariant, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                    }
+                    headerActions?.invoke(this)
                     if (!back) FilewayIconButton(::leave, enabled = canDismiss, modifier = Modifier.size(48.dp)) {
                         FilewayIcon(R.drawable.ic_close, "关闭$title", Modifier.size(22.dp))
                     }

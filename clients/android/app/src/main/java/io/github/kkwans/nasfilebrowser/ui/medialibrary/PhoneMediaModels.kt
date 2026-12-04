@@ -61,7 +61,7 @@ internal data class MediaDetailLink(val label: String, val url: String)
 internal data class MediaDetailFile(val id: String, val name: String, val summary: String)
 internal data class MediaEpisode(val id: String, val numberLabel: String, val title: String,
     val subtitle: String, val image: MediaArtwork? = null, val progress: Float? = null,
-    val playable: Boolean = true, val unavailableReason: String? = null)
+    val playable: Boolean = true, val unavailableReason: String? = null, val overview: String? = null)
 internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, val revision: String,
     val title: String, val originalTitle: String? = null, val metadata: String = "",
     val backdrop: MediaArtwork? = null, val poster: MediaArtwork? = null,
@@ -88,7 +88,8 @@ internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, 
     val files: List<MediaDetailFile> = emptyList(), val canDownload: Boolean = canSelectSources,
     val canOpenPeople: Boolean = true, val canOpenEpisodeDetails: Boolean = true,
     val canSelectEpisodeSources: Boolean = true, val canEditMetadata: Boolean = false,
-    val canRefreshMetadata: Boolean = false)
+    val canRefreshMetadata: Boolean = false,
+    val resumeProgress: Float? = null, val resumeLabel: String? = null)
 
 internal data class MediaSourceOption(val id: String, val editionId: String, val edition: String,
     val name: String, val library: String, val specifications: String, val audio: String? = null,
@@ -154,6 +155,7 @@ internal sealed interface PhoneMediaAction {
     data class SetFacetFilter(val filter: io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter) : PhoneMediaAction
     data class Sort(val sort: MediaCatalogSort) : PhoneMediaAction
     data class SetDensity(val density: PhoneMediaDensity) : PhoneMediaAction
+    data class SetEpisodeNumbers(val numbers: Boolean) : PhoneMediaAction
     data class SetShowFeatured(val show: Boolean) : PhoneMediaAction
     data class OpenItem(val id: String) : PhoneMediaAction
     data class Category(val id: String) : PhoneMediaAction

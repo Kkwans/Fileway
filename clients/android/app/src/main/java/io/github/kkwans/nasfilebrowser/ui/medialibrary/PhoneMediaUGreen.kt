@@ -62,6 +62,7 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     initialVideo: UGreenVideo? = null,
     onInitialVideoConsumed: () -> Unit = {},
     display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
+    onEpisodeNumbers: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -308,6 +309,7 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
             PhoneMediaDetail(state, imageLoader, onAction = { action ->
                 when (action) {
                     PhoneMediaAction.Back -> back()
+                    is PhoneMediaAction.SetEpisodeNumbers -> onEpisodeNumbers(action.numbers)
                     is PhoneMediaAction.Play -> {
                         val direct = if (action.kind == MediaTargetKind.EPISODE) current.files.firstOrNull { it.id.toString() == action.id }
                             else current.files.firstOrNull { it.id == selectedFileId } ?: current.files.singleOrNull()
