@@ -485,7 +485,7 @@ private fun phoneDownloadResolution(value: String?): String? {
             Spacer(Modifier.width(12.dp)); Text("正在读取可下载的集数与文件…", style = PhoneMediaType.secondary)
         }
         if (problem != null) MediaProblemCard(problem, onRetry)
-        feedback?.let { message -> FilewayStatusBanner(message,
+        feedback?.takeIf { feedbackError }?.let { message -> FilewayStatusBanner(message,
             if (feedbackError) FilewayStatusKind.ERROR else FilewayStatusKind.SUCCESS, onDismiss = { feedback = null }) }
         if (directoryState.accessible == false) Text("下载目录权限不可用，请在下载管理中重新选择目录。",
             style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.error)
