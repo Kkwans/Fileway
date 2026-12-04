@@ -28,7 +28,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
                 Text(if (output == ActiveVideoOutput.UNKNOWN) "正在确认输出 · 片源 $source" else output.label,
                     style = FilewayTheme.text.metadata, color = FilewayTheme.colors.onSurfaceVariant)
             }
-            PlayerRangeBadge(output, source)
+            PlayerRangeBadge(output)
         }
         Column(Modifier.fillMaxWidth().selectableGroup()) {
             @Composable fun mode(title: String, detail: String, selected: Boolean, available: Boolean, action: () -> Unit) {

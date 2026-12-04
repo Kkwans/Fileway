@@ -845,13 +845,13 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         { touch(); model.togglePlayback() },
                                         iconAlphaEnabled,
                                     )
-                                    PlayerRangeBadge(activeOutput, state.sourceDynamicRange, Modifier.padding(horizontal = 4.dp))
                                     PlayerIcon(
                                         R.drawable.ic_skip_next,
                                         "下一个视频",
                                         { touch(); model.nextMedia() },
                                         iconAlphaEnabled && queue?.hasNext == true,
                                     )
+                                    PlayerRangeBadge(activeOutput, Modifier.padding(horizontal = 4.dp))
                                 }
                                 val options: @Composable RowScope.() -> Unit = {
                                     val audioTitle = state.audio.firstOrNull { it.id == state.selectedAudio }?.title ?: "暂无音轨"
