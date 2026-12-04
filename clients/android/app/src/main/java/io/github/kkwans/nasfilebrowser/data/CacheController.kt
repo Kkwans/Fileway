@@ -10,6 +10,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.player.PlaybackCacheLimits
+import io.github.kkwans.nasfilebrowser.player.PlaybackCacheRetention
 import io.github.kkwans.nasfilebrowser.player.PlaybackCacheState
 import io.github.kkwans.nasfilebrowser.player.PlaybackStreamCache
 import kotlinx.coroutines.*
@@ -49,15 +50,19 @@ private fun readCacheSettings(context: Context): CacheSettings {
         p.getLong("image_mb", 1024), runCatching { ImageQuality.valueOf(p.getString("image_quality", "ORIGINAL")!!) }.getOrDefault(ImageQuality.ORIGINAL))
         .also { it.validate() }
 }
-// A single user budget covers both the Go transport's version-checked chunks
-// and Media3 prefetch. Retaining a small transport share keeps that contract.
+// One user budget covers version-checked transport chunks, video prefetch and
+// complete server subtitles. Retain the transport's per-chunk version contract.
 internal fun playbackTransportBudget(total: Long): Long {
     require(total >= 0L)
     return if (total == 0L) 0L else minOf(total, maxOf(CACHE_MB, minOf(32L * CACHE_MB, total / 16L)))
 }
 internal fun playbackPrefetchBudget(settings: CacheSettings): Long {
     val total = settings.playbackMB * CACHE_MB
-    return total - playbackTransportBudget(total)
+    return total - playbackTransportBudget(total) - playbackSubtitleBudget(settings)
+}
+internal fun playbackSubtitleBudget(settings: CacheSettings): Long {
+    val remaining = settings.playbackMB * CACHE_MB - playbackTransportBudget(settings.playbackMB * CACHE_MB)
+    return minOf(512L * CACHE_MB, remaining / 4, (remaining - CACHE_MB).coerceAtLeast(0))
 }
 private fun cacheCommand(context: Context, settings: CacheSettings) = JSONObject().put("op", "cache_configure")
     .put("cacheConfig", JSONObject().put("directory", File(context.filesDir, "media-cache").absolutePath)
@@ -89,12 +94,14 @@ class CacheController(private val context: Context, private val scope: Coroutine
     private val mutable = MutableStateFlow(CacheState())
     val state = mutable.asStateFlow()
     private val lock = Mutex()
+    internal val serverSubtitles = ServerSubtitleStore(context) { playbackSubtitleBudget(mutable.value.settings) }
     // The persisted playback_mb setting belongs to this controller. The
     // shared stream cache must neither read nor write its old limit preference.
     val playbackStreams = PlaybackStreamCache(context, scope, directoryName = "phone-video-streams",
         preferencesName = "phone-video-stream-cache", limits = PlaybackCacheLimits(
             defaultBytes = CacheSettings().playbackMB * CACHE_MB, minimumBytes = CACHE_MB,
-            maximumBytes = 10240L * CACHE_MB, fragmentBytes = CACHE_MB),
+            maximumBytes = 10240L * CACHE_MB, fragmentBytes = CACHE_MB,
+            retention = PlaybackCacheRetention(rewindMinutes = 30, exitMinutes = CacheSettings().cleanupHours * 60)),
         persistLimit = false, initialPrefetchEnabled = false)
     private val legacyPlayback = MutableStateFlow(0L to 0)
     // The index is owned by this controller and all access is under lock.
@@ -120,7 +127,7 @@ class CacheController(private val context: Context, private val scope: Coroutine
         initialize()
     }
     private fun updatePlaybackUsage(stream: PlaybackCacheState, legacy: Pair<Long, Int>) {
-        mutable.update { it.copy(playback = stream.usedBytes + legacy.first,
+        mutable.update { it.copy(playback = stream.usedBytes + legacy.first + serverSubtitles.usedBytes,
             protected = legacy.second + if (stream.clearing) 1 else 0,
             playbackPaused = stream.prefetchPaused, playbackClearing = stream.clearing,
             playbackPrefetchEnabled = stream.prefetchEnabled) }
@@ -134,6 +141,8 @@ class CacheController(private val context: Context, private val scope: Coroutine
                         val stored = withContext(Dispatchers.IO) { readCacheSettings(context) }
                         NativeTransport.call(cacheCommand(context, stored))
                         playbackStreams.applyRuntimeLimit(playbackPrefetchBudget(stored))
+                        playbackStreams.setRetentionConfirmed(exitMinutes = stored.cleanupHours * 60)
+                        serverSubtitles.trim(playbackSubtitleBudget(stored), stored.cleanupHours)
                         stored
                     }
                 }
@@ -175,6 +184,8 @@ class CacheController(private val context: Context, private val scope: Coroutine
                 try {
                     NativeTransport.call(cacheCommand(context, settings))
                     if (old.playbackMB != settings.playbackMB) playbackStreams.applyRuntimeLimit(playbackPrefetchBudget(settings))
+                    if (old.cleanupHours != settings.cleanupHours) playbackStreams.setRetentionConfirmed(exitMinutes = settings.cleanupHours * 60)
+                    serverSubtitles.trim(playbackSubtitleBudget(settings), settings.cleanupHours)
                     withContext(Dispatchers.IO) {
                         val ok = context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE).edit()
                             .putLong("thumbnail_mb", settings.thumbnailMB).putLong("playback_mb", settings.playbackMB)
@@ -189,6 +200,10 @@ class CacheController(private val context: Context, private val scope: Coroutine
                 } catch (failure: Exception) {
                     var rollbackFailed = false
                     try { NativeTransport.call(cacheCommand(context, old)) } catch (_: Exception) { rollbackFailed = true }
+                    if (old.cleanupHours != settings.cleanupHours) {
+                        try { playbackStreams.setRetentionConfirmed(exitMinutes = old.cleanupHours * 60) }
+                        catch (_: Exception) { rollbackFailed = true }
+                    }
                     if (old.playbackMB != settings.playbackMB) {
                         try {
                             playbackStreams.applyRuntimeLimit(playbackPrefetchBudget(old))
@@ -238,6 +253,7 @@ class CacheController(private val context: Context, private val scope: Coroutine
                 }
                 if (kind == "playback") {
                     playbackStreams.clear()
+                    serverSubtitles.trim(0, mutable.value.settings.cleanupHours)
                     val stats = NativeTransport.call(JSONObject().put("op", "cache_cleanup").put("clear", true)) as JSONObject
                     legacyPlayback.value = stats.optLong("bytes").coerceAtLeast(0L) to stats.optInt("protected").coerceAtLeast(0)
                     updatePlaybackUsage(playbackStreams.state.value, legacyPlayback.value)

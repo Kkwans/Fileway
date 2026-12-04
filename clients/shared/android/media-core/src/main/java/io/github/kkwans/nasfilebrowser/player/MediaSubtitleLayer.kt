@@ -85,6 +85,8 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
     @Volatile var collecting = false
         private set
     var showText: (List<Cue>) -> Unit = {}
+    var onVisibleBounds: ((android.graphics.Rect?) -> Unit)? = null
+    private var lastVisibleBounds: android.graphics.Rect? = null
     var failed: () -> Unit = {}
 
     private fun submit(onFailure: (() -> Unit)? = null, action: () -> Unit) = synchronized(submissions) {
@@ -431,7 +433,14 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        frame?.images?.forEach { entry -> entry.bitmap?.let { canvas.drawBitmap(it, entry.x.toFloat(), entry.y.toFloat(), paint) } }
+        var bounds: android.graphics.Rect? = null
+        frame?.images?.forEach { entry -> entry.bitmap?.let {
+            canvas.drawBitmap(it, entry.x.toFloat(), entry.y.toFloat(), paint)
+            val ink = subtitleBitmapVisibleRect(it)
+            val next = android.graphics.Rect(entry.x, entry.y + ink.top, entry.x + it.width, entry.y + ink.bottom)
+            if (bounds == null) bounds = next else bounds!!.union(next)
+        } }
+        if (bounds != lastVisibleBounds) { lastVisibleBounds = bounds; onVisibleBounds?.invoke(bounds) }
     }
     fun close() = synchronized(submissions) {
         if (!closed.compareAndSet(false, true)) return@synchronized

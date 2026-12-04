@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="42dp" android:height="18dp" android:viewportWidth="56" android:viewportHeight="23">
+    <!-- Original geometric HDR wordmark. No third-party certification or brand artwork. -->
+    <path android:pathData="M1,2 L5,2 L5,9 L12,9 L12,2 L16,2 L16,21 L12,21 L12,13 L5,13 L5,21 L1,21 Z M21,2 L28,2 C35,2 38,6 38,11.5 C38,17 35,21 28,21 L21,21 Z M25,6 L25,17 L28,17 C32,17 34,15 34,11.5 C34,8 32,6 28,6 Z M42,2 L49,2 C55,2 56,11 51,13 L55,21 L50,21 L46,14 L46,21 L42,21 Z M46,6 L46,10 L49,10 C51,10 51,6 49,6 Z"
+        android:fillType="evenOdd">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="23" android:type="linear">
+                <item android:offset="0" android:color="#FFF1C8" />
+                <item android:offset="0.45" android:color="#EABB79" />
+                <item android:offset="1" android:color="#C68B45" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

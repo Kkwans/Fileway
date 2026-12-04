@@ -49,7 +49,7 @@ data class PlaybackCacheLimits(
 }
 
 data class PlaybackCacheRetention(val rewindMinutes: Int, val exitMinutes: Int) {
-    init { require(rewindMinutes in 0..30 && exitMinutes in 0..1440) }
+    init { require(rewindMinutes in 0..30 && exitMinutes in 0..43200) }
 }
 
 data class PlaybackCacheState(val limitBytes:Long,val usedBytes:Long=0,val bytesPerSecond:Long=0,
@@ -74,7 +74,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     private val mutable=MutableStateFlow(PlaybackCacheState((if (persistLimit) prefs.getLong("limit",limits.defaultBytes) else limits.defaultBytes).coerceIn(limits.minimumBytes,limits.maximumBytes),
         retention = limits.retention?.let {
             PlaybackCacheRetention(prefs.getInt("rewindMinutes", it.rewindMinutes).coerceIn(0,30),
-                prefs.getInt("exitMinutes", it.exitMinutes).coerceIn(0,1440))
+                prefs.getInt("exitMinutes", it.exitMinutes).coerceIn(0,43200))
         }, prefetchEnabled = initialPrefetchEnabled))
     val state=mutable.asStateFlow()
     // The settings floor limits user input, while low disk space only limits the effective cache.
@@ -196,7 +196,9 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         if (limits.retention != null && !reading.opened.get()) {
                             // Expired data must not be revived by reopening before the timer runs.
                             if (readings.values.none { it.prefix == reading.prefix }) sweepRetainedLocked(cache)
-                            retentionPrefs.edit().putLong(reading.prefix, 0).apply()
+                            // A process death has no retirement callback. Keep a
+                            // real last-use timestamp rather than an unowned zero.
+                            retentionPrefs.edit().putLong(reading.prefix, System.currentTimeMillis()).commit()
                         }
                         synchronized(reading){reading.readers++;registered=true}
                         readings[reading.serial]=reading
@@ -667,7 +669,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     else synchronized(lifecycle) {
                         readings.remove(reading.serial, reading)
                         if (readings.values.none { it.prefix == reading.prefix }) {
-                            retentionPrefs.edit().putLong(reading.prefix, reading.retiredAtMs).apply()
+                            retentionPrefs.edit().putLong(reading.prefix, reading.retiredAtMs).commit()
                         }
                         sweepRetainedLocked(reading.cache)
                     }

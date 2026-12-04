@@ -58,7 +58,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
 /** Official reference: restrained chrome, cover-led content and compact directory entries. */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun BrowserScreen(model: ClientModel, state: ClientState) {
+@Composable internal fun BrowserScreen(model: ClientModel, state: ClientState, onOpenLocalVideo: () -> Unit) {
     val colors = FilewayTheme.colors
     val layout = state.fileLayout
     val tags by model.tags.state.collectAsStateWithLifecycle()
@@ -266,6 +266,7 @@ Column(Modifier.fillMaxSize()) {
                                 add(FilewayMenuEntry("upload", "上传文件", R.drawable.ic_upload, enabled = canUpload))
                                 add(FilewayMenuEntry("uploadFolder", "上传文件夹", R.drawable.ic_folder, enabled = canUpload))
                             }
+                            add(FilewayMenuEntry("localVideo", "播放本机视频", R.drawable.media_ic_play))
                             add(FilewayMenuEntry("refresh", "刷新", R.drawable.ic_refresh))
                         }, onItemClick = { item ->
                             browserMenu = false
@@ -274,6 +275,7 @@ Column(Modifier.fillMaxSize()) {
                                     catch (_: Exception) { model.uploads.cancelSelection(); model.uploads.reportError("无法打开系统文件选择器") }
                                 "uploadFolder" -> if (model.beginUploadSelection()) try { uploadFolder.launch(null) }
                                     catch (_: Exception) { model.uploads.cancelSelection(); model.uploads.reportError("无法打开系统文件夹选择器") }
+                                "localVideo" -> onOpenLocalVideo()
                                 "refresh" -> { model.retry(); model.tags.refresh() }
                                 "select" -> { selecting = true; selected = emptySet(); batchKind = "" }
                             }

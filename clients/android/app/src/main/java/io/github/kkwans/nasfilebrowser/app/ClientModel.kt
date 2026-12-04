@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.async
 import coil3.ImageLoader
 import coil3.memory.MemoryCache
 import coil3.request.allowHardware
@@ -98,6 +99,11 @@ private data class CatalogSelection(
     val fromStart: Boolean, val checkpoint: MediaCatalogContinue?, val displayTitle: String,
 )
 
+// A system-selected document is an independent playback source, never a download
+// record or a server resource. Its URI grant is kept only for the current task.
+private data class DeviceVideo(val uri: android.net.Uri, val file: ResourceRef,
+    val factory: androidx.media3.datasource.DataSource.Factory)
+
 internal fun catalogPlaybackDisplayName(fileName: String, workTitle: String?): String =
     workTitle?.trim()?.takeIf(String::isNotEmpty) ?: fileName
 private sealed interface DecoderSubtitleSource {
@@ -109,12 +115,13 @@ private sealed interface DecoderSubtitleSource {
 }
 private data class DecoderReopen(val player: DecoderRestore, val remoteIdentity: String?,
     val local: DownloadRecord?, val sources: List<DecoderSubtitleSource>,
-    val picture: VideoPictureAdjustments? = null)
+    val picture: VideoPictureAdjustments? = null, val device: DeviceVideo? = null)
 
 private data class PicturePlaybackSource(
     val request: Long, val epoch: Long, val selectedKey: String,
     val bound: SessionContext?, val remote: PlaybackBinding?, val catalog: CatalogMediaBinding?,
     val catalogSelection: CatalogSelection?, val local: DownloadRecord?, val temporary: TemporaryMediaBinding?,
+    val device: DeviceVideo?,
     val url: String, val factory: androidx.media3.datasource.DataSource.Factory?,
 )
 
@@ -375,6 +382,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var playback: PlaybackBinding? = null
     private var localPlayback: DownloadRecord? = null
     private var localPlaybackFactory: androidx.media3.datasource.DataSource.Factory? = null
+    private var deviceVideo: DeviceVideo? = null
+    private val localVideoPickerInstance = java.util.UUID.randomUUID().toString()
     private var pictureReopenJob: Job? = null
     private var picturePendingRestore: PicturePendingRestore? = null
     private var temporaryMedia: TemporaryMediaBinding? = null
@@ -426,12 +435,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val fileOperations = FileOperationsController(viewModelScope, { context === it && generation == it.generation }, ::resourceRenamed, ::resourceTransferFinished,
         { bound, _ -> if (context === bound && generation == bound.generation) { transferRefreshPending = true; refreshTransferDirectoryIfVisible() } }, ::resourcesBatchRenamed)
     val storageTools = StorageToolsController(viewModelScope) { context === it && generation == it.generation }
+    private var automaticSubtitleRestore: Job? = null
+    private var automaticSubtitleEpoch: Long? = null
+    private var serverSubtitleSelectionRequest = 0L
     init {
         player.picturePipelineFailure = ::recoverPicturePipeline
+        player.sdrToneMappingFallback = ::fallbackSdrToneMapping
         player.externalSubtitleReady = { key, url, name ->
             // Server sources are registered before import. The existing system picker
             // calls NativePlayer directly, so register its accepted URI here.
-            if ((playback != null || localPlayback != null || catalogPlayback != null || temporaryMedia != null) && key !in subtitleSources && android.net.Uri.parse(url).scheme == "content")
+            if ((playback != null || localPlayback != null || deviceVideo != null || catalogPlayback != null || temporaryMedia != null) && key !in subtitleSources && android.net.Uri.parse(url).scheme == "content")
                 subtitleSources[key] = DecoderSubtitleSource.Local(key, name, url)
         }
         viewModelScope.launch { state.collect { syncLibraryObservers() } }
@@ -478,6 +491,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }
         player.checkpoint = { saveProgress() }
+        observeServerSubtitleChoice()
         val expected = generation
         startupJob = viewModelScope.launch {
             try {
@@ -700,8 +714,91 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var catalogPlayback: CatalogMediaBinding? = null
     private var catalogSelection: CatalogSelection? = null
 
+    fun isDeviceVideo(file: ResourceRef): Boolean = deviceVideo?.file?.mediaKey == file.mediaKey
+
     fun isTemporaryContent(file: ResourceRef): Boolean =
-        temporaryMedia?.file?.mediaKey == file.mediaKey || isCatalogContent(file)
+        temporaryMedia?.file?.mediaKey == file.mediaKey || isCatalogContent(file) || isDeviceVideo(file)
+
+    /** A result from an older picker cannot replace a subsequently opened video. */
+    fun localVideoPickerToken(): String = "$localVideoPickerInstance/$mediaRequest"
+
+    fun localVideoPickerFailed() {
+        mutable.value = mutable.value.copy(notice = "无法打开系统文件选择器，请检查文件管理器")
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun selectedLocalVideo(uri: android.net.Uri?, token: String?) {
+        if (uri == null || token == null) return
+        val sameInstance = token.substringBeforeLast('/') == localVideoPickerInstance
+        if (sameInstance && token != localVideoPickerToken() || !sameInstance && mutable.value.selected != null) {
+            mutable.value = mutable.value.copy(notice = "播放来源已变化，请重新选择本机视频")
+            return
+        }
+        if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
+            mutable.value = mutable.value.copy(notice = "请选择系统文件管理器中的视频")
+            return
+        }
+        val file = ResourceRef("device-video:${java.util.UUID.randomUUID()}", "", "本机视频", false, "video", 0)
+        val source = DeviceVideo(uri, file, androidx.media3.datasource.DefaultDataSource.Factory(getApplication()))
+        openDeviceVideo(source, autoplay = true)
+    }
+
+    private fun openDeviceVideo(source: DeviceVideo, autoplay: Boolean, decoderRestore: DecoderReopen? = null) {
+        startupJob?.cancel()
+        search.close(); operation?.cancel(); documents.close()
+        val request = ++mediaRequest
+        pendingOpenFromPlayer = mutable.value.selected != null
+        pendingMediaOpen = request
+        endPlayback()
+        deviceVideo = source
+        mutable.value = mutable.value.copy(startupPending = false, selected = source.file, image = null, mediaQueue = null,
+            busy = true, stage = "正在打开本机视频", error = null, progressStatus = null)
+        operation = viewModelScope.launch {
+            try {
+                mediaClosing?.join()
+                val file = withContext(Dispatchers.IO) {
+                    localVideoMetadata(getApplication<Application>().contentResolver, source.uri, source.file.path)
+                }
+                currentCoroutineContext().ensureActive()
+                if (mediaRequest != request || deviceVideo !== source) return@launch
+                val prepared = source.copy(file = file)
+                deviceVideo = prepared
+                mutable.value = mutable.value.copy(selected = file, busy = false, stage = "", progressStatus = null)
+                val restore = decoderRestore?.takeIf {
+                    val previous = it.device
+                    previous != null && previous.uri == source.uri && previous.file.mediaKey == source.file.mediaKey
+                }
+                var pictureFallbackStarted = false
+                if (restore != null) {
+                    try {
+                        player.openRestoring(source.uri.toString(), restore.player, foreground && autoplay,
+                            playbackPreferences.videoDecodePolicy.value, source.factory,
+                            picture = restore.picture, pictureTransition = restore.picture != null)
+                        if (restore.picture != null) picturePendingRestore = PicturePendingRestore(request, player.state.value.mediaGeneration, restore)
+                    } catch (failure: PicturePipelineSetupException) {
+                        if (restore.picture == null) throw failure
+                        val epoch = player.state.value.mediaGeneration
+                        picturePendingRestore = PicturePendingRestore(request, epoch, restore)
+                        if (!recoverPicturePipeline(epoch)) throw failure
+                        pictureFallbackStarted = true
+                    }
+                } else {
+                    player.open(source.uri.toString(), 0, foreground && autoplay,
+                        playbackPreferences.videoDecodePolicy.value, source.factory)
+                    if (decoderRestore != null) player.reportDecoderRestoreError(player.state.value.mediaGeneration,
+                        "本机媒体来源已变化，未应用旧的解码切换恢复状态")
+                }
+                pendingMediaOpen = null; pendingOpenFromPlayer = false
+                if (restore != null && !pictureFallbackStarted) restoreDecoderSubtitles(restore, request, player.state.value.mediaGeneration)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (mediaRequest == request) {
+                    pendingMediaOpen = null; pendingOpenFromPlayer = false
+                    mutable.value = mutable.value.copy(busy = false, stage = "", error = "无法读取本机视频，请检查文件是否可用或重新选择")
+                }
+            }
+        }
+    }
 
     internal fun isCatalogContent(file: ResourceRef): Boolean =
         catalogSelection != null && mutable.value.selected?.mediaKey == file.mediaKey
@@ -1011,26 +1108,29 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     fun nextMedia() { mutable.value.mediaQueue?.let { navigateMedia(it.index + 1) } }
     fun retryPlayback() {
         catalogSelection?.let { openCatalogVideo(it.repository, it.variant, it.fromStart, it.checkpoint); return }
+        deviceVideo?.let { openDeviceVideo(it, autoplay = true); return }
         val file = mutable.value.selected ?: return
         openQueued(file, mutable.value.mediaQueue)
     }
     suspend fun changeVideoDecoder(value: VideoDecodePolicy) {
         val local = localPlayback
         val binding = playback
-        if (local == null && binding == null) return
+        val device = deviceVideo
+        if (local == null && binding == null && device == null) return
         val request = mediaRequest
         val mediaGeneration = player.state.value.mediaGeneration
         val queue = mutable.value.mediaQueue
         playbackPreferences.saveVideoDecodePolicy(value)
         if (request != mediaRequest || mediaGeneration != player.state.value.mediaGeneration ||
-            localPlayback !== local || playback !== binding || binding != null && context !== binding.context) return
+            localPlayback !== local || playback !== binding || deviceVideo !== device || binding != null && context !== binding.context) return
         // Capture after the acknowledged preference write. Never use persisted history
         // or an unconfirmed seek request as this intentional reopen's checkpoint.
         val snapshot = player.decoderRestoreSnapshot() ?: return
         val restore = DecoderReopen(snapshot, binding?.identity, local,
             snapshot.externalSources.keys.mapNotNull(subtitleSources::get),
-            player.pictureState.value.takeIf { it.phase == VideoPicturePhase.ACTIVE }?.adjustments)
-        openQueued(local?.let(::downloadRef) ?: binding!!.file, queue, snapshot.wantsPlay, restore)
+            player.pictureState.value.takeIf { it.phase == VideoPicturePhase.ACTIVE }?.adjustments, device)
+        if (device != null) openDeviceVideo(device, snapshot.wantsPlay, restore)
+        else openQueued(local?.let(::downloadRef) ?: binding!!.file, queue, snapshot.wantsPlay, restore)
     }
 
     private fun pictureSource(epoch: Long): PicturePlaybackSource? {
@@ -1040,8 +1140,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val catalog = catalogPlayback
         val local = localPlayback
         val temporary = temporaryMedia
+        val device = deviceVideo
         if (temporary != null) return null
-        if (listOf(raw != null, catalog != null, local != null).count { it } != 1) return null
+        if (listOf(raw != null, catalog != null, local != null, device != null).count { it } != 1) return null
         val bound = raw?.context ?: context
         if (bound != null && !sessionCurrent(bound)) return null
         if (local != null && bound != null && bound.account.key != local.accountKey) return null
@@ -1052,23 +1153,25 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             raw != null -> lease.takeIf(String::isNotBlank)
             catalog != null -> catalog.connection.url
             local != null -> android.net.Uri.Builder().scheme("fileway-download").authority(local.id).appendPath(local.name).build().toString()
+            device != null -> device.uri.toString()
             else -> null
         } ?: return null
         val factory = when {
             raw != null -> raw.sourceFactory
             catalog != null -> catalog.sourceFactory
             local != null -> localPlaybackFactory ?: return null
+            device != null -> device.factory
             else -> return null
         }
         return PicturePlaybackSource(mediaRequest, epoch, selected.mediaKey, bound, raw, catalog,
-            selectedCatalog, local, temporary, url, factory)
+            selectedCatalog, local, temporary, device, url, factory)
     }
 
     private fun pictureSourceCurrent(source: PicturePlaybackSource): Boolean {
         if (mediaRequest != source.request || player.state.value.mediaGeneration != source.epoch ||
             mutable.value.selected?.mediaKey != source.selectedKey || context !== source.bound ||
             playback !== source.remote || catalogPlayback !== source.catalog || catalogSelection !== source.catalogSelection ||
-            temporaryMedia !== source.temporary) return false
+            temporaryMedia !== source.temporary || deviceVideo !== source.device) return false
         if (source.bound != null && !sessionCurrent(source.bound)) return false
         if (source.local == null && localPlayback != null || source.local != null &&
             localPlayback?.let { samePictureLocalIdentity(source.local, it) } != true) return false
@@ -1076,6 +1179,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             source.remote != null -> lease == source.url && source.remote.sourceFactory === source.factory
             source.catalog != null -> source.catalog.connection.url == source.url && source.catalog.sourceFactory === source.factory
             source.local != null -> localPlaybackFactory === source.factory
+            source.device != null -> source.device.uri.toString() == source.url && source.device.factory === source.factory
             else -> source.temporary?.asset?.url == source.url
         }
     }
@@ -1089,6 +1193,13 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             val current = ClientDatabase.get(getApplication()).downloads().get(original.id)
             check(current != null && samePictureLocalIdentity(original, current)) { "本机视频版本已变化" }
         }
+        source.device?.let { original ->
+            withContext(Dispatchers.IO) {
+                val descriptor = getApplication<Application>().contentResolver.openAssetFileDescriptor(original.uri, "r")
+                    ?: error("本机视频不可用")
+                descriptor.use { }
+            }
+        }
     }
 
     private fun pictureRestore(source: PicturePlaybackSource): DecoderReopen? {
@@ -1096,7 +1207,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val prior = picturePendingRestore?.takeIf { it.request == source.request && it.epoch == source.epoch }?.restore
         val priorSources = prior?.sources.orEmpty().associateBy { it.key }
         return DecoderReopen(snapshot, source.remote?.identity, source.local,
-            snapshot.externalSources.keys.mapNotNull { subtitleSources[it] ?: priorSources[it] })
+            snapshot.externalSources.keys.mapNotNull { subtitleSources[it] ?: priorSources[it] }, device = source.device)
     }
 
     /** Explicit opt-in; a renderer-only reopen keeps the currently admitted source and its lease. */
@@ -1146,9 +1257,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    /** A decoder that did not produce SDR may retry once using the same source and state. */
+    private fun fallbackSdrToneMapping(epoch: Long): Boolean {
+        val source = pictureSource(epoch) ?: return false
+        val restore = pictureRestore(source) ?: return false
+        val previous = player.pictureState.value
+        player.beginPictureTransition(enabled = false)
+        startPictureReopen(source, null, previous, fallback = false, captured = restore, toneMapping = true, useGl = true)
+        return true
+    }
+
     private fun startPictureReopen(source: PicturePlaybackSource, target: VideoPictureAdjustments?,
         previous: VideoPictureState, fallback: Boolean, captured: DecoderReopen? = null,
-        toneMapping: Boolean = player.sdrToneMappingRequested.value) {
+        toneMapping: Boolean = player.sdrToneMappingRequested.value, useGl: Boolean = false) {
         pictureReopenJob?.cancel()
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             var reopening = false
@@ -1161,7 +1282,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 if (!pictureSourceCurrent(source)) return@launch
                 if (!foreground) pictureForeground.first { it }
                 if (!pictureSourceCurrent(source)) return@launch
-                if (!fallback && !player.state.value.canSavePosition) {
+                if (!fallback && !(useGl && captured != null) && !player.state.value.canSavePosition) {
                     player.cancelPictureTransition(previous, "播放位置尚未确认，请稍后再试")
                     return@launch
                 }
@@ -1180,7 +1301,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 try {
                     reopening = true
                     player.openRestoring(source.url, restore.player, restore.player.wantsPlay,
-                        policy, source.factory, picture = target, pictureTransition = true, requestSdr = toneMapping)
+                        policy, source.factory, picture = target, pictureTransition = true, requestSdr = toneMapping, sdrUseGl = useGl)
                     val nextEpoch = player.state.value.mediaGeneration
                     check(nextEpoch > source.epoch) { "播放器代次未更新" }
                     if (source.catalog != null && !source.catalog.progress.rebind(source.catalog.connection, source.epoch, nextEpoch)) {
@@ -1198,13 +1319,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             catch (failure: Exception) {
                 val currentEpoch = player.state.value.mediaGeneration
                 val retry = source.copy(epoch = currentEpoch)
-                if (failure is PicturePipelineSetupException && reopening && target != null && !fallback &&
+                if (failure is PicturePipelineSetupException && reopening && (target != null || useGl) && !fallback &&
                     currentEpoch > source.epoch && pictureSourceCurrent(retry)) {
                     if (source.catalog != null && !source.catalog.progress.rebind(source.catalog.connection, source.epoch, currentEpoch)) {
                         player.failPictureTransition("播放会话已变化，请重新打开视频")
                     } else {
+                        if (useGl) player.reportSdrToneMappingFailure("SDR 兼容模式不可用，正在恢复原画")
                         player.beginPictureTransition(enabled = false, error = "画面处理失败")
-                        startPictureReopen(retry, null, previous, fallback = true, captured = prepared)
+                        startPictureReopen(retry, null, previous, fallback = true, captured = prepared,
+                            toneMapping = if (useGl) false else toneMapping)
                     }
                 } else if (pictureSourceCurrent(if (reopening && currentEpoch > source.epoch) retry else source)) {
                     if (fallback || reopening) player.failPictureTransition("无法重建播放器，请重新打开视频")
@@ -1551,9 +1674,23 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }, progress)
     }
+    private fun downloadHasServerSubtitlePath(item: DownloadRecord): Boolean =
+        item.path.startsWith('/') && (item.wirePath.isEmpty() && !item.path.contains('\uFFFD') || item.wirePath.startsWith('/'))
+
     private fun subtitleSourceContext(): SessionContext? {
-        playback?.let { return it.context.takeIf { bound -> context === bound } }
+        fun usable(bound: SessionContext) = sessionCurrent(bound) && mutable.value.connected &&
+            bound.api.sessionHealth.value?.code == null && bound.account.profileId == bound.profile.id &&
+            bound.account.sourceRevision == bound.profile.sourceRevision && bound.account.userId == bound.api.identity.id
+        playback?.let { return it.context.takeIf(::usable) }
         val bound = context ?: return null
+        if (!usable(bound)) return null
+        // A user may explicitly pair a local video with a subtitle from the
+        // currently authenticated server. The selected subtitle is verified there.
+        if (deviceVideo != null) return bound
+        localPlayback?.let { item ->
+            return bound.takeIf { item.accountKey == it.account.key &&
+                item.profileId == it.profile.id && item.sourceRevision == it.profile.sourceRevision }
+        }
         val selection = catalogSelection ?: return null
         if (catalogPlayback == null) return null
         val account = selection.repository.scope.account
@@ -1561,6 +1698,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             account.accountKey == it.account.key && account.userId == it.api.identity.id }
     }
     val canBrowseServerSubtitles: Boolean get() = subtitleSourceContext() != null
+    val subtitleServerFile: ResourceRef? get() {
+        if (subtitleSourceContext() == null) return null
+        val root = ResourceRef("/", "/", "服务器", true, "folder", 0)
+        if (deviceVideo != null || catalogSelection != null) return root
+        return localPlayback?.let { if (downloadHasServerSubtitlePath(it)) downloadRef(it) else root } ?: playback?.file
+    }
+    val serverSubtitleUnavailableReason: String? get() {
+        if (canBrowseServerSubtitles) return null
+        if (deviceVideo != null) return "连接服务器后可为本机视频选择服务器字幕"
+        val item = localPlayback
+        if (item != null) return "请连接下载时使用的服务器和账号"
+        return if (!mutable.value.connected) "请先连接服务器" else "当前视频没有可用的服务器字幕来源"
+    }
 
     suspend fun subtitleFiles(path: String, wirePath: String): List<ResourceRef> {
         val bound = subtitleSourceContext() ?: error("当前视频没有可用的服务器字幕来源")
@@ -1576,6 +1726,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     suspend fun addExternalSubtitle(file: ResourceRef) {
         require(!file.directory && isExternalSubtitle(file.name)) { "请选择支持的字幕文件" }
+        val choiceRequest = ++serverSubtitleSelectionRequest
+        val choiceRevision = player.subtitleChoiceRevision
         val bound = subtitleSourceContext() ?: error("当前视频没有可用的服务器字幕来源")
         check(player.canAddExternalSubtitle) { "视频仍在加载，请稍后重试添加字幕" }
         val request = mediaRequest
@@ -1584,9 +1736,31 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             subtitleSourceContext() === bound && context === bound
         val verified = subtitleVersion(bound, file)
         check(current()) { "播放来源已切换" }
-        val source = DecoderSubtitleSource.Server(java.util.UUID.randomUUID().toString(), file.name,
+        check(choiceRequest == serverSubtitleSelectionRequest && player.subtitleChoiceRevision == choiceRevision) { "字幕选择已变化" }
+        val source = DecoderSubtitleSource.Server(serverSubtitleSourceKey(bound, verified), file.name,
             bound, verified, "${verified.size}/${verified.modified}")
-        if (!importServerSubtitle(source, selectOnReady = true, ::current)) {
+        // Leaving the picker must not cancel a video-owned progressive read.
+        // Explicit cancel, source changes and player disposal still cancel it.
+        val imported = viewModelScope.async {
+            val movie = serverSubtitleMediaKey()
+            val previous = movie?.let { cache.serverSubtitles.selected(it) }
+            check(current() && choiceRequest == serverSubtitleSelectionRequest && player.subtitleChoiceRevision == choiceRevision) { "字幕选择已变化" }
+            if (movie != null) try { cache.serverSubtitles.remember(movie, verified) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { mutable.value = mutable.value.copy(notice = "字幕选择未能保存，下次需要重新选择") }
+            try {
+                val result = importServerSubtitle(source, selectOnReady = true, ::current, selectionRevision = choiceRevision)
+                if (!result && current() && movie != null && choiceRequest == serverSubtitleSelectionRequest &&
+                    player.subtitleChoiceRevision <= choiceRevision + 1) cache.serverSubtitles.remember(movie, previous?.file)
+                result
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (current() && movie != null && choiceRequest == serverSubtitleSelectionRequest &&
+                    player.subtitleChoiceRevision <= choiceRevision + 1) runCatching { cache.serverSubtitles.remember(movie, previous?.file) }
+                throw failure
+            }
+        }.await()
+        if (!imported) {
             val message = player.state.value.operationError ?: "播放器未能加载字幕，请重试"
             player.clearOperationError(message)
             error(message)
@@ -1600,8 +1774,74 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         require(!metadata.optBoolean("isDir") && metadata.has("size") && metadata.has("modified")) { "无法确认字幕文件版本" }
         return file.copy(size = metadata.getLong("size"), modified = metadata.getString("modified"))
     }
+    private fun serverSubtitleMediaKey(): String? {
+        deviceVideo?.let { local ->
+            val owner = subtitleSourceContext()?.owner ?: return null
+            return "$owner/device/${cache.serverSubtitles.key(local.uri.toString())}/${local.file.size}/${local.file.name}"
+        }
+        playback?.let { return "${it.context.owner}/file/${it.file.wirePath.ifEmpty { it.file.path }}/${it.identity}" }
+        localPlayback?.let { return "${it.accountKey}/download/${it.id}/${DownloadPlaybackProgress.sourceIdentity(it)}" }
+        val selected = catalogSelection ?: return null
+        val bound = subtitleSourceContext() ?: return null
+        val v = selected.variant
+        return "${bound.owner}/catalog/${v.ref.libraryId}/${v.ref.itemId}/${v.variantId}/${v.fileRevision}/${v.identityEpoch}/${v.mappingRevision}"
+    }
+    private fun serverSubtitleSourceKey(bound: SessionContext, file: ResourceRef) = cache.serverSubtitles.key(
+        "${bound.owner}\u0000${file.wirePath.ifEmpty { file.path }}\u0000${file.size}/${file.modified}")
+    private fun observeServerSubtitleChoice() {
+        viewModelScope.launch {
+            var generationSeen = -1L
+            var selectedSeen = Int.MIN_VALUE
+            player.state.collect { value ->
+                if (value.mediaGeneration != generationSeen) {
+                    generationSeen = value.mediaGeneration; selectedSeen = Int.MIN_VALUE
+                    automaticSubtitleRestore?.cancel()
+                    val epoch = value.mediaGeneration
+                    automaticSubtitleEpoch = epoch
+                    val revision = player.subtitleChoiceRevision
+                    automaticSubtitleRestore = viewModelScope.launch {
+                        try {
+                            player.state.first { it.mediaGeneration != epoch || it.firstFrameRendered || it.error != null }
+                            if (player.state.value.mediaGeneration != epoch || player.state.value.error != null ||
+                                player.subtitleChoiceRevision != revision || player.wantsDecoderSubtitleRestore(epoch)) return@launch
+                            val scope = serverSubtitleMediaKey() ?: return@launch
+                            val saved = cache.serverSubtitles.selected(scope) ?: return@launch
+                            val bound = subtitleSourceContext() ?: return@launch
+                            if (player.state.value.mediaGeneration != epoch || player.subtitleChoiceRevision != revision) return@launch
+                            val request = mediaRequest
+                            val verified = subtitleVersion(bound, saved.file)
+                            if (verified.size != saved.file.size || verified.modified != saved.file.modified) {
+                                mutable.value = mutable.value.copy(notice = "上次选择的字幕已变化，请重新选择")
+                                return@launch
+                            }
+                            fun current() = mediaRequest == request && player.state.value.mediaGeneration == epoch &&
+                                subtitleSourceContext() === bound && serverSubtitleMediaKey() == scope
+                            if (!current() || player.subtitleChoiceRevision != revision) return@launch
+                            val source = DecoderSubtitleSource.Server(serverSubtitleSourceKey(bound, verified), verified.name,
+                                bound, verified, "${verified.size}/${verified.modified}")
+                            importServerSubtitle(source, true, ::current, selectionRevision = revision)
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { if (player.state.value.mediaGeneration == epoch)
+                            mutable.value = mutable.value.copy(notice = "上次选择的服务器字幕暂时无法恢复，可在字幕中重试") }
+                        finally { if (automaticSubtitleEpoch == epoch) { automaticSubtitleEpoch = null; selectedSeen = player.state.value.selectedSubtitle } }
+                    }
+                    return@collect
+                }
+                if (automaticSubtitleEpoch == value.mediaGeneration || !value.firstFrameRendered || value.subtitleLoading ||
+                    value.pendingSubtitle != null || player.wantsDecoderSubtitleRestore(value.mediaGeneration) || value.selectedSubtitle == selectedSeen) return@collect
+                val scope = serverSubtitleMediaKey() ?: return@collect
+                selectedSeen = value.selectedSubtitle
+                val sourceKey = player.importedSubtitleIdentity(value.selectedSubtitle)?.sourceKey
+                val source = sourceKey?.let(subtitleSources::get) as? DecoderSubtitleSource.Server
+                if (source != null && source.bound !== subtitleSourceContext()) return@collect
+                try { cache.serverSubtitles.remember(scope, source?.file) }
+                catch (_: Exception) { mutable.value = mutable.value.copy(notice = "字幕选择未能保存，下次需要重新选择") }
+            }
+        }
+    }
+
     private suspend fun importServerSubtitle(source: DecoderSubtitleSource.Server, selectOnReady: Boolean,
-        current: () -> Boolean, expectedVersion: String? = null): Boolean {
+        current: () -> Boolean, expectedVersion: String? = null, selectionRevision: Long? = null): Boolean {
         check(current() && sessionCurrent(source.bound)) { "字幕来源已切换" }
         val version = subtitleVersion(source.bound, source.file)
         check(current() && "${version.size}/${version.modified}" == source.identity) { "字幕文件版本已变化" }
@@ -1611,12 +1851,45 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         try {
             currentCoroutineContext().ensureActive()
             check(current() && sessionCurrent(source.bound)) { "字幕来源已切换" }
+            check(selectionRevision == null || selectionRevision == player.subtitleChoiceRevision) { "字幕选择已变化" }
             subtitleSources[source.key] = source
-            val imported = withTimeoutOrNull(60_000) {
-                player.importSubtitle(url, source.name, source.key, selectOnReady, expectedVersion)
-            } == true
+            val sup = source.name.substringAfterLast('.', "").equals("sup", true)
+            val cached = if (sup) cache.serverSubtitles.cached(source.key, version.size, cache.state.value.settings.cleanupHours) else null
+            val imported = try {
+                withTimeoutOrNull(if (sup) 155_000 else 60_000) {
+                    if (cached != null) withContext(Dispatchers.IO) {
+                        // A metadata/listing grant must not substitute for a
+                        // fresh grant to read the actual cached subtitle asset.
+                        val probe = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                            .setConnectTimeoutMs(15_000).setReadTimeoutMs(15_000).createDataSource()
+                        try {
+                            probe.open(androidx.media3.datasource.DataSpec.Builder().setUri(url).setLength(1).build())
+                            check(probe.read(ByteArray(1), 0, 1) == 1) { "字幕来源无法读取" }
+                        } finally { probe.close() }
+                    }
+                    check(current()) { "播放来源已切换" }
+                    if (cached != null) player.importSubtitle(android.net.Uri.fromFile(cached.file).toString(), source.name, source.key, selectOnReady, expectedVersion)
+                    else if (sup && selectOnReady) player.importRawPgsStream(url, source.name, source.key, source.identity, version.size) { complete ->
+                        check(current()) { "播放来源已切换" }
+                        val after = subtitleVersion(source.bound, source.file)
+                        check(after.size == version.size && after.modified == version.modified && current()) { "字幕文件版本已变化" }
+                        // Optional persistent caching must not invalidate an
+                        // already verified and playable subtitle on disk errors.
+                        try { cache.serverSubtitles.retain(source.key, complete, version.size, cache.state.value.settings.cleanupHours) }
+                        catch (_: java.io.IOException) { }
+                    }
+                    else player.importSubtitle(url, source.name, source.key, selectOnReady, expectedVersion)
+                } == true
+            } finally { cached?.close() }
             check(current()) { "播放来源已切换" }
-            if (imported) { subtitleLeases.add(asset); retained = true }
+            if (imported) {
+                subtitleLeases.add(asset); retained = true
+                if (selectOnReady) serverSubtitleMediaKey()?.let {
+                    try { cache.serverSubtitles.remember(it, version) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { mutable.value = mutable.value.copy(notice = "字幕已加载，但选择未能保存在本机") }
+                }
+            }
             return imported
         } finally {
             if (!retained) {
@@ -2130,7 +2403,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun togglePlayback() {
         if (player.state.value.playing) { pausePlayback(); return }
-        if (localPlayback != null) { if (foreground) player.toggle(); return }
+        if (localPlayback != null || deviceVideo != null) { if (foreground) player.toggle(); return }
         if (catalogPlayback != null) {
             if (foreground) {
                 val selection = catalogSelection
@@ -2226,6 +2499,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         binding.writer.submit(value)
     }
     private fun endPlayback() {
+        automaticSubtitleRestore?.cancel(); automaticSubtitleRestore = null; automaticSubtitleEpoch = null
         pictureReopenJob?.cancel(); pictureReopenJob = null; picturePendingRestore = null
         val catalog = catalogPlayback
         catalog?.progress?.capture(player.state.value, immediate = true)
@@ -2235,6 +2509,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         closeTemporaryContent()
         saveProgress()
         val oldLocal = localPlayback; localPlayback = null; localPlaybackFactory = null
+        val oldDevice = deviceVideo; deviceVideo = null
         val localStored = localProgressPending
         transferTimer?.cancel(); transferTimer = null
         mutable.value = mutable.value.copy(downloadBytesPerSecond = null)
@@ -2247,7 +2522,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val subtitles = subtitleLeases.toList(); subtitleLeases.clear(); subtitleSources.clear()
         val oldLease = lease; lease = ""
         val previous = mediaClosing
-        if (old != null || oldLocal != null || oldLease.isNotEmpty() || catalog != null) mediaClosing = cleanup.launch {
+        if (old != null || oldLocal != null || oldDevice != null || oldLease.isNotEmpty() || catalog != null) mediaClosing = cleanup.launch {
             previous?.join()
             try { stored?.await(); if (oldLocal != null) localStored?.join() }
             catch (error: Exception) {

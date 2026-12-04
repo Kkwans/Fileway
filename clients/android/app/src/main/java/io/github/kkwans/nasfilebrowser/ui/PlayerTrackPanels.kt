@@ -200,7 +200,9 @@ internal fun PlayerSubtitleHomeActions(
     val canOpen = !loading && !readingDocument
     PlayerSubtitleActions(buildList {
         add(PlayerSubtitleAction(R.drawable.ic_edit, "字幕调整", onAdjust))
-        if (!downloadLocal) add(PlayerSubtitleAction(R.drawable.ic_server, "服务器字幕", onServerSubtitle, canOpen))
+        // Keep the source action discoverable on both devices. The owner
+        // explains missing server context instead of silently hiding it.
+        add(PlayerSubtitleAction(R.drawable.ic_server, "服务器字幕", onServerSubtitle, canOpen))
         add(PlayerSubtitleAction(R.drawable.ic_phone, "本机字幕", onLocalSubtitle, canOpen))
     })
 }

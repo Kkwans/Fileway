@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
         }
         SettingsGroup("视频播放缓存") {
             SettingsAction("容量上限", "已用 ${readableSize(state.playback)} / ${settings.playbackMB} MB${if (settings.playbackMB == 0L) " · 已关闭" else if (settings.playbackMB == 1L) " · 额度不足以预读" else if (!state.playbackPrefetchEnabled) " · 预读未开启" else ""}", R.drawable.ic_storage, enabled) { edit("playback", settings.playbackMB) }
-            SettingsAction("传输缓存清理周期", "${settings.cleanupHours} 小时 · 预读缓存随播放结束回收", R.drawable.ic_history, enabled) { edit("hours", settings.cleanupHours.toLong()) }
+            SettingsAction("缓存保留时间", "${settings.cleanupHours} 小时 · 退出后保留，容量不足时回收旧缓存", R.drawable.ic_history, enabled) { edit("hours", settings.cleanupHours.toLong()) }
             SettingsAction("清理播放缓存", "保留正在播放的缓存", R.drawable.ic_refresh, enabled, navigation = false) { clear = "playback" }
             if (state.playbackPaused && state.playbackPrefetchEnabled) {
                 SettingsAction("恢复视频预读", "清理后继续为当前视频预读", R.drawable.ic_refresh, enabled, navigation = false) {

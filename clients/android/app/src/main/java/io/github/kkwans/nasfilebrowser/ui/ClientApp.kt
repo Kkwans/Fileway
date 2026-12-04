@@ -130,6 +130,17 @@ import java.util.Locale
             else model.uploads.reselectSource(id, generation, uri)
         }
     }
+    var localVideoSelection by rememberSaveable { mutableStateOf<String?>(null) }
+    val localVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val token = localVideoSelection
+        localVideoSelection = null
+        model.selectedLocalVideo(uri, token)
+    }
+    fun selectLocalVideo() {
+        localVideoSelection = model.localVideoPickerToken()
+        try { localVideoPicker.launch(arrayOf("video/*")) }
+        catch (_: Exception) { localVideoSelection = null; model.localVideoPickerFailed() }
+    }
     BackHandler(state.connected || state.image != null || state.selected != null || state.tab != "files") { requestBack() }
     BackHandler(state.startupPending) { model.cancel() }
     if (state.connected) LibraryTheme { FileTransferSheet(model); CreateDirectoryDialog(model); FolderDownloadDialog(model); UploadSelectionDialog(model)
@@ -223,7 +234,9 @@ import java.util.Locale
         }
     } else if (!state.connected && state.tab !in setOf("recent", "settings", "about")) {
         Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
-            FilewayPageHeader("连接服务器")
+            FilewayPageHeader("连接服务器") {
+                FilewayTextButton(onClick = ::selectLocalVideo) { Text("播放本机视频") }
+            }
             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) { ConnectionScreen(model, state) }
             if (!imeVisible) Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
                 Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -268,7 +281,7 @@ import java.util.Locale
                         listPane = {
                             when {
                                 searchShown -> SearchScreen(model, state)
-                                state.tab == "files" -> BrowserScreen(model, state)
+                                state.tab == "files" -> BrowserScreen(model, state, ::selectLocalVideo)
                                 else -> RecentScreen(model, state, recent)
                             }
                         },
@@ -286,7 +299,7 @@ import java.util.Locale
             } else {
                 when {
                     searchShown -> SearchScreen(model, state)
-                    state.tab == "files" -> BrowserScreen(model, state)
+                    state.tab == "files" -> BrowserScreen(model, state, ::selectLocalVideo)
                     state.tab == "media" -> MediaCatalogDestination(model)
                     state.tab == "cache-images" -> CacheGalleryScreen(model)
                     state.tab == "settings" -> SettingsScreen(model, state, onBack = ::requestBack)

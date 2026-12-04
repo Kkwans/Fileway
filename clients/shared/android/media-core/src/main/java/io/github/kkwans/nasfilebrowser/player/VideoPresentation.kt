@@ -21,7 +21,13 @@ fun sourceDynamicRange(mime: String?, codecs: String?, transfer: Int?): String {
 /** Renderer-bound frame metadata; activation also requires first-frame confirmation and display evidence. */
 data class RenderedVideoOutput(val codecSession: Long, val decoderName: String, val decoderMime: String,
     val configuredMime: String, val outputMime: String?, val colorSpace: Int?, val colorTransfer: Int?,
-    val colorRange: Int?, val staticHdrMetadata: Boolean)
+    val colorRange: Int?, val staticHdrMetadata: Boolean, val glToneMapped: Boolean = false)
+
+enum class SdrToneMappingPhase { ORIGINAL, SWITCHING, ACTIVE, UNCONFIRMED, FAILED }
+
+/** ACTIVE confirms SDR at the renderer output, not the physical display's colorimetry. */
+data class SdrToneMappingState(val phase: SdrToneMappingPhase = SdrToneMappingPhase.ORIGINAL,
+    val reason: String? = null)
 
 data class HdrDisplayInfo(val known: Boolean = false, val pq: Boolean = false,
     val hlg: Boolean = false, val dolby: Boolean = false, val ratio: Float? = null)

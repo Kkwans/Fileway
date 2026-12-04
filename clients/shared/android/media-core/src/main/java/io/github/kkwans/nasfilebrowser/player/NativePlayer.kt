@@ -36,6 +36,8 @@ import io.github.kkwans.nasfilebrowser.data.VideoPicturePhase
 import io.github.kkwans.nasfilebrowser.data.VideoPictureState
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +106,8 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     private var pictureSourceRestriction: String? = null
     /** Return true only when the owner has started one scoped original-path recovery. */
     var picturePipelineFailure: ((Long) -> Boolean)? = null
+    /** Return true only after starting a scoped GL reopen of this same media generation. */
+    var sdrToneMappingFallback: ((Long) -> Boolean)? = null
     var checkpoint: (() -> Unit)? = null
     private var engine: ExoPlayer? = null
     private var tvGain: TvPcmGain? = null
@@ -141,6 +145,8 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
     private var streamingAss: StreamingAss? = null
     /** Called only after the renderer accepts a complete external source. Never persisted. */
+    var subtitleChoiceRevision: Long = 0
+        private set
     var externalSubtitleReady: ((String, String, String) -> Unit)? = null
     private val externalIdentities = mutableMapOf<Int, DecoderExternalSelection>()
     private val externalVersions = mutableMapOf<String, String>()
@@ -199,6 +205,8 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     private var requestedVideoHeadroom = 0f
     private val requestedSdrMutable = MutableStateFlow(false)
     val sdrToneMappingRequested = requestedSdrMutable.asStateFlow()
+    private val sdrToneMappingMutable = MutableStateFlow(SdrToneMappingState())
+    val sdrToneMappingState = sdrToneMappingMutable.asStateFlow()
 
     private fun pictureRestriction(player: ExoPlayer): String? {
         pictureSourceRestriction?.let { return it }
@@ -234,6 +242,8 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
 
     fun failPictureTransition(message: String) {
+        if (requestedSdrMutable.value || sdrToneMappingMutable.value.phase == SdrToneMappingPhase.FAILED)
+            sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.FAILED, message)
         pictureMutable.value = pictureMutable.value.copy(phase = VideoPicturePhase.FAILED,
             supported = false, reason = "请重新打开视频", error = message)
         engine?.pause()
@@ -246,6 +256,10 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
 
     fun reportPictureRequestError(message: String) {
         pictureMutable.value = pictureMutable.value.copy(error = message)
+    }
+
+    fun reportSdrToneMappingFailure(message: String) {
+        sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.FAILED, message)
     }
 
     fun restrictPictureSource(reason: String) {
@@ -349,15 +363,20 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
     fun openRestoring(url: String, restore: DecoderRestore, autoplay: Boolean,
         videoDecodePolicy: VideoDecodePolicy, dataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
-        picture: VideoPictureAdjustments? = null, pictureTransition: Boolean = false, requestSdr: Boolean = false) {
-        openMedia(url, restore.positionMs, autoplay, videoDecodePolicy, dataSourceFactory, restore, picture, pictureTransition, requestSdr)
+        picture: VideoPictureAdjustments? = null, pictureTransition: Boolean = false, requestSdr: Boolean = false,
+        sdrUseGl: Boolean = false) {
+        openMedia(url, restore.positionMs, autoplay, videoDecodePolicy, dataSourceFactory, restore, picture, pictureTransition, requestSdr, sdrUseGl)
     }
     private fun openMedia(url: String, positionMs: Long, autoplay: Boolean, videoDecodePolicy: VideoDecodePolicy,
         dataSourceFactory: androidx.media3.datasource.DataSource.Factory?, restore: DecoderRestore?,
-        picture: VideoPictureAdjustments?, pictureTransition: Boolean, requestSdr: Boolean = false) {
+        picture: VideoPictureAdjustments?, pictureTransition: Boolean, requestSdr: Boolean = false, sdrUseGl: Boolean = false) {
         if (released) return
+        require(!sdrUseGl || requestSdr)
+        val sdrFailure = sdrToneMappingMutable.value.takeIf { pictureTransition && it.phase == SdrToneMappingPhase.FAILED }
         disposeMedia()
         requestedSdrMutable.value = requestSdr
+        sdrToneMappingMutable.value = if (requestSdr) SdrToneMappingState(SdrToneMappingPhase.SWITCHING)
+            else sdrFailure ?: SdrToneMappingState()
         pictureSourceRestriction = null
         pictureRecoveryEpoch = null
         pictureLastSent = picture ?: VideoPictureAdjustments()
@@ -399,26 +418,42 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         var softwareDecoderReadyAt = Long.MAX_VALUE
         var recoveryCompleted = false
         lateinit var videoOutputProbe: VideoOutputProbe
-        var toneMappingNoticeShown = false
-        videoOutputProbe = VideoOutputProbe(requestSdr) { output ->
+        lateinit var evaluateSdrOutput: (Boolean) -> Unit
+        videoOutputProbe = VideoOutputProbe(requestSdr && !sdrUseGl) { output ->
             handler.post {
                 if (!released && session.accepts(epoch) && engine != null && videoOutputProbe.isCurrent(output)) {
                     mutable.value = mutable.value.copy(videoOutput = output)
-                    if (requestSdr && !toneMappingNoticeShown && output.colorTransfer != null) {
-                        toneMappingNoticeShown = true
-                        if (output.colorTransfer != C.COLOR_TRANSFER_SDR) mutable.value = mutable.value.copy(
-                            operationError = "此设备解码器未执行 SDR 映射，当前仍为原动态范围，可关闭此选项")
-                    }
+                    if (requestSdr) evaluateSdrOutput(false)
                     if (BuildConfig.DEBUG) android.util.Log.i("FilewayVideoOutput",
                         "epoch=$epoch codecSession=${output.codecSession} decoder=${output.decoderName} " +
                             "mime=${output.decoderMime} configured=${output.configuredMime} output=${output.outputMime} " +
-                            "space=${output.colorSpace} transfer=${output.colorTransfer} range=${output.colorRange} staticHdr=${output.staticHdrMetadata}")
+                            "space=${output.colorSpace} transfer=${output.colorTransfer} range=${output.colorRange} staticHdr=${output.staticHdrMetadata} gl=${output.glToneMapped}")
                 }
             }
         }
         val mediaGain = if (enableTvVolumeBoost) TvPcmGain() else null
         tvGain = mediaGain
         val factory = object : DefaultRenderersFactory(context) {
+            override fun buildVideoRenderers(context: Context, extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean, eventHandler: Handler,
+                eventListener: VideoRendererEventListener, allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>) {
+                if (!sdrUseGl) {
+                    super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                        eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+                    return
+                }
+                // Only this renderer owns the GL graph, so a different extension
+                // renderer cannot be mistaken for a confirmed graph output.
+                val builder = MediaCodecVideoRenderer.Builder(context)
+                    .setCodecAdapterFactory(getCodecAdapterFactory())
+                    .setMediaCodecSelector(mediaCodecSelector)
+                    .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                    .setEnableDecoderFallback(enableDecoderFallback)
+                    .setEventHandler(eventHandler)
+                    .setEventListener(eventListener)
+                    .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+                out.add(SdrToneMappingVideoRenderer(builder, videoOutputProbe::glToneMappingGraphConfigured))
+            }
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParams: Boolean): AudioSink? {
                 val gain = mediaGain ?: return super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
@@ -472,7 +507,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
             .setMediaSourceFactory(mediaSources).build()
         engine = player
         // Even an empty list creates the processing graph, so call this only after an explicit opt-in.
-        if (picture != null) try { player.setVideoEffects(pictureEffects(picture)) }
+        if (picture != null || sdrUseGl) try { player.setVideoEffects(picture?.let(::pictureEffects) ?: emptyList()) }
         catch (failure: Exception) { throw PicturePipelineSetupException(failure) }
         player.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, format, mediaFormat ->
             videoOutputProbe.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, mediaFormat)
@@ -482,6 +517,29 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         trace.record(PlaybackTraceAction.ENGINE_READY); trace.record(PlaybackTraceAction.PLAYER_READY)
         fun current() = !released && engine === player && session.accepts(epoch)
+        var fallbackAttempted = false
+        var fallbackStarted = false
+        evaluateSdrOutput = evaluate@ { allowFallback ->
+            if (!requestSdr || !current() || !mutable.value.firstFrameRendered || fallbackStarted) return@evaluate
+            val output = mutable.value.videoOutput
+            if (output?.colorTransfer == C.COLOR_TRANSFER_SDR) {
+                val transfer = player.videoFormat?.colorInfo?.colorTransfer
+                val reason = if (output.glToneMapped && transfer !in setOf(C.COLOR_TRANSFER_ST2084, C.COLOR_TRANSFER_HLG))
+                    "当前输出 SDR，但片源色彩信息不足，HDR 或杜比视界映射效果未确认" else null
+                sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.ACTIVE, reason)
+                return@evaluate
+            }
+            if (!allowFallback) return@evaluate
+            if (!sdrUseGl && !fallbackAttempted) {
+                fallbackAttempted = true
+                sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.SWITCHING, "正在尝试兼容模式")
+                fallbackStarted = sdrToneMappingFallback?.invoke(epoch) == true
+                if (fallbackStarted) return@evaluate
+            }
+            sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.UNCONFIRMED,
+                if (output?.colorTransfer == null) "未收到 SDR 输出信息，无法确认转换是否生效"
+                else "当前视频输出仍非 SDR，转换未生效")
+        }
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
         player.addListener(object : Player.Listener {
@@ -512,12 +570,21 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 if (current() && player.playerError == null) {
                     mutable.value = mutable.value.copy(firstFrameRendered = true)
                     trace.record(PlaybackTraceAction.VIDEO_OUTPUT); publish()
+                    if (requestSdr) {
+                        evaluateSdrOutput(false)
+                        // Output metadata and first-frame events travel through
+                        // different callbacks. Give both a chance to arrive.
+                        handler.postDelayed({ if (current()) evaluateSdrOutput(true) }, 750)
+                    }
                     if (picture != null && pictureMutable.value.phase == VideoPicturePhase.AWAITING_FIRST_FRAME) {
                         val restriction = pictureRestriction(player)
                         if (restriction == null) pictureMutable.value = pictureMutable.value.copy(
                             phase = VideoPicturePhase.ACTIVE, supported = true, reason = null)
                         else recoverPicture(player, epoch, restriction)
                     } else if (picture == null && pictureTransition && pictureMutable.value.phase == VideoPicturePhase.RESTORING) {
+                        if (!requestSdr && sdrToneMappingMutable.value.phase == SdrToneMappingPhase.FAILED)
+                            sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.FAILED,
+                                "此视频暂时无法转换，已恢复自动模式")
                         val restriction = pictureRestriction(player)
                         pictureMutable.value = pictureMutable.value.copy(phase = VideoPicturePhase.ORIGINAL,
                             adjustments = VideoPictureAdjustments(), supported = restriction == null, reason = restriction,
@@ -561,8 +628,22 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                     MimeTypes.isVideo(error.rendererFormat?.sampleMimeType) && error.errorCode in setOf(
                         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED,
                         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)) {
+                    if (!sdrUseGl && !fallbackAttempted) {
+                        fallbackAttempted = true
+                        sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.SWITCHING, "正在尝试兼容模式")
+                        fallbackStarted = sdrToneMappingFallback?.invoke(epoch) == true
+                        if (fallbackStarted) return
+                    }
+                    sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.FAILED, "SDR 输出不可用，正在恢复原画")
                     pictureMutable.value = pictureMutable.value.copy(phase = VideoPicturePhase.RESTORING)
                     recoverPicture(player, epoch, "此设备不支持 SDR 映射，正在恢复原画")
+                    return
+                }
+                if (sdrUseGl && error.errorCode in setOf(PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED)) {
+                    sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.FAILED, "SDR 兼容模式不可用，正在恢复原画")
+                    pictureMutable.value = pictureMutable.value.copy(phase = VideoPicturePhase.RESTORING)
+                    recoverPicture(player, epoch, "SDR 兼容模式不可用，正在恢复原画")
                     return
                 }
                 if (picture != null && error.errorCode in setOf(
@@ -765,6 +846,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         }
     }
     private fun manualSubtitleChoice() {
+        subtitleChoiceRevision++
         pendingRestore?.let {
             it.subtitleApplied = true; it.subtitleUserChoice = true; it.externalReady = true; subtitleExplicitlyChosen = true
         }
@@ -1237,7 +1319,14 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
      * Usable prefixes may render earlier but never enter the trusted identity
      * map or external-source persistence callback before final verification. */
     suspend fun importPgsStream(url: String, name: String, sourceKey: String, identity: String,
-        onUsable: () -> Unit): Boolean {
+        onUsable: () -> Unit): Boolean = importPgsStreamInternal(url, name, sourceKey, identity, onUsable)
+
+    suspend fun importRawPgsStream(url: String, name: String, sourceKey: String, identity: String, expectedBytes: Long? = null,
+        onComplete: suspend (java.io.File) -> Unit): Boolean =
+        importPgsStreamInternal(url, name, sourceKey, identity, {}, raw = true, expectedBytes = expectedBytes, onComplete = onComplete)
+
+    private suspend fun importPgsStreamInternal(url: String, name: String, sourceKey: String, identity: String,
+        onUsable: () -> Unit, raw: Boolean = false, expectedBytes: Long? = null, onComplete: suspend (java.io.File) -> Unit = {}): Boolean {
         if (!canAddExternalSubtitle) return false
         manualSubtitleChoice()
         subtitleExplicitlyChosen = true
@@ -1258,7 +1347,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
             try {
                 val receipt = ProgressivePgsSource(context.cacheDir, resources.subtitleCacheBytes) {
                     subtitlePositionUs(mutable.value.positionMs)
-                }.load(url, identity) { timeline ->
+                }.load(url, identity, raw = raw,
+                    onBytes = { subtitleProgressMutable.value = SubtitleReadProgress(it, total = expectedBytes, phase = "读取并解析字幕") },
+                    onComplete = onComplete) { timeline ->
                     withContext(Dispatchers.Main.immediate) {
                         if (!current()) { timeline.close(); throw CancellationException("Subtitle selection changed") }
                         val accepted = CompletableDeferred<Boolean>()
@@ -1535,6 +1626,8 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     fun stop() {
         session.stop(); trace.record(PlaybackTraceAction.STOP_REQUEST)
         disposeMedia(); choices.clear(); ids.clear(); external.clear(); externalIdentities.clear(); externalVersions.clear(); selectedExternal = null
+        requestedSdrMutable.value = false
+        sdrToneMappingMutable.value = SdrToneMappingState()
         pictureRecoveryEpoch = null
         pictureSourceRestriction = null
         pictureMutable.value = VideoPictureState()
@@ -1543,6 +1636,6 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
     fun release() {
         if (released) return
-        stop(); released = true; viewport = null; picturePipelineFailure = null; scope.cancel(); trace.record(PlaybackTraceAction.RELEASE)
+        stop(); released = true; viewport = null; picturePipelineFailure = null; sdrToneMappingFallback = null; scope.cancel(); trace.record(PlaybackTraceAction.RELEASE)
     }
 }

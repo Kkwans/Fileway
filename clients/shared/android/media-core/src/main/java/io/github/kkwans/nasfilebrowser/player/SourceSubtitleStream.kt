@@ -19,6 +19,38 @@ internal data class SourceStreamReceipt(val bytes: Long, val sha256: String)
  * storage/parsing, and only a verified complete frame commits their asset. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object SourceSubtitleStream {
+    /** Raw authenticated file leases use the same bounded/cancellable reader,
+     * without requiring the server's extracted-track NDJSON protocol. */
+    suspend fun readRaw(url: String, limit: Long, data: suspend (ByteArray) -> Unit): SourceStreamReceipt = withContext(Dispatchers.IO) {
+        val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
+            .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+        val network = CancellableHttpSources(client)
+        coroutineScope {
+            val guard = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { network.cancel() } }
+            val source = network.createDataSource()
+            try {
+                val expected = source.open(DataSpec.Builder().setUri(url).build())
+                require(expected <= limit) { "字幕超过大小限制" }
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(32768); var total = 0L
+                while (true) {
+                    ensureActive()
+                    val count = source.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
+                    if (count < 0) break
+                    require(count > 0 && total <= limit - count) { "字幕超过大小限制" }
+                    val bytes = buffer.copyOf(count)
+                    digest.update(bytes); total += count; data(bytes)
+                }
+                require(total > 0 && (expected < 0 || total == expected)) { "字幕文件未完整读取" }
+                SourceStreamReceipt(total, digest.digest().joinToString("") { "%02x".format(it) })
+            } finally {
+                try { source.close() } finally {
+                    network.cancel()
+                    withContext(NonCancellable) { guard.cancelAndJoin(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
+                }
+            }
+        }
+    }
     suspend fun read(url: String, identity: String, format: String, limit: Long,
         data: suspend (ByteArray) -> Unit, pending: suspend () -> Unit = {}): SourceStreamReceipt = withContext(Dispatchers.IO) {
         withTimeout(150_000) { coroutineScope {

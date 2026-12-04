@@ -224,11 +224,11 @@ object FilewayMotion {
 }
 
 /** Translucent controls over the system compositor's live video blur. */
-@Composable internal fun FilewayPlayerPanelTheme(blurred: Boolean, light: Boolean = false, content: @Composable () -> Unit) {
-    val colors = remember(blurred, light) {
-        if (light) BlueLightColors.copy(surface = Color.White.copy(alpha = if (blurred) .78f else 1f))
+@Composable internal fun FilewayPlayerPanelTheme(blurred: Boolean, light: Boolean = false, sheltered: Boolean = false, content: @Composable () -> Unit) {
+    val colors = remember(blurred, light, sheltered) {
+        if (light) BlueLightColors.copy(surface = Color.White.copy(alpha = if (blurred) { if (sheltered) .87f else .78f } else 1f))
         else if (blurred) FilewayPlayerColors.copy(
-            surface = Color(0xFF171A20).copy(alpha = .56f),
+            surface = Color(0xFF171A20).copy(alpha = if (sheltered) .76f else .56f),
             surfaceContainerLow = Color.White.copy(alpha = .04f),
             surfaceContainer = Color.White.copy(alpha = .05f),
             surfaceContainerHigh = Color.White.copy(alpha = .08f),

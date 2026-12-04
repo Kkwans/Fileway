@@ -34,12 +34,14 @@ private class PgsSpool(directory: File) : Closeable {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ProgressivePgsSource(private val directory: File, private val metadataLimit: Long,
     private val positionUs: () -> Long) {
-    suspend fun load(url: String, identity: String,
+    suspend fun load(url: String, identity: String, raw: Boolean = false,
+        onBytes: (Long) -> Unit = {}, onComplete: suspend (File) -> Unit = {},
         onTimeline: suspend (ExternalPgs.Timeline) -> Unit): PgsStreamReceipt = withContext(Dispatchers.IO) {
         // Server work is bounded to two minutes, including lane admission.
-        withTimeout(150_000) { readStream(url, identity, onTimeline) }
+        withTimeout(150_000) { readStream(url, identity, raw, onBytes, onComplete, onTimeline) }
     }
-    private suspend fun readStream(url: String, identity: String,
+    private suspend fun readStream(url: String, identity: String, raw: Boolean,
+        onBytes: (Long) -> Unit, onComplete: suspend (File) -> Unit,
         onTimeline: suspend (ExternalPgs.Timeline) -> Unit): PgsStreamReceipt {
         val spool = PgsSpool(directory)
         try {
@@ -57,13 +59,17 @@ class ProgressivePgsSource(private val directory: File, private val metadataLimi
                         catch (failure: Throwable) { timeline.close(); throw failure }
                         published = builder.revision; publishedAt = now
                     }
-                    val receipt = SourceSubtitleStream.read(url, identity, "sup", EXTERNAL_SUP_BYTES_LIMIT,
-                        data = { bytes ->
+                    val receive: suspend (ByteArray) -> Unit = { bytes ->
                             if (directory.usableSpace < 16L * 1024 * 1024 + bytes.size) throw ExternalSubtitleStorageException()
                             output.write(bytes); total += bytes.size
+                            onBytes(total)
                             builder.advance(total); publish()
-                        }, pending = { publish() })
+                        }
+                    val receipt = if (raw) SourceSubtitleStream.readRaw(url, EXTERNAL_SUP_BYTES_LIMIT, receive)
+                        else SourceSubtitleStream.read(url, identity, "sup", EXTERNAL_SUP_BYTES_LIMIT,
+                            data = receive, pending = { publish() })
                     builder.advance(total, finished = true); output.fd.sync(); publish(force = true)
+                    onComplete(spool.file)
                     return PgsStreamReceipt(receipt.bytes, receipt.sha256)
                 }
             }

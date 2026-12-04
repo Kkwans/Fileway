@@ -42,6 +42,9 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     private var cues: List<Cue> = emptyList()
     private var appearance = TextSubtitleAppearance()
     private var fontUpdates: Job? = null
+    private var authoredBounds: Rect? = null
+    private var pictureCues: List<Cue> = emptyList()
+    private var stageCues: List<Cue> = emptyList()
     fun textAppearance(value: TextSubtitleAppearance) {
         appearance = value
         if (value.fontKey != "subtitle-default" && value.fontKey != "system-default") SubtitleFontCatalog.request()
@@ -71,8 +74,11 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
                 .setLineAnchor(Cue.ANCHOR_TYPE_END).build()
         }
         val bitmaps = value.filter { it.bitmap != null }
-        text.setCues(if (appearance.area == TextSubtitleArea.PICTURE) bitmaps + words else bitmaps)
-        stageText.setCues(if (appearance.area == TextSubtitleArea.STAGE) words else emptyList())
+        pictureCues = if (appearance.area == TextSubtitleArea.PICTURE) bitmaps + words else bitmaps
+        stageCues = if (appearance.area == TextSubtitleArea.STAGE) words else emptyList()
+        text.setCues(pictureCues)
+        stageText.setCues(stageCues)
+        updateSubtitleOffset()
     }
     init {
         // Subtitles may cross the picture's letterbox edge, never the player's
@@ -107,18 +113,19 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     }
     private fun updateSubtitleOffset() {
         clipBounds = Rect(0, 0, width, height)
-        val line = max(1f, content.height * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.scale)
-        // Keep the normal bottom subtitle baseline reachable at both ends.
-        // Clipping remains the hard boundary for authored ASS/PGS positions.
-        fun offset(bottom: Int, subtitleHeight: Int): Float {
-            val baseline = bottom - subtitleHeight * appearance.bottomPadding
-            val minimum = (line * 2.5f - baseline).coerceAtMost(0f)
-            val maximum = (height - line * .5f - baseline).coerceAtLeast(0f)
+        val pixels = content.height * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.scale
+        val pictureBounds = subtitleCueBounds(pictureCues, text, pixels, appearance.fontKey)
+        authoredBounds?.let { if (pictureBounds == null) Unit else pictureBounds.union(it) }
+        val combined = pictureBounds ?: authoredBounds
+        fun offset(bounds: Rect?, origin: Int): Float {
+            if (bounds == null || height <= 0) return 0f
+            val minimum = -(bounds.top + origin).toFloat()
+            val maximum = (height - bounds.bottom - origin).toFloat()
             return if (appearance.verticalOffset < 0f) -appearance.verticalOffset * minimum
                 else appearance.verticalOffset * maximum
         }
-        pictureSubtitles.translationY = offset(content.bottom, content.height)
-        stageText.translationY = offset(height, height)
+        pictureSubtitles.translationY = offset(combined, content.top)
+        stageText.translationY = offset(subtitleCueBounds(stageCues, stageText, pixels, appearance.fontKey), 0)
     }
     private fun updateStageSafeArea(insets: WindowInsets?) {
         val cutout = insets?.displayCutout
@@ -146,12 +153,14 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
     fun subtitles(layer: MediaSubtitleLayer?) {
-        subtitles?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        subtitles?.let { it.onVisibleBounds = null; (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        authoredBounds = null
         subtitles = layer
         layer?.let {
             (it.parent as? android.view.ViewGroup)?.removeView(it)
             pictureSubtitles.addView(it, LayoutParams(-1, -1))
             it.showText = ::showCues
+            it.onVisibleBounds = { bounds -> authoredBounds = bounds; updateSubtitleOffset() }
         }
         showCues(emptyList())
     }
