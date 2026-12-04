@@ -216,7 +216,17 @@ authenticated artwork endpoint and its source authorization.
   season poster is served through the same authorized artwork endpoint.
 - `GET /libraries/{id}/items/{series}/episodes?seasonId=...` returns an
   authorized, numbered episode page. An optional `orderId` must match the
-  returned local order. Both routes accept `limit` and their own opaque
+  returned local order. Each episode's nullable `overview` is its authorized
+  local or matched-provider plot, subject to the same metadata precedence and
+  explicit clears as the detail response, with a UTF-8-safe 4096-byte preview limit;
+  the full plot remains in item details. Nullable `progress` is a number
+  from 0 to 1 for the current viewer's most recent verifiable checkpoint on
+  one independently playable, single-episode file. It is never combined across
+  versions or accounts; an unavailable or changed timeline, a combined file,
+  missing duration, or an incomplete bounded check leaves it null. A confirmed
+  natural completion reports 1. Nullable `progressUpdatedAt` is the same
+  checkpoint's positive Unix timestamp in milliseconds; it is returned only
+  with `progress`. Both routes accept `limit` and their own opaque
   `cursor`. A parent or season that has no authorized descendant or
   independently authorized local context is not found.
 - `GET /libraries/{id}/items/{series}/episode-counts` optionally accepts

@@ -221,7 +221,8 @@ data class MediaCatalogEpisodePlayback(
 data class MediaCatalogEpisode(
     val ref: MediaCatalogRef, val seasonId: String, val seasonNumber: Long, val episodeNumber: Long,
     val orderId: String, val card: MediaCatalogCard, val playback: MediaCatalogEpisodePlayback?,
-)
+    val overview: String? = null, val progress: Float? = null, val progressUpdatedAt: Long? = null,
+) { override fun toString(): String = "MediaCatalogEpisode(redacted)" }
 
 enum class MediaCatalogSourceKind { SERVER, CLOUD, NETWORK, UNKNOWN }
 enum class MediaCatalogSourceAvailability { AVAILABLE, MISSING, OFFLINE, CHANGED, UNVERIFIED, DENIED, UNAVAILABLE, UNKNOWN }
@@ -646,7 +647,10 @@ internal fun parseCatalogEpisode(row: JSONObject, series: MediaCatalogRef, seaso
         MediaCatalogEpisodePlayback(mode, value.booleanValue("independentStart") && mode == MediaCatalogPlaybackMode.SINGLE && coverage == MediaCatalogCoverageState.READY,
             ids, coverage, value.optionalTextValue("label"))
     }
-    return MediaCatalogEpisode(card.ref, seasonId, row.integerValue("seasonNumber"), row.integerValue("episodeNumber"), row.routeId("orderId"), card, playback)
+    val progress = row.optionalDecimalValue("progress")?.also { require(it in 0.0..1.0) }?.toFloat()
+    val progressUpdatedAt = row.optionalIntegerValue("progressUpdatedAt")?.also { require(it > 0 && progress != null) }
+    return MediaCatalogEpisode(card.ref, seasonId, row.integerValue("seasonNumber"), row.integerValue("episodeNumber"), row.routeId("orderId"), card, playback,
+        row.optionalTextValue("overview")?.takeIf { it.isNotBlank() }, progress, progressUpdatedAt)
 }
 
 internal fun parseCatalogCounts(row: JSONObject, series: MediaCatalogRef, seasonId: String?): MediaCatalogEpisodeCounts =

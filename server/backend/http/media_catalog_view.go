@@ -596,6 +596,7 @@ type catalogCard struct {
 	ActionReasons            map[string]string       `json:"actionReasons"`
 	classificationIncomplete bool
 	structureRevision        int64
+	overview                 *string
 	sortTitle                string
 	releaseDate              string
 	hasTMDB                  bool
@@ -684,6 +685,11 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 		return catalogCard{}, err
 	}
 	card := catalogCard{Ref: catalogRef{library.ID, c.ID}, Revision: c.Revision, StructureKind: c.Kind, ContentCategories: catalogFacetValues(filtered.Fields["genre"]), Countries: catalogFacetValues(filtered.Fields["country"]), MatchState: "unmatched", Title: filtered.Item.Title, DisplayMode: "unmatched", Availability: catalogAvailability(access.sourceState), MetadataState: access.metadataState, FirstAddedAt: c.FirstAddedAt, SeriesUpdatedAt: c.SeriesUpdatedAt, Size: access.size, Extension: access.extension, structureRevision: c.StructureRevision}
+	if field, ok := filtered.Fields["plot"]; ok && !field.ExplicitClear && len(field.Values) > 0 {
+		if value := strings.TrimSpace(field.Values[0]); value != "" {
+			card.overview = &value
+		}
+	}
 	card.sortTitle = card.Title
 	if strings.TrimSpace(card.sortTitle) == "" {
 		card.sortTitle = access.fallbackTitle

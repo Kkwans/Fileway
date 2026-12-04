@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
 	"github.com/gorilla/mux"
@@ -19,6 +21,27 @@ type catalogSeason struct {
 	OrderID  string      `json:"orderId"`
 	Card     catalogCard `json:"card"`
 }
+
+// Lists need a readable synopsis, not an unbounded metadata document. Keep the
+// full plot in item details and never split a UTF-8 character in the preview.
+func catalogEpisodeOverview(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	text := strings.TrimSpace(*value)
+	if text == "" {
+		return nil
+	}
+	if len(text) > 4096 {
+		end := 4096 - len("…")
+		for end > 0 && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		text = strings.TrimSpace(text[:end]) + "…"
+	}
+	return &text
+}
+
 type catalogEpisodePlayback struct {
 	PlayMode          string   `json:"playMode"`
 	IndependentStart  bool     `json:"independentStart"`
@@ -27,13 +50,16 @@ type catalogEpisodePlayback struct {
 	Label             string   `json:"label,omitempty"`
 }
 type catalogEpisode struct {
-	EpisodeID     string                  `json:"episodeId"`
-	SeasonID      string                  `json:"seasonId"`
-	SeasonNumber  int                     `json:"seasonNumber"`
-	EpisodeNumber int                     `json:"episodeNumber"`
-	OrderID       string                  `json:"orderId"`
-	Card          catalogCard             `json:"card"`
-	Playback      *catalogEpisodePlayback `json:"playback"`
+	EpisodeID         string                  `json:"episodeId"`
+	SeasonID          string                  `json:"seasonId"`
+	SeasonNumber      int                     `json:"seasonNumber"`
+	EpisodeNumber     int                     `json:"episodeNumber"`
+	OrderID           string                  `json:"orderId"`
+	Card              catalogCard             `json:"card"`
+	Playback          *catalogEpisodePlayback `json:"playback"`
+	Overview          *string                 `json:"overview"`
+	Progress          *float64                `json:"progress"`
+	ProgressUpdatedAt *int64                  `json:"progressUpdatedAt"`
 }
 type catalogStructurePage[T any] struct {
 	Items      []T    `json:"items"`
@@ -380,6 +406,74 @@ func (v *catalogView) episodePlayback(ctx context.Context, library *medialibrary
 	return nil, medialibrary.ErrRevisionConflict
 }
 
+// Episode progress is one actual checkpoint, never an aggregate of versions.
+// Combined files do not prove a position within any individual episode.
+type catalogEpisodeProgress struct {
+	value     float64
+	updatedAt int64
+}
+
+func (v *catalogView) episodeProgress(ctx context.Context, library *medialibrary.Library, episodeID string) (*catalogEpisodeProgress, error) {
+	remaining := v.budget.remaining - catalogContinuationReserve
+	if remaining <= 0 {
+		return nil, nil
+	}
+	candidates, err := v.d.store.MediaLibrary.ListRecentItemWatchCandidates(ctx, v.d.user.ID, library.ID, episodeID, min(20, remaining))
+	if err != nil {
+		return nil, err
+	}
+	for _, candidate := range candidates {
+		if v.budget.remaining <= catalogContinuationReserve {
+			return nil, nil
+		}
+		v.budget.take()
+		after := ""
+		for v.budget.remaining > catalogContinuationReserve {
+			page, err := v.d.store.MediaLibrary.ListPlaybackAccess(ctx, v.d.user.ID, library.ID, episodeID, candidate.EditionID, candidate.VariantID, after, min(100, v.budget.remaining-catalogContinuationReserve))
+			if err != nil {
+				return nil, err
+			}
+			for _, evidence := range page.Items {
+				v.budget.take()
+				after = evidence.BindingID
+				mapping, err := v.d.store.MediaLibrary.GetStructureFileMapping(ctx, v.d.user.ID, library.ID, episodeID, candidate.VariantID, evidence.BindingID, evidence.Binding.ProofEpoch)
+				if errors.Is(err, medialibrary.ErrNotFound) || errors.Is(err, medialibrary.ErrInvalid) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if mapping.Role != "single" || mapping.SourceFileID != evidence.SourceFileID || len(mapping.CoveredEpisodeIDs) != 1 || mapping.CoveredEpisodeIDs[0] != episodeID {
+					continue
+				}
+				_, stamp, err := openContinueTimeline(ctx, v.d, &evidence)
+				if err != nil || !candidate.Matches(&evidence, stamp) {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					continue
+				}
+				progress := 1.0
+				if !candidate.Completed {
+					if candidate.DurationMs == nil || *candidate.DurationMs <= 0 || candidate.PositionMs < 0 || candidate.PositionMs >= *candidate.DurationMs {
+						return nil, nil
+					}
+					progress = float64(candidate.PositionMs) / float64(*candidate.DurationMs)
+				}
+				v.watchProofs = append(v.watchProofs, catalogWatchProof{access: evidence, stamp: stamp})
+				return &catalogEpisodeProgress{value: progress, updatedAt: candidate.UpdatedAt()}, nil
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			if page.NextCursor != after {
+				return nil, medialibrary.ErrInvalid
+			}
+		}
+	}
+	return nil, nil
+}
+
 var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	library, err := itemLibrary(r, d)
 	if err != nil {
@@ -446,6 +540,10 @@ var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter,
 		} else if !seasonVisible {
 			return catalogError(w, medialibrary.ErrNotFound)
 		}
+	}
+	watchRevision, err := d.store.MediaLibrary.CatalogReadRevision(r.Context())
+	if err != nil {
+		return catalogError(w, err)
 	}
 	for complete && visible {
 		if view.budget.remaining <= 0 {
@@ -518,7 +616,20 @@ var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter,
 				page.HasMore = true
 				break
 			}
-			page.Items = append(page.Items, catalogEpisode{EpisodeID: position.EpisodeID, SeasonID: seasonID, SeasonNumber: position.SeasonNumber, EpisodeNumber: position.EpisodeNumber, OrderID: positions.OrderID, Card: card, Playback: playback})
+			checkpoint, err := view.episodeProgress(r.Context(), library, position.EpisodeID)
+			if err != nil {
+				return catalogError(w, err)
+			}
+			var progress *float64
+			var progressUpdatedAt *int64
+			if checkpoint != nil {
+				progress = &checkpoint.value
+				if checkpoint.updatedAt > 0 {
+					progressUpdatedAt = &checkpoint.updatedAt
+				}
+				view.queryRevision = &watchRevision
+			}
+			page.Items = append(page.Items, catalogEpisode{EpisodeID: position.EpisodeID, SeasonID: seasonID, SeasonNumber: position.SeasonNumber, EpisodeNumber: position.EpisodeNumber, OrderID: positions.OrderID, Card: card, Playback: playback, Overview: catalogEpisodeOverview(card.overview), Progress: progress, ProgressUpdatedAt: progressUpdatedAt})
 		}
 		if positions.NextNumber == nil {
 			break
@@ -535,6 +646,9 @@ var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter,
 		return catalogError(w, err)
 	}
 	if err = view.revalidateSources(r.Context()); err != nil {
+		return catalogError(w, err)
+	}
+	if err = view.verifyQueryRevision(r.Context()); err != nil {
 		return catalogError(w, err)
 	}
 	page.Revision = catalogPublicRevision(d, snapshot, query, struct {
