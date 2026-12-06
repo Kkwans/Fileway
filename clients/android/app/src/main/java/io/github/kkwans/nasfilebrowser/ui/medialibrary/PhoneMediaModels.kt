@@ -101,7 +101,9 @@ internal data class PhoneMediaSourcesState(val itemId: String, val title: String
     val playOnConfirm: Boolean = false)
 
 internal data class MediaMatchCandidate(val id: String, val title: String, val metadata: String,
-    val externalIds: String, val evidence: String? = null, val poster: MediaArtwork? = null, val available: Boolean = true)
+    val externalIds: String, val evidence: String? = null, val poster: MediaArtwork? = null, val available: Boolean = true,
+    val originalTitle: String? = null, val yearLabel: String? = null, val seasonLabel: String? = null,
+    val castLabel: String? = null, val providerLabel: String? = null, val kindLabel: String? = null)
 internal data class MediaMatchImpact(val candidateId: String, val expectedRevision: String,
     val summary: String, val consequences: List<String>, val canApply: Boolean)
 internal data class PhoneMediaMatchState(val itemId: String, val revision: String, val currentTitle: String,

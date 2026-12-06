@@ -269,17 +269,30 @@ internal fun PhoneMediaMatchRoute(repository: MediaLibraryRepository, ref: Media
                 item?.year?.takeIf { item.yearScope == "work" }?.let { "整剧年份 $it" },
                 if (initialized && presentationKnown && !presentationAvailable) "升级服务端后可查看候选海报、主演与季资料。" else null), query,
             MediaSection(candidates.map { row ->
-                MediaMatchCandidate(row.externalId, row.title, listOfNotNull(
-                    row.year?.let { if (row.kind == MediaProviderMatchKind.SERIES) "首播 $it" else "$it" },
-                    row.season?.let { "第 ${it.number} 季" + (it.year?.let { year -> " · $year" } ?: "") },
-                    row.cast.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "主演 "),
-                    row.provider.uppercase()).joinToString("\n"),
-                    listOfNotNull("${row.provider.uppercase()} ${row.externalId}", row.originalTitle?.takeIf { it != row.title }).joinToString(" · "), row.evidence.mapNotNull { hint -> when (hint) {
+                val yearText = row.year?.let { if (row.kind == MediaProviderMatchKind.SERIES) "首播 $it" else "$it" }
+                val seasonText = row.season?.let { "第 ${it.number} 季" + (it.year?.let { year -> " · $year" } ?: "") }
+                val castText = row.cast.takeIf { it.isNotEmpty() }?.joinToString(" / ")
+                val providerText = row.provider.uppercase()
+                val kindText = if (row.kind == MediaProviderMatchKind.SERIES) "剧集" else "电影"
+                MediaMatchCandidate(
+                    id = row.externalId,
+                    title = row.title,
+                    metadata = listOfNotNull(yearText, seasonText, castText?.let { "主演 $it" }, providerText).joinToString("\n"),
+                    externalIds = listOfNotNull("$providerText ${row.externalId}", row.originalTitle?.takeIf { it != row.title }).joinToString(" · "),
+                    evidence = row.evidence.mapNotNull { hint -> when (hint) {
                         "title_match" -> "片名相符"; "year_match" -> "年份相符"; "year_difference" -> "年份不同"
                         "explicit_id_match" -> "编号相符"; "explicit_id_difference", "explicit_id_conflict" -> "编号有冲突"
                         else -> null
-                    } }.joinToString(" · ").ifBlank { null }, row.posterEndpoint?.let { MediaArtwork(endpoint = it) },
-                    available = currentResults())
+                    } }.joinToString(" · ").ifBlank { null },
+                    poster = row.posterEndpoint?.let { MediaArtwork(endpoint = it) },
+                    available = currentResults(),
+                    originalTitle = row.originalTitle?.takeIf { it.isNotBlank() && it != row.title },
+                    yearLabel = yearText,
+                    seasonLabel = seasonText,
+                    castLabel = castText,
+                    providerLabel = providerText,
+                    kindLabel = kindText,
+                )
             }, loading = loading, hasMore = nextPage != null && currentResults()), selected?.externalId ?: if (seriesPreview != null) "local-series" else null,
             if (seriesMode) seriesPreview?.let { preview ->
                 MediaMatchImpact(selected?.externalId ?: "local-series", revision,
