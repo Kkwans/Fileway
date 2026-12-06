@@ -4,8 +4,14 @@ import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
@@ -125,6 +131,19 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
         val heroTones = remember(state.scopeKey) { mutableStateMapOf<String, Color>() }
         var activeHeroId by remember(state.scopeKey) { mutableStateOf<String?>(null) }
         val toneScope = rememberCoroutineScope()
+        var userScrolledHome by remember(state.scopeKey, page) { mutableStateOf(false) }
+        LaunchedEffect(gridState, page) {
+            if (page == PhoneMediaPage.HOME) {
+                snapshotFlow { gridState.isScrollInProgress }.collect { scrolling ->
+                    if (scrolling) userScrolledHome = true
+                }
+            }
+        }
+        LaunchedEffect(state.featured.entries.isNotEmpty(), state.queryCapabilities?.favorites, page) {
+            if (page == PhoneMediaPage.HOME && !userScrolledHome && state.featured.entries.isNotEmpty()) {
+                gridState.scrollToItem(0)
+            }
+        }
         if (page != PhoneMediaPage.HOME) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
             state.catalog.loading, state.catalog.problem != null) { onAction(PhoneMediaAction.LoadMore("catalog")) }
         BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -252,8 +271,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         { sortOpen = true }, tint = headerForeground)
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                         { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
-                    MediaIconAction(R.drawable.media_ic_arrow_counter_clockwise,
-                        if (page == PhoneMediaPage.HOME) "返回 Fileway" else "返回首页",
+                    MediaIconAction(R.drawable.media_ic_sign_out,
+                        if (page == PhoneMediaPage.HOME) "退出影视中心" else "返回首页",
                         if (page == PhoneMediaPage.HOME) onExit else onBack, tint = headerForeground)
                 }
                 if (page != PhoneMediaPage.HOME) {
@@ -279,12 +298,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             if (state.canManage) ({ onAction(PhoneMediaAction.CreateLibrary) }) else null)
                     }
                     if (page == PhoneMediaPage.HOME) {
-                        if (state.queryCapabilities?.favorites == true) item(key = "favorites-entry", span = { GridItemSpan(maxLineSpan) }) {
-                            TextButton({ onAction(PhoneMediaAction.ViewFavorites) }, Modifier.heightIn(min = 48.dp)) {
-                                FilewayIcon(Art.drawable.fileway_ic_bookmark, null, Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp)); Text("我的收藏", style = PhoneMediaType.action)
-                            }
-                        }
+                        var favoritesPlaced = false
                         state.display.homeSectionOrder.filter(state.display::isHomeSectionVisible).forEach { section ->
                             when (section) {
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
@@ -311,6 +325,15 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                             state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
                                         }
                                     }
+                                    if (state.queryCapabilities?.favorites == true && !favoritesPlaced) {
+                                        favoritesPlaced = true
+                                        item(key = "favorites-entry", span = { GridItemSpan(maxLineSpan) }) {
+                                            TextButton({ onAction(PhoneMediaAction.ViewFavorites) }, Modifier.heightIn(min = 44.dp)) {
+                                                FilewayIcon(Art.drawable.fileway_ic_bookmark, null, Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp)); Text("我的收藏", style = PhoneMediaType.action)
+                                            }
+                                        }
+                                    }
                                 }
                                 PhoneMediaHomeSection.CONTINUE -> if (state.continuing.entries.isNotEmpty() || state.continuing.loading ||
                                     state.continuing.problem != null || state.continuing.hasMore) {
@@ -319,12 +342,14 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                             MediaHeading("继续观看")
                                             state.continuing.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("continue")) }) }
                                             if (state.continuing.loading && state.continuing.entries.isEmpty()) PhoneContinueSkeleton()
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 items(state.continuing.entries, key = { it.id }) { entry ->
                                                     ContinueCard(entry, imageLoader, onAction) { continueMenuOpen = it }
                                                 }
                                             }
-                                            MediaPaging("continue", state.continuing.loading, state.continuing.hasMore, onAction)
+                                            if (state.continuing.entries.isNotEmpty() && state.continuing.hasMore) {
+                                                MediaPaging("continue", state.continuing.loading, state.continuing.hasMore, onAction)
+                                            }
                                         }
                                     }
                                 }
@@ -438,28 +463,44 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     }
 }
 
+@Composable internal fun rememberMediaShimmerBrush(): Brush {
+    val base = MaterialTheme.colorScheme.surfaceContainerHighest
+    val highlight = MaterialTheme.colorScheme.surfaceContainerLow
+    val transition = rememberInfiniteTransition(label = "mediaShimmer")
+    val offset by transition.animateFloat(
+        initialValue = -320f,
+        targetValue = 960f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmerOffset",
+    )
+    return Brush.linearGradient(
+        colors = listOf(base.copy(alpha = 0.72f), highlight.copy(alpha = 0.92f), base.copy(alpha = 0.72f)),
+        start = androidx.compose.ui.geometry.Offset(offset, 0f),
+        end = androidx.compose.ui.geometry.Offset(offset + 340f, 180f),
+    )
+}
+
 @Composable internal fun PhonePosterSkeleton() {
-    Column {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
-        Box(Modifier.padding(top = 8.dp).fillMaxWidth(.86f).height(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-        Box(Modifier.fillMaxWidth(.55f).height(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-        Box(Modifier.fillMaxWidth(.32f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
+    val shimmer = rememberMediaShimmerBrush()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(PhoneMediaRadius.poster)).background(shimmer))
+        Box(Modifier.fillMaxWidth(.82f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+        Box(Modifier.fillMaxWidth(.46f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
     }
 }
 
 @Composable private fun PhoneContinueSkeleton() {
+    val shimmer = rememberMediaShimmerBrush()
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
         repeat(3) {
             item {
-                Column(Modifier.width(272.dp)) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.fillMaxWidth(.72f).height(20.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-                            Box(Modifier.fillMaxWidth(.48f).height(16.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-                        }
-                        Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small))
-                    }
+                Column(Modifier.width(216.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(PhoneMediaRadius.card)).background(shimmer))
+                    Box(Modifier.fillMaxWidth(.74f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                    Box(Modifier.fillMaxWidth(.48f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
                 }
             }
         }
@@ -467,19 +508,27 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 }
 
 @Composable private fun PhoneLandscapeSkeletonRow() {
+    val shimmer = rememberMediaShimmerBrush()
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
         repeat(3) {
             item {
-                Box(Modifier.width(264.dp).aspectRatio(16f / 9f)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
+                Box(Modifier.width(248.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(PhoneMediaRadius.card)).background(shimmer))
             }
         }
     }
 }
 
 @Composable private fun PhoneFeaturedSkeleton(heroHeight: androidx.compose.ui.unit.Dp = 210.dp) {
-    Box(Modifier.fillMaxWidth().height(heroHeight)
-        .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(PhoneMediaRadius.hero)))
+    val shimmer = rememberMediaShimmerBrush()
+    Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(PhoneMediaRadius.hero)).background(shimmer)) {
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.width(160.dp).height(20.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.18f)))
+            Box(Modifier.width(104.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.12f)))
+        }
+    }
 }
 
 @Composable private fun FeaturedCarousel(
@@ -519,8 +568,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
         if (canAdvance) { kotlinx.coroutines.delay(8_000); pager.animateScrollToPage((pager.currentPage + 1) % entries.size) }
     }
     val heroShape = RoundedCornerShape(PhoneMediaRadius.hero)
-    Box(Modifier.fillMaxWidth()) {
-        HorizontalPager(pager, key = { entries[it].id }, modifier = Modifier.fillMaxWidth()
+    Box(Modifier.fillMaxWidth().clip(heroShape)) {
+        HorizontalPager(pager, key = { entries[it].id }, pageSpacing = 12.dp, modifier = Modifier.fillMaxWidth()
             .onFocusChanged { focused = it.hasFocus }.focusGroup().pointerInput(Unit) {
                 try { awaitPointerEventScope { while (true) {
                     val event = awaitPointerEvent()
@@ -531,6 +580,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             }) { index ->
             val entry = entries[index]
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
                 colors = CardDefaults.cardColors(containerColor = PhoneMediaInk.defaultHeroTone)) {
                 Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (entry.backdrop != null) {
