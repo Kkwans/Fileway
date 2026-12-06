@@ -329,6 +329,49 @@ func (c *ScanCoordinator) ListPendingScans(ctx context.Context, afterID string, 
 	return page, nil
 }
 
+// ListActiveLibrarySources is an internal cross-owner scheduler view used by
+// background auto-scan patrol. Callers must live-resolve owner authority for
+// every binding before touching the filesystem.
+func (c *ScanCoordinator) ListActiveLibrarySources(ctx context.Context, afterBindingID string, limit int) (*LibrarySourcePage, error) {
+	if c == nil {
+		return nil, ErrCoordinatorUnavailable
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if err := c.validateLocked(ctx); err != nil {
+		return nil, err
+	}
+	if limit == 0 {
+		limit = 50
+	}
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("%w: source page limit", ErrInvalid)
+	}
+	rows, err := c.store.db.QueryContext(ctx, bindingSelection+
+		" WHERE l.archived_at IS NULL AND s.kind = 'local' AND ls.active_proof_version = 1 AND ls.binding_id > ? ORDER BY ls.binding_id LIMIT ?",
+		afterBindingID, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	page := &LibrarySourcePage{Items: make([]LibrarySource, 0, limit)}
+	for rows.Next() {
+		item, err := scanLibrarySource(rows)
+		if err != nil {
+			return nil, err
+		}
+		if len(page.Items) == limit {
+			page.NextCursor = page.Items[len(page.Items)-1].ID
+			break
+		}
+		page.Items = append(page.Items, *item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return page, nil
+}
+
 func validScanErrorCode(code string) bool {
 	switch code {
 	case ScanErrorOwnerUnavailable, ScanErrorPermissionDenied, ScanErrorRootUnavailable, ScanErrorUnsupportedRules, ScanErrorSchedulerUnavailable, ScanErrorSourceChanged, ScanErrorScanFailed:

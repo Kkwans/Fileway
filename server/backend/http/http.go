@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Kkwans/nas-file-browser/backend/archivefs"
@@ -93,6 +94,16 @@ func NewHandler(
 			// The catalog may be in use by another process. Do not fence its jobs,
 			// leak the catalog path, or disable the existing file service.
 			log.Print("Media scan service unavailable")
+		} else {
+			patrolInterval := mediascan.DefaultAutoPatrolInterval
+			if raw := strings.TrimSpace(os.Getenv("FILEWAY_MEDIA_AUTO_SCAN_INTERVAL")); raw != "" {
+				if strings.EqualFold(raw, "off") || raw == "0" {
+					patrolInterval = 0
+				} else if parsed, parseErr := time.ParseDuration(raw); parseErr == nil && parsed >= 10*time.Second {
+					patrolInterval = parsed
+				}
+			}
+			mediaScans.StartAutoPatrol(patrolInterval)
 		}
 	}
 

@@ -41,9 +41,11 @@ type Scheduler struct {
 	hasMetadataWorker bool
 	metadataJobID     string
 	metadataCancel    context.CancelFunc
-	hasRefreshWorker  bool
-	refreshJobID      string
-	refreshCancel     context.CancelFunc
+	hasRefreshWorker   bool
+	refreshJobID       string
+	refreshCancel      context.CancelFunc
+	patrolStarted      bool
+	patrolFingerprints map[string]string
 }
 
 type RunMetadataJob func(context.Context, *medialibrary.ScanCoordinator, medialibrary.MetadataJob)
@@ -85,7 +87,8 @@ func newScheduler(ctx context.Context, store *medialibrary.Store, resolve Resolv
 	workerCtx, cancel := context.WithCancel(context.Background())
 	s := &Scheduler{store: store, coord: coord, resolve: resolve, ctx: workerCtx, stop: cancel,
 		queue: make(chan medialibrary.ScanJob, scanQueueSize), wake: make(chan struct{}, 1),
-		queued: make(map[string]context.CancelFunc), retries: make(map[string]int), retryAfter: make(map[string]time.Time)}
+		queued: make(map[string]context.CancelFunc), retries: make(map[string]int), retryAfter: make(map[string]time.Time),
+		patrolFingerprints: make(map[string]string)}
 	s.wg.Add(1 + scanWorkers)
 	go s.dispatch()
 	for range scanWorkers {
