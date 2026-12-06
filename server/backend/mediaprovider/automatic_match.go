@@ -291,13 +291,7 @@ func (client *TMDBClient) resolveTitleMatch(ctx context.Context, input Automatic
 	if len(input.Parts) > 0 && input.Year <= 0 {
 		return review("multipart_identity_requires_year")
 	}
-	queries := []string{title}
-	for _, alias := range input.Aliases {
-		alias = strings.TrimSpace(alias)
-		if alias != "" && !slices.Contains(queries, alias) && len(queries) < maxAutomaticTitleQueries {
-			queries = append(queries, alias)
-		}
-	}
+	queries := buildAutomaticMatchQueries(title, input.Aliases)
 	fetchParts := []Part{Credits, ExternalIDs, Images}
 	if input.Kind == Series {
 		fetchParts = append(fetchParts, AlternativeTitles)
@@ -457,6 +451,17 @@ queries:
 		// fetched, but the detail's own release year remains a hard fence below.
 		eligible = append(eligible, exact...)
 	}
+	if len(eligible) > 1 {
+		deduped := make([]MatchCandidate, 0, len(eligible))
+		seenEligible := make(map[EntityRef]struct{}, len(eligible))
+		for _, item := range eligible {
+			if _, exists := seenEligible[item.Entity]; !exists {
+				seenEligible[item.Entity] = struct{}{}
+				deduped = append(deduped, item)
+			}
+		}
+		eligible = deduped
+	}
 	var document Document
 	var projection TMDBProjection
 	var candidate MatchCandidate
@@ -493,7 +498,13 @@ queries:
 				continue
 			}
 			if year := projected.Item.Fields["year"]; input.Year > 0 && len(year) != 0 && year[0] != strconv.Itoa(input.Year) {
-				continue
+				providerYear, _ := strconv.Atoi(year[0])
+				if input.Kind != Series || input.SeasonNumber == nil || *input.SeasonNumber <= 1 || providerYear == 0 || providerYear >= input.Year {
+					continue
+				}
+				if !client.seasonAirYearMatches(ctx, detail.Entity, *input.SeasonNumber, input.Year, language, authorize) {
+					continue
+				}
 			}
 			var difference int64
 			if len(input.Parts) == 0 && input.Kind == Movie {
@@ -572,8 +583,11 @@ queries:
 	for _, query := range queries {
 		direct, alternative := documentQueryTitleMatch(query, document)
 		matches := direct || alternative
-		if !matches && numberedTitle {
-			matches = numberedTitleMatches(query, textField(document, titleField)) || numberedTitleMatches(query, textField(document, originalField))
+		if !matches && (numberedTitle || input.Kind == Movie) {
+			if numberedTitleMatches(query, textField(document, titleField)) || numberedTitleMatches(query, textField(document, originalField)) {
+				matches = true
+				numberedTitle = true
+			}
 		}
 		if matches {
 			matchedQuery = query
@@ -597,19 +611,31 @@ queries:
 		return review("title_year_conflict")
 	}
 	yearDifferenceVerified := false
+	seasonYearVerified := false
 	if input.Year > 0 && len(projection.Item.Fields["year"]) != 0 && projection.Item.Fields["year"][0] != strconv.Itoa(input.Year) {
 		providerYear, _ := strconv.Atoi(projection.Item.Fields["year"][0])
-		yearDifference := providerYear - input.Year
-		if yearDifference < 0 {
-			yearDifference = -yearDifference
+		if input.Kind == Series && input.SeasonNumber != nil && *input.SeasonNumber > 1 && providerYear > 0 && input.Year > providerYear {
+			if client.seasonAirYearMatches(ctx, document.Entity, *input.SeasonNumber, input.Year, language, authorize) {
+				seasonYearVerified = true
+			} else {
+				return review("title_year_conflict")
+			}
+		} else {
+			yearDifference := providerYear - input.Year
+			if yearDifference < 0 {
+				yearDifference = -yearDifference
+			}
+			runtime := documentRuntimeMinutes(document)
+			if providerYear == 0 || yearDifference != 1 || len(input.Parts) > 0 || input.DurationMs <= 0 || runtime == 0 || !runtimeMatches(input.DurationMs, runtime) {
+				return review("title_year_conflict")
+			}
+			yearDifferenceVerified = true
 		}
-		runtime := documentRuntimeMinutes(document)
-		if providerYear == 0 || yearDifference != 1 || len(input.Parts) > 0 || input.DurationMs <= 0 || runtime == 0 || !runtimeMatches(input.DurationMs, runtime) {
-			return review("title_year_conflict")
-		}
-		yearDifferenceVerified = true
 	}
 	evidence := append([]string(nil), candidate.Evidence...)
+	if seasonYearVerified {
+		evidence = append(evidence, "season_year_match")
+	}
 	if translatedTitleFallback {
 		evidence = append(evidence, "translated_title_without_year")
 	}
@@ -740,7 +766,130 @@ func alternativeTitleMatches(document Document, query string) bool {
 }
 
 func alternativeTitleSearchTitle(title string) bool {
+	if containsCJK(title) {
+		return true
+	}
 	return len(strings.Fields(title)) >= 2 && romanizedTitle(title)
+}
+
+func containsCJK(value string) bool {
+	for _, r := range value {
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (client *TMDBClient) seasonAirYearMatches(ctx context.Context, series EntityRef, seasonNumber, expectedYear int,
+	language string, authorize func(context.Context) error) bool {
+	if err := authorize(ctx); err != nil {
+		return false
+	}
+	seasonDoc, err := client.FetchSeason(ctx, series, seasonNumber, FetchOptions{Language: language})
+	if err != nil {
+		return false
+	}
+	season, err := ProjectTMDBSeasonMetadata(seasonDoc)
+	if err != nil || len(season.AirDate) < 4 {
+		return false
+	}
+	airYear, err := strconv.Atoi(season.AirDate[:4])
+	return err == nil && airYear == expectedYear
+}
+
+// buildAutomaticMatchQueries constructs normalized query variants (cleaned CJK/release tags
+// and split bilingual CJK/Latin segments) capped at maxAutomaticTitleQueries.
+func buildAutomaticMatchQueries(title string, aliases []string) []string {
+	queries := make([]string, 0, maxAutomaticTitleQueries)
+	add := func(candidate string) {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" || len(queries) >= maxAutomaticTitleQueries || slices.Contains(queries, candidate) {
+			return
+		}
+		queries = append(queries, candidate)
+	}
+	add(title)
+	if cleaned := cleanCJKTitleNoise(title); cleaned != "" && cleaned != title {
+		add(cleaned)
+	}
+	for _, alias := range aliases {
+		add(alias)
+		if cleaned := cleanCJKTitleNoise(alias); cleaned != "" && cleaned != alias {
+			add(cleaned)
+		}
+	}
+	// Split bilingual titles like "花魁 Sakuran" or "洛基 Loki" into CJK and Latin halves.
+	for _, seed := range append([]string(nil), queries...) {
+		if cjkPart, latinPart := splitBilingualTitle(seed); cjkPart != "" && latinPart != "" {
+			add(cjkPart)
+			add(latinPart)
+		}
+	}
+	return queries
+}
+
+func cleanCJKTitleNoise(value string) string {
+	s := strings.TrimSpace(value)
+	if s == "" {
+		return ""
+	}
+	// Strip bracketed release tags such as 【4K蓝光】 / [中字] / （未删减版）
+	brackets := [][2]string{{"【", "】"}, {"[", "]"}, {"（", "）"}, {"(", ")"}}
+	for _, pair := range brackets {
+		for {
+			start := strings.Index(s, pair[0])
+			if start < 0 {
+				break
+			}
+			end := strings.Index(s[start+len(pair[0]):], pair[1])
+			if end < 0 {
+				break
+			}
+			inner := s[start+len(pair[0]) : start+len(pair[0])+end]
+			if !isReleaseNoiseTag(inner) {
+				break
+			}
+			s = strings.TrimSpace(s[:start] + " " + s[start+len(pair[0])+end+len(pair[1]):])
+		}
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func isReleaseNoiseTag(tag string) bool {
+	lower := strings.ToLower(strings.TrimSpace(tag))
+	if lower == "" {
+		return true
+	}
+	noiseTokens := []string{
+		"4k", "2160p", "1080p", "720p", "hdr", "dv", "remux", "bluray", "bdrip", "web-dl", "webdl",
+		"蓝光", "高码", "未删减", "删减", "导演剪辑", "加长版", "重制版", "修复版", "中字", "中英", "双语", "国粤", "国语", "粤语", "特效字幕",
+	}
+	for _, token := range noiseTokens {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitBilingualTitle(value string) (string, string) {
+	fields := strings.Fields(strings.TrimSpace(value))
+	if len(fields) < 2 {
+		return "", ""
+	}
+	var cjk, latin []string
+	for _, field := range fields {
+		if containsCJK(field) {
+			cjk = append(cjk, field)
+		} else if romanizedTitle(field) {
+			latin = append(latin, field)
+		}
+	}
+	if len(cjk) == 0 || len(latin) == 0 {
+		return "", ""
+	}
+	return strings.Join(cjk, " "), strings.Join(latin, " ")
 }
 
 func romanizedTitle(title string) bool {
