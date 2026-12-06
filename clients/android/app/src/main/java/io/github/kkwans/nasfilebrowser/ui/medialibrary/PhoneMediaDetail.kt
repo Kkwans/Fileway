@@ -174,9 +174,15 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                             enabled = state.canSelectSources,
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                    RoundedCornerShape(PhoneMediaRadius.concentricInner(PhoneMediaRadius.card, 4.dp))), contentAlignment = Alignment.Center) {
-                                    FilewayIcon(R.drawable.media_ic_folder_simple, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                                Surface(
+                                    modifier = Modifier.size(38.dp),
+                                    shape = RoundedCornerShape(PhoneMediaRadius.concentricInner(PhoneMediaRadius.card, 4.dp)),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                ) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        FilewayIcon(R.drawable.media_ic_folder_simple, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(file?.name ?: "选择可用文件源", style = PhoneDetailType.item, maxLines = 1, overflow = TextOverflow.Ellipsis)

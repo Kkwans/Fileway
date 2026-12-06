@@ -991,9 +991,15 @@ private fun MediaLibraryRow(library: MediaLibrarySummary, enabled: Boolean, onOp
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.surface) {
         Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(42.dp).background(colors.primaryContainer, MaterialTheme.shapes.small),
-                contentAlignment = Alignment.Center) {
-                FilewayIcon(R.drawable.ic_library, null, Modifier.size(21.dp), tint = colors.onPrimaryContainer)
+            Surface(
+                modifier = Modifier.size(38.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(11.dp),
+                color = colors.surfaceContainerHigh,
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    FilewayIcon(R.drawable.media_ic_film_reel, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                }
             }
             Column(Modifier.weight(1f).clickable(enabled = enabled, role = Role.Button, onClick = onOpen).padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {

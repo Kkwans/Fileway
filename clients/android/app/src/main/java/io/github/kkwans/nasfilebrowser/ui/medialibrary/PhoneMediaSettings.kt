@@ -116,10 +116,16 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled && selectable, role = Role.Button, onClick = action)
         .heightIn(min = 76.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(42.dp).background(if (enabled) colors.primaryContainer else colors.surfaceContainerHighest,
-            MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
-            FilewayIcon(icon, null, Modifier.size(21.dp),
-                tint = (if (enabled) colors.onPrimaryContainer else colors.onSurface).copy(alpha = contentAlpha))
+        Surface(
+            modifier = Modifier.size(38.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(11.dp),
+            color = colors.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                FilewayIcon(icon, null, Modifier.size(20.dp),
+                    tint = (if (enabled) colors.onSurfaceVariant else colors.onSurface).copy(alpha = contentAlpha))
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = PhoneMediaType.body, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
