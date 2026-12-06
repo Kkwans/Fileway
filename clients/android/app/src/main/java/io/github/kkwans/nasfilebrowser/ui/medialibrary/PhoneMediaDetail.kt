@@ -90,8 +90,8 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             SideEffect { statusIcons(statusOwner, true.takeIf { !split && workWidth == maxWidth && !collapsed && state.backdrop != null }) }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val inset = if (split) 24.dp else 23.dp
-            val columns = ((if (split) maxWidth - workWidth - 48.dp else maxWidth - 40.dp) / (56.dp * font)).toInt().coerceIn(1, 6)
+            val inset = if (split) PhoneMediaSpace.gutterTablet else PhoneMediaSpace.gutterPhone
+            val columns = ((if (split) maxWidth - workWidth - 48.dp else maxWidth - 32.dp) / (56.dp * font)).toInt().coerceIn(1, 6)
             val canvas = MaterialTheme.colorScheme.background
 
             fun LazyListScope.workItems() {
@@ -144,20 +144,27 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                 }
                 if (display.showFiles && (state.canSelectSources || state.files.isNotEmpty())) item(key = "files") {
-                    Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         PhoneDetailHeading("文件源")
                         val file = state.files.firstOrNull { it.id == state.selectedSourceId }
-                            Surface(onClick = { onAction(PhoneMediaAction.Sources(state.sourceItemId ?: state.id)) },
-                            shape = RoundedCornerShape(9.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            enabled = state.canSelectSources) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                FilewayIcon(R.drawable.media_ic_folder_simple, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(file?.name ?: "选择可用文件源", style = PhoneDetailType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Surface(
+                            onClick = { onAction(PhoneMediaAction.Sources(state.sourceItemId ?: state.id)) },
+                            shape = RoundedCornerShape(PhoneMediaRadius.card),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            enabled = state.canSelectSources,
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    RoundedCornerShape(PhoneMediaRadius.concentricInner(PhoneMediaRadius.card, 4.dp))), contentAlignment = Alignment.Center) {
+                                    FilewayIcon(R.drawable.media_ic_folder_simple, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(file?.name ?: "选择可用文件源", style = PhoneDetailType.item, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(file?.summary?.ifBlank { "选择其他版本或来源" } ?: state.sourceSummary ?: "查看不同版本、清晰度与来源",
                                         style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
-                                FilewayIcon(R.drawable.media_ic_caret_right, "切换文件源", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                FilewayIcon(R.drawable.media_ic_caret_right, "切换文件源", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -222,7 +229,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 if (state.canChangeUserState) {
                     FilledTonalIconButton({ onAction(PhoneMediaAction.Favorite(state.id, !state.favorite, state.userStateRevision)) },
                         Modifier.size(50.dp).semantics { selected = state.favorite }, enabled = !state.userStateBusy,
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(PhoneMediaRadius.card),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = if (state.favorite) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             contentColor = if (state.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)) {
@@ -232,10 +239,10 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             }
             val play: @Composable (Modifier) -> Unit = { actionModifier ->
                 Button({ onAction(PhoneMediaAction.Play(state.id)) }, actionModifier.heightIn(min = 50.dp),
-                    enabled = state.canPlay && !state.busy, shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
-                    FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(24.dp)); Spacer(Modifier.width(8.dp))
-                    Text(state.playLabel, style = phoneMediaTextStyle(17, 24, androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    enabled = state.canPlay && !state.busy, shape = RoundedCornerShape(PhoneMediaRadius.card),
+                    contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 13.dp, bottom = 13.dp)) {
+                    FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(22.dp).offset(x = 1.5.dp)); Spacer(Modifier.width(8.dp))
+                    Text(state.playLabel, style = phoneMediaTextStyle(16, 22, androidx.compose.ui.text.font.FontWeight.SemiBold))
                 }
             }
             if (largeText) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,19 +284,37 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
 internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.takeIf { it in 1..9999 }
 
 @Composable private fun DetailThreeRatings(ratings: List<MediaRating>, modifier: Modifier) {
-    val providers = listOf("豆瓣", "IMDb", "烂番茄")
+    val providers = listOf(
+        "豆瓣" to PhoneMediaInk.doubanGreen,
+        "IMDb" to PhoneMediaInk.imdbYellow,
+        "烂番茄" to PhoneMediaInk.rottenRed,
+    )
     val selected = phoneMediaDetailRatings(ratings).associateBy { it.source }
-    Row(modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        providers.forEach { source ->
-            val rating = selected[source]
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
-                contentDescription = if (rating == null) "$source，暂无评分" else listOfNotNull(source, rating.metric, rating.value, rating.count).joinToString("，")
-            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(source, style = phoneMediaTextStyle(12, 18, androidx.compose.ui.text.font.FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(rating?.value ?: "—", style = phoneMediaTextStyle(20, 27, androidx.compose.ui.text.font.FontWeight.SemiBold),
-                    color = if (rating != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                rating?.metric?.takeIf(String::isNotBlank)?.let { Text(it, style = phoneMediaTextStyle(11, 16), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(PhoneMediaRadius.card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            providers.forEachIndexed { index, (source, dotColor) ->
+                val rating = selected[source]
+                if (index > 0) {
+                    Box(Modifier.width(0.5.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)))
+                }
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
+                    contentDescription = if (rating == null) "$source，暂无评分" else listOfNotNull(source, rating.metric, rating.value, rating.count).joinToString("，")
+                }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dotColor.copy(alpha = if (rating != null) 0.9f else 0.35f)))
+                        Text(source, style = phoneMediaTextStyle(12, 16, androidx.compose.ui.text.font.FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(rating?.value ?: "—", style = phoneMediaTextStyle(19, 25, androidx.compose.ui.text.font.FontWeight.SemiBold, tabularNumerals = true),
+                        color = if (rating != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                    rating?.metric?.takeIf(String::isNotBlank)?.let {
+                        Text(it, style = phoneMediaTextStyle(11, 14), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -337,8 +362,8 @@ private fun DetailHero(state: PhoneMediaDetailState, imageLoader: ImageLoader, h
             if (state.backdrop != null) {
                 MediaImage(state.backdrop, imageLoader, Modifier.matchParentSize(), framed = false)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = .24f), .2f to Color.Transparent,
-                    .64f to Color.Transparent, .88f to canvas.copy(alpha = .85f), 1f to canvas)))
+                    0f to Color.Black.copy(alpha = .32f), .22f to Color.Transparent,
+                    .56f to Color.Transparent, .84f to canvas.copy(alpha = .82f), 1f to canvas)))
             } else if (state.poster != null) {
                 MediaImage(state.poster, imageLoader, Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
                     .width(96.dp).aspectRatio(2f / 3f))
@@ -378,15 +403,31 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
             onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
                 DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
             })
-        else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+        else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val ink = if (overArtwork) Color.White else MaterialTheme.colorScheme.onBackground
+            val buttonBg = if (overArtwork) Color.Black.copy(alpha = 0.28f) else Color.Transparent
+            val buttonBorder = if (overArtwork) androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f)) else null
             CompositionLocalProvider(LocalContentColor provides ink) {
-                IconButton({ onAction(PhoneMediaAction.Back) }, Modifier.size(48.dp)) {
-                    FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(24.dp), tint = ink)
+                Surface(
+                    onClick = { onAction(PhoneMediaAction.Back) },
+                    modifier = Modifier.size(40.dp),
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = buttonBg,
+                    border = buttonBorder,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(22.dp), tint = ink)
+                    }
                 }
                 Spacer(Modifier.weight(1f))
-                DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
+                Box(
+                    Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(buttonBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
+                }
             }
         }
     }

@@ -41,14 +41,18 @@ private data class SeasonEpisodes(val season: String?, val section: MediaSection
         }.collect { (last, count) -> if (count > 0 && last >= count - 3) action(PhoneMediaAction.LoadMore("seasons")) }
     }
     Column(modifier) {
-        LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             items(state.seasons, key = { it.id }) { season ->
                 val selected = state.selectedSeason == season.id
-                TextButton({ if (!selected) action(PhoneMediaAction.SelectSeason(season.id)) },
-                    Modifier.heightIn(min = 48.dp).semantics { this.selected = selected },
-                    contentPadding = PaddingValues(horizontal = 0.dp)) {
-                    Text(season.label, style = phoneMediaTextStyle(16, 24, FontWeight.SemiBold),
-                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    TextButton({ if (!selected) action(PhoneMediaAction.SelectSeason(season.id)) },
+                        Modifier.heightIn(min = 44.dp).semantics { this.selected = selected },
+                        contentPadding = PaddingValues(horizontal = 2.dp)) {
+                        Text(season.label, style = phoneMediaTextStyle(15, 22, if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box(Modifier.width(20.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent))
                 }
             }
         }
@@ -81,10 +85,11 @@ private data class SeasonEpisodes(val season: String?, val section: MediaSection
                         if (snapshot.numbers) {
                             Surface(onClick = { action(episodeAction(episode, state)) },
                                 enabled = !state.busy && snapshot.season == state.selectedSeason && (episode.playable || state.canSelectEpisodeSources || state.canOpenEpisodeDetails),
-                                modifier = Modifier.width(52.dp).heightIn(min = 52.dp).semantics { contentDescription = "${episode.numberLabel}，${episode.title}" },
-                                shape = RoundedCornerShape(5.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                modifier = Modifier.width(52.dp).heightIn(min = 48.dp).semantics { contentDescription = "${episode.numberLabel}，${episode.title}" },
+                                shape = RoundedCornerShape(PhoneMediaRadius.chip), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                 Box(Modifier.padding(6.dp), contentAlignment = Alignment.Center) {
-                                    Text(episode.numberLabel.removePrefix("第 ").removeSuffix(" 集"), style = phoneMediaTextStyle(20, 28))
+                                    Text(episode.numberLabel.removePrefix("第 ").removeSuffix(" 集"),
+                                        style = phoneMediaTextStyle(17, 22, FontWeight.Medium, tabularNumerals = true))
                                 }
                             }
                         } else {
@@ -126,7 +131,7 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
 }
 
 @Composable private fun EpisodeThumbnail(episode: MediaEpisode, loader: ImageLoader, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(7.dp))) {
+    Box(modifier.clip(RoundedCornerShape(PhoneMediaRadius.poster))) {
         MediaImage(episode.image, loader, Modifier.matchParentSize(), framed = false)
         episode.progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.let { progress ->
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = .18f))) {
