@@ -1,13 +1,16 @@
 package io.github.kkwans.nasfilebrowser.data
 
-/** Temporary values for the current SDR video; no account or device preference is stored. */
+/** Picture adjustment values for the active SDR pixel-processing pipeline. */
 data class VideoPictureAdjustments(
     val brightness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
+    val exposure: Float = 0f,
+    val warmth: Float = 0f,
 ) {
     init {
-        require(listOf(brightness, contrast, saturation).all { it.isFinite() && it in -1f..1f })
+        require(listOf(brightness, contrast, saturation, warmth).all { it.isFinite() && it in -1f..1f })
+        require(exposure.isFinite() && exposure in 0f..1f)
     }
 }
 

@@ -398,7 +398,30 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             changeBrightness(beforeHdrBrightness)
         }
     }
-    // Retire the old display-headroom policy; it was not video conversion.
+    // Apply Android 14+ desired HDR headroom when user selects STABLE_HDR custom peak brightness.
+    DisposableEffect(window, hdrFrame, hdrSettings.policy, hdrSettings.headroom) {
+        if (android.os.Build.VERSION.SDK_INT >= 34 && window != null) {
+            val targetHeadroom = if (hdrFrame && hdrSettings.policy == io.github.kkwans.nasfilebrowser.data.HdrDisplayPolicy.STABLE_HDR) {
+                hdrSettings.headroom.coerceIn(1.1f, 8f)
+            } else {
+                0f
+            }
+            val attrs = window.attributes
+            if (attrs.desiredHdrHeadroom != targetHeadroom) {
+                attrs.desiredHdrHeadroom = targetHeadroom
+                window.attributes = attrs
+            }
+        }
+        onDispose {
+            if (android.os.Build.VERSION.SDK_INT >= 34 && window != null) {
+                val attrs = window.attributes
+                if (attrs.desiredHdrHeadroom != 0f) {
+                    attrs.desiredHdrHeadroom = 0f
+                    window.attributes = attrs
+                }
+            }
+        }
+    }
     SideEffect { model.player.videoHeadroom(0f) }
     DisposableEffect(model.player) { onDispose { model.player.videoHeadroom(0f) } }
     fun changeVolume(value: Float) {
@@ -1610,13 +1633,27 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 onAdjust = { model.setVideoPictureAdjustments(true, it, picture.mediaGeneration) },
                                 onReset = { model.setVideoPictureAdjustments(true, VideoPictureAdjustments(), picture.mediaGeneration) })
                             if (state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界") {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("固定播放亮度", style = MaterialTheme.typography.bodyMedium)
-                                        Text("减少环境光带来的亮度变化，仍可手动调节。", style = FilewayTheme.text.metadata,
-                                            color = FilewayTheme.colors.onSurfaceVariant)
-                                    }
-                                    Switch(hdrSettings.brightnessLock, enabled = !savingHdrBrightnessLock, onCheckedChange = { value ->
+                                PlayerHdrAdvancedSettings(
+                                    settings = hdrSettings,
+                                    display = hdrDisplay,
+                                    busy = savingHdrBrightnessLock,
+                                    onPolicyChange = { policy ->
+                                        savingHdrBrightnessLock = true
+                                        uiScope.launch {
+                                            try { model.playbackPreferences.saveHdrDisplayPolicy(policy) }
+                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (_: Exception) { feedback.showSnackbar("HDR 策略未能保存，请重试") }
+                                            finally { savingHdrBrightnessLock = false }
+                                        }
+                                    },
+                                    onHeadroomChange = { headroom ->
+                                        uiScope.launch {
+                                            try { model.playbackPreferences.saveHdrHeadroom(headroom.coerceIn(1.1f, 8f)) }
+                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (_: Exception) { Unit }
+                                        }
+                                    },
+                                    onBrightnessLockChange = { value ->
                                         savingHdrBrightnessLock = true
                                         uiScope.launch {
                                             try { model.playbackPreferences.saveHdrBrightnessLock(value) }
@@ -1624,10 +1661,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             catch (_: Exception) { feedback.showSnackbar("亮度设置未能保存，请重试") }
                                             finally { savingHdrBrightnessLock = false }
                                         }
-                                    })
-                                }
-                                Text("HDR 画面由视频与设备共同处理；SDR 兼容模式会转换为普通画面。",
-                                    Modifier.padding(horizontal = 24.dp), style = FilewayTheme.text.metadata, color = FilewayTheme.colors.onSurfaceVariant)
+                                    },
+                                )
                             }
                             HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
                             Text("音量与亮度提示", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleSmall)

@@ -14,6 +14,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.RgbAdjustment
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -228,9 +229,16 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
 
     private fun pictureEffects(value: VideoPictureAdjustments): List<Effect> = buildList {
-        if (value.brightness != 0f) add(Brightness(value.brightness * .3f))
-        if (value.contrast != 0f) add(Contrast(value.contrast * .5f))
-        if (value.saturation != 0f) add(HslAdjustment.Builder().adjustSaturation(value.saturation * 50f).build())
+        if (value.exposure != 0f || value.warmth != 0f) {
+            val gain = 1f + value.exposure * 0.95f
+            val r = (gain * (1f + value.warmth * 0.16f)).coerceAtLeast(0.1f)
+            val g = gain.coerceAtLeast(0.1f)
+            val b = (gain * (1f - value.warmth * 0.16f)).coerceAtLeast(0.1f)
+            add(RgbAdjustment.Builder().setRedScale(r).setGreenScale(g).setBlueScale(b).build())
+        }
+        if (value.brightness != 0f) add(Brightness(value.brightness * .45f))
+        if (value.contrast != 0f) add(Contrast(value.contrast * .65f))
+        if (value.saturation != 0f) add(HslAdjustment.Builder().adjustSaturation(value.saturation * 65f).build())
     }
 
     fun beginPictureTransition(enabled: Boolean, error: String? = null) {
