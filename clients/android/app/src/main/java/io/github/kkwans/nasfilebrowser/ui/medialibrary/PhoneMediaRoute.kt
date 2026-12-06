@@ -726,7 +726,7 @@ internal fun PhoneMediaRoute(
         } else if (navigation.current == PhoneMediaDestination.Credits && detailId != null && libraryId != null) {
             pages.SaveableStateProvider("media-credits/$libraryId/$detailId") {
                 PhoneMediaCredits(route.detail?.card?.title.orEmpty(), route.credits.map { credit ->
-                    MediaCredit(credit.id, credit.name, credit.role.ifBlank { credit.roles.joinToString(" · ") },
+                    MediaCredit(credit.id, credit.name, formatCreditRoleLabel(credit.kind, credit.role, credit.roles),
                         portrait = credit.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, personId = credit.personId)
                 }, route.creditsLoading, route.creditsProblem, route.creditsCursor != null, imageLoader, ::back, action, subpage)
             }
@@ -759,12 +759,24 @@ internal fun PhoneMediaRoute(
             val result = route.people.firstOrNull { it.ref == person }
             val portraitEndpoint = result?.portraitEndpoint ?: (route.credits.firstOrNull { it.personId == person.personId }
                 ?: route.detail?.detail?.credits?.items?.firstOrNull { it.personId == person.personId })?.portraitEndpoint
+            val creditRoles = (route.credits.firstOrNull { it.personId == person.personId }
+                ?: route.detail?.detail?.credits?.items?.firstOrNull { it.personId == person.personId })?.let {
+                    (it.roles + listOfNotNull(it.kind.takeIf(String::isNotBlank))).distinct()
+                }.orEmpty()
             pages.SaveableStateProvider("media-person/${person.libraryId}/${person.personId}") {
                 Box(subpage) {
-                    PhoneMediaPersonWorks(route.personName.ifBlank { result?.name.orEmpty() }, result?.roles.orEmpty(),
-                        portraitEndpoint?.let { MediaArtwork(endpoint = it) },
-                        route.personWorks.map(::poster), route.personWorksLoading, route.personWorksProblem,
-                        route.personWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
+                    PhoneMediaPersonWorks(
+                        name = route.personName.ifBlank { result?.name.orEmpty() },
+                        roles = result?.roles.orEmpty().ifEmpty { creditRoles },
+                        portrait = portraitEndpoint?.let { MediaArtwork(endpoint = it) },
+                        entries = route.personWorks.map { MediaPersonWorkEntry(poster(it), it.structureKind) },
+                        loading = route.personWorksLoading,
+                        problem = route.personWorksProblem,
+                        hasMore = route.personWorksCursor != null,
+                        imageLoader = imageLoader,
+                        onBack = ::back,
+                        onAction = action,
+                    )
                 }
             }
         } else if (navigation.current is PhoneMediaDestination.Search) {

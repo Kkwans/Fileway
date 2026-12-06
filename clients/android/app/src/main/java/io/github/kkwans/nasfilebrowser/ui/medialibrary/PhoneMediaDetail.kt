@@ -2,7 +2,9 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -125,16 +127,33 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 }
                 if (display.showCredits && (state.credits.entries.isNotEmpty() || state.credits.loading || state.credits.problem != null || state.credits.hasMore))
                     item(key = "credits") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LaunchedEffect(creditsScroll, state.credits.hasMore, state.credits.loading, state.credits.entries.size) {
+                            if (state.credits.hasMore && !state.credits.loading) {
+                                snapshotFlow {
+                                    val info = creditsScroll.layoutInfo
+                                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                    info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
+                                }.collect { nearEnd ->
+                                    if (nearEnd && state.credits.hasMore && !state.credits.loading) {
+                                        onAction(PhoneMediaAction.LoadMore("credits"))
+                                    }
+                                }
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             PhoneDetailHeading("演职人员", Modifier.padding(horizontal = inset)) {
                                 PhoneDetailAction("全部", Art.drawable.fileway_ic_arrow_forward, { onAction(PhoneMediaAction.AllCredits(state.id)) })
                             }
-                            LazyRow(state = creditsScroll, contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LazyRow(state = creditsScroll, contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 items(state.credits.entries, key = { it.id }) { credit -> CreditColumn(credit, imageLoader,
                                     if (state.canOpenPeople) ({ onAction(PhoneMediaAction.OpenPerson(credit.personId)) }) else null) }
+                                if (state.credits.loading) item(key = "credits-loading") {
+                                    Box(Modifier.width(56.dp).height(96.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    }
+                                }
                             }
                             state.credits.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("credits")) }, Modifier.padding(horizontal = inset)) }
-                            DetailPaging("credits", state.credits.loading, state.credits.hasMore, onAction, Modifier.padding(horizontal = inset))
                         }
                     }
                 if (state.collections.isNotEmpty()) item(key = "collections") {
@@ -604,22 +623,40 @@ private fun RatingSlot(source: String, rating: MediaRating, modifier: Modifier =
 
 @Composable
 private fun CreditColumn(credit: MediaCredit, loader: ImageLoader, onClick: (() -> Unit)?) {
-    val width = 74.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-    CreditCard(credit, loader, onClick, Modifier.width(width))
-}
-
-@Composable
-private fun CreditCard(credit: MediaCredit, loader: ImageLoader, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val width = 76.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val body: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            MediaImage(credit.portrait, loader, Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.small), person = true)
-            Text(credit.name, style = phoneMediaTextStyle(15, 22), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(credit.role, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            modifier = Modifier.padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(62.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            ) {
+                MediaImage(credit.portrait, loader, Modifier.fillMaxSize().clip(CircleShape), person = true)
+            }
+            Text(
+                credit.name,
+                style = phoneMediaTextStyle(13, 17, FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (credit.role.isNotBlank()) {
+                Text(
+                    credit.role,
+                    style = phoneMediaTextStyle(11, 15),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
-    if (onClick == null) Surface(modifier, shape = MaterialTheme.shapes.medium, color = Color.Transparent, content = body)
-    else Surface(onClick, modifier, shape = MaterialTheme.shapes.medium, color = Color.Transparent, content = body)
+    if (onClick == null) Surface(Modifier.width(width), shape = MaterialTheme.shapes.medium, color = Color.Transparent, content = body)
+    else Surface(onClick, Modifier.width(width), shape = MaterialTheme.shapes.medium, color = Color.Transparent, content = body)
 }
 
 @Composable
@@ -627,36 +664,93 @@ internal fun PhoneMediaCredits(title: String, credits: List<MediaCredit>, loadin
     hasMore: Boolean, imageLoader: ImageLoader, onBack: () -> Unit, onAction: (PhoneMediaAction) -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val pageInset = phoneMediaGridSpec(maxWidth).pageInset
-        val gridState = rememberLazyGridState()
-        PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
-            onAction(PhoneMediaAction.LoadMore("credits"))
-        }
-        Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar("演职人员", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
-            LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 136.dp), state = gridState, modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = pageInset, end = pageInset, bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(title, style = PhoneMediaType.pageTitle)
-                        Text("已加载 ${credits.size} 位演职人员", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val listState = rememberLazyListState()
+        LaunchedEffect(listState, hasMore, loading, problem, credits.size) {
+            if (hasMore && !loading && problem == null) {
+                snapshotFlow {
+                    val info = listState.layoutInfo
+                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+                }.collect { nearEnd ->
+                    if (nearEnd && hasMore && !loading && problem == null) {
+                        onAction(PhoneMediaAction.LoadMore("credits"))
                     }
                 }
-                items(credits, key = { "credit/${it.personId}/${it.role}" }) { credit ->
-                    CreditCard(credit, imageLoader, { onAction(PhoneMediaAction.OpenPerson(credit.personId)) }, Modifier.fillMaxWidth())
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            FilewayTopAppBar("演职人员", subtitle = title.takeIf { it.isNotBlank() },
+                leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = pageInset, end = pageInset, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (credits.isNotEmpty()) {
+                    item(key = "count") {
+                        Text(
+                            "共 ${credits.size} 位演职人员",
+                            style = PhoneMediaType.secondary.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
                 }
-                if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                    PhoneDetailLoading("正在加载演职人员")
+                items(credits, key = { "credit/${it.personId}/${it.role}/${it.id}" }) { credit ->
+                    Surface(
+                        onClick = { onAction(PhoneMediaAction.OpenPerson(credit.personId)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(PhoneMediaRadius.card),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(52.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                MediaImage(credit.portrait, imageLoader, Modifier.fillMaxSize().clip(CircleShape), person = true)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    credit.name,
+                                    style = phoneMediaTextStyle(15, 20, FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (credit.role.isNotBlank()) {
+                                    Text(
+                                        credit.role,
+                                        style = phoneMediaTextStyle(13, 18),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            FilewayIcon(Art.drawable.fileway_ic_arrow_forward, null, Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                        }
+                    }
                 }
-                if (problem != null) item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
+                if (loading) item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                }
+                if (problem != null) item(key = "problem") {
                     MediaProblemCard(problem, { onAction(PhoneMediaAction.Retry("credits")) })
                 }
-                if (hasMore && !loading) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton({ onAction(PhoneMediaAction.LoadMore("credits")) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = MaterialTheme.shapes.medium) { Text("加载更多", style = PhoneDetailType.action) }
-                }
-                if (credits.isEmpty() && !loading && problem == null && !hasMore) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    Text("暂无演职员资料", style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (credits.isEmpty() && !loading && problem == null && !hasMore) item(key = "empty") {
+                    Text("暂无演职员资料", style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp))
                 }
             }
         }
