@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MimeTypes
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.remote.RemoteSnapshot
+import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TvControlModel
 import io.github.kkwans.nasfilebrowser.app.TvSubtitleSource
 import io.github.kkwans.nasfilebrowser.data.TextSubtitleAppearance
@@ -47,7 +48,7 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
 }
 
 /** The same phone components and source-fenced actions across video, music and images. */
-@Composable internal fun TvPhoneMediaControls(model: TvControlModel, snapshot: RemoteSnapshot, compact: Boolean = false, onBrowse: () -> Unit) {
+@Composable internal fun TvPhoneMediaControls(phone: ClientModel, model: TvControlModel, snapshot: RemoteSnapshot, compact: Boolean = false, onBrowse: () -> Unit) {
     val owner="${snapshot.connectionId}/${snapshot.sessionEpoch}/${snapshot.mediaEpoch}"
     var panel by remember(owner){mutableStateOf<RemoteMediaPanel?>(null)}
     val player=snapshot.content.optJSONObject("playback")?:JSONObject()
@@ -70,6 +71,10 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
         val mediaLabel=when(snapshot.scene){"VIDEO"->"视频";"AUDIO"->"音乐";else->"图片"}
         val mediaIcon=when(snapshot.scene){"VIDEO"->Art.drawable.fileway_ic_video;"AUDIO"->Art.drawable.fileway_ic_audio;else->Art.drawable.fileway_ic_image}
         val hasPreview = mediaId.isNotEmpty() && snapshot.capabilities.optInt("mediaPreview") > 0
+        var matchedMedia by remember(owner, mediaName) { mutableStateOf<TvMatchedMediaInfo?>(null) }
+        LaunchedEffect(owner, mediaName, snapshot.scene) {
+            matchedMedia = if (snapshot.scene == "VIDEO") resolveTvMatchedMedia(phone, snapshot, mediaName) else null
+        }
         val details: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -161,12 +166,22 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 }
             } else {
                 TvPhoneMediaCard {
-                    if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
-                        Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (snapshot.scene == "AUDIO") 224.dp else 460.dp)
-                            .fillMaxWidth().aspectRatio(if (snapshot.scene == "AUDIO") 1f else 16f / 9f).clip(RoundedCornerShape(12.dp)),
-                        contentRevision = snapshot.content.optJSONObject("media")?.optString("modified").orEmpty())
-                    else TvPhoneMediaPlaceholder(mediaIcon)
-                    details()
+                    val matched = matchedMedia
+                    if (snapshot.scene == "VIDEO" && matched != null) {
+                        TvMatchedMediaInfoSection(matched, phone) {
+                            if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
+                                Modifier.fillMaxSize(),
+                                contentRevision = snapshot.content.optJSONObject("media")?.optString("modified").orEmpty())
+                            else TvPhoneMediaPlaceholder(mediaIcon)
+                        }
+                    } else {
+                        if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
+                            Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (snapshot.scene == "AUDIO") 224.dp else 460.dp)
+                                .fillMaxWidth().aspectRatio(if (snapshot.scene == "AUDIO") 1f else 16f / 9f).clip(RoundedCornerShape(12.dp)),
+                            contentRevision = snapshot.content.optJSONObject("media")?.optString("modified").orEmpty())
+                        else TvPhoneMediaPlaceholder(mediaIcon)
+                        details()
+                    }
                     Column(Modifier.fillMaxWidth()) {
                         timeline(Modifier.fillMaxWidth())
                         clock()

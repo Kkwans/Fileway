@@ -252,7 +252,7 @@ import kotlinx.coroutines.launch
                                     if((files?.length()?:0)+moreFiles.size<snapshot.content.optInt("total"))item{FilewayOutlinedButton(onClick=model::loadMore,Modifier.fillMaxWidth()){Text("更多文件")}}
                                 }
                                 "播放"->item{key(snapshot.connectionId,snapshot.sessionEpoch,snapshot.mediaEpoch){
-                                    TvPhoneMediaControls(model, snapshot, compact = landscape && compactHeight) { section = "文件"; selectedTab = true }
+                                    TvPhoneMediaControls(phone, model, snapshot, compact = landscape && compactHeight) { section = "文件"; selectedTab = true }
                                 }}
                             }
                             snapshot.content.optString("error").takeIf{it!="null"&&it.isNotBlank()}?.let{message->item{Text(message,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)}}
