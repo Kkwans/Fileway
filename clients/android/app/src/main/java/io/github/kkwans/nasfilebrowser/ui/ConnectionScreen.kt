@@ -256,6 +256,13 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(if (state.busy) "正在连接服务器" else "连接服务器")
                         }
+                        if (!windowLayout.useDualPane) {
+                            Spacer(Modifier.height(4.dp))
+                            LocalDeviceBrowseEntryCard(enabled = !state.busy) {
+                                focus.clearFocus()
+                                model.openLocalDeviceBrowser()
+                            }
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
@@ -367,6 +374,10 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
                             FilewayIcon(R.drawable.ic_add, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("新建服务器档案")
+                        }
+                        LocalDeviceBrowseEntryCard(enabled = !state.busy) {
+                            focus.clearFocus()
+                            model.openLocalDeviceBrowser()
                         }
                     }
                     // Right bounded 440dp form card

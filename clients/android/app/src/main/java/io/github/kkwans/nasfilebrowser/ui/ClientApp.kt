@@ -203,6 +203,16 @@ import java.util.Locale
     if (shell.open && state.connected) { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { ShellScreen(model.shell, model::finishShellNavigation) } }; return }
     if (state.tab == "updates") { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { AppUpdatesScreen(model) } }; return }
     if (state.tab == "cache-images") { CacheGalleryScreen(model); return }
+    if (state.tab == "local-files") {
+        LibraryTheme {
+            LocalDeviceBrowserScreen(
+                connected = state.connected,
+                onBack = model::closeLocalDeviceBrowser,
+                onOpenMedia = model::openLocalDeviceMedia,
+            )
+        }
+        return
+    }
     if (!state.connected && state.tab == "downloads") {
         LocalDownloadsScaffold(::requestBack) {
             CompositionLocalProvider(LocalSkipBottomNavigation provides true) { DownloadsScreen(model) }

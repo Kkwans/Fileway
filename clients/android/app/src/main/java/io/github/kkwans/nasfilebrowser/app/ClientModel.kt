@@ -720,6 +720,29 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         temporaryMedia?.file?.mediaKey == file.mediaKey || isCatalogContent(file) || isDeviceVideo(file)
 
     /** A result from an older picker cannot replace a subsequently opened video. */
+    fun openLocalDeviceBrowser() {
+        search.close()
+        mutable.value = mutable.value.copy(tab = "local-files", searchDisplayed = false, error = null)
+    }
+
+    fun closeLocalDeviceBrowser() {
+        mutable.value = mutable.value.copy(tab = "files", error = null)
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun openLocalDeviceMedia(localFile: java.io.File) {
+        if (!localFile.exists() || !localFile.isFile || !localFile.canRead()) {
+            mutable.value = mutable.value.copy(notice = "无法读取该本机文件")
+            return
+        }
+        val ext = localFile.extension.lowercase(java.util.Locale.ROOT)
+        val kind = if (ext in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff")) "audio" else "video"
+        val ref = ResourceRef("device-file:${localFile.absolutePath}", "", localFile.name, false, kind, localFile.length().coerceAtLeast(0L))
+        val uri = android.net.Uri.fromFile(localFile)
+        val source = DeviceVideo(uri, ref, androidx.media3.datasource.DefaultDataSource.Factory(getApplication()))
+        openDeviceVideo(source, autoplay = true)
+    }
+
     fun localVideoPickerToken(): String = "$localVideoPickerInstance/$mediaRequest"
 
     fun localVideoPickerFailed() {
@@ -757,7 +780,14 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             try {
                 mediaClosing?.join()
                 val file = withContext(Dispatchers.IO) {
-                    localVideoMetadata(getApplication<Application>().contentResolver, source.uri, source.file.path)
+                    if (source.uri.scheme == "file") {
+                        val path = requireNotNull(source.uri.path) { "文件路径无效" }
+                        val local = java.io.File(path)
+                        require(local.exists() && local.isFile && local.canRead()) { "本机文件不可用" }
+                        source.file.copy(name = local.name.ifBlank { source.file.name }, size = local.length().coerceAtLeast(0L))
+                    } else {
+                        localVideoMetadata(getApplication<Application>().contentResolver, source.uri, source.file.path)
+                    }
                 }
                 currentCoroutineContext().ensureActive()
                 if (mediaRequest != request || deviceVideo !== source) return@launch

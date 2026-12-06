@@ -132,6 +132,7 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
                                 navigate { model.tab("settings") }
                             }
                             FilewayDrawerItem("连接 TV", Art.drawable.fileway_ic_cast) { navigate(openTvControl) }
+                    FilewayDrawerItem("本机文件", R.drawable.ic_folder, state.tab == "local-files") { navigate(model::openLocalDeviceBrowser) }
                             if (!state.connected) {
                                 FilewayDrawerItem("连接服务器", R.drawable.ic_server) { navigate(model::showConnection) }
                             }
