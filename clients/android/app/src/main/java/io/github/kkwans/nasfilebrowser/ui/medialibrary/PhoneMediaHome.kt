@@ -163,7 +163,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 else MaterialTheme.colorScheme.onBackground
             val headerBarBg = if (hasHeroSection) canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f)) else Color.Transparent
             val statusTop = if (page == PhoneMediaPage.HOME) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
-            val heroBackdropHeight = statusTop + 60.dp + ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(180.dp, 340.dp) + 36.dp
+            val shortLandscape = maxHeight < 480.dp
+            val heroHeight = when {
+                shortLandscape -> 172.dp
+                maxWidth >= 840.dp -> (maxHeight * 0.42f).coerceIn(220.dp, 340.dp)
+                else -> ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(180.dp, 280.dp)
+            }
+            val heroBackdropHeight = statusTop + 56.dp + heroHeight + 36.dp
 
             if (hasHeroSection) {
                 val backdropAlpha = (1f - scrollCollapse * 0.92f).coerceIn(0f, 1f)
@@ -285,10 +291,11 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     (state.featured.entries.isNotEmpty() || state.featured.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton()
+                                            if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton(heroHeight)
                                             else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
                                                 state = state,
                                                 loader = imageLoader,
+                                                heroHeight = heroHeight,
                                                 parentScrolling = gridState.isScrollInProgress || continueMenuOpen,
                                                 onActiveId = { activeHeroId = it },
                                                 onArtworkBitmap = { id, bitmap ->
@@ -470,14 +477,15 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     }
 }
 
-@Composable private fun PhoneFeaturedSkeleton() {
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+@Composable private fun PhoneFeaturedSkeleton(heroHeight: androidx.compose.ui.unit.Dp = 210.dp) {
+    Box(Modifier.fillMaxWidth().height(heroHeight)
         .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(PhoneMediaRadius.hero)))
 }
 
 @Composable private fun FeaturedCarousel(
     state: PhoneMediaHomeState,
     loader: ImageLoader,
+    heroHeight: androidx.compose.ui.unit.Dp,
     parentScrolling: Boolean,
     onActiveId: (String?) -> Unit,
     onArtworkBitmap: (String, android.graphics.Bitmap) -> Unit,
@@ -524,7 +532,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             val entry = entries[index]
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
                 colors = CardDefaults.cardColors(containerColor = PhoneMediaInk.defaultHeroTone)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(heroShape)) {
+                Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (entry.backdrop != null) {
                         MediaImage(entry.backdrop, loader, Modifier.fillMaxSize(), framed = false,
                             onBitmapLoaded = { onArtworkBitmap(entry.id, it) })
