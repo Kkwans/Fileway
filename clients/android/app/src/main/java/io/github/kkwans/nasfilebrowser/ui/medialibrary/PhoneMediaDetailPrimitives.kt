@@ -52,10 +52,24 @@ internal fun PhoneDetailLoading(label: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun PhoneDetailAction(label: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true) {
-    TextButton(onClick, modifier.heightIn(min = 48.dp), enabled = enabled,
-        shape = MaterialTheme.shapes.medium, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)) {
-        FilewayIcon(icon, null, Modifier.size(24.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, style = PhoneDetailType.action)
+    val trailingChevron = icon == io.github.kkwans.fileway.design.R.drawable.fileway_ic_arrow_forward
+    TextButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        contentPadding = PaddingValues(start = 10.dp, end = if (trailingChevron) 4.dp else 10.dp, top = 8.dp, bottom = 8.dp),
+        colors = if (trailingChevron) ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            else ButtonDefaults.textButtonColors(),
+    ) {
+        if (trailingChevron) {
+            Text(label, style = PhoneMediaType.secondary)
+            Spacer(Modifier.width(2.dp))
+            FilewayIcon(icon, null, Modifier.size(16.dp))
+        } else {
+            FilewayIcon(icon, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = PhoneDetailType.action)
+        }
     }
 }
