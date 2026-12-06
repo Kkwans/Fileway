@@ -226,6 +226,11 @@ import kotlinx.coroutines.launch
                                         }
                                     }
                                     item {
+                                        SettingsGroup("系统与隐藏文件规则") {
+                                            FileVisibilitySettingsSection()
+                                        }
+                                    }
+                                    item {
                                         TabletLayoutCustomizationGroups(context = context, config = tabletConfig)
                                     }
                                 }
@@ -339,6 +344,11 @@ import kotlinx.coroutines.launch
                             if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
                         }
                         SettingsAction("应用内 Tailscale", network.label, R.drawable.ic_network) { networkDetails = true }
+                    }
+                }
+                item {
+                    SettingsGroup("系统与隐藏文件规则") {
+                        FileVisibilitySettingsSection()
                     }
                 }
                 if (!windowLayout.isCompact) item {

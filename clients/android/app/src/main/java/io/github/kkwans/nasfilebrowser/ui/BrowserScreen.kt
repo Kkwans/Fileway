@@ -63,7 +63,13 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     val layout = state.fileLayout
     val tags by model.tags.state.collectAsStateWithLifecycle()
     LaunchedEffect(tags.scope) { if (tags.scope.isNotEmpty()) model.tags.refresh() }
-    val displayed = remember(state.files, state.fileCategory, state.fileCategories, state.fileOrder, tags.items, tags.filterId, tags.globalFilter) { model.directoryItems() }
+    val browserContext = androidx.compose.ui.platform.LocalContext.current
+    val visibilityMode by remember(browserContext) { FileVisibilityRules.mode(browserContext) }.collectAsStateWithLifecycle()
+    var foldedExpanded by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
+    val rawDisplayed = remember(state.files, state.fileCategory, state.fileCategories, state.fileOrder, tags.items, tags.filterId, tags.globalFilter) { model.directoryItems() }
+    val (displayed, foldedCount) = remember(rawDisplayed, visibilityMode, foldedExpanded) {
+        FileVisibilityRules.partition(rawDisplayed, visibilityMode, foldedExpanded) { it.name }
+    }
     var details by remember(state.previewScope, state.wirePath) { mutableStateOf<ResourceRef?>(null) }
     var createMenu by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
     var selecting by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
@@ -349,30 +355,31 @@ Column(Modifier.fillMaxSize()) {
                     Text(state.stage, Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
                     FilewayTextButton(onClick = model::cancel) { Text("取消") }
                 }
-                if (!state.busy && displayed.isEmpty() && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (!state.busy && displayed.isEmpty() && foldedCount == 0 && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(if (state.files.isEmpty()) "这个目录还没有文件。" else "当前目录没有此类型的文件。", color = colors.onSurfaceVariant)
                         if (state.fileCategory != FileCategory.ALL || state.fileCategories.isNotEmpty()) FilewayTextButton(onClick = { model.fileCategory(FileCategory.ALL) }) { Text("显示全部文件") }
                     }
-                } else FileCollection(displayed, layout, Modifier.weight(1f), layout.collectionDescription(),
-                    resetKey = listOf(state.previewScope, state.wirePath, state.fileCategory, state.fileCategories, state.fileOrder,
-                        tags.filterId, tags.globalFilter), keyOf = { it.wirePath.ifEmpty { it.path } }, compactGridSize = state.compactGridSize) { file ->
-                    FileEntry(
-                        model = model,
-                        file = file,
-                        layout = layout,
-                        enabled = !state.busy && (!selecting || !selectionBusy),
-                        open = {
-                            if (selecting) selected = if (key(file) in selected) selected - key(file) else selected + key(file)
-                            else {
-                                workspaceHost?.clearInspection()
-                                model.open(file)
-                            }
-                        },
-                        details = {
-                            if (workspaceHost != null) handleWorkspaceTap(file)
-                            else details = file
-                        },
+                } else Column(Modifier.weight(1f).fillMaxWidth()) {
+                    FileCollection(displayed, layout, Modifier.weight(1f), layout.collectionDescription(),
+                        resetKey = listOf(state.previewScope, state.wirePath, state.fileCategory, state.fileCategories, state.fileOrder,
+                            tags.filterId, tags.globalFilter, visibilityMode, foldedExpanded), keyOf = { it.wirePath.ifEmpty { it.path } }, compactGridSize = state.compactGridSize) { file ->
+                        FileEntry(
+                            model = model,
+                            file = file,
+                            layout = layout,
+                            enabled = !state.busy && (!selecting || !selectionBusy),
+                            open = {
+                                if (selecting) selected = if (key(file) in selected) selected - key(file) else selected + key(file)
+                                else {
+                                    workspaceHost?.clearInspection()
+                                    model.open(file)
+                                }
+                            },
+                            details = {
+                                if (workspaceHost != null) handleWorkspaceTap(file)
+                                else details = file
+                            },
                         selected = if (selecting) key(file) in selected else null,
                         compactGridSize = state.compactGridSize,
                         onSelect = { if (!selectionBusy) { selecting = true; selected = selected + key(file) } },
@@ -384,6 +391,10 @@ Column(Modifier.fillMaxSize()) {
                             }
                         } else null,
                     )
+                }
+                if (foldedCount > 0) {
+                    FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded }
+                }
                 }
             }
 }
