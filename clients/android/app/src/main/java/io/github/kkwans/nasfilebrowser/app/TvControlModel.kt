@@ -86,12 +86,20 @@ class TvControlModel(application:Application):AndroidViewModel(application){
         scan=viewModelScope.launch{
             val remembered = client.store.dao.devices().first().firstOrNull { it.trusted }?.descriptor()
             var attempted = false
-            fun restore(target: TvDescriptor) {
+            var attemptedEndpoint: Pair<String, Int>? = null
+            fun restore(target: TvDescriptor, endpointUpdated: Boolean = false) {
                 val expected = synchronized(selectionLock) {
-                    revision.takeIf { visible && automatic && selected == null && connection.value.phase == RemotePhase.OFFLINE }
+                    val state = connection.value
+                    val canStart = visible && automatic && selected == null && state.phase == RemotePhase.OFFLINE
+                    val canRefreshEndpoint = endpointUpdated && visible && automatic &&
+                        selected?.id == target.id &&
+                        state.phase in setOf(RemotePhase.CONNECTING, RemotePhase.FAILED) &&
+                        attemptedEndpoint != (target.address to target.port)
+                    revision.takeIf { canStart || canRefreshEndpoint }
                 }
-                if (expected != null && !attempted) {
+                if (expected != null && (!attempted || endpointUpdated)) {
                     attempted = true
+                    attemptedEndpoint = target.address to target.port
                     connect(target, true, expected)
                 }
             }
@@ -103,7 +111,7 @@ class TvControlModel(application:Application):AndroidViewModel(application){
             discover { result ->
                 if (remembered != null) result.devices.firstOrNull {
                     it.id == remembered.id && it.fingerprint == remembered.fingerprint
-                }?.let { restore(remembered.at(it.address, it.port)) }
+                }?.let { restore(remembered.at(it.address, it.port), endpointUpdated = true) }
             }
         }
     }
@@ -144,6 +152,18 @@ class TvControlModel(application:Application):AndroidViewModel(application){
         val (device,expected)=synchronized(selectionLock){(connection.value.device?:selected?:return) to revision}
         viewModelScope.launch {
             runAction(expected) {
+                if (scan?.isActive != true) {
+                    val rediscovered = CompletableDeferred<Unit>()
+                    scan = viewModelScope.launch {
+                        discover(keepPreviousWhileSearching = true) { result ->
+                            if (!result.searching || result.devices.any { it.id == device.id && it.fingerprint == device.fingerprint }) {
+                                rediscovered.complete(Unit)
+                            }
+                        }
+                    }
+                    withTimeoutOrNull(TV_DISCOVERY_HEAD_START_MS) { rediscovered.await() }
+                }
+                if (expected != revision) return@runAction
                 val saved=client.store.dao.device(device.id)
                 if(saved?.trusted==true&&saved.fingerprint==device.fingerprint)connect(device,true,expected)
                 else select(device,predecessor=expected){client.requestTvConsent(latest(device))}

@@ -18,14 +18,50 @@ import javax.net.ssl.X509TrustManager
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 
-fun lanNetwork(context: Context): Network? {
+fun lanNetwork(context: Context): Network? = lanNetwork(context, null)
+
+fun lanNetwork(context: Context, targetAddress: String?): Network? {
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    return connectivity.allNetworks.firstOrNull { network ->
+    val candidates = connectivity.allNetworks.filter { network ->
         connectivity.getNetworkCapabilities(network)?.let { caps ->
             !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                 (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
         } == true
     }
+    if (candidates.size <= 1) return candidates.firstOrNull()
+    val active = connectivity.activeNetwork
+    val targetBytes = targetAddress?.let { localAddress(it)?.address }?.takeIf { it.size == 4 }
+    if (targetBytes != null) {
+        val subnetMatches = candidates.filter { network ->
+            connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().any { link ->
+                sameIpv4Subnet(link, targetBytes)
+            }
+        }
+        if (subnetMatches.isNotEmpty()) {
+            return subnetMatches.firstOrNull { it == active }
+                ?: subnetMatches.firstOrNull { connectivity.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true }
+                ?: subnetMatches.first()
+        }
+    }
+    return candidates.firstOrNull { it == active }
+        ?: candidates.firstOrNull { connectivity.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true }
+        ?: candidates.first()
+}
+
+private fun sameIpv4Subnet(linkAddress: android.net.LinkAddress, targetBytes: ByteArray): Boolean {
+    val localBytes = linkAddress.address.address
+    if (localBytes.size != 4 || targetBytes.size != 4) return false
+    val prefix = linkAddress.prefixLength.coerceIn(0, 32)
+    val fullBytes = prefix / 8
+    for (i in 0 until fullBytes) {
+        if (localBytes[i] != targetBytes[i]) return false
+    }
+    val remBits = prefix % 8
+    if (remBits > 0) {
+        val mask = (0xFF shl (8 - remBits)) and 0xFF
+        if ((localBytes[fullBytes].toInt() and mask) != (targetBytes[fullBytes].toInt() and mask)) return false
+    }
+    return true
 }
 
 fun lanAddress(context: Context, network: Network): String? {
@@ -63,7 +99,7 @@ internal fun pinnedClient(context: Context, descriptor: TvDescriptor): OkHttpCli
                 return listOf(requireNotNull(localAddress(device.address)))
             }
         })
-        .apply { lanNetwork(context)?.let { socketFactory(it.socketFactory) } }
+        .apply { lanNetwork(context, device.address)?.let { socketFactory(it.socketFactory) } }
         .sslSocketFactory(tls.socketFactory, trust)
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)

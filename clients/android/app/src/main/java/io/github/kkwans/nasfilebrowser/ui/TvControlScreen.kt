@@ -723,9 +723,19 @@ private fun LazyListScope.tvDeviceChoices(paired:List<PairedTv>,discovery:TvDisc
         item{Text("已配对",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         items(paired,key={"saved/"+it.id}){device->
             val found=discovery.devices.firstOrNull{permitted&&it.id==device.id&&it.fingerprint==device.fingerprint}
-            TvPhoneDeviceRow(device.name,if(!device.trusted)"配对待确认"else if(found!=null)"局域网可用"else"已配对",Art.drawable.fileway_ic_cast){
-                val target=if(found!=null)device.descriptor().at(found.address,found.port)else device.descriptor()
-                if(device.trusted)model.connect(target)else model.requestPairing(target)
+            val changed=if(found==null)discovery.devices.firstOrNull{permitted&&it.id==device.id}else null
+            val subtitle=when{
+                changed!=null->"TV 身份已变化 · 点击重新配对"
+                !device.trusted->"配对待确认"
+                found!=null->"局域网可用"
+                else->"已配对"
+            }
+            TvPhoneDeviceRow(device.name,subtitle,Art.drawable.fileway_ic_cast){
+                when{
+                    changed!=null->model.requestPairing(changed)
+                    device.trusted->model.connect(if(found!=null)device.descriptor().at(found.address,found.port)else device.descriptor())
+                    else->model.requestPairing(if(found!=null)device.descriptor().at(found.address,found.port)else device.descriptor())
+                }
                 onSelected()
             }
         }

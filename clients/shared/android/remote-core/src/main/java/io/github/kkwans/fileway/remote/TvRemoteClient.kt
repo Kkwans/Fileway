@@ -276,6 +276,7 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                     } catch (_: Exception) { fail(expected, "电视控制协议无法识别，请重新连接") }
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    Log.w("FilewayTvRemote", "WebSocket to ${device.address}:${device.port} failed (http=${response?.code}): ${t.javaClass.simpleName}: ${t.message}")
                     val identityFailure = identityFailure(t)
                     val message = when {
                         identityFailure -> "电视身份验证失败，请重新配对"
@@ -447,6 +448,7 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    Log.w("FilewayTvRemote", "HTTP $path to ${device.address}:${device.port} failed: ${e.javaClass.simpleName}: ${e.message}")
                     if (continuation.isActive) continuation.resumeWithException(if (identityFailure(e))
                         RemoteFailure("IDENTITY_CHANGED", "电视身份验证失败，请重新配对") else
                         RemoteFailure("UNREACHABLE", "无法连接电视，请确认局域网与配对状态"))
