@@ -35,8 +35,9 @@ internal fun PhoneMediaInlineFilters(
     onChange: (PhoneMediaBrowseSelection) -> Unit,
 ) {
     val extended = capabilities?.filters.orEmpty()
-    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f))
+        .heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+        .padding(horizontal = PhoneMediaSpace.gutterPhone, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if ("identificationSource" in extended) MediaFilterRow("状态", listOf(
             null to "全部", "nfo" to "NFO 识别", "tmdb" to "TMDB 识别", "unmatched" to "未识别"),
             when (value.identificationSource) { MediaCatalogIdentificationSource.NFO -> "nfo"; MediaCatalogIdentificationSource.TMDB -> "tmdb"
@@ -76,16 +77,18 @@ internal fun PhoneMediaInlineFilters(
 }
 
 @Composable private fun MediaFilterRow(label: String, options: List<Pair<String?, String>>, selectedId: String?, onSelect: (String?) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(64.dp), style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyRow(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(60.dp), style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyRow(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(options, key = { it.first ?: "all" }) { (id, text) ->
                 val checked = id == selectedId || id != null && id.uppercase() == selectedId
-                Surface(color = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
-                    shape = MaterialTheme.shapes.small) {
-                    Box(Modifier.heightIn(min = 48.dp).selectable(checked, role = Role.RadioButton, onClick = { onSelect(id) })
-                        .padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-                        Text(text, style = PhoneMediaType.action,
+                Surface(
+                    color = if (checked) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+                    shape = RoundedCornerShape(PhoneMediaRadius.chip),
+                ) {
+                    Box(Modifier.heightIn(min = 34.dp).selectable(checked, role = Role.RadioButton, onClick = { onSelect(id) })
+                        .padding(horizontal = 11.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(text, style = PhoneMediaType.secondary.copy(fontWeight = if (checked) androidx.compose.ui.text.font.FontWeight.Medium else androidx.compose.ui.text.font.FontWeight.Normal),
                             color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -136,18 +139,18 @@ internal fun PhoneMediaInlineFilters(
 
 @Composable private fun MediaSortOption(label: String, icon: Int, checked: Boolean, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-    val shape = RoundedCornerShape(9.dp)
-    Surface(onClick, modifier.heightIn(min = 64.dp).semantics { selected = checked }
-        .border(if (checked) 1.dp else 0.dp, if (checked) color else androidx.compose.ui.graphics.Color.Transparent, shape),
-        enabled = enabled, shape = shape, color = if (checked) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer) {
+    val shape = RoundedCornerShape(PhoneMediaRadius.card)
+    Surface(onClick, modifier.heightIn(min = 58.dp).semantics { selected = checked }
+        .border(if (checked) 1.dp else 0.5.dp, if (checked) color else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape),
+        enabled = enabled, shape = shape, color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainerLow) {
           Box(contentAlignment = Alignment.Center) {
-           Row(Modifier.padding(horizontal = 12.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-            FilewayIcon(icon, null, Modifier.size(20.dp), tint = color.copy(alpha = if (enabled) 1f else .38f))
+           Row(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            FilewayIcon(icon, null, Modifier.size(19.dp), tint = color.copy(alpha = if (enabled) 1f else .38f))
             Text(label, style = PhoneMediaType.action, color = color.copy(alpha = if (enabled) 1f else .38f))
            }
-           if (checked) Box(Modifier.align(Alignment.TopEnd).size(width = 17.dp, height = 14.dp)
-               .background(color, RoundedCornerShape(topEnd = 8.dp, bottomStart = 4.dp)), contentAlignment = Alignment.Center) {
+           if (checked) Box(Modifier.align(Alignment.TopEnd).size(width = 18.dp, height = 15.dp)
+               .background(color, RoundedCornerShape(topEnd = PhoneMediaRadius.card, bottomStart = PhoneMediaRadius.chip)), contentAlignment = Alignment.Center) {
                FilewayIcon(Art.drawable.fileway_ic_check, null, Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onPrimary)
            }
         }

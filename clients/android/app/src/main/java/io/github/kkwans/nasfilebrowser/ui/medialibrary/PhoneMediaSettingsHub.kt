@@ -1,11 +1,13 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -73,10 +76,14 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     val savedStates = rememberSaveableStateHolder()
     fun back() { if (!wide && selected != null) selectedName = "" else onBack() }
     BackHandler(enabled = !wide && selected != null) { selectedName = "" }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        PhoneMediaTopAppBar(if (!wide && selected != null) selected.title else "设置",
-            leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
-            leadingDescription = "返回", onLeadingClick = if (!wide && selected != null) ::back else null)
+    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val hubCanvas = if (isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
+    Column(Modifier.fillMaxSize().background(hubCanvas).imePadding()) {
+        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+            PhoneMediaTopAppBar(if (!wide && selected != null) selected.title else "设置",
+                leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
+                leadingDescription = "返回", onLeadingClick = if (!wide && selected != null) ::back else null)
+        }
         if (wide) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(232.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -126,10 +133,12 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
 
 @Composable
 private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val cardColor = if (isLight) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.padding(start = 4.dp).semantics { heading() },
-            style = phoneMediaTextStyle(14, 20, FontWeight.Medium), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            style = phoneMediaTextStyle(13, 18, FontWeight.Medium), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(shape = RoundedCornerShape(PhoneMediaRadius.hero), color = cardColor) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }
@@ -237,7 +246,7 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
                 SettingsSwitch("文件源", value.showFiles) { enabled -> change { it.copy(showFiles = enabled) } }
             }
         }
-        else -> Unit
+        SettingsPage.MEMBERS, SettingsPage.TASKS -> Unit
     }
     TextButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("恢复个人显示默认设置", style = PhoneMediaType.action)

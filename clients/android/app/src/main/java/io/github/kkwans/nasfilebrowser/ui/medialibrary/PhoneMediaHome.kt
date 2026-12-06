@@ -397,7 +397,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     onAction: (PhoneMediaAction) -> Unit, preferences: PhoneMediaDisplayPreferences) {
     val byId = libraries.associateBy { it.id }
     val shortcuts = preferences.visibleLibraryIds(libraries.map { it.id }).mapNotNull(byId::get)
-    Row(Modifier.fillMaxWidth().padding(start = 23.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val gutter = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) PhoneMediaSpace.gutterTablet else PhoneMediaSpace.gutterPhone
+    Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (page == PhoneMediaPage.LIBRARIES) {
                 item { MediaBrowseTab("全部", selectedLibrary == null) { onLibrary(null) } }
