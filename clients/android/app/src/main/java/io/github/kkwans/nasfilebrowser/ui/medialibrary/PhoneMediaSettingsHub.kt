@@ -79,11 +79,9 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val hubCanvas = if (isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
     Column(Modifier.fillMaxSize().background(hubCanvas).imePadding()) {
-        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-            PhoneMediaTopAppBar(if (!wide && selected != null) selected.title else "设置",
-                leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
-                leadingDescription = "返回", onLeadingClick = if (!wide && selected != null) ::back else null)
-        }
+        PhoneMediaTopAppBar(if (!wide && selected != null) selected.title else "设置",
+            leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
+            leadingDescription = "返回", onLeadingClick = if (!wide && selected != null) ::back else null)
         if (wide) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(232.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),

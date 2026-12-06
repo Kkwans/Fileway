@@ -314,18 +314,22 @@ internal fun LocalDeviceBrowserScreen(
 
     Scaffold(
         topBar = {
-            FilewayTopAppBar(
-                storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机文件",
-                storageSummary ?: "免登录本机目录浏览",
-                R.drawable.ic_arrow_back,
-                "返回",
-                ::navigateUpOrExit,
-            ) {
-                FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" }) {
-                    FilewayIcon(R.drawable.ic_search, "筛选当前目录")
-                }
-                FilewayTextButton(onClick = onBack) {
-                    Text(if (connected) "回服务器" else "连接服务器")
+            Surface(color = MaterialTheme.colorScheme.background) {
+                Box(Modifier.statusBarsPadding()) {
+                    FilewayTopAppBar(
+                        storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机文件",
+                        storageSummary ?: "免登录本机目录浏览",
+                        R.drawable.ic_arrow_back,
+                        "返回",
+                        ::navigateUpOrExit,
+                    ) {
+                        FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" }) {
+                            FilewayIcon(R.drawable.ic_search, "筛选当前目录")
+                        }
+                        FilewayTextButton(onClick = onBack) {
+                            Text(if (connected) "回服务器" else "连接服务器")
+                        }
+                    }
                 }
             }
         },
@@ -812,18 +816,22 @@ private fun LocalTextFileViewer(file: File, onClose: () -> Unit) {
     }
     Scaffold(
         topBar = {
-            FilewayTopAppBar(
-                file.name,
-                readableSize(file.length()),
-                R.drawable.ic_arrow_back,
-                "返回",
-                onClose,
-            ) {
-                if (content != null) {
-                    FilewayTextButton(onClick = {
-                        clipboard.setText(AnnotatedString(content!!))
-                        Toast.makeText(context, "已复制全部文本", Toast.LENGTH_SHORT).show()
-                    }) { Text("复制") }
+            Surface(color = MaterialTheme.colorScheme.background) {
+                Box(Modifier.statusBarsPadding()) {
+                    FilewayTopAppBar(
+                        file.name,
+                        readableSize(file.length()),
+                        R.drawable.ic_arrow_back,
+                        "返回",
+                        onClose,
+                    ) {
+                        if (content != null) {
+                            FilewayTextButton(onClick = {
+                                clipboard.setText(AnnotatedString(content!!))
+                                Toast.makeText(context, "已复制全部文本", Toast.LENGTH_SHORT).show()
+                            }) { Text("复制") }
+                        }
+                    }
                 }
             }
         },

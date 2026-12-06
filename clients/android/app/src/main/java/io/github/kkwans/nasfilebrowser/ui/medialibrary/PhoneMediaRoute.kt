@@ -3,7 +3,9 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -661,10 +663,17 @@ internal fun PhoneMediaRoute(
             typography = PhoneMediaTypography,
             shapes = MaterialTheme.shapes,
         ) {
-        Box(Modifier.fillMaxSize()) {
-        val safe = Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
+        val settingsCanvas = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.background
+        }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val safe = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
+        val settingsSafe = Modifier.fillMaxSize().background(settingsCanvas).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
-        val detailCanvas = Modifier.fillMaxSize().navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
+        val settingsSubpage = settingsSafe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
+        val detailCanvas = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
         if (navigation.current == PhoneMediaDestination.Downloads) {
             PhoneMediaDownloads(downloads, session.account.key, ::back, onOpenDownload, subpage)
         } else if (ugreenOpen) {
@@ -674,7 +683,7 @@ internal fun PhoneMediaRoute(
                     onEpisodeNumbers = { action(PhoneMediaAction.SetEpisodeNumbers(it)) })
             }
         } else if (settings != null) {
-            Column(subpage) {
+            Column(if (settings == "provider") subpage else settingsSubpage) {
                 if (settings == "provider") PhoneMediaProviderSettings(repository, ::closeSettings)
                 else PhoneMediaSettings(::closeSettings, { openLibraryManager(null) }, { settings = "provider" },
                     route.home?.libraries.orEmpty(), ::openLibraryFromSettings, route.home?.state,
@@ -740,8 +749,10 @@ internal fun PhoneMediaRoute(
             }
         } else if (collectionDestination != null) {
             pages.SaveableStateProvider("media-collection/${collectionDestination.libraryId}/${collectionDestination.collectionId}") {
-                PhoneMediaCollectionWorks(route.collectionName, route.collectionWorks.map(::poster), route.collectionWorksLoading,
-                    route.collectionWorksProblem, route.collectionWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
+                Box(subpage) {
+                    PhoneMediaCollectionWorks(route.collectionName, route.collectionWorks.map(::poster), route.collectionWorksLoading,
+                        route.collectionWorksProblem, route.collectionWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
+                }
             }
         } else if (personDestination != null) {
             val person = MediaCatalogPersonRef(personDestination.libraryId, personDestination.personId)
@@ -749,10 +760,12 @@ internal fun PhoneMediaRoute(
             val portraitEndpoint = result?.portraitEndpoint ?: (route.credits.firstOrNull { it.personId == person.personId }
                 ?: route.detail?.detail?.credits?.items?.firstOrNull { it.personId == person.personId })?.portraitEndpoint
             pages.SaveableStateProvider("media-person/${person.libraryId}/${person.personId}") {
-                PhoneMediaPersonWorks(route.personName.ifBlank { result?.name.orEmpty() }, result?.roles.orEmpty(),
-                    portraitEndpoint?.let { MediaArtwork(endpoint = it) },
-                    route.personWorks.map(::poster), route.personWorksLoading, route.personWorksProblem,
-                    route.personWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
+                Box(subpage) {
+                    PhoneMediaPersonWorks(route.personName.ifBlank { result?.name.orEmpty() }, result?.roles.orEmpty(),
+                        portraitEndpoint?.let { MediaArtwork(endpoint = it) },
+                        route.personWorks.map(::poster), route.personWorksLoading, route.personWorksProblem,
+                        route.personWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
+                }
             }
         } else if (navigation.current is PhoneMediaDestination.Search) {
             pages.SaveableStateProvider("media-search/${session.owner}") {
@@ -770,7 +783,11 @@ internal fun PhoneMediaRoute(
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
-            val navRootModifier = if (mediaTab == "home" && activeServiceSource == PhoneMediaServiceSource.FILEWAY) Modifier.fillMaxSize() else safe
+            val navRootModifier = when {
+                mediaTab == "home" && activeServiceSource == PhoneMediaServiceSource.FILEWAY -> Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                mediaTab == "settings" -> settingsSafe
+                else -> safe
+            }
             PhoneMediaNavigationLayout(
                 selected = mediaTab,
                 onSelect = { target ->
