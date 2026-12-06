@@ -142,7 +142,7 @@ func ScanLocal(ctx context.Context, actor uint, binding *medialibrary.LibrarySou
 
 func normalizeOptions(options Options) (Options, error) {
 	if options.ReadBatch == 0 {
-		options.ReadBatch = 64
+		options.ReadBatch = 128
 	}
 	if options.MaxDepth == 0 {
 		options.MaxDepth = 64
@@ -187,25 +187,31 @@ func (w *walker) directory(ctx context.Context, locator string, depth int, paren
 		return fs.ErrPermission
 	}
 	current := parent
+	var dirNFOs map[string]struct{}
+	checkedBeforeFirstBatch := false
 	if sink, ok := w.sink.(ContextSink); ok {
-		observation, err := w.readDirectoryContext(ctx, locator, parent)
+		observation, nfos, err := w.readDirectoryContext(ctx, locator, parent)
 		if err != nil {
 			return err
 		}
+		dirNFOs = nfos
 		// Verify the original enumeration handle as well as the separate
 		// context pass before publishing its revision.
 		if err := w.checkDirectory(ctx, locator, directory, initial, stamp); err != nil {
 			return err
 		}
+		checkedBeforeFirstBatch = true
 		current, err = sink.ObserveDirectory(ctx, observation)
 		if err != nil {
 			return err
 		}
 	}
 	w.result.Directories++
-	for {
-		if err := w.checkDirectory(ctx, locator, directory, initial, stamp); err != nil {
-			return err
+	for firstBatch := true; ; firstBatch = false {
+		if !(firstBatch && checkedBeforeFirstBatch) {
+			if err := w.checkDirectory(ctx, locator, directory, initial, stamp); err != nil {
+				return err
+			}
 		}
 		entries, readErr := directory.ReadDir(w.options.ReadBatch)
 		if len(entries) == 0 && readErr == nil {
@@ -235,7 +241,7 @@ func (w *walker) directory(ctx context.Context, locator string, depth int, paren
 				if w.skipUnchangedFiltered(child, name, entry) {
 					continue
 				}
-				if err := w.videoInContext(ctx, child, name, current); err != nil {
+				if err := w.videoInContext(ctx, child, name, current, dirNFOs); err != nil {
 					return err
 				}
 			}
@@ -293,10 +299,10 @@ func (w *walker) skipUnchangedFiltered(locator, name string, entry fs.DirEntry) 
 }
 
 func (w *walker) video(ctx context.Context, locator, name string) error {
-	return w.videoInContext(ctx, locator, name, medialibrary.DirectoryContextRef{})
+	return w.videoInContext(ctx, locator, name, medialibrary.DirectoryContextRef{}, nil)
 }
 
-func (w *walker) videoInContext(ctx context.Context, locator, name string, directory medialibrary.DirectoryContextRef) (resultErr error) {
+func (w *walker) videoInContext(ctx context.Context, locator, name string, directory medialibrary.DirectoryContextRef, dirNFOs map[string]struct{}) (resultErr error) {
 	fileNameEvidence := mediametadata.ParseName(name)
 	if fileNameEvidence.Title == "" && slices.Contains(fileNameEvidence.Ambiguities, "promotional_filename") {
 		return nil
@@ -338,7 +344,7 @@ func (w *walker) videoInContext(ctx context.Context, locator, name string, direc
 	if expected.FileRevision < 0 || expected.LocatorRevision < 0 {
 		return fs.ErrInvalid
 	}
-	nfo, nfoStatus := w.readNFO(ctx, locator)
+	nfo, nfoStatus := w.readNFO(ctx, locator, dirNFOs)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -410,7 +416,10 @@ func (w *walker) videoInContext(ctx context.Context, locator, name string, direc
 	return nil
 }
 
-func (w *walker) readNFO(ctx context.Context, video string) (*medialibrary.MetadataObservation, NFOStatus) {
+func (w *walker) readNFO(ctx context.Context, video string, dirNFOs map[string]struct{}) (*medialibrary.MetadataObservation, NFOStatus) {
+	if dirNFOs != nil && len(dirNFOs) == 0 {
+		return nil, NFOMissing
+	}
 	ext := path.Ext(video)
 	base := strings.TrimSuffix(video, ext)
 	directory := path.Dir(video)
@@ -427,6 +436,11 @@ func (w *walker) readNFO(ctx context.Context, video string) (*medialibrary.Metad
 		candidates = append(candidates, candidate{movieBase + ".nfo", true}, candidate{movieBase + ".NFO", true})
 	}
 	for _, candidate := range candidates {
+		if dirNFOs != nil {
+			if _, exists := dirNFOs[path.Base(candidate.locator)]; !exists {
+				continue
+			}
+		}
 		resource, err := w.source.Open(ctx, candidate.locator, false)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

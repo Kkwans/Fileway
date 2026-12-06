@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	scanWorkers      = 2
+	scanWorkers      = 4
 	scanQueueSize    = 32
 	scanRetryLimit   = 3
 	scanPollInterval = 2 * time.Second

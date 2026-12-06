@@ -26,12 +26,18 @@ type ContextSink interface {
 	ObserveDirectory(context.Context, medialibrary.DirectoryContextObservation) (medialibrary.DirectoryContextRef, error)
 }
 
-const maxContextSidecars = 32
+const (
+	maxContextSidecars = 32
+	maxTrackedDirNFOs  = 2048
+)
 
 // readDirectoryContext performs a bounded first pass before any child or video
 // is observed. This makes enumeration order irrelevant, including when a
 // filesystem permits multiple case variants of the same special NFO name.
-func (w *walker) readDirectoryContext(ctx context.Context, locator string, parent medialibrary.DirectoryContextRef) (observation medialibrary.DirectoryContextObservation, resultErr error) {
+// It also returns the bounded set of .nfo filenames seen in this directory so
+// videoInContext can skip redundant source.Open calls when no matching NFO exists
+// (nil means unbounded/unknown, so callers probe normally).
+func (w *walker) readDirectoryContext(ctx context.Context, locator string, parent medialibrary.DirectoryContextRef) (observation medialibrary.DirectoryContextObservation, dirNFOs map[string]struct{}, resultErr error) {
 	observation = medialibrary.DirectoryContextObservation{
 		Locator: absoluteLocator(w.binding.RootLocator, locator),
 		Parent:  parent,
@@ -40,7 +46,7 @@ func (w *walker) readDirectoryContext(ctx context.Context, locator string, paren
 	}
 	dir, err := w.source.Open(ctx, locator, true)
 	if err != nil {
-		return observation, err
+		return observation, nil, err
 	}
 	defer func() {
 		if err := dir.Close(); resultErr == nil && err != nil {
@@ -49,22 +55,32 @@ func (w *walker) readDirectoryContext(ctx context.Context, locator string, paren
 	}()
 	info, stamp, err := dir.State()
 	if err != nil {
-		return observation, err
+		return observation, nil, err
 	}
 	var tvNames, seasonNames, episodeNames []string
 	var tvOverflow, seasonOverflow bool
+	nfoIndex := make(map[string]struct{})
+	nfoOverflow := false
 	for {
 		if err := w.checkDirectory(ctx, locator, dir, info, stamp); err != nil {
-			return observation, err
+			return observation, nil, err
 		}
 		entries, readErr := dir.ReadDir(w.options.ReadBatch)
 		if len(entries) == 0 && readErr == nil {
-			return observation, io.ErrNoProgress
+			return observation, nil, io.ErrNoProgress
 		}
 		for _, entry := range entries {
 			name := entry.Name()
 			if invalidEntryName(name) {
-				return observation, fs.ErrInvalid
+				return observation, nil, fs.ErrInvalid
+			}
+			if !nfoOverflow && !entry.IsDir() && strings.EqualFold(path.Ext(name), ".nfo") {
+				if len(nfoIndex) < maxTrackedDirNFOs {
+					nfoIndex[name] = struct{}{}
+				} else {
+					nfoOverflow = true
+					nfoIndex = nil
+				}
 			}
 			switch {
 			case strings.EqualFold(name, "tvshow.nfo"):
@@ -87,24 +103,24 @@ func (w *walker) readDirectoryContext(ctx context.Context, locator string, paren
 		}
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) {
-				return observation, readErr
+				return observation, nil, readErr
 			}
 			break
 		}
 	}
 	if err := w.checkDirectory(ctx, locator, dir, info, stamp); err != nil {
-		return observation, err
+		return observation, nil, err
 	}
 	observation.TVShow = w.readDirectorySidecars(ctx, locator, tvNames, tvOverflow, mediametadata.TVShow)
 	observation.Season = w.readDirectorySidecars(ctx, locator, seasonNames, seasonOverflow, mediametadata.Season)
 	observation.Episodes = directoryEpisodeEvidence(path.Base(strings.TrimRight(string(observation.Locator), "/")), episodeNames)
 	if err := ctx.Err(); err != nil {
-		return observation, err
+		return observation, nil, err
 	}
 	if err := w.checkDirectory(ctx, locator, dir, info, stamp); err != nil {
-		return observation, err
+		return observation, nil, err
 	}
-	return observation, nil
+	return observation, nfoIndex, nil
 }
 
 var localSeriesSeasonPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})(?:$|[^a-z0-9])`)
