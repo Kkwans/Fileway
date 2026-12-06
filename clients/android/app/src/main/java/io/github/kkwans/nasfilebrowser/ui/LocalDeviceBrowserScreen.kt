@@ -21,10 +21,14 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -54,22 +58,41 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class LocalWorkspaceTab(val label: String, val icon: Int) {
+    FILES("文件", R.drawable.ic_folder),
+    RECENT("最近", R.drawable.ic_video),
+    FAVORITES("收藏", R.drawable.ic_storage),
+    TAGS("标签", R.drawable.ic_file),
+}
+
 private enum class LocalSortOrder(val label: String) {
     NAME_ASC("名称 A–Z"),
     MODIFIED_DESC("最新修改"),
     SIZE_DESC("体积从大到小"),
+}
+
+private enum class LocalCategoryFilter(val label: String) {
+    ALL("全部"),
+    VIDEO("视频"),
+    IMAGE("图片"),
+    AUDIO("音频"),
+    TEXT("文档"),
 }
 
 private enum class LocalFileType { DIRECTORY, VIDEO, AUDIO, IMAGE, TEXT, OTHER }
@@ -119,9 +142,10 @@ internal fun LocalDeviceBrowseEntryCard(enabled: Boolean, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                modifier = Modifier.size(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.size(38.dp),
+                shape = RoundedCornerShape(11.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     FilewayIcon(
@@ -134,12 +158,12 @@ internal fun LocalDeviceBrowseEntryCard(enabled: Boolean, onClick: () -> Unit) {
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    "直接浏览本机文件",
+                    "本机文件工作台（免登录）",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    "免登录服务器 · 浏览本机存储并查看图片、视频与文档",
+                    "像远程服务器一样浏览本机目录 · 支持搜索、收藏、标签与媒体播放列表",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -161,10 +185,13 @@ internal fun LocalDeviceBrowseEntryCard(enabled: Boolean, onClick: () -> Unit) {
 internal fun LocalDeviceBrowserScreen(
     connected: Boolean,
     onBack: () -> Unit,
-    onOpenMedia: (File) -> Unit,
+    onOpenMedia: (File, List<File>) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val windowLayout = LocalFilewayWindowLayout.current
+    val workspace by remember(context) { LocalWorkspaceStore.state(context) }.collectAsStateWithLifecycle()
+    val visibilityMode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()
 
     fun checkPermission(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
@@ -186,17 +213,26 @@ internal fun LocalDeviceBrowserScreen(
 
     val storageRoots = remember(context) { discoverLocalStorageRoots(context) }
     val primaryRoot = storageRoots.firstOrNull()?.path ?: Environment.getExternalStorageDirectory().absolutePath
+    var activeTab by rememberSaveable { mutableStateOf(LocalWorkspaceTab.FILES) }
     var currentRootPath by rememberSaveable { mutableStateOf(primaryRoot) }
     var currentPath by rememberSaveable { mutableStateOf(primaryRoot) }
     var sortOrder by rememberSaveable { mutableStateOf(LocalSortOrder.NAME_ASC) }
-    var gridMode by rememberSaveable { mutableStateOf(false) }
-    var showHidden by rememberSaveable { mutableStateOf(false) }
+    var categoryFilter by rememberSaveable { mutableStateOf(LocalCategoryFilter.ALL) }
+    var gridMode by rememberSaveable { mutableStateOf(true) }
+    var foldedExpanded by remember(currentPath) { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var recursiveSearch by rememberSaveable { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var newTagDialogOpen by remember { mutableStateOf(false) }
+    var newTagName by remember { mutableStateOf("") }
+    var actionFile by remember { mutableStateOf<File?>(null) }
 
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var searchResults by remember { mutableStateOf<List<File>>(emptyList()) }
+    var searchingRecursive by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var readError by remember { mutableStateOf<String?>(null) }
 
@@ -207,13 +243,11 @@ internal fun LocalDeviceBrowserScreen(
     val storageSummary = remember(currentRootPath, hasAccess) {
         runCatching {
             val stat = StatFs(currentRootPath)
-            val free = stat.availableBytes
-            val total = stat.totalBytes
-            "可用 ${readableSize(free)} / 共 ${readableSize(total)}"
+            "可用 ${readableSize(stat.availableBytes)} / 共 ${readableSize(stat.totalBytes)}"
         }.getOrNull()
     }
 
-    LaunchedEffect(currentPath, hasAccess, showHidden, sortOrder, refreshTick) {
+    LaunchedEffect(currentPath, hasAccess, sortOrder, refreshTick) {
         if (!hasAccess) {
             entries = emptyList()
             readError = null
@@ -225,8 +259,7 @@ internal fun LocalDeviceBrowserScreen(
             val dir = File(currentPath)
             if (!dir.exists() || !dir.isDirectory) return@withContext emptyList<File>() to "目录不存在或不可访问"
             val raw = dir.listFiles() ?: return@withContext emptyList<File>() to "无法读取该目录内容"
-            val filtered = raw.filter { showHidden || !it.name.startsWith(".") }
-            val sorted = filtered.sortedWith(
+            val sorted = raw.sortedWith(
                 compareByDescending<File> { it.isDirectory }.then(
                     when (sortOrder) {
                         LocalSortOrder.NAME_ASC -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
@@ -244,9 +277,56 @@ internal fun LocalDeviceBrowserScreen(
         loading = false
     }
 
-    val visibleEntries = remember(entries, searchQuery) {
+    LaunchedEffect(searchQuery, recursiveSearch, currentPath, hasAccess) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) entries else entries.filter { it.name.contains(q, ignoreCase = true) }
+        if (!recursiveSearch || q.isEmpty() || !hasAccess) {
+            searchResults = emptyList()
+            searchingRecursive = false
+            return@LaunchedEffect
+        }
+        searchingRecursive = true
+        searchResults = withContext(Dispatchers.IO) {
+            val found = ArrayList<File>(64)
+            val queue = ArrayDeque<File>()
+            queue.add(File(currentPath))
+            var visitedDirs = 0
+            while (queue.isNotEmpty() && found.size < 200 && visitedDirs < 600) {
+                val dir = queue.removeFirst()
+                visitedDirs++
+                val children = dir.listFiles() ?: continue
+                for (child in children) {
+                    if (child.name.contains(q, ignoreCase = true)) {
+                        found.add(child)
+                        if (found.size >= 200) break
+                    }
+                    if (child.isDirectory && !child.name.startsWith(".")) {
+                        queue.addLast(child)
+                    }
+                }
+            }
+            found
+        }
+        searchingRecursive = false
+    }
+
+    val (visibleEntries, foldedCount) = remember(entries, searchQuery, recursiveSearch, searchResults, categoryFilter, visibilityMode, foldedExpanded) {
+        val q = searchQuery.trim()
+        val base = when {
+            q.isNotEmpty() && recursiveSearch -> searchResults
+            q.isNotEmpty() -> entries.filter { it.name.contains(q, ignoreCase = true) }
+            else -> entries
+        }
+        val byCat = if (categoryFilter == LocalCategoryFilter.ALL) base else base.filter { file ->
+            when (categoryFilter) {
+                LocalCategoryFilter.ALL -> true
+                LocalCategoryFilter.VIDEO -> classifyLocalFile(file) == LocalFileType.VIDEO
+                LocalCategoryFilter.IMAGE -> classifyLocalFile(file) == LocalFileType.IMAGE
+                LocalCategoryFilter.AUDIO -> classifyLocalFile(file) == LocalFileType.AUDIO
+                LocalCategoryFilter.TEXT -> classifyLocalFile(file) == LocalFileType.TEXT
+            }
+        }
+        if (q.isNotEmpty()) byCat to 0
+        else FileVisibilityRules.partition(byCat, visibilityMode, foldedExpanded) { it.name }
     }
 
     val canNavigateUp = remember(currentPath, currentRootPath) {
@@ -259,17 +339,18 @@ internal fun LocalDeviceBrowserScreen(
         when {
             viewerImages != null -> viewerImages = null
             viewerTextFile != null -> viewerTextFile = null
+            actionFile != null -> actionFile = null
             searchOpen -> {
                 searchOpen = false
                 searchQuery = ""
+                recursiveSearch = false
             }
+            activeTab != LocalWorkspaceTab.FILES -> activeTab = LocalWorkspaceTab.FILES
             canNavigateUp -> {
                 val parent = File(currentPath).parentFile
-                if (parent != null && parent.canonicalPath.startsWith(File(currentRootPath).canonicalPath)) {
-                    currentPath = parent.absolutePath
-                } else {
-                    currentPath = currentRootPath
-                }
+                currentPath = if (parent != null && parent.canonicalPath.startsWith(File(currentRootPath).canonicalPath)) {
+                    parent.absolutePath
+                } else currentRootPath
             }
             else -> onBack()
         }
@@ -294,37 +375,72 @@ internal fun LocalDeviceBrowserScreen(
         return
     }
 
-    fun openEntry(file: File) {
-        when (classifyLocalFile(file)) {
+    fun openEntry(file: File, contextList: List<File> = visibleEntries) {
+        when (val type = classifyLocalFile(file)) {
             LocalFileType.DIRECTORY -> {
+                activeTab = LocalWorkspaceTab.FILES
                 searchQuery = ""
+                recursiveSearch = false
                 currentPath = file.absolutePath
             }
-            LocalFileType.VIDEO, LocalFileType.AUDIO -> onOpenMedia(file)
+            LocalFileType.VIDEO, LocalFileType.AUDIO -> {
+                LocalWorkspaceStore.recordRecent(context, file.absolutePath)
+                val siblings = contextList.filter { classifyLocalFile(it) == type }
+                    .ifEmpty {
+                        file.parentFile?.listFiles().orEmpty()
+                            .filter { classifyLocalFile(it) == type }
+                            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                    }
+                onOpenMedia(file, siblings)
+            }
             LocalFileType.IMAGE -> {
-                val imgs = visibleEntries.filter { classifyLocalFile(it) == LocalFileType.IMAGE }
+                LocalWorkspaceStore.recordRecent(context, file.absolutePath)
+                val imgs = contextList.filter { classifyLocalFile(it) == LocalFileType.IMAGE }
+                    .ifEmpty {
+                        file.parentFile?.listFiles().orEmpty()
+                            .filter { classifyLocalFile(it) == LocalFileType.IMAGE }
+                            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                    }
                 val idx = imgs.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
                 viewerImageIndex = idx
                 viewerImages = imgs.ifEmpty { listOf(file) }
             }
-            LocalFileType.TEXT -> viewerTextFile = file
-            LocalFileType.OTHER -> openLocalFileWithSystem(context, file)
+            LocalFileType.TEXT -> {
+                LocalWorkspaceStore.recordRecent(context, file.absolutePath)
+                viewerTextFile = file
+            }
+            LocalFileType.OTHER -> {
+                LocalWorkspaceStore.recordRecent(context, file.absolutePath)
+                openLocalFileWithSystem(context, file)
+            }
         }
     }
 
-    Scaffold(
-        topBar = {
+    val useRail = windowLayout.useNavigationRail
+    val bodyContent: @Composable (Modifier) -> Unit = { bodyModifier ->
+        Column(bodyModifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             Surface(color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.statusBarsPadding()) {
                     FilewayTopAppBar(
-                        storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机文件",
-                        storageSummary ?: "免登录本机目录浏览",
+                        when (activeTab) {
+                            LocalWorkspaceTab.FILES -> storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机文件"
+                            LocalWorkspaceTab.RECENT -> "本机最近访问"
+                            LocalWorkspaceTab.FAVORITES -> "本机收藏"
+                            LocalWorkspaceTab.TAGS -> "本机标签"
+                        },
+                        if (activeTab == LocalWorkspaceTab.FILES) (storageSummary ?: "本机文件工作台") else "本机离线工作台",
                         R.drawable.ic_arrow_back,
                         "返回",
                         ::navigateUpOrExit,
                     ) {
-                        FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" }) {
-                            FilewayIcon(R.drawable.ic_search, "筛选当前目录")
+                        if (activeTab == LocalWorkspaceTab.FILES) {
+                            FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) { searchQuery = ""; recursiveSearch = false } }) {
+                                FilewayIcon(R.drawable.ic_search, "搜索本机文件")
+                            }
+                        } else if (activeTab == LocalWorkspaceTab.RECENT && workspace.recentPaths.isNotEmpty()) {
+                            FilewayTextButton(onClick = { LocalWorkspaceStore.clearRecent(context) }) { Text("清空") }
+                        } else if (activeTab == LocalWorkspaceTab.TAGS) {
+                            FilewayTextButton(onClick = { newTagName = ""; newTagDialogOpen = true }) { Text("新建标签") }
                         }
                         FilewayTextButton(onClick = onBack) {
                             Text(if (connected) "回服务器" else "连接服务器")
@@ -332,14 +448,7 @@ internal fun LocalDeviceBrowserScreen(
                     }
                 }
             }
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
+
             if (!hasAccess) {
                 LocalStoragePermissionPrompt(
                     onRequest = {
@@ -358,134 +467,415 @@ internal fun LocalDeviceBrowserScreen(
                 return@Column
             }
 
-            if (storageRoots.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    storageRoots.forEach { root ->
-                        FilterChip(
-                            selected = root.path == currentRootPath,
-                            onClick = {
-                                currentRootPath = root.path
-                                currentPath = root.path
-                                searchQuery = ""
-                            },
-                            label = { Text(root.label) },
-                            shape = RoundedCornerShape(12.dp),
-                        )
+            when (activeTab) {
+                LocalWorkspaceTab.FILES -> {
+                    if (storageRoots.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            storageRoots.forEach { root ->
+                                FilterChip(
+                                    selected = root.path == currentRootPath,
+                                    onClick = {
+                                        currentRootPath = root.path
+                                        currentPath = root.path
+                                        searchQuery = ""
+                                        recursiveSearch = false
+                                    },
+                                    label = { Text(root.label) },
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                            }
+                        }
                     }
-                }
-            }
 
-            if (searchOpen) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    placeholder = { Text("筛选当前目录文件名…") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                )
-            }
-
-            LocalPathBreadcrumbs(
-                rootLabel = storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机存储",
-                rootPath = currentRootPath,
-                currentPath = currentPath,
-                onNavigate = { target ->
-                    searchQuery = ""
-                    currentPath = target
-                },
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "${visibleEntries.size} 项",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Box {
-                    FilewayTextButton(onClick = { sortMenuOpen = true }) {
-                        Text(sortOrder.label)
-                        FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(18.dp))
+                    if (searchOpen) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text(if (recursiveSearch) "搜索当前目录及子目录…" else "筛选当前目录文件名…") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = !recursiveSearch,
+                                    onClick = { recursiveSearch = false },
+                                    label = { Text("当前目录") },
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                FilterChip(
+                                    selected = recursiveSearch,
+                                    onClick = { recursiveSearch = true },
+                                    label = { Text("递归搜索子目录") },
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                if (searchingRecursive) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                }
+                            }
+                        }
                     }
-                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                        LocalSortOrder.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    sortOrder = option
-                                    sortMenuOpen = false
-                                },
+
+                    LocalPathBreadcrumbs(
+                        rootLabel = storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机存储",
+                        rootPath = currentRootPath,
+                        currentPath = currentPath,
+                        onNavigate = { target ->
+                            searchQuery = ""
+                            recursiveSearch = false
+                            currentPath = target
+                        },
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LocalCategoryFilter.entries.forEach { cat ->
+                            FilterChip(
+                                selected = categoryFilter == cat,
+                                onClick = { categoryFilter = cat },
+                                label = { Text(cat.label) },
+                                shape = RoundedCornerShape(10.dp),
                             )
                         }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(if (showHidden) "隐藏以 . 开头的文件" else "显示隐藏文件") },
-                            onClick = {
-                                showHidden = !showHidden
-                                sortMenuOpen = false
-                            },
-                        )
                     }
-                }
-                FilewayTextButton(onClick = { gridMode = !gridMode }) {
-                    Text(if (gridMode) "列表" else "网格")
-                }
-            }
 
-            when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                }
-                readError != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(readError!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                        FilewayOutlinedButton(onClick = { refreshTick++ }) { Text("重试") }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "${visibleEntries.size} 项",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            FilewayTextButton(onClick = { sortMenuOpen = true }) {
+                                Text(sortOrder.label)
+                                FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                LocalSortOrder.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        onClick = { sortOrder = option; sortMenuOpen = false },
+                                    )
+                                }
+                                HorizontalDivider()
+                                FileVisibilityMode.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text("${if (visibilityMode == mode) "✓ " else ""}${mode.title}") },
+                                        onClick = { FileVisibilityRules.setMode(context, mode); sortMenuOpen = false },
+                                    )
+                                }
+                            }
+                        }
+                        FilewayTextButton(onClick = { gridMode = !gridMode }) {
+                            Text(if (gridMode) "列表" else "封面网格")
+                        }
+                    }
+
+                    when {
+                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        }
+                        readError != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(readError!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                                FilewayOutlinedButton(onClick = { refreshTick++ }) { Text("重试") }
+                            }
+                        }
+                        visibleEntries.isEmpty() && foldedCount == 0 -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                if (searchQuery.isNotBlank()) "没有匹配“$searchQuery”的文件" else "此目录为空",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        gridMode -> LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = if (useRail) 132.dp else 112.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            gridItems(visibleEntries, key = { it.absolutePath }) { file ->
+                                LocalFileGridCard(
+                                    file = file,
+                                    favorite = file.absolutePath in workspace.favoritePaths,
+                                    onClick = { openEntry(file, visibleEntries) },
+                                    onMore = { actionFile = file },
+                                )
+                            }
+                            if (foldedCount > 0) {
+                                item(key = "folded-bar", span = { GridItemSpan(maxLineSpan) }) {
+                                    FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded }
+                                }
+                            }
+                        }
+                        else -> LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(visibleEntries, key = { it.absolutePath }) { file ->
+                                LocalFileListRow(
+                                    file = file,
+                                    favorite = file.absolutePath in workspace.favoritePaths,
+                                    tags = workspace.fileTags[file.absolutePath].orEmpty(),
+                                    onClick = { openEntry(file, visibleEntries) },
+                                    onMore = { actionFile = file },
+                                )
+                            }
+                            if (foldedCount > 0) {
+                                item(key = "folded-bar") {
+                                    FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded }
+                                }
+                            }
+                        }
                     }
                 }
-                visibleEntries.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (searchQuery.isNotBlank()) "当前目录没有匹配“$searchQuery”的文件" else "此目录为空",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                gridMode -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 112.dp),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    gridItems(visibleEntries, key = { it.absolutePath }) { file ->
-                        LocalFileGridCard(file) { openEntry(file) }
+
+                LocalWorkspaceTab.RECENT -> {
+                    val recentFiles = remember(workspace.recentPaths) {
+                        workspace.recentPaths.map(::File).filter { it.exists() }
+                    }
+                    if (recentFiles.isEmpty()) {
+                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text("还没有本机最近访问记录", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(recentFiles, key = { "recent/${it.absolutePath}" }) { file ->
+                                LocalFileListRow(
+                                    file = file,
+                                    favorite = file.absolutePath in workspace.favoritePaths,
+                                    tags = workspace.fileTags[file.absolutePath].orEmpty(),
+                                    onClick = { openEntry(file, recentFiles) },
+                                    onMore = { actionFile = file },
+                                )
+                            }
+                        }
                     }
                 }
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(visibleEntries, key = { it.absolutePath }) { file ->
-                        LocalFileListRow(file) { openEntry(file) }
+
+                LocalWorkspaceTab.FAVORITES -> {
+                    val favFiles = remember(workspace.favoritePaths) {
+                        workspace.favoritePaths.map(::File).filter { it.exists() }
+                            .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                    }
+                    if (favFiles.isEmpty()) {
+                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text("还没有收藏的本机文件，点击文件右侧“更多”即可收藏", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(favFiles, key = { "fav/${it.absolutePath}" }) { file ->
+                                LocalFileListRow(
+                                    file = file,
+                                    favorite = true,
+                                    tags = workspace.fileTags[file.absolutePath].orEmpty(),
+                                    onClick = { openEntry(file, favFiles) },
+                                    onMore = { actionFile = file },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LocalWorkspaceTab.TAGS -> {
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = selectedTag == null,
+                                onClick = { selectedTag = null },
+                                label = { Text("全部已打标") },
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            workspace.tags.forEach { tag ->
+                                val count = workspace.fileTags.values.count { tag in it }
+                                FilterChip(
+                                    selected = selectedTag == tag,
+                                    onClick = { selectedTag = tag },
+                                    label = { Text("$tag ($count)") },
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                            }
+                        }
+                        val taggedFiles = remember(workspace.fileTags, selectedTag) {
+                            workspace.fileTags.entries
+                                .filter { (_, tags) -> selectedTag == null || selectedTag in tags }
+                                .map { File(it.key) }
+                                .filter { it.exists() }
+                                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                        }
+                        if (taggedFiles.isEmpty()) {
+                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                Text("暂无匹配该标签的本机文件，点击文件右侧“更多”可添加标签", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(taggedFiles, key = { "tag/${it.absolutePath}" }) { file ->
+                                    LocalFileListRow(
+                                        file = file,
+                                        favorite = file.absolutePath in workspace.favoritePaths,
+                                        tags = workspace.fileTags[file.absolutePath].orEmpty(),
+                                        onClick = { openEntry(file, taggedFiles) },
+                                        onMore = { actionFile = file },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (useRail) {
+        Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            NavigationRail(
+                modifier = Modifier.fillMaxHeight().statusBarsPadding(),
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                Spacer(Modifier.height(8.dp))
+                LocalWorkspaceTab.entries.forEach { tab ->
+                    NavigationRailItem(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        icon = { FilewayIcon(tab.icon, tab.label, Modifier.size(22.dp)) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            bodyContent(Modifier.weight(1f))
+        }
+    } else {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    LocalWorkspaceTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            icon = { FilewayIcon(tab.icon, tab.label, Modifier.size(22.dp)) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            },
+        ) { innerPadding ->
+            bodyContent(Modifier.padding(bottom = innerPadding.calculateBottomPadding()))
+        }
+    }
+
+    actionFile?.let { file ->
+        val isFav = file.absolutePath in workspace.favoritePaths
+        val currentTags = workspace.fileTags[file.absolutePath].orEmpty()
+        FileOperationSheet(file.name, { actionFile = null }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "${file.absolutePath}\n${if (file.isDirectory) "文件夹" else readableSize(file.length())}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilewayOutlinedButton(
+                        onClick = { LocalWorkspaceStore.toggleFavorite(context, file.absolutePath) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (isFav) "取消收藏" else "收藏") }
+                    if (!file.isDirectory) {
+                        FilewayOutlinedButton(
+                            onClick = { openLocalFileWithSystem(context, file); actionFile = null },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("其他应用打开") }
+                    }
+                }
+                Text("本地标签", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    workspace.tags.forEach { tag ->
+                        FilterChip(
+                            selected = tag in currentTags,
+                            onClick = { LocalWorkspaceStore.toggleFileTag(context, file.absolutePath, tag) },
+                            label = { Text(tag) },
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                    }
+                    FilterChip(
+                        selected = false,
+                        onClick = { newTagName = ""; newTagDialogOpen = true },
+                        label = { Text("+ 新标签") },
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (newTagDialogOpen) {
+        FilewayAlertDialog(
+            onDismissRequest = { newTagDialogOpen = false },
+            title = { Text("新建本地标签") },
+            text = {
+                OutlinedTextField(
+                    value = newTagName,
+                    onValueChange = { newTagName = it.take(24) },
+                    label = { Text("标签名称") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                FilewayTextButton(
+                    onClick = {
+                        LocalWorkspaceStore.createTag(context, newTagName)
+                        actionFile?.let { LocalWorkspaceStore.toggleFileTag(context, it.absolutePath, newTagName) }
+                        newTagDialogOpen = false
+                    },
+                    enabled = newTagName.trim().isNotEmpty(),
+                ) { Text("确定") }
+            },
+            dismissButton = { FilewayTextButton({ newTagDialogOpen = false }) { Text("取消") } },
+        )
     }
 }
 
@@ -511,7 +901,7 @@ private fun LocalStoragePermissionPrompt(onRequest: () -> Unit) {
                 Surface(
                     modifier = Modifier.size(56.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         FilewayIcon(R.drawable.ic_storage, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
@@ -519,7 +909,7 @@ private fun LocalStoragePermissionPrompt(onRequest: () -> Unit) {
                 }
                 Text("需要本机文件访问权限", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "授权后即可免登录直接浏览本机存储目录，并使用内置播放器与查看器打开图片、视频、音频和文本文件。",
+                    "授权后即可免登录浏览本机全部存储目录，并使用内置播放器、图片浏览器、搜索、收藏与标签功能。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -590,7 +980,13 @@ private fun LocalPathBreadcrumbs(
 }
 
 @Composable
-private fun LocalFileListRow(file: File, onClick: () -> Unit) {
+private fun LocalFileListRow(
+    file: File,
+    favorite: Boolean,
+    tags: Set<String>,
+    onClick: () -> Unit,
+    onMore: () -> Unit,
+) {
     val type = remember(file.absolutePath, file.isDirectory) { classifyLocalFile(file) }
     val dateLabel = remember(file.lastModified()) {
         SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
@@ -605,7 +1001,7 @@ private fun LocalFileListRow(file: File, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -621,8 +1017,7 @@ private fun LocalFileListRow(file: File, onClick: () -> Unit) {
                 Surface(
                     modifier = Modifier.size(44.dp),
                     shape = RoundedCornerShape(10.dp),
-                    color = if (type == LocalFileType.DIRECTORY) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         FilewayIcon(
@@ -643,22 +1038,34 @@ private fun LocalFileListRow(file: File, onClick: () -> Unit) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val suffix = buildString {
+                    if (!file.isDirectory) append("${readableSize(file.length())} · ")
+                    append(dateLabel)
+                    if (favorite) append(" · ★")
+                    if (tags.isNotEmpty()) append(" · ${tags.take(2).joinToString("/")}")
+                }
                 Text(
-                    if (file.isDirectory) dateLabel else "${readableSize(file.length())} · $dateLabel",
+                    suffix,
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (file.isDirectory) {
-                FilewayIcon(R.drawable.ic_arrow_forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            FilewayIconButton(onClick = onMore) {
+                FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多操作", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
-private fun LocalFileGridCard(file: File, onClick: () -> Unit) {
+private fun LocalFileGridCard(
+    file: File,
+    favorite: Boolean,
+    onClick: () -> Unit,
+    onMore: () -> Unit,
+) {
     val type = remember(file.absolutePath, file.isDirectory) { classifyLocalFile(file) }
     Surface(
         onClick = onClick,
@@ -668,17 +1075,14 @@ private fun LocalFileGridCard(file: File, onClick: () -> Unit) {
     ) {
         Column(
             modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (type == LocalFileType.DIRECTORY) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
                 if (type == LocalFileType.IMAGE) {
@@ -697,14 +1101,29 @@ private fun LocalFileGridCard(file: File, onClick: () -> Unit) {
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (favorite) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.52f),
+                    ) {
+                        Text("★", modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp), color = Color(0xFFFFD580), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
-            Text(
-                file.name,
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    file.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
+                    FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
@@ -712,7 +1131,13 @@ private fun LocalFileGridCard(file: File, onClick: () -> Unit) {
 @Composable
 private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClose: () -> Unit) {
     val pager = rememberPagerState(initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))) { images.size }
+    val thumbListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var showChrome by remember { mutableStateOf(true) }
     val current = images.getOrNull(pager.currentPage)
+    LaunchedEffect(pager.currentPage) {
+        if (images.size > 1) thumbListState.animateScrollToItem(pager.currentPage)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -729,14 +1154,17 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(file.absolutePath) {
-                        detectTapGestures(onDoubleTap = {
-                            if (scale > 1.1f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.5f
-                            }
-                        })
+                        detectTapGestures(
+                            onTap = { showChrome = !showChrome },
+                            onDoubleTap = {
+                                if (scale > 1.1f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            },
+                        )
                     }
                     .pointerInput(file.absolutePath) {
                         detectTransformGestures { _, pan, zoom, _ ->
@@ -762,31 +1190,63 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
                 )
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilewayIconButton(onClick = onClose) {
-                FilewayIcon(R.drawable.ic_arrow_back, "返回", tint = Color.White)
+        if (showChrome) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilewayIconButton(onClick = onClose) {
+                    FilewayIcon(R.drawable.ic_arrow_back, "返回", tint = Color.White)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        current?.name.orEmpty(),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${pager.currentPage + 1} / ${images.size}" + (current?.let { " · ${readableSize(it.length())}" } ?: ""),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = Color.White.copy(alpha = 0.78f),
+                    )
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    current?.name.orEmpty(),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    "${pager.currentPage + 1} / ${images.size}" + (current?.let { " · ${readableSize(it.length())}" } ?: ""),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = Color.White.copy(alpha = 0.78f),
-                )
+            if (images.size > 1) {
+                LazyRow(
+                    state = thumbListState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .navigationBarsPadding()
+                        .padding(vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(images, key = { _, f -> f.absolutePath }) { idx, img ->
+                        val active = idx == pager.currentPage
+                        Surface(
+                            onClick = { scope.launch { pager.animateScrollToPage(idx) } },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(if (active) 2.dp else 0.5.dp, if (active) Color.White else Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier.size(if (active) 56.dp else 48.dp),
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(img).crossfade(true).build(),
+                                contentDescription = img.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

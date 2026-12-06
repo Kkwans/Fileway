@@ -208,7 +208,7 @@ import java.util.Locale
             LocalDeviceBrowserScreen(
                 connected = state.connected,
                 onBack = model::closeLocalDeviceBrowser,
-                onOpenMedia = model::openLocalDeviceMedia,
+                onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
             )
         }
         return

@@ -730,17 +730,27 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    fun openLocalDeviceMedia(localFile: java.io.File) {
+    fun openLocalDeviceMedia(localFile: java.io.File, siblingMedia: List<java.io.File> = emptyList(), existingQueue: MediaQueue? = null) {
         if (!localFile.exists() || !localFile.isFile || !localFile.canRead()) {
             mutable.value = mutable.value.copy(notice = "无法读取该本机文件")
             return
         }
-        val ext = localFile.extension.lowercase(java.util.Locale.ROOT)
-        val kind = if (ext in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff")) "audio" else "video"
-        val ref = ResourceRef("device-file:${localFile.absolutePath}", "", localFile.name, false, kind, localFile.length().coerceAtLeast(0L))
+        val audioExts = setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff")
+        fun toRef(file: java.io.File): ResourceRef {
+            val ext = file.extension.lowercase(java.util.Locale.ROOT)
+            val kind = if (ext in audioExts) "audio" else "video"
+            return ResourceRef("device-file:${file.absolutePath}", "", file.name, false, kind, file.length().coerceAtLeast(0L))
+        }
+        val ref = toRef(localFile)
+        val queue = existingQueue ?: run {
+            val candidates = (if (siblingMedia.isNotEmpty()) siblingMedia else listOf(localFile))
+                .filter { it.exists() && it.isFile }
+                .map(::toRef)
+            MediaQueue.snapshot(++queueSequence, "local-device", ref, candidates, MediaQueueSource.DIRECTORY)
+        }
         val uri = android.net.Uri.fromFile(localFile)
         val source = DeviceVideo(uri, ref, androidx.media3.datasource.DefaultDataSource.Factory(getApplication()))
-        openDeviceVideo(source, autoplay = true)
+        openDeviceVideo(source, autoplay = true, queue = queue)
     }
 
     fun localVideoPickerToken(): String = "$localVideoPickerInstance/$mediaRequest"
@@ -766,7 +776,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         openDeviceVideo(source, autoplay = true)
     }
 
-    private fun openDeviceVideo(source: DeviceVideo, autoplay: Boolean, decoderRestore: DecoderReopen? = null) {
+    private fun openDeviceVideo(source: DeviceVideo, autoplay: Boolean, decoderRestore: DecoderReopen? = null, queue: MediaQueue? = null) {
         startupJob?.cancel()
         search.close(); operation?.cancel(); documents.close()
         val request = ++mediaRequest
@@ -774,7 +784,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         pendingMediaOpen = request
         endPlayback()
         deviceVideo = source
-        mutable.value = mutable.value.copy(startupPending = false, selected = source.file, image = null, mediaQueue = null,
+        mutable.value = mutable.value.copy(startupPending = false, selected = source.file, image = null, mediaQueue = queue,
             busy = true, stage = "正在打开本机视频", error = null, progressStatus = null)
         operation = viewModelScope.launch {
             try {
@@ -1128,9 +1138,14 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun navigateMedia(index: Int) {
         val current = mutable.value.mediaQueue ?: return
-        if (current.owner != "local-downloads" && current.owner != context?.account?.key) return
+        if (current.owner != "local-downloads" && current.owner != "local-device" && current.owner != context?.account?.key) return
         val queue = current.select(index) ?: return
         if (queue.index == mutable.value.mediaQueue?.index) return
+        if (queue.owner == "local-device") {
+            val localPath = queue.current.path.removePrefix("device-file:")
+            openLocalDeviceMedia(java.io.File(localPath), existingQueue = queue)
+            return
+        }
         if (queue.kind == MediaKind.IMAGE) mutable.value = mutable.value.copy(image = queue.current, mediaQueue = queue, error = null)
         else openQueued(queue.current, queue)
     }
