@@ -53,13 +53,16 @@ internal fun PhoneMediaNavigationLayout(
     onSelect: (String) -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    showSourceSwitcher: Boolean = false,
+    activeSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
+    onSelectSource: (PhoneMediaServiceSource) -> Unit = {},
     content: @Composable (Modifier) -> Unit,
 ) {
     val window = LocalFilewayWindowLayout.current
     if (window.useNavigationRail) Row(modifier.fillMaxSize()) {
         if (window.usePermanentDrawerDefault) Column(
             Modifier.width(200.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .statusBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TextButton(onExit, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -67,7 +70,14 @@ internal fun PhoneMediaNavigationLayout(
                 Spacer(Modifier.width(12.dp))
                 Text("返回 Fileway", Modifier.weight(1f), style = PhoneMediaType.action)
             }
-            Spacer(Modifier.height(12.dp))
+            if (showSourceSwitcher) {
+                PhoneMediaServiceSourceCapsule(
+                    active = activeSource,
+                    onSelect = onSelectSource,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             mediaDestinations.forEach { destination ->
                 NavigationDrawerItem(
                     label = { Text(destination.label, style = PhoneMediaType.itemTitle) },
@@ -78,12 +88,21 @@ internal fun PhoneMediaNavigationLayout(
                 )
             }
         } else NavigationRail(
-            modifier = Modifier.fillMaxHeight(),
+            modifier = Modifier.fillMaxHeight().statusBarsPadding(),
             containerColor = MaterialTheme.colorScheme.background,
             windowInsets = WindowInsets(0, 0, 0, 0),
             header = {
                 MediaIconAction(Art.drawable.fileway_ic_arrow_back, "返回 Fileway", onExit)
-                Spacer(Modifier.height(16.dp))
+                if (showSourceSwitcher) {
+                    Spacer(Modifier.height(8.dp))
+                    PhoneMediaServiceSourceCapsule(
+                        active = activeSource,
+                        onSelect = onSelectSource,
+                        compact = true,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
             },
         ) {
             mediaDestinations.forEach { destination ->

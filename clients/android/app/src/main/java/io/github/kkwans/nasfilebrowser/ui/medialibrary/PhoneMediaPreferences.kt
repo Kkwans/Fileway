@@ -18,6 +18,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+internal enum class PhoneMediaServiceSource(val label: String, val fullLabel: String) {
+    FILEWAY("栖卷影视", "自建栖卷影视中心"),
+    UGREEN("绿联云", "绿联云影视中心"),
+}
+
 internal enum class PhoneMediaHomeSection(val label: String) {
     FEATURED("精选"),
     CONTINUE("继续观看"),
@@ -44,6 +49,7 @@ internal data class PhoneMediaDisplayPreferences(
     val showFiles: Boolean = true,
     val episodeNumbers: Boolean = false,
     val useStandardFont: Boolean = false,
+    val activeServiceSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
 ) {
     fun isHomeSectionVisible(section: PhoneMediaHomeSection): Boolean = section !in hiddenHomeSections
 
@@ -102,6 +108,7 @@ private const val KEY_EXTERNAL = "detail_external"
 private const val KEY_FILES = "detail_files"
 private const val KEY_EPISODE_NUMBERS = "episode_numbers"
 private const val KEY_USE_STANDARD_FONT = "use_standard_font"
+private const val KEY_SERVICE_SOURCE = "active_service_source"
 
 internal class PhoneMediaPreferenceSync {
     val writes = Mutex()
@@ -155,6 +162,8 @@ internal fun readPhoneMediaDisplayPreferences(values: Map<String, *>): PhoneMedi
         showTechnical = flag(KEY_TECHNICAL), showExternalLinks = flag(KEY_EXTERNAL), showFiles = flag(KEY_FILES),
         episodeNumbers = values[KEY_EPISODE_NUMBERS] as? Boolean ?: false,
         useStandardFont = values[KEY_USE_STANDARD_FONT] as? Boolean ?: false,
+        activeServiceSource = PhoneMediaServiceSource.entries.firstOrNull { it.name == values[KEY_SERVICE_SOURCE] }
+            ?: PhoneMediaServiceSource.FILEWAY,
     )
 }
 
@@ -195,6 +204,7 @@ private fun displayChanges(
     if (old.showFiles != new.showFiles) put(KEY_FILES, new.showFiles)
     if (old.episodeNumbers != new.episodeNumbers) put(KEY_EPISODE_NUMBERS, new.episodeNumbers)
     if (old.useStandardFont != new.useStandardFont) put(KEY_USE_STANDARD_FONT, new.useStandardFont)
+    if (old.activeServiceSource != new.activeServiceSource) put(KEY_SERVICE_SOURCE, new.activeServiceSource.name)
     if (isNotEmpty() && ((raw[KEY_VERSION] as? Int) ?: 0) < DISPLAY_SCHEMA) put(KEY_VERSION, DISPLAY_SCHEMA)
 }
 
@@ -220,6 +230,7 @@ private fun applyDisplayFields(
     showFiles = if (KEY_FILES in fields) desired.showFiles else current.showFiles,
     episodeNumbers = if (KEY_EPISODE_NUMBERS in fields) desired.episodeNumbers else current.episodeNumbers,
     useStandardFont = if (KEY_USE_STANDARD_FONT in fields) desired.useStandardFont else current.useStandardFont,
+    activeServiceSource = if (KEY_SERVICE_SOURCE in fields) desired.activeServiceSource else current.activeServiceSource,
 )
 
 private fun SharedPreferences.Editor.putValue(key: String, value: Any?): SharedPreferences.Editor = when (value) {

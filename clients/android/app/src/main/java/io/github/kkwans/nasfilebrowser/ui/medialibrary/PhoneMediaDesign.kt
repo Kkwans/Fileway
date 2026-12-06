@@ -6,6 +6,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -276,6 +280,58 @@ internal fun phoneMediaSelectedNavigationIcon(resource: Int): Int = when (resour
             border = border,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, content = content)
+        }
+    }
+}
+
+@Composable internal fun PhoneMediaServiceSourceCapsule(
+    active: PhoneMediaServiceSource,
+    onSelect: (PhoneMediaServiceSource) -> Unit,
+    modifier: Modifier = Modifier,
+    onDarkBackdrop: Boolean = false,
+    compact: Boolean = false,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val fg = if (onDarkBackdrop) Color.White else MaterialTheme.colorScheme.onSurface
+    Box(modifier) {
+        PhoneMediaGlassPill(
+            onClick = { expanded = true },
+            onDarkBackdrop = onDarkBackdrop,
+            modifier = Modifier.heightIn(min = if (compact) 36.dp else 38.dp),
+        ) {
+            Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
+            Text(
+                text = active.label,
+                style = if (compact) PhoneMediaType.badge else PhoneMediaType.action,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(4.dp))
+            PhoneMediaIcon(
+                Art.drawable.fileway_ic_expand_more,
+                "切换影视服务源",
+                Modifier.size(if (compact) 14.dp else 16.dp),
+                tint = fg.copy(alpha = 0.82f),
+            )
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            PhoneMediaServiceSource.entries.forEach { source ->
+                PhoneMediaMenuItem(
+                    text = source.fullLabel,
+                    icon = if (source == PhoneMediaServiceSource.FILEWAY) Art.drawable.fileway_ic_library else Art.drawable.fileway_ic_cast,
+                    selected = source == active,
+                    onClick = {
+                        expanded = false
+                        if (source != active) onSelect(source)
+                    },
+                )
+            }
         }
     }
 }

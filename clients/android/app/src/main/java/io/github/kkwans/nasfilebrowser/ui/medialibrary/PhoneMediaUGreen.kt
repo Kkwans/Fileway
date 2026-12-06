@@ -63,6 +63,9 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     onInitialVideoConsumed: () -> Unit = {},
     display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     onEpisodeNumbers: (Boolean) -> Unit = {},
+    embedded: Boolean = false,
+    onSelectSource: ((PhoneMediaServiceSource) -> Unit)? = null,
+    onExit: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -268,7 +271,7 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
 
     val current = detail
     val immersiveDetail = current != null && !creditsOpen && !configuring
-    Column(Modifier.fillMaxSize().then(if (immersiveDetail) Modifier else Modifier.statusBarsPadding())) {
+    Column(Modifier.fillMaxSize().then(if (immersiveDetail || embedded) Modifier else Modifier.statusBarsPadding())) {
     when {
         configuring -> UGreenConnectionForm(connection, savingConnection, connectionError, onBack = ::back,
             onSave = { host, port, username, password, insecure ->
@@ -376,12 +379,47 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
             MediaProblemCard(MediaProblem("无法读取连接", connectionError!!, "重试"), { connectionRefresh++ }, Modifier.padding(20.dp))
         }
         connection?.configured == true -> Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar("绿联影视源", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item(key = "search") { MediaSearchEntry(onClick = { searching = true; searchError = null }, placeholder = "搜索绿联电影和剧集") }
-                item(key = "connection") {
-                    MediaSettingsGroup("影视来源") {
-                        MediaSettingsAction("绿联连接", "已配置 · 管理连接和检查状态", Art.drawable.fileway_ic_settings) { configuring = true }
+            val isPhone = !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail
+            if (embedded && onSelectSource != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = PhoneMediaSpace.gutterPhone, end = 6.dp).heightIn(min = 56.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isPhone) {
+                        PhoneMediaServiceSourceCapsule(
+                            active = PhoneMediaServiceSource.UGREEN,
+                            onSelect = onSelectSource,
+                        )
+                    } else {
+                        Text("绿联云影视", style = PhoneMediaType.pageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    PhoneMediaGlassPill(
+                        onClick = { searching = true; searchError = null },
+                        modifier = Modifier.weight(1f).height(38.dp).padding(horizontal = 4.dp),
+                    ) {
+                        Spacer(Modifier.width(12.dp))
+                        PhoneMediaIcon(Art.drawable.fileway_ic_search, null, Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(6.dp))
+                        Text("搜索绿联电影和剧集", style = PhoneMediaType.secondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    MediaIconAction(Art.drawable.fileway_ic_settings, "绿联连接设置", { configuring = true })
+                    onExit?.let { exit ->
+                        MediaIconAction(io.github.kkwans.nasfilebrowser.R.drawable.media_ic_arrow_counter_clockwise, "返回 Fileway", exit)
+                    }
+                }
+            } else {
+                FilewayTopAppBar("绿联影视源", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = PhoneMediaSpace.gutterPhone, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!embedded) {
+                    item(key = "search") { MediaSearchEntry(onClick = { searching = true; searchError = null }, placeholder = "搜索绿联电影和剧集") }
+                    item(key = "connection") {
+                        MediaSettingsGroup("影视来源") {
+                            MediaSettingsAction("绿联连接", "已配置 · 管理连接和检查状态", Art.drawable.fileway_ic_settings) { configuring = true }
+                        }
                     }
                 }
                 connectionError?.let { message -> item(key = "connection-error") {

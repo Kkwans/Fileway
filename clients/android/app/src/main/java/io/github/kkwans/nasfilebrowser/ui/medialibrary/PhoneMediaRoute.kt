@@ -103,10 +103,21 @@ internal fun PhoneMediaRoute(
         }
     }
     var providerConfigAvailable by remember(repository) { mutableStateOf(true) }
+    var ugreenConfigured by remember(repository) { mutableStateOf(false) }
     val canManageSession = session.api.identity.deviceSessionId.isEmpty()
     LaunchedEffect(repository) {
         val status = repository.providerStatus()
         if (status is MediaReadResult.Success) providerConfigAvailable = status.value.credentialStoreAvailable
+    }
+    LaunchedEffect(repository) {
+        val ugreen = repository.ugreenConnection()
+        if (ugreen is MediaReadResult.Success && ugreen.scope == repository.scope) {
+            ugreenConfigured = ugreen.value.configured
+        }
+    }
+    val activeServiceSource = if (ugreenConfigured) display.activeServiceSource else PhoneMediaServiceSource.FILEWAY
+    val selectServiceSource: (PhoneMediaServiceSource) -> Unit = { target ->
+        scope.launch { preferences.update { it.copy(activeServiceSource = target) } }
     }
     DisposableEffect(preferences) { onDispose { preferences.close() } }
     val browseSaver = remember(navigationScope) { PhoneMediaBrowseSelection.saver(navigationScope) }
@@ -759,12 +770,20 @@ internal fun PhoneMediaRoute(
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
-            val navRootModifier = if (mediaTab == "home") Modifier.fillMaxSize() else safe
-            PhoneMediaNavigationLayout(mediaTab, onSelect = { target ->
-                if (target == "settings" && mediaTab != "settings") settingsReturnTab = mediaTab
-                mediaTab = target
-                route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
-            }, onExit = onExit, modifier = navRootModifier) { contentModifier ->
+            val navRootModifier = if (mediaTab == "home" && activeServiceSource == PhoneMediaServiceSource.FILEWAY) Modifier.fillMaxSize() else safe
+            PhoneMediaNavigationLayout(
+                selected = mediaTab,
+                onSelect = { target ->
+                    if (target == "settings" && mediaTab != "settings") settingsReturnTab = mediaTab
+                    mediaTab = target
+                    route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
+                },
+                onExit = onExit,
+                modifier = navRootModifier,
+                showSourceSwitcher = ugreenConfigured,
+                activeSource = activeServiceSource,
+                onSelectSource = selectServiceSource,
+            ) { contentModifier ->
                if (mediaTab == "settings") {
                 Column(contentModifier) {
                     PhoneMediaSettings(::restoreSettingsTab, { openLibraryManager(null) }, { settings = "provider" },
@@ -773,6 +792,23 @@ internal fun PhoneMediaRoute(
                         canConfigureProvider = providerConfigAvailable, onPlaybackSettings = onPlaybackSettings, onDownloadSettings = { downloadDirectory = true },
                         onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
                         onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null)
+                }
+               } else if (activeServiceSource == PhoneMediaServiceSource.UGREEN) {
+                Column(contentModifier) {
+                    PhoneMediaUGreenScreen(
+                        session = session,
+                        repository = repository,
+                        imageLoader = imageLoader,
+                        onBack = onExit,
+                        onPlayback = onUGreenPlayback,
+                        initialVideo = ugreenReturnVideo,
+                        onInitialVideoConsumed = onUGreenReturnConsumed,
+                        display = display,
+                        onEpisodeNumbers = { action(PhoneMediaAction.SetEpisodeNumbers(it)) },
+                        embedded = true,
+                        onSelectSource = selectServiceSource,
+                        onExit = onExit,
+                    )
                 }
                } else Column(contentModifier) {
                 val restoring = if (mediaTab == "libraries") restoringLibraryAnchor else if (mediaTab == "categories") restoringCategoryAnchor else null
@@ -826,7 +862,8 @@ internal fun PhoneMediaRoute(
                     else -> null
                 },
             ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
-                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit, navigationPreferences = display)
+                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit, navigationPreferences = display,
+                showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource)
                }
             }
         }

@@ -115,7 +115,10 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
     gridState: LazyGridState = rememberLazyGridState(), page: PhoneMediaPage = PhoneMediaPage.HOME,
     libraries: List<MediaLibrarySummary> = emptyList(),
     selectedLibrary: String? = null, onLibrary: (String?) -> Unit = {}, onBack: () -> Unit = {},
-    onExit: () -> Unit = {}, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences()) {
+    onExit: () -> Unit = {}, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
+    showSourceSwitcher: Boolean = false,
+    activeSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
+    onSelectSource: (PhoneMediaServiceSource) -> Unit = {}) {
     key(state.scopeKey) {
         var sortOpen by remember { mutableStateOf(false) }
         var continueMenuOpen by remember { mutableStateOf(false) }
@@ -178,6 +181,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             }
 
             Column(Modifier.fillMaxSize()) {
+                val isPhone = !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail
+                val showTopSourceCapsule = showSourceSwitcher && isPhone && (page == PhoneMediaPage.HOME || page == PhoneMediaPage.LIBRARIES)
                 Row(
                     Modifier.fillMaxWidth()
                         .background(headerBarBg)
@@ -187,19 +192,30 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        when (page) {
-                            PhoneMediaPage.HOME -> "影视中心"
-                            PhoneMediaPage.LIBRARIES -> "媒体库"
-                            PhoneMediaPage.CATEGORIES -> "分类"
-                        },
-                        Modifier.then(if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) Modifier else Modifier.weight(1f))
-                            .semantics { heading() },
-                        style = PhoneMediaType.pageTitle,
-                        color = headerForeground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (showTopSourceCapsule) {
+                        PhoneMediaServiceSourceCapsule(
+                            active = activeSource,
+                            onSelect = onSelectSource,
+                            onDarkBackdrop = overDarkHero,
+                        )
+                        if (page != PhoneMediaPage.HOME || !(state.canSearch || state.capabilitiesLoading)) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    } else {
+                        Text(
+                            when (page) {
+                                PhoneMediaPage.HOME -> "影视中心"
+                                PhoneMediaPage.LIBRARIES -> "媒体库"
+                                PhoneMediaPage.CATEGORIES -> "分类"
+                            },
+                            Modifier.then(if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) Modifier else Modifier.weight(1f))
+                                .semantics { heading() },
+                            style = PhoneMediaType.pageTitle,
+                            color = headerForeground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) {
                         PhoneMediaGlassPill(
                             onClick = if (state.canSearch) ({ onAction(PhoneMediaAction.Search) }) else null,
