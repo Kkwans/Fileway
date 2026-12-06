@@ -23,7 +23,7 @@ private data class SdrPicturePreset(val name: String, val value: VideoPictureAdj
 
 private val SDR_PRESETS = listOf(
     SdrPicturePreset("标准原画", VideoPictureAdjustments()),
-    SdrPicturePreset("暗场提亮", VideoPictureAdjustments(brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.42f, warmth = 0f)),
+    SdrPicturePreset("暗场提亮", VideoPictureAdjustments(brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.48f, warmth = 0f)),
     SdrPicturePreset("鲜艳通透", VideoPictureAdjustments(brightness = 0.06f, contrast = 0.22f, saturation = 0.30f, exposure = 0.12f, warmth = 0f)),
     SdrPicturePreset("影院暖调", VideoPictureAdjustments(brightness = 0.02f, contrast = 0.14f, saturation = -0.05f, exposure = 0.05f, warmth = 0.28f)),
 )
@@ -44,7 +44,6 @@ internal fun PlayerPictureSettings(
 ) {
     val applying = state.phase in setOf(VideoPicturePhase.REOPENING, VideoPicturePhase.AWAITING_FIRST_FRAME, VideoPicturePhase.RESTORING)
     val active = state.phase == VideoPicturePhase.ACTIVE
-    val colors = MaterialTheme.colorScheme
     var draft by remember(state.mediaGeneration) { mutableStateOf(state.adjustments) }
     var issued by remember(state.mediaGeneration) { mutableLongStateOf(state.requestSequence) }
     LaunchedEffect(state.mediaGeneration, state.phase, state.requestSequence, state.error) {
@@ -61,27 +60,27 @@ internal fun PlayerPictureSettings(
 
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surfaceContainerLow.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp),
+        color = PlayerGlassInk.cardBg,
+        border = BorderStroke(0.8.dp, PlayerGlassInk.border),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("SDR 高级画面调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        Text("SDR 高级画面调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.textPrimary)
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (active) colors.primary.copy(alpha = 0.16f) else colors.surfaceContainerHighest,
+                            color = if (active) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
                         ) {
                             Text(
                                 if (active) "已启用" else "原画",
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = if (active) colors.primary else colors.onSurfaceVariant,
+                                color = if (active) PlayerGlassInk.accent else PlayerGlassInk.textSecondary,
                             )
                         }
                     }
@@ -90,10 +89,10 @@ internal fun PlayerPictureSettings(
                             applying && state.phase == VideoPicturePhase.RESTORING -> "正在恢复原画…"
                             applying -> "正在启用画面处理管线，等待首帧…"
                             !state.supported -> state.reason ?: "当前视频暂不支持画面调节"
-                            else -> "像素级实时增强，超亮增益可突破系统屏幕亮度限制"
+                            else -> "像素级实时增强，超亮曝光可突破手机最大亮度限制"
                         },
                         style = FilewayTheme.text.metadata,
-                        color = colors.onSurfaceVariant,
+                        color = PlayerGlassInk.textSecondary,
                     )
                 }
                 Switch(
@@ -103,7 +102,7 @@ internal fun PlayerPictureSettings(
                 )
             }
             state.error?.let {
-                Text(it, style = FilewayTheme.text.metadata, color = colors.error)
+                Text(it, style = FilewayTheme.text.metadata, color = PlayerGlassInk.error)
             }
             if (active || applying) {
                 Row(
@@ -116,27 +115,27 @@ internal fun PlayerPictureSettings(
                             onClick = { if (active && state.supported) update(preset.value) },
                             enabled = active && state.supported,
                             shape = RoundedCornerShape(999.dp),
-                            color = if (selected) colors.primary.copy(alpha = 0.18f) else colors.surfaceContainerHigh.copy(alpha = 0.7f),
+                            color = if (selected) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
                             border = BorderStroke(
                                 1.dp,
-                                if (selected) colors.primary.copy(alpha = 0.7f) else colors.outlineVariant.copy(alpha = 0.45f),
+                                if (selected) PlayerGlassInk.accentBorder else PlayerGlassInk.border,
                             ),
                         ) {
                             Text(
                                 preset.name,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
-                                color = if (selected) colors.primary else colors.onSurface,
+                                color = if (selected) PlayerGlassInk.accent else PlayerGlassInk.textPrimary,
                             )
                         }
                     }
                 }
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = PlayerGlassInk.divider)
                 PictureAdjustmentSliderRow(
                     title = "超亮曝光增益",
-                    subtitle = "突破手机最大亮度限制，提亮偏暗影片",
+                    subtitle = "突破手机 100% 屏幕亮度限制，专治暗场影片",
                     badge = if (draft.exposure <= 0.005f) "1.00×" else String.format(Locale.US, "%.2f×", 1f + draft.exposure * 0.95f),
                     highlighted = draft.exposure > 0.005f,
                     value = draft.exposure * 100f,
@@ -194,7 +193,7 @@ internal fun PlayerPictureSettings(
                         onClick = { draft = VideoPictureAdjustments(); issued++; onReset() },
                         enabled = active && state.supported && draft != VideoPictureAdjustments(),
                     ) {
-                        Text("恢复中性")
+                        Text("恢复中性", color = PlayerGlassInk.accent)
                     }
                 }
             }
@@ -206,89 +205,113 @@ internal fun PlayerPictureSettings(
 internal fun PlayerHdrAdvancedSettings(
     settings: HdrDisplaySettings,
     display: HdrDisplayInfo,
+    screenBrightness: Float,
     busy: Boolean,
+    onScreenBrightnessChange: (Float) -> Unit,
     onPolicyChange: (HdrDisplayPolicy) -> Unit,
     onHeadroomChange: (Float) -> Unit,
     onBrightnessLockChange: (Boolean) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val supportsHeadroom = Build.VERSION.SDK_INT >= 34
     val customHeadroom = settings.policy == HdrDisplayPolicy.STABLE_HDR
     var headroomDraft by remember(settings.headroom) { mutableFloatStateOf(settings.headroom.coerceIn(1.2f, 6.0f)) }
+    val normalizedBrightness = screenBrightness.coerceIn(0.05f, 1.0f)
 
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surfaceContainerLow.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp),
+        color = PlayerGlassInk.cardBg,
+        border = BorderStroke(0.8.dp, PlayerGlassInk.border),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("HDR / 杜比视界专属调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                Text("HDR / 杜比视界专属调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.textPrimary, modifier = Modifier.weight(1f))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = colors.tertiaryContainer.copy(alpha = 0.75f),
+                    color = PlayerGlassInk.goldBg,
                 ) {
                     Text(
-                        if (customHeadroom) "自定义峰值" else "系统自动",
+                        "独立配置",
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.onTertiaryContainer,
+                        color = PlayerGlassInk.gold,
                     )
                 }
             }
+
+            PictureAdjustmentSliderRow(
+                title = "播放屏幕亮度",
+                subtitle = "实时提升屏幕背光亮度（立即生效）",
+                badge = "${(normalizedBrightness * 100f).roundToInt()}%",
+                highlighted = normalizedBrightness >= 0.85f,
+                value = normalizedBrightness * 100f,
+                minimum = 5f,
+                maximum = 100f,
+                enabled = !busy,
+                onChange = { onScreenBrightnessChange((it / 100f).coerceIn(0.05f, 1.0f)) },
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                @Composable fun hdrPresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+                @Composable fun hdrQuickChip(label: String, selected: Boolean, onClick: () -> Unit) {
                     Surface(
                         onClick = onClick,
                         enabled = !busy,
                         shape = RoundedCornerShape(999.dp),
-                        color = if (selected) colors.primary.copy(alpha = 0.18f) else colors.surfaceContainerHigh.copy(alpha = 0.7f),
+                        color = if (selected) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
                         border = BorderStroke(
                             1.dp,
-                            if (selected) colors.primary.copy(alpha = 0.7f) else colors.outlineVariant.copy(alpha = 0.45f),
+                            if (selected) PlayerGlassInk.accentBorder else PlayerGlassInk.border,
                         ),
                     ) {
                         Text(
                             label,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             ),
-                            color = if (selected) colors.primary else colors.onSurface,
+                            color = if (selected) PlayerGlassInk.accent else PlayerGlassInk.textPrimary,
                         )
                     }
                 }
-                hdrPresetChip("原画自动", settings.policy == HdrDisplayPolicy.SYSTEM) {
-                    onPolicyChange(HdrDisplayPolicy.SYSTEM)
+                hdrQuickChip("一键拉满亮度", normalizedBrightness >= 0.99f) {
+                    onScreenBrightnessChange(1.0f)
+                    if (!settings.brightnessLock) onBrightnessLockChange(true)
                 }
-                hdrPresetChip("暗场高亮", customHeadroom && settings.headroom >= 3.2f) {
+                hdrQuickChip("暗场高亮", customHeadroom && settings.headroom >= 3.2f) {
                     headroomDraft = 4.0f
+                    onScreenBrightnessChange(1.0f)
                     onPolicyChange(HdrDisplayPolicy.STABLE_HDR)
                     onHeadroomChange(4.0f)
                     if (!settings.brightnessLock) onBrightnessLockChange(true)
                 }
-                hdrPresetChip("柔和护眼", customHeadroom && settings.headroom < 2.2f) {
-                    headroomDraft = 1.6f
-                    onPolicyChange(HdrDisplayPolicy.STABLE_HDR)
-                    onHeadroomChange(1.6f)
+                hdrQuickChip("原画自动", settings.policy == HdrDisplayPolicy.SYSTEM) {
+                    onPolicyChange(HdrDisplayPolicy.SYSTEM)
                 }
             }
 
+            HorizontalDivider(color = PlayerGlassInk.divider)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("固定播放亮度", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = PlayerGlassInk.textPrimary)
+                    Text("防止环境光传感器把暗场 HDR 画面压暗。",
+                        style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
+                }
+                Switch(settings.brightnessLock, enabled = !busy, onCheckedChange = onBrightnessLockChange)
+            }
+
             if (supportsHeadroom) {
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = PlayerGlassInk.divider)
                 PictureAdjustmentSliderRow(
-                    title = "HDR 峰值亮度余量",
+                    title = "HDR 高光峰值上限",
                     subtitle = display.ratio?.let {
-                        "突破 SDR 亮度上限 · 当前屏幕动态余量 ${String.format(Locale.US, "%.2f×", it)}"
-                    } ?: "控制 HDR 硬件高光动态余量，改善暗场 HDR 亮度",
+                        "限制高光动态倍率上限 · 当前屏幕 ${String.format(Locale.US, "%.2f×", it)}"
+                    } ?: "控制 Android 14+ 硬件 HDR 高光上限（视片源与屏幕而定）",
                     badge = if (!customHeadroom) "自动" else String.format(Locale.US, "%.1f×", headroomDraft),
                     highlighted = customHeadroom,
                     value = headroomDraft,
@@ -302,21 +325,6 @@ internal fun PlayerHdrAdvancedSettings(
                     },
                 )
             }
-
-            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("固定播放亮度", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
-                    Text("减少环境光传感器压暗 HDR 暗场画面，仍可手动滑动调节。",
-                        style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant)
-                }
-                Switch(settings.brightnessLock, enabled = !busy, onCheckedChange = onBrightnessLockChange)
-            }
-            Text(
-                "HDR 与 SDR 配置彼此独立互不干扰；如需对极暗 HDR 影片使用像素级曝光增益，可在上方切换「SDR 兼容模式」。",
-                style = FilewayTheme.text.metadata,
-                color = colors.onSurfaceVariant,
-            )
         }
     }
 }
@@ -333,18 +341,17 @@ private fun PictureAdjustmentSliderRow(
     onChange: (Float) -> Unit,
     subtitle: String? = null,
 ) {
-    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = PlayerGlassInk.textPrimary)
                 if (!subtitle.isNullOrBlank()) {
-                    Text(subtitle, style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant)
+                    Text(subtitle, style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
                 }
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (highlighted) colors.primary.copy(alpha = 0.16f) else colors.surfaceContainerHighest.copy(alpha = 0.8f),
+                color = if (highlighted) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
             ) {
                 Text(
                     badge,
@@ -353,7 +360,7 @@ private fun PictureAdjustmentSliderRow(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = if (highlighted) colors.primary else colors.onSurfaceVariant,
+                    color = if (highlighted) PlayerGlassInk.accent else PlayerGlassInk.textSecondary,
                 )
             }
         }

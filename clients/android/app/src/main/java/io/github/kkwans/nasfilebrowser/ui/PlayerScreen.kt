@@ -1636,7 +1636,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 PlayerHdrAdvancedSettings(
                                     settings = hdrSettings,
                                     display = hdrDisplay,
+                                    screenBrightness = if (brightness >= 0f) brightness else actualBrightness(),
                                     busy = savingHdrBrightnessLock,
+                                    onScreenBrightnessChange = { next ->
+                                        changeBrightness(next)
+                                    },
                                     onPolicyChange = { policy ->
                                         savingHdrBrightnessLock = true
                                         uiScope.launch {
