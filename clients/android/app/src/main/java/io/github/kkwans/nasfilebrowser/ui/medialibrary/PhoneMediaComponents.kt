@@ -24,10 +24,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.BitmapImage
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
@@ -79,25 +81,34 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
  * loader are supplied by the authorized image pipeline, never built from provider URLs here. */
 @Composable internal fun MediaImage(artwork: MediaArtwork?, loader: ImageLoader, modifier: Modifier,
     description: String? = null, person: Boolean = false, framed: Boolean = true,
-    scale: ContentScale = ContentScale.Crop, fallback: (@Composable () -> Unit)? = null) {
+    scale: ContentScale = ContentScale.Crop, fallback: (@Composable () -> Unit)? = null,
+    onBitmapLoaded: ((android.graphics.Bitmap) -> Unit)? = null) {
     val binding = LocalMediaArtworkBinding.current
     val context = LocalContext.current
-    var leasedRequest by remember(artwork?.catalog, artwork?.endpoint, binding) { mutableStateOf<ImageRequest?>(null) }
+    val currentOnBitmap by rememberUpdatedState(onBitmapLoaded)
+    val needSoftwareBitmap = onBitmapLoaded != null
+    var leasedRequest by remember(artwork?.catalog, artwork?.endpoint, binding, needSoftwareBitmap) { mutableStateOf<ImageRequest?>(null) }
     var leaseFailed by remember(artwork?.catalog, artwork?.endpoint, binding) { mutableStateOf(false) }
-    LaunchedEffect(artwork?.catalog, artwork?.endpoint, binding) {
+    LaunchedEffect(artwork?.catalog, artwork?.endpoint, binding, needSoftwareBitmap) {
         val owner = binding ?: return@LaunchedEffect
         val endpoint = artwork?.catalog?.let { owner.repository.artworkEndpoint(it) } ?: artwork?.endpoint ?: return@LaunchedEffect
         var lease: PreviewLease? = null
         try {
             lease = owner.session.api.assetLease(endpoint)
             leasedRequest = ImageRequest.Builder(context).data(lease.url)
+                .apply { if (needSoftwareBitmap) allowHardware(false) }
                 .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
             awaitCancellation()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { leaseFailed = true }
         finally { leasedRequest = null; runCatching { lease?.release() } }
     }
-    val request = artwork?.request ?: leasedRequest
+    val rawRequest = artwork?.request ?: leasedRequest
+    val request = remember(rawRequest, needSoftwareBitmap) {
+        if (rawRequest != null && needSoftwareBitmap && artwork?.request != null) {
+            rawRequest.newBuilder().allowHardware(false).build()
+        } else rawRequest
+    }
     var loaded by remember(request) { mutableStateOf(false) }
     var failed by remember(request) { mutableStateOf(false) }
     var showLoading by remember(request) { mutableStateOf(false) }
@@ -120,7 +131,12 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
         request?.let {
             AsyncImage(model = request, imageLoader = loader, contentDescription = description,
                 modifier = Modifier.fillMaxSize(), contentScale = scale,
-                onSuccess = { loaded = true; failed = false }, onError = { failed = true })
+                onSuccess = { state ->
+                    loaded = true; failed = false
+                    currentOnBitmap?.let { callback ->
+                        (state.result.image as? BitmapImage)?.bitmap?.let(callback)
+                    }
+                }, onError = { failed = true })
         }
         if (showLoading) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp)
     }
@@ -232,8 +248,9 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
     }
 }
 
-@Composable internal fun MediaIconAction(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    FilewayIconButton(onClick, Modifier.size(48.dp), enabled = enabled) { FilewayIcon(icon, label) }
+@Composable internal fun MediaIconAction(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true,
+    tint: Color = LocalContentColor.current) {
+    FilewayIconButton(onClick, Modifier.size(48.dp), enabled = enabled) { FilewayIcon(icon, label, tint = tint) }
 }
 
 internal fun mediaPosterSubtitle(item: MediaPoster): String? =

@@ -58,6 +58,7 @@ internal object PhoneMediaInk {
     val doubanGreen = Color(0xFF00B51D)
     val imdbYellow = Color(0xFFF5C518)
     val rottenRed = Color(0xFFFA320A)
+    val defaultHeroTone = Color(0xFF2A3441)
 
     @Composable fun glassTint(onDarkBackdrop: Boolean = false): Color {
         val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -76,6 +77,54 @@ internal object PhoneMediaInk {
             else -> Color.White.copy(alpha = 0.14f)
         }
     }
+}
+
+/**
+ * Extracts a calm, cinema-grade dark dominant tone from artwork for the Home hero backdrop.
+ * Clamps saturation and luminance so white status bar icons and header text always maintain >= 7:1 contrast.
+ */
+internal fun extractDominantHeroTone(bitmap: android.graphics.Bitmap): Color {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return PhoneMediaInk.defaultHeroTone
+    val steps = 16
+    val stepX = (bitmap.width / steps).coerceAtLeast(1)
+    val stepY = (bitmap.height / steps).coerceAtLeast(1)
+    var rSum = 0.0
+    var gSum = 0.0
+    var bSum = 0.0
+    var weightSum = 0.0
+    val hsv = FloatArray(3)
+    var y = stepY / 2
+    while (y < bitmap.height) {
+        var x = stepX / 2
+        while (x < bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            val a = android.graphics.Color.alpha(pixel)
+            if (a >= 180) {
+                android.graphics.Color.colorToHSV(pixel, hsv)
+                val s = hsv[1]
+                val v = hsv[2]
+                if (v in 0.10f..0.92f) {
+                    val weight = 0.4 + s * 1.6
+                    rSum += android.graphics.Color.red(pixel) * weight
+                    gSum += android.graphics.Color.green(pixel) * weight
+                    bSum += android.graphics.Color.blue(pixel) * weight
+                    weightSum += weight
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    if (weightSum <= 0.0) return PhoneMediaInk.defaultHeroTone
+    val avgColor = android.graphics.Color.rgb(
+        (rSum / weightSum).toInt().coerceIn(0, 255),
+        (gSum / weightSum).toInt().coerceIn(0, 255),
+        (bSum / weightSum).toInt().coerceIn(0, 255),
+    )
+    android.graphics.Color.colorToHSV(avgColor, hsv)
+    hsv[1] = hsv[1].coerceIn(0.16f, 0.44f)
+    hsv[2] = hsv[2].coerceIn(0.22f, 0.34f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
 /** Static Noto Sans SC instances avoid vendor system-font substitution and variable-axis defaults. */

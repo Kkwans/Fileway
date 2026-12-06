@@ -2,6 +2,10 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
@@ -12,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,9 +25,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,10 +42,14 @@ import io.github.kkwans.nasfilebrowser.data.MediaCatalogSort
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogQueryCapabilities
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryKind
 import io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaMenuItem as FilewayMenuItem
 import io.github.kkwans.fileway.design.R as Art
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class PhoneMediaPage { HOME, LIBRARIES, CATEGORIES }
 
@@ -108,30 +119,120 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
     key(state.scopeKey) {
         var sortOpen by remember { mutableStateOf(false) }
         var continueMenuOpen by remember { mutableStateOf(false) }
+        val heroTones = remember(state.scopeKey) { mutableStateMapOf<String, Color>() }
+        var activeHeroId by remember(state.scopeKey) { mutableStateOf<String?>(null) }
+        val toneScope = rememberCoroutineScope()
         if (page != PhoneMediaPage.HOME) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
             state.catalog.loading, state.catalog.problem != null) { onAction(PhoneMediaAction.LoadMore("catalog")) }
         BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val density = LocalDensity.current
+            val fontScale = density.fontScale
             val spec = phoneMediaGridSpec(maxWidth, fontScale)
             val columns = if (state.view == PhoneMediaView.DETAILS && page != PhoneMediaPage.HOME) 1
                 else phoneMediaCatalogColumns(spec.columns, state.density).coerceAtMost(if (maxWidth < 360.dp || fontScale > 1.2f) spec.columns else 6)
             val catalog = phoneMediaCatalogForPage(state.catalog.entries, page, columns)
+            val hasHeroSection = page == PhoneMediaPage.HOME && state.showFeatured &&
+                state.display.isHomeSectionVisible(PhoneMediaHomeSection.FEATURED) &&
+                (state.featured.entries.isNotEmpty() || state.featured.loading)
+            val resolvedHeroId = activeHeroId ?: state.featured.entries.firstOrNull()?.id
+            val targetTone = resolvedHeroId?.let { heroTones[it] } ?: PhoneMediaInk.defaultHeroTone
+            val animatedHeroTone by animateColorAsState(
+                targetValue = targetTone,
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                label = "heroTone",
+            )
+            val heroFadePx = with(density) { 180.dp.toPx() }.coerceAtLeast(1f)
+            val scrollCollapse by remember(gridState, hasHeroSection, heroFadePx) {
+                derivedStateOf {
+                    if (!hasHeroSection) 1f
+                    else if (gridState.firstVisibleItemIndex > 0) 1f
+                    else (gridState.firstVisibleItemScrollOffset / heroFadePx).coerceIn(0f, 1f)
+                }
+            }
+            val overDarkHero = hasHeroSection && scrollCollapse < 0.52f
+            val statusIcons = LocalFilewayLightStatusIconsOwner.current
+            val statusOwner = remember { Any() }
+            SideEffect { statusIcons(statusOwner, true.takeIf { overDarkHero }) }
+            DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
+
+            val canvas = MaterialTheme.colorScheme.background
+            val headerForeground = if (hasHeroSection) lerp(Color.White, MaterialTheme.colorScheme.onBackground, scrollCollapse)
+                else MaterialTheme.colorScheme.onBackground
+            val headerBarBg = if (hasHeroSection) canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f)) else Color.Transparent
+            val statusTop = if (page == PhoneMediaPage.HOME) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+            val heroBackdropHeight = statusTop + 60.dp + ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(180.dp, 340.dp) + 36.dp
+
+            if (hasHeroSection) {
+                val backdropAlpha = (1f - scrollCollapse * 0.92f).coerceIn(0f, 1f)
+                Box(
+                    Modifier.fillMaxWidth().height(heroBackdropHeight).background(
+                        Brush.verticalGradient(
+                            0.00f to animatedHeroTone.copy(alpha = backdropAlpha),
+                            0.36f to animatedHeroTone.copy(alpha = backdropAlpha * 0.88f),
+                            0.68f to animatedHeroTone.copy(alpha = backdropAlpha * 0.42f),
+                            0.90f to animatedHeroTone.copy(alpha = backdropAlpha * 0.10f),
+                            1.00f to canvas,
+                        )
+                    )
+                )
+            }
+
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().padding(start = 23.dp, end = 8.dp).heightIn(min = 60.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(when (page) {
-                        PhoneMediaPage.HOME -> "影视中心"
-                        PhoneMediaPage.LIBRARIES -> "媒体库"
-                        PhoneMediaPage.CATEGORIES -> "分类"
-                    }, Modifier.weight(1f).semantics { heading() }, style = PhoneMediaType.pageTitle,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (state.canSearch || state.capabilitiesLoading) MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
-                        { onAction(PhoneMediaAction.Search) }, enabled = state.canSearch)
-                    if (page != PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序", { sortOpen = true })
-                    if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载", { onAction(PhoneMediaAction.Downloads) })
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(headerBarBg)
+                        .then(if (page == PhoneMediaPage.HOME) Modifier.statusBarsPadding() else Modifier)
+                        .padding(start = spec.pageInset, end = 6.dp)
+                        .heightIn(min = 56.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        when (page) {
+                            PhoneMediaPage.HOME -> "影视中心"
+                            PhoneMediaPage.LIBRARIES -> "媒体库"
+                            PhoneMediaPage.CATEGORIES -> "分类"
+                        },
+                        Modifier.then(if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) Modifier else Modifier.weight(1f))
+                            .semantics { heading() },
+                        style = PhoneMediaType.pageTitle,
+                        color = headerForeground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) {
+                        PhoneMediaGlassPill(
+                            onClick = if (state.canSearch) ({ onAction(PhoneMediaAction.Search) }) else null,
+                            onDarkBackdrop = overDarkHero,
+                            modifier = Modifier.weight(1f).height(38.dp).padding(horizontal = 4.dp),
+                        ) {
+                            Spacer(Modifier.width(12.dp))
+                            FilewayIcon(
+                                Art.drawable.fileway_ic_search,
+                                null,
+                                Modifier.size(16.dp),
+                                tint = if (overDarkHero) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "搜索影片、剧集、人物",
+                                style = PhoneMediaType.secondary,
+                                color = if (overDarkHero) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else if (state.canSearch || state.capabilitiesLoading) {
+                        MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
+                            { onAction(PhoneMediaAction.Search) }, enabled = state.canSearch, tint = headerForeground)
+                    }
+                    if (page != PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序",
+                        { sortOpen = true }, tint = headerForeground)
+                    if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
+                        { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
                     MediaIconAction(R.drawable.media_ic_arrow_counter_clockwise,
                         if (page == PhoneMediaPage.HOME) "返回 Fileway" else "返回首页",
-                        if (page == PhoneMediaPage.HOME) onExit else onBack)
+                        if (page == PhoneMediaPage.HOME) onExit else onBack, tint = headerForeground)
                 }
                 if (page != PhoneMediaPage.HOME) {
                     MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
@@ -144,8 +245,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 }
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset, top = 16.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                    contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
+                        top = if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
                     } }
@@ -168,8 +270,21 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton()
-                                            else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(state, imageLoader,
-                                                gridState.isScrollInProgress || continueMenuOpen, onAction)
+                                            else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
+                                                state = state,
+                                                loader = imageLoader,
+                                                parentScrolling = gridState.isScrollInProgress || continueMenuOpen,
+                                                onActiveId = { activeHeroId = it },
+                                                onArtworkBitmap = { id, bitmap ->
+                                                    if (id !in heroTones) {
+                                                        toneScope.launch {
+                                                            val extracted = withContext(Dispatchers.Default) { extractDominantHeroTone(bitmap) }
+                                                            heroTones[id] = extracted
+                                                        }
+                                                    }
+                                                },
+                                                onAction = onAction,
+                                            )
                                             state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
                                         }
                                     }
@@ -193,7 +308,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 PhoneMediaHomeSection.RECENTLY_ADDED -> {
                                     if (state.catalog.entries.isNotEmpty() || state.catalog.loading || state.catalog.problem != null) {
                                         item(key = "recent-title", span = { GridItemSpan(maxLineSpan) }) {
-                                            MediaHeading("最近添加", actionLabel = "查看全部") { onAction(PhoneMediaAction.ViewAllCatalog) }
+                                            MediaHeading("最近添加", actionLabel = "全部") { onAction(PhoneMediaAction.ViewAllCatalog) }
                                         }
                                         state.catalog.problem?.let { issue -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
                                             MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
@@ -209,7 +324,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 PhoneMediaHomeSection.RECENTLY_UPDATED_SERIES -> if (state.updatedSeries.entries.isNotEmpty() || state.updatedSeries.loading) {
                                     item(key = "updated", span = { GridItemSpan(maxLineSpan) }) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            MediaHeading("最近更新剧集", actionLabel = "查看全部") { onAction(PhoneMediaAction.ViewAllSeries) }
+                                            MediaHeading("最近更新剧集", actionLabel = "全部") { onAction(PhoneMediaAction.ViewAllSeries) }
                                             if (state.updatedSeries.entries.isEmpty()) PhoneLandscapeSkeletonRow()
                                             else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 items(state.updatedSeries.entries, key = { it.id }) { entry ->
@@ -340,11 +455,17 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 
 @Composable private fun PhoneFeaturedSkeleton() {
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-        .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium))
+        .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(PhoneMediaRadius.hero)))
 }
 
-@Composable private fun FeaturedCarousel(state: PhoneMediaHomeState, loader: ImageLoader,
-    parentScrolling: Boolean, onAction: (PhoneMediaAction) -> Unit) {
+@Composable private fun FeaturedCarousel(
+    state: PhoneMediaHomeState,
+    loader: ImageLoader,
+    parentScrolling: Boolean,
+    onActiveId: (String?) -> Unit,
+    onArtworkBitmap: (String, android.graphics.Bitmap) -> Unit,
+    onAction: (PhoneMediaAction) -> Unit,
+) {
     val entries = state.featured.entries.take(5)
     val pager = rememberPagerState { entries.size }
     var focused by remember { mutableStateOf(false) }
@@ -354,6 +475,9 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val accessibility = LocalContext.current.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
     var accessible by remember(accessibility) { mutableStateOf(accessibility.isEnabled) }
+    LaunchedEffect(pager.currentPage, entries) {
+        onActiveId(entries.getOrNull(pager.currentPage)?.id)
+    }
     DisposableEffect(accessibility) {
         val listener = AccessibilityManager.AccessibilityStateChangeListener { accessible = it }
         accessibility.addAccessibilityStateChangeListener(listener)
@@ -369,6 +493,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     LaunchedEffect(canAdvance, pager.currentPage, entries.map { it.id }) {
         if (canAdvance) { kotlinx.coroutines.delay(8_000); pager.animateScrollToPage((pager.currentPage + 1) % entries.size) }
     }
+    val heroShape = RoundedCornerShape(PhoneMediaRadius.hero)
     Box(Modifier.fillMaxWidth()) {
         HorizontalPager(pager, key = { entries[it].id }, modifier = Modifier.fillMaxWidth()
             .onFocusChanged { focused = it.hasFocus }.focusGroup().pointerInput(Unit) {
@@ -380,64 +505,57 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                 } } } finally { pressed = false; hovered = false }
             }) { index ->
             val entry = entries[index]
-            Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = MaterialTheme.shapes.medium) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                    .clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer)) {
+            Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
+                colors = CardDefaults.cardColors(containerColor = PhoneMediaInk.defaultHeroTone)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(heroShape)) {
                     if (entry.backdrop != null) {
-                        MediaImage(entry.backdrop, loader, Modifier.fillMaxSize())
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .88f)))))
+                        MediaImage(entry.backdrop, loader, Modifier.fillMaxSize(), framed = false,
+                            onBitmapLoaded = { onArtworkBitmap(entry.id, it) })
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                            0.35f to Color.Transparent,
+                            0.68f to Color.Black.copy(alpha = 0.36f),
+                            1.00f to Color.Black.copy(alpha = 0.84f),
+                        )))
                     } else if (entry.poster != null) {
+                        Box(Modifier.fillMaxSize().background(PhoneMediaInk.defaultHeroTone))
                         MediaImage(entry.poster, loader, Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                            .aspectRatio(2f / 3f).padding(12.dp))
+                            .aspectRatio(2f / 3f).padding(12.dp),
+                            onBitmapLoaded = { onArtworkBitmap(entry.id, it) })
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
-                            MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .9f), Color.Transparent))))
+                            PhoneMediaInk.defaultHeroTone, PhoneMediaInk.defaultHeroTone.copy(alpha = 0.88f), Color.Transparent))))
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                            0.45f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.65f))))
                     } else {
                         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
-                            MaterialTheme.colorScheme.surfaceContainerHighest,
-                            MaterialTheme.colorScheme.surfaceContainer,
-                            MaterialTheme.colorScheme.surfaceContainerLow))))
+                            PhoneMediaInk.defaultHeroTone, Color(0xFF1D2430)))))
                         FilewayIcon(R.drawable.ic_video, null, Modifier.align(Alignment.CenterEnd)
-                            .padding(24.dp).size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .32f))
+                            .padding(24.dp).size(56.dp), tint = Color.White.copy(alpha = 0.24f))
                     }
-                    val darkArtwork = entry.backdrop != null || entry.poster != null
-                    val titleColor = if (darkArtwork) Color.White else MaterialTheme.colorScheme.onSurface
-                    val subtitleColor = if (darkArtwork) Color.White.copy(alpha = .78f) else MaterialTheme.colorScheme.onSurfaceVariant
-                    Surface(Modifier.align(Alignment.TopStart).padding(12.dp),
-                        color = if (darkArtwork) Color.Black.copy(alpha = .48f) else MaterialTheme.colorScheme.surface.copy(alpha = .72f),
-                        shape = MaterialTheme.shapes.small) {
-                        Text("最近入库", Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = PhoneMediaType.badge, color = titleColor)
-                    }
-                    entry.primaryRating?.let { rating ->
-                        Surface(Modifier.align(Alignment.TopEnd).padding(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = .94f), shape = MaterialTheme.shapes.small) {
-                            Text(mediaPosterRatingLabel(rating), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = PhoneMediaType.badge, maxLines = 1)
-                        }
-                    }
-                    Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = if (entries.size > 1) 132.dp else 16.dp, bottom = 16.dp)) {
-                        Text(entry.title, color = titleColor, style = PhoneMediaType.workTitle,
+                    Column(Modifier.align(Alignment.BottomStart)
+                        .padding(start = 16.dp, end = if (entries.size > 1) 96.dp else 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(entry.title, color = Color.White, style = PhoneMediaType.heroTitle,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (entry.subtitle.isNotBlank() && entry.subtitle != entry.title) {
-                            Text(entry.subtitle, color = subtitleColor, style = PhoneMediaType.secondary,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(entry.subtitle, color = Color.White.copy(alpha = 0.82f), style = PhoneMediaType.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         }
-        if (entries.size > 1) Surface(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 12.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = .9f), shape = MaterialTheme.shapes.small) {
-            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+        if (entries.size > 1) {
+            Row(
+                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 repeat(entries.size) { index ->
-                    Box(Modifier.size(if (index == pager.currentPage) 16.dp else 6.dp).clip(CircleShape).background(
-                        if (index == pager.currentPage) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant))
+                    val active = index == pager.currentPage
+                    val dotWidth by animateDpAsState(if (active) 16.dp else 5.dp, tween(220), label = "heroDot")
+                    Box(Modifier.width(dotWidth).height(5.dp).clip(CircleShape)
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.42f)))
                 }
-                MediaIconAction(if (state.carouselAutoAdvance) Art.drawable.fileway_ic_pause else Art.drawable.fileway_ic_play_arrow,
-                    if (state.carouselAutoAdvance) "暂停轮播" else "自动轮播",
-                    { onAction(PhoneMediaAction.SetCarouselAutoAdvance(!state.carouselAutoAdvance)) })
             }
         }
     }
@@ -449,22 +567,47 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val updateMenu by rememberUpdatedState(onMenuChanged)
     DisposableEffect(entry.id) { onDispose { if (menu) updateMenu(false) } }
     val setMenu: (Boolean) -> Unit = { menu = it; updateMenu(it) }
-    Column(Modifier.width(272.dp)) {
-        Card(onClick = { onAction(if (entry.playable) PhoneMediaAction.Play(entry.id, kind = MediaTargetKind.CONTINUE) else PhoneMediaAction.OpenItem(entry.item.id)) },
+    val cardShape = RoundedCornerShape(PhoneMediaRadius.card)
+    Column(Modifier.width(216.dp)) {
+        Card(
+            onClick = { onAction(if (entry.playable) PhoneMediaAction.Play(entry.id, kind = MediaTargetKind.CONTINUE) else PhoneMediaAction.OpenItem(entry.item.id)) },
             enabled = !entry.removing,
             modifier = Modifier.semantics { contentDescription = "继续观看 ${entry.item.title}，${entry.progressLabel}" },
-            shape = MaterialTheme.shapes.medium) {
-            MediaBackdrop(entry.item, loader, Modifier.fillMaxWidth(), entry.progress)
+            shape = cardShape,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(cardShape)) {
+                val art = entry.item.backdrop ?: entry.item.poster
+                MediaImage(art, loader, Modifier.fillMaxSize(), framed = false)
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0.65f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.45f))))
+                entry.progress?.takeIf { it.isFinite() }?.let { fraction ->
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
+                        .background(Color.White.copy(alpha = 0.28f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
+                            .background(MaterialTheme.colorScheme.primary))
+                    }
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (entry.removing) "正在移出…" else entry.progressLabel, style = PhoneMediaType.secondary,
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(entry.item.title, style = PhoneMediaType.action, color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(
+                    mediaPosterSubtitle(entry.item),
+                    if (entry.removing) "正在移出…" else entry.progressLabel.takeIf(String::isNotBlank),
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) Text(meta, style = PhoneMediaType.badge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 entry.item.availability?.let { Text(it, style = PhoneMediaType.badge,
                     color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             Box {
-                MediaIconAction(R.drawable.ic_more_vert, "${entry.item.title}的更多操作", { setMenu(true) })
+                IconButton(onClick = { setMenu(true) }, modifier = Modifier.size(36.dp)) {
+                    FilewayIcon(R.drawable.ic_more_vert, "${entry.item.title}的更多操作", Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 DropdownMenu(menu, { setMenu(false) }) {
                     FilewayMenuItem("查看详情", { setMenu(false); onAction(PhoneMediaAction.OpenItem(entry.item.id)) })
                     if (entry.canStartOver) FilewayMenuItem("从头播放", {

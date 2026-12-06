@@ -759,11 +759,12 @@ internal fun PhoneMediaRoute(
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
+            val navRootModifier = if (mediaTab == "home") Modifier.fillMaxSize() else safe
             PhoneMediaNavigationLayout(mediaTab, onSelect = { target ->
                 if (target == "settings" && mediaTab != "settings") settingsReturnTab = mediaTab
                 mediaTab = target
                 route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
-            }, onExit = onExit, modifier = safe) { contentModifier ->
+            }, onExit = onExit, modifier = navRootModifier) { contentModifier ->
                if (mediaTab == "settings") {
                 Column(contentModifier) {
                     PhoneMediaSettings(::restoreSettingsTab, { openLibraryManager(null) }, { settings = "provider" },
