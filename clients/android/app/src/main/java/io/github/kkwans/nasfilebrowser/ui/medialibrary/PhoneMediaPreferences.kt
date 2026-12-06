@@ -43,6 +43,7 @@ internal data class PhoneMediaDisplayPreferences(
     val showExternalLinks: Boolean = true,
     val showFiles: Boolean = true,
     val episodeNumbers: Boolean = false,
+    val useStandardFont: Boolean = false,
 ) {
     fun isHomeSectionVisible(section: PhoneMediaHomeSection): Boolean = section !in hiddenHomeSections
 
@@ -100,6 +101,7 @@ private const val KEY_TECHNICAL = "detail_technical"
 private const val KEY_EXTERNAL = "detail_external"
 private const val KEY_FILES = "detail_files"
 private const val KEY_EPISODE_NUMBERS = "episode_numbers"
+private const val KEY_USE_STANDARD_FONT = "use_standard_font"
 
 internal class PhoneMediaPreferenceSync {
     val writes = Mutex()
@@ -152,6 +154,7 @@ internal fun readPhoneMediaDisplayPreferences(values: Map<String, *>): PhoneMedi
         showOverview = flag(KEY_OVERVIEW), showCredits = flag(KEY_CREDITS), showRatings = flag(KEY_RATINGS),
         showTechnical = flag(KEY_TECHNICAL), showExternalLinks = flag(KEY_EXTERNAL), showFiles = flag(KEY_FILES),
         episodeNumbers = values[KEY_EPISODE_NUMBERS] as? Boolean ?: false,
+        useStandardFont = values[KEY_USE_STANDARD_FONT] as? Boolean ?: false,
     )
 }
 
@@ -191,6 +194,7 @@ private fun displayChanges(
     if (old.showExternalLinks != new.showExternalLinks) put(KEY_EXTERNAL, new.showExternalLinks)
     if (old.showFiles != new.showFiles) put(KEY_FILES, new.showFiles)
     if (old.episodeNumbers != new.episodeNumbers) put(KEY_EPISODE_NUMBERS, new.episodeNumbers)
+    if (old.useStandardFont != new.useStandardFont) put(KEY_USE_STANDARD_FONT, new.useStandardFont)
     if (isNotEmpty() && ((raw[KEY_VERSION] as? Int) ?: 0) < DISPLAY_SCHEMA) put(KEY_VERSION, DISPLAY_SCHEMA)
 }
 
@@ -215,6 +219,7 @@ private fun applyDisplayFields(
     showExternalLinks = if (KEY_EXTERNAL in fields) desired.showExternalLinks else current.showExternalLinks,
     showFiles = if (KEY_FILES in fields) desired.showFiles else current.showFiles,
     episodeNumbers = if (KEY_EPISODE_NUMBERS in fields) desired.episodeNumbers else current.episodeNumbers,
+    useStandardFont = if (KEY_USE_STANDARD_FONT in fields) desired.useStandardFont else current.useStandardFont,
 )
 
 private fun SharedPreferences.Editor.putValue(key: String, value: Any?): SharedPreferences.Editor = when (value) {

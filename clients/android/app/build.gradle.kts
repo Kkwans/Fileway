@@ -43,7 +43,7 @@ abstract class PrepareFilewayNotices : DefaultTask() {
     }
 }
 val prepareFilewayNotices = tasks.register<PrepareFilewayNotices>("prepareFilewayNotices") {
-    notices.from(rootProject.files("licenses/haze-Apache-2.0.txt", "licenses/material-icons.md", "licenses/material-symbols.md", "licenses/lordicon.md", "licenses/mirage.md", "licenses/mirage-Apache-2.0.txt", "licenses/mirage-NOTICE.txt", "licenses/phosphor-icons.txt", "licenses/archivo-OFL.txt", "licenses/dolby-vision-status-mark.md"))
+    notices.from(rootProject.files("licenses/haze-Apache-2.0.txt", "licenses/material-icons.md", "licenses/material-symbols.md", "licenses/lordicon.md", "licenses/mirage.md", "licenses/mirage-Apache-2.0.txt", "licenses/mirage-NOTICE.txt", "licenses/noto-sans-sc-OFL.txt", "licenses/phosphor-icons.txt", "licenses/archivo-OFL.txt", "licenses/dolby-vision-status-mark.md"))
     outputDirectory.set(layout.buildDirectory.dir("generated/fileway-notices"))
 }
 androidComponents.onVariants { variant ->

@@ -222,6 +222,10 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
                 SettingsChoice("舒适", value.density == PhoneMediaDensity.COMFORTABLE) { change { it.copy(density = PhoneMediaDensity.COMFORTABLE) } }
                 SettingsChoice("紧凑", value.density == PhoneMediaDensity.COMPACT) { change { it.copy(density = PhoneMediaDensity.COMPACT) } }
             }
+            SettingsSection("影视中心字体") {
+                SettingsChoice("跟随系统", !value.useStandardFont) { change { it.copy(useStandardFont = false) } }
+                SettingsChoice("标准无衬线 (Noto Sans SC)", value.useStandardFont) { change { it.copy(useStandardFont = true) } }
+            }
         }
         SettingsPage.DETAILS -> {
             Text("片名、返回、播放和必要的季集选择始终可用。", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)

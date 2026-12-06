@@ -643,7 +643,14 @@ internal fun PhoneMediaRoute(
             route.refreshHome()
         } else openLibraryManager(id)
     }
-    CompositionLocalProvider(LocalMediaArtworkBinding provides binding) { Box(Modifier.fillMaxSize()) {
+    val activeFont = if (display.useStandardFont) standardPhoneMediaFont() else androidx.compose.ui.text.font.FontFamily.Default
+    CompositionLocalProvider(LocalMediaArtworkBinding provides binding, LocalPhoneMediaFont provides activeFont) {
+        MaterialTheme(
+            colorScheme = MaterialTheme.colorScheme,
+            typography = PhoneMediaTypography,
+            shapes = MaterialTheme.shapes,
+        ) {
+        Box(Modifier.fillMaxSize()) {
         val safe = Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
         val detailCanvas = Modifier.fillMaxSize().navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
@@ -855,7 +862,8 @@ internal fun PhoneMediaRoute(
         if (downloadDirectory) PhoneMediaDownloadDirectory(downloads) { downloadDirectory = false }
         SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp,
             vertical = if (navigation.current == null && !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) 80.dp else 12.dp))
-    } }
+        } }
+    }
 }
 
 

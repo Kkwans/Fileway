@@ -1,32 +1,109 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.fileway.design.R as Art
 
-/** Use Fileway's native system face; the web prototype supplies the hierarchy, not a separate Android font. */
+/** Strict concentric radius scale for Phone/Tablet Media Center. */
+internal object PhoneMediaRadius {
+    val chip: Dp = 6.dp
+    val poster: Dp = 10.dp
+    val card: Dp = 12.dp
+    val hero: Dp = 16.dp
+    val sheet: Dp = 20.dp
+    val pill: Dp = 999.dp
+
+    fun concentricInner(outer: Dp, padding: Dp): Dp = (outer - padding).coerceAtLeast(4.dp)
+}
+
+/** 4dp / 8dp spatial rhythm tokens with equal outer gutters. */
+internal object PhoneMediaSpace {
+    val xs: Dp = 4.dp
+    val sm: Dp = 8.dp
+    val md: Dp = 12.dp
+    val lg: Dp = 16.dp
+    val xl: Dp = 20.dp
+    val xxl: Dp = 24.dp
+    val gutterPhone: Dp = 16.dp
+    val gutterTablet: Dp = 24.dp
+}
+
+/** Perceptual ink & accent tokens calibrated for light/dark media surfaces. */
+internal object PhoneMediaInk {
+    val ratingAmber = Color(0xFFF5A623)
+    val doubanGreen = Color(0xFF00B51D)
+    val imdbYellow = Color(0xFFF5C518)
+    val rottenRed = Color(0xFFFA320A)
+
+    @Composable fun glassTint(onDarkBackdrop: Boolean = false): Color {
+        val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        return when {
+            onDarkBackdrop -> Color.Black.copy(alpha = 0.34f)
+            light -> Color.White.copy(alpha = 0.78f)
+            else -> Color(0xFF1F2228).copy(alpha = 0.72f)
+        }
+    }
+
+    @Composable fun glassBorder(onDarkBackdrop: Boolean = false): Color {
+        val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        return when {
+            onDarkBackdrop -> Color.White.copy(alpha = 0.22f)
+            light -> Color.Black.copy(alpha = 0.08f)
+            else -> Color.White.copy(alpha = 0.14f)
+        }
+    }
+}
+
+/** Static Noto Sans SC instances avoid vendor system-font substitution and variable-axis defaults. */
+private val PhoneMediaFontFamily = FontFamily(
+    Font(R.font.media_sans_regular, FontWeight.Normal),
+    Font(R.font.media_sans_medium, FontWeight.Medium),
+    Font(R.font.media_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.media_sans_semibold, FontWeight.Bold),
+)
+
 internal val LocalPhoneMediaFont = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
 
 @Composable internal fun rememberPhoneMediaFont(): FontFamily = FontFamily.Default
+internal fun standardPhoneMediaFont(): FontFamily = PhoneMediaFontFamily
 
-@Composable internal fun phoneMediaTextStyle(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
-    fontFamily = LocalPhoneMediaFont.current, fontWeight = weight, fontSize = size.sp, lineHeight = height.sp,
+@Composable internal fun phoneMediaTextStyle(
+    size: Int,
+    height: Int,
+    weight: FontWeight = FontWeight.Normal,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    tabularNumerals: Boolean = false,
+) = TextStyle(
+    fontFamily = LocalPhoneMediaFont.current,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = height.sp,
+    letterSpacing = letterSpacing,
+    fontFeatureSettings = if (tabularNumerals) "tnum" else null,
     platformStyle = PlatformTextStyle(includeFontPadding = false),
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
@@ -120,8 +197,74 @@ internal fun phoneMediaSelectedNavigationIcon(resource: Int): Int = when (resour
     }
 }
 
-@Composable internal fun PhoneMediaMenuItem(text: String, onClick: () -> Unit, icon: Int? = null, selected: Boolean = false, enabled: Boolean = true) =
-    io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMenuItem(text, onClick, icon?.let(::phoneMediaIconResource), selected, enabled)
+@Composable internal fun PhoneMediaGlassPill(
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    onDarkBackdrop: Boolean = false,
+    shape: Shape = RoundedCornerShape(PhoneMediaRadius.pill),
+    content: @Composable RowScope.() -> Unit,
+) {
+    val container = PhoneMediaInk.glassTint(onDarkBackdrop)
+    val border = BorderStroke(0.5.dp, PhoneMediaInk.glassBorder(onDarkBackdrop))
+    val contentColor = if (onDarkBackdrop) Color.White else MaterialTheme.colorScheme.onSurface
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier,
+            shape = shape,
+            color = container,
+            contentColor = contentColor,
+            border = border,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, content = content)
+        }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = container,
+            contentColor = contentColor,
+            border = border,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, content = content)
+        }
+    }
+}
+
+@Composable internal fun PhoneMediaMenuItem(text: String, onClick: () -> Unit, icon: Int? = null, selected: Boolean = false, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+        DropdownMenuItem(
+            text = { Text(text, style = PhoneMediaType.body, color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)) },
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+            leadingIcon = icon?.let { res ->
+                {
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        PhoneMediaIcon(res, null, Modifier.size(20.dp),
+                            tint = if (selected) colors.primary else colors.onSurfaceVariant)
+                    }
+                }
+            },
+            trailingIcon = if (selected) {
+                {
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        PhoneMediaIcon(Art.drawable.fileway_ic_check, null, Modifier.size(18.dp), tint = colors.primary)
+                    }
+                }
+            } else null,
+            colors = MenuDefaults.itemColors(
+                textColor = colors.onSurface,
+                leadingIconColor = colors.onSurfaceVariant,
+                trailingIconColor = colors.primary,
+                disabledTextColor = colors.onSurface.copy(alpha = 0.38f),
+                disabledLeadingIconColor = colors.onSurface.copy(alpha = 0.38f),
+                disabledTrailingIconColor = colors.onSurface.copy(alpha = 0.38f),
+            ),
+        )
+    }
+}
 
 @Composable internal fun PhoneMediaEmptyState(icon: Int, title: String, description: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
