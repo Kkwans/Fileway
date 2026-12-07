@@ -1,11 +1,15 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -14,21 +18,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
+import io.github.kkwans.nasfilebrowser.app.ServerTag
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
 import io.github.kkwans.nasfilebrowser.data.MediaSourceRoot as LibrarySourceRoot
 import io.github.kkwans.nasfilebrowser.data.archiveAbsoluteWire
 import io.github.kkwans.nasfilebrowser.ui.DirectoryBreadcrumbItem
 import io.github.kkwans.nasfilebrowser.ui.DirectoryBreadcrumbs
+import io.github.kkwans.nasfilebrowser.ui.FileVisibilityRules
 import io.github.kkwans.nasfilebrowser.ui.FilewayButton
 import io.github.kkwans.nasfilebrowser.ui.FilewayDirectoryRow
+import io.github.kkwans.nasfilebrowser.ui.FoldedSystemFilesBar
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayOutlinedButton
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
@@ -288,16 +298,76 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
             finally { if (selectedId == id) auxiliaryLoading = false }
         }
 
+        val context = LocalContext.current
+        val visibilityMode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()
         val currentDirectory = browseStack.last()
         val browseRequest = currentDirectory.wirePath to browseRefresh
         val directoryVerified = verifiedBrowse == browseRequest
+        var dirSourceTab by rememberSaveable { mutableStateOf("browse") }
+        var dirSortOrder by rememberSaveable { mutableStateOf("name_asc") }
+        var dirSortMenuOpen by remember { mutableStateOf(false) }
+        var dirFoldedExpanded by remember(currentDirectory.wirePath) { mutableStateOf(false) }
+        var favDirs by remember(repository) { mutableStateOf<List<ResourceRef>>(emptyList()) }
+        var favDirsLoaded by remember(repository) { mutableStateOf(false) }
+        var serverTags by remember(repository) { mutableStateOf<List<ServerTag>>(emptyList()) }
+        var serverTagsLoaded by remember(repository) { mutableStateOf(false) }
+        var selectedDirTagId by rememberSaveable { mutableStateOf<String?>(null) }
+        var shortcutLoading by remember { mutableStateOf(false) }
+        fun jumpToDirectory(path: String, wirePath: String) {
+            val cleanPath = "/" + path.trim('/')
+            val cleanWire = archiveAbsoluteWire(cleanPath, wirePath)
+            val segments = cleanPath.trim('/').split('/').filter(String::isNotBlank)
+            val built = mutableListOf(ResourceRef("/", "/", "服务器根目录", true, "", 0))
+            var acc = ""
+            segments.forEachIndexed { idx, seg ->
+                acc = "$acc/$seg"
+                val segWire = if (idx == segments.lastIndex) cleanWire else archiveAbsoluteWire(acc, "")
+                built += ResourceRef(acc, segWire, seg, true, "", 0)
+            }
+            browseStack = built
+            dirSourceTab = "browse"
+            browseError = null
+            browseRefresh++
+        }
         fun openDirectory(returnTo: String) {
             focusManager.clearFocus()
             directoryReturn = returnTo
+            dirSourceTab = "browse"
             browseStack = listOf(ResourceRef("/", "/", "服务器根目录", true, "", 0))
             browseRefresh++
             screen = "directory"
             error = null
+        }
+        LaunchedEffect(repository, screen, dirSourceTab) {
+            if (screen != "directory") return@LaunchedEffect
+            if (dirSourceTab == "favorites" && !favDirsLoaded) {
+                shortcutLoading = true
+                try {
+                    val rows = session.api.array("/api/favorites")
+                    favDirs = (0 until rows.length()).mapNotNull { idx ->
+                        val obj = rows.getJSONObject(idx)
+                        val path = obj.optString("path")
+                        if (path.isBlank() || obj.optBoolean("pathVerified", true).not()) return@mapNotNull null
+                        val isDir = if (obj.has("isDir")) obj.optBoolean("isDir") else !path.substringAfterLast('/').contains('.')
+                        if (!isDir) return@mapNotNull null
+                        val wire = archiveAbsoluteWire(path, obj.optString("wirePath"))
+                        val name = obj.optString("name").ifBlank { path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" } }
+                        ResourceRef(path, wire, name, true, "", 0)
+                    }.distinctBy { it.wirePath }
+                    favDirsLoaded = true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { }
+                finally { shortcutLoading = false }
+            } else if (dirSourceTab == "tags" && !serverTagsLoaded) {
+                shortcutLoading = true
+                try {
+                    val rows = session.api.array("/api/tags")
+                    serverTags = (0 until rows.length()).map { ServerTag.from(rows.getJSONObject(it)) }
+                    serverTagsLoaded = true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { }
+                finally { shortcutLoading = false }
+            }
         }
         LaunchedEffect(repository, screen, currentDirectory.wirePath, browseRefresh) {
             if (screen != "directory") return@LaunchedEffect
@@ -311,13 +381,13 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                 val rows = row.getJSONArray("items")
                 val folders = (0 until rows.length()).map { rows.getJSONObject(it) }.filter { it.getBoolean("isDir") }.map {
                     val path = it.getString("path")
-                    ResourceRef(path, archiveAbsoluteWire(path, it.optString("wirePath")), it.getString("name"), true, "", 0)
+                    ResourceRef(path, archiveAbsoluteWire(path, it.optString("wirePath")), it.getString("name"), true, "", 0, it.optString("modified"))
                         .also { directory -> LibrarySourceRoot.fromDirectory(directory) }
                 }
                 coroutineContext.ensureActive()
                 check(session.api.identity.id == repository.scope.account.userId &&
                     session.api.sessionHealth.value?.code != SessionHealthCode.ACCOUNT_CHANGED)
-                browseEntries = folders.distinctBy { recentAccessWireIdentity(it.wirePath) }.sortedBy { it.name.lowercase() }
+                browseEntries = folders.distinctBy { recentAccessWireIdentity(it.wirePath) }
                 verifiedBrowse = browseRequest
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { browseError = "无法读取此目录，可能已离线或没有访问权限。" }
@@ -579,30 +649,83 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
             }
         }
 
+        val showTopProgress = busy ||
+            (screen == "libraries" && loading && libraries.isEmpty()) ||
+            (screen == "library" && (loading || auxiliaryLoading) && selected == null) ||
+            (screen == "directory" && ((dirSourceTab == "browse" && !directoryVerified && browseError == null) || shortcutLoading))
+
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally) {
             FilewayTopAppBar(when (screen) {
                 "create" -> "新建媒体库"; "library" -> selected?.name ?: "媒体库"; "directory" -> "选择媒体文件夹"; else -> "管理媒体库"
             }, leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = {
                 if (screen == "directory" && !busy) {
-                    screen = directoryReturn
-                    if (directoryReturn == "attest") attestingSourceId = null
+                    if (dirSourceTab != "browse") {
+                        dirSourceTab = "browse"
+                    } else if (browseStack.size > 1) {
+                        browseStack = browseStack.dropLast(1)
+                    } else {
+                        screen = directoryReturn
+                        if (directoryReturn == "attest") attestingSourceId = null
+                    }
                 } else leave()
             }, actions = {
                 if (screen == "libraries" && session.api.identity.deviceSessionId.isEmpty()) {
-                    TextButton(onClick = { screen = "create"; error = null; notice = null }, enabled = !busy && pendingId == null && draftLibraryId == null) { Text("创建") }
+                    TextButton(onClick = { screen = "create"; error = null; notice = null }, enabled = !busy && pendingId == null && draftLibraryId == null) { Text("新建") }
+                } else if (screen == "directory" && dirSourceTab == "browse") {
+                    Box {
+                        TextButton(onClick = { dirSortMenuOpen = true }) {
+                            Text(when (dirSortOrder) {
+                                "name_desc" -> "名称 Z–A"
+                                "modified_desc" -> "最新修改"
+                                else -> "名称 A–Z"
+                            }, style = PhoneMediaType.secondary)
+                        }
+                        DropdownMenu(expanded = dirSortMenuOpen, onDismissRequest = { dirSortMenuOpen = false }) {
+                            listOf("name_asc" to "名称 A–Z", "name_desc" to "名称 Z–A", "modified_desc" to "最新修改").forEach { (id, label) ->
+                                DropdownMenuItem(
+                                    text = { Text("${if (dirSortOrder == id) "✓ " else ""}$label") },
+                                    onClick = { dirSortOrder = id; dirSortMenuOpen = false },
+                                )
+                            }
+                        }
+                    }
                 }
             })
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                if (showTopProgress) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
+            }
             if (screen == "directory") {
                 Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-                    DirectoryBreadcrumbs(browseStack.map { DirectoryBreadcrumbItem(it.wirePath, it.name) },
-                        busy = busy, fullPath = currentDirectory.path, wrapCurrent = true) { wire ->
-                        val index = browseStack.indexOfFirst { it.wirePath == wire }
-                        if (index >= 0) browseStack = browseStack.take(index + 1)
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("browse" to "全部目录", "favorites" to "收藏目录", "tags" to "标签目录").forEach { (tabId, label) ->
+                                MediaSettingsChip(label, dirSourceTab == tabId, enabled = !busy) { dirSourceTab = tabId }
+                            }
+                        }
+                        if (dirSourceTab == "browse") {
+                            DirectoryBreadcrumbs(browseStack.map { DirectoryBreadcrumbItem(it.wirePath, it.name) },
+                                busy = busy, fullPath = currentDirectory.path, wrapCurrent = true) { wire ->
+                                val index = browseStack.indexOfFirst { it.wirePath == wire }
+                                if (index >= 0) browseStack = browseStack.take(index + 1)
+                            }
+                        }
                     }
                 }
             }
-            key(screen, if (screen == "directory") currentDirectory.wirePath else null) {
+            key(screen, if (screen == "directory") "$dirSourceTab:${currentDirectory.wirePath}" else null) {
             LazyColumn(Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (notice != null) item(key = "notice") {
@@ -628,9 +751,6 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                     MediaProblemCard(MediaProblem("${label}结果未确认", mediaLibraryPendingMessage(pendingKind),
                         mediaLibraryPendingActionLabel(pendingKind)), ::confirmPending)
                 }
-                if (busy) item(key = "busy") { PhoneDetailLoading("正在处理，请稍候") }
-                if (loading) item(key = "loading") { PhoneDetailLoading("正在读取媒体库") }
-                if (auxiliaryLoading) item(key = "auxiliary-loading") { PhoneDetailLoading("正在读取扫描服务与记录") }
                 when (screen) {
                     "libraries" -> {
                         if (draftLibraryId != null) item(key = "setup-pending") {
@@ -790,22 +910,16 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                         }
                                     }
                                 }
-                                item(key = "scan-history") {
-                                    MediaSettingsGroup("扫描与补全") {
-                                        MediaSettingsAction("扫描记录", if (scan != null) "直接查看本次扫描与补全结果" else "查看目录扫描、TMDB 补全和待确认影片",
+                                item(key = "library-management-group") {
+                                    MediaSettingsGroup("管理与记录") {
+                                        MediaSettingsAction("扫描记录", if (scan != null) "查看目录扫描、资料补全与待确认条目" else "查看历史扫描任务与匹配结果",
                                             R.drawable.ic_search, enabled = !busy) {
-                                            historyScanId = scan?.id; historyReviewOpen = false; screen = "history"
+                                            historyScanId = null; historyReviewOpen = false; screen = "history"
                                         }
-                                    }
-                                }
-                                item(key = "metadata-policy") {
-                                    MediaSettingsGroup("资料") {
+                                        HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                                         MediaSettingsAction("资料优先级", metadataPolicySummary(policy), R.drawable.ic_settings,
                                             enabled = !busy && pendingId == null && (draftLibraryId == null || setupPaused)) { screen = "policy" }
-                                    }
-                                }
-                                item(key = "members") {
-                                    MediaSettingsGroup("权限") {
+                                        HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                                         MediaSettingsAction("用户权限", "查看和管理此媒体库的成员", R.drawable.ic_person,
                                             enabled = !busy && pendingId == null) { screen = "members" }
                                     }
@@ -872,16 +986,98 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                         }
                     }
                     "directory" -> {
-                        if (!directoryVerified && browseError == null) item(key = "browse-loading") { PhoneDetailLoading("正在读取文件夹") }
-                        browseError?.let { message -> item(key = "browse-error") {
-                            MediaProblemCard(MediaProblem("无法读取文件夹", message, "重试"), { browseError = null; browseRefresh++ })
-                        } }
-                        if (browseEntries.isEmpty() && directoryVerified) item(key = "no-directories") {
-                            FilewayEmptyState(R.drawable.ic_folder, "没有下级文件夹", "可以添加当前文件夹。")
-                        }
-                        if (directoryVerified) items(browseEntries, key = { it.wirePath }) { directory ->
-                            FilewayDirectoryRow(directory.name, enabled = !busy) {
-                                browseError = null; browseStack = browseStack + directory
+                        when (dirSourceTab) {
+                            "favorites" -> {
+                                if (!shortcutLoading && favDirs.isEmpty()) item(key = "no-fav-dirs") {
+                                    FilewayEmptyState(R.drawable.ic_folder, "还没有收藏目录", "在文件列表中收藏常用影视目录后，可在这里一键直达。")
+                                }
+                                items(favDirs, key = { "fav:${it.wirePath}" }) { fav ->
+                                    Surface(
+                                        onClick = { jumpToDirectory(fav.path, fav.wirePath) },
+                                        enabled = !busy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            FilewayIcon(R.drawable.ic_folder, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(fav.name.ifBlank { fav.path.substringAfterLast('/') }, style = PhoneMediaType.itemTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(fav.path, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("直达", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+                            "tags" -> {
+                                if (serverTags.isNotEmpty()) item(key = "dir-tag-chips") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        MediaSettingsChip("全部标签", selectedDirTagId == null, enabled = !busy) { selectedDirTagId = null }
+                                        serverTags.forEach { tag ->
+                                            MediaSettingsChip(tag.name, selectedDirTagId == tag.id, enabled = !busy) { selectedDirTagId = tag.id }
+                                        }
+                                    }
+                                }
+                                val tagDirs = serverTags
+                                    .filter { selectedDirTagId == null || it.id == selectedDirTagId }
+                                    .flatMap { tag -> tag.pathRefs.map { ref -> tag.name to ref } }
+                                    .distinctBy { it.second.wirePath.ifEmpty { it.second.path } }
+                                if (!shortcutLoading && tagDirs.isEmpty()) item(key = "no-tag-dirs") {
+                                    FilewayEmptyState(R.drawable.ic_folder, "暂无带标签的目录", "在文件列表中给常用影视目录打上标签后，可在这里快速筛选。")
+                                }
+                                items(tagDirs, key = { "tag:${it.second.wirePath.ifEmpty { it.second.path }}" }) { (tagName, ref) ->
+                                    val title = ref.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
+                                    Surface(
+                                        onClick = { jumpToDirectory(ref.path, ref.wirePath) },
+                                        enabled = !busy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            FilewayIcon(R.drawable.ic_folder, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(title, style = PhoneMediaType.itemTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("$tagName · ${ref.path}", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("直达", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                browseError?.let { message -> item(key = "browse-error") {
+                                    MediaProblemCard(MediaProblem("无法读取文件夹", message, "重试"), { browseError = null; browseRefresh++ })
+                                } }
+                                val sortedFolders = when (dirSortOrder) {
+                                    "name_desc" -> browseEntries.sortedByDescending { it.name.lowercase() }
+                                    "modified_desc" -> browseEntries.sortedWith(compareByDescending<ResourceRef> { it.modified }.thenBy { it.name.lowercase() })
+                                    else -> browseEntries.sortedBy { it.name.lowercase() }
+                                }
+                                val (visibleFolders, foldedFolderCount) = FileVisibilityRules.partition(sortedFolders, visibilityMode, dirFoldedExpanded) { it.name }
+                                if (visibleFolders.isEmpty() && foldedFolderCount == 0 && directoryVerified) item(key = "no-directories") {
+                                    FilewayEmptyState(R.drawable.ic_folder, "没有下级文件夹", "可以直接添加当前文件夹。")
+                                }
+                                if (directoryVerified) items(visibleFolders, key = { it.wirePath }) { directory ->
+                                    FilewayDirectoryRow(directory.name, enabled = !busy) {
+                                        browseError = null; browseStack = browseStack + directory
+                                    }
+                                }
+                                if (directoryVerified && foldedFolderCount > 0) item(key = "folded-dirs") {
+                                    FoldedSystemFilesBar(foldedFolderCount, dirFoldedExpanded) { dirFoldedExpanded = !dirFoldedExpanded }
+                                }
                             }
                         }
                     }
