@@ -107,6 +107,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
         var support by remember { mutableStateOf<MediaScanSupport?>(null) }
         var scan by remember { mutableStateOf<MediaScan?>(null) }
         var scanMode by rememberSaveable { mutableStateOf(MediaScanMode.INCREMENTAL) }
+        var scanModeSheetOpen by remember { mutableStateOf(false) }
         var scanLibrary by rememberSaveable { mutableStateOf<String?>(null) }
         var scanId by rememberSaveable { mutableStateOf<String?>(null) }
         var batchIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -843,6 +844,11 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                     "library" -> {
                         selected?.let { library ->
                             if (library.role == MediaLibraryRole.OWNER) {
+                                val availableSources = sources.filter { it.access == MediaSourceAccess.AVAILABLE }
+                                val canRunScan = draftLibraryId == null && support?.available == true && availableSources.isNotEmpty()
+                                val scanRunning = scan?.libraryId == library.id && scan?.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING)
+                                val reconciling = pendingId != null && mediaLibraryScanOperation(pendingKind)
+
                                 if (draftLibraryId == library.id) item(key = "setup-progress") {
                                     MediaSettingsGroup("创建进度") {
                                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -859,6 +865,150 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                         }
                                     }
                                 }
+
+                                // 1. Unified Library Overview & Compact Scan Action Card
+                                item(key = "library-overview") {
+                                    val colors = MaterialTheme.colorScheme
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = colors.surface,
+                                        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        library.name,
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        "${sources.size} 个关联目录 · ${availableSources.size} 个可用",
+                                                        style = PhoneMediaType.badge,
+                                                        color = colors.onSurfaceVariant,
+                                                    )
+                                                }
+                                                if (kindDraft != MediaLibraryKind.UNKNOWN && kindDraft != library.contentKind) {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            submit("kind") { repository.updateLibrary(it, library.id, library.revision, library.name, kindDraft) }
+                                                        },
+                                                        enabled = !busy && pendingId == null,
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                        modifier = Modifier.height(34.dp),
+                                                    ) { Text("保存类型", style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                            }
+
+                                            // Inline compact type segmented bar
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                listOf(
+                                                    MediaLibraryKind.MOVIE to "电影",
+                                                    MediaLibraryKind.SERIES to "电视剧",
+                                                    MediaLibraryKind.MIXED to "混合",
+                                                ).forEach { (value, label) ->
+                                                    val active = kindDraft == value
+                                                    Surface(
+                                                        onClick = { if (!busy && pendingId == null) kindDraft = value },
+                                                        modifier = Modifier.weight(1f).height(36.dp),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
+                                                        border = BorderStroke(
+                                                            if (active) 1.dp else 0.5.dp,
+                                                            if (active) colors.primary.copy(alpha = 0.5f) else colors.outlineVariant.copy(alpha = 0.5f),
+                                                        ),
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                label,
+                                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                                                ),
+                                                                color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (canRunScan) {
+                                                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    FilewayButton(
+                                                        onClick = {
+                                                            if (reconciling) confirmPending()
+                                                            else {
+                                                                val rules = support?.localRulesRevision ?: return@FilewayButton
+                                                                submit("scan") { repository.startScanBatch(it, library.id, availableSources, rules, scanMode) }
+                                                            }
+                                                        },
+                                                        enabled = !busy && !loading && !scanRunning && (pendingId == null || reconciling),
+                                                        modifier = Modifier.weight(1f).height(44.dp),
+                                                    ) {
+                                                        Text(
+                                                            if (reconciling) "核对扫描状态"
+                                                            else if (scanRunning) "扫描进行中…"
+                                                            else if (busy && pendingKind == "scan") "正在启动…"
+                                                            else "立即扫描",
+                                                            style = PhoneMediaType.action,
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        onClick = { if (!busy && pendingId == null) scanModeSheetOpen = true },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = colors.surfaceContainerLow,
+                                                        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                                                        modifier = Modifier.height(44.dp),
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        ) {
+                                                            Text(
+                                                                mediaScanModeLabel(scanMode),
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                                                color = colors.onSurface,
+                                                            )
+                                                            FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                }
+                                                if (busy && pendingKind == "scan") {
+                                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                                }
+                                                if (scanRunning) {
+                                                    Text(
+                                                        "扫描进行中 · 已处理 ${scan?.processed ?: 0} 项",
+                                                        style = PhoneMediaType.secondary,
+                                                        color = colors.primary,
+                                                    )
+                                                }
+                                                scanActionError?.let {
+                                                    Text(it, style = PhoneMediaType.secondary, color = colors.error)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2. Latest/Active Scan Summary Card (when present)
                                 scan?.takeIf { it.libraryId == library.id }?.let { value -> item(key = "scan-summary") {
                                     MediaScanSummaryCard(value, scanMetadata[value.id],
                                         onOpen = { historyScanId = value.id; historyReviewOpen = false; screen = "history" },
@@ -867,49 +1017,102 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                         onRetry = { submit("retry") { repository.retryScan(it, library.id, value.id, value.generation) } },
                                         enabled = !busy && pendingId == null)
                                 } }
-                                item(key = "library-kind") {
-                                    MediaSettingsGroup("媒体库类型") {
-                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Text("类型决定首页与搜索展示哪些作品，不移动或删除源文件。",
-                                                style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                listOf(MediaLibraryKind.MOVIE to "电影", MediaLibraryKind.SERIES to "电视剧",
-                                                    MediaLibraryKind.MIXED to "混合").forEach { (value, label) ->
-                                                    MediaSettingsChip(label, kindDraft == value, !busy && pendingId == null) { kindDraft = value }
-                                                }
-                                            }
-                                            if (kindDraft != MediaLibraryKind.UNKNOWN && kindDraft != library.contentKind) {
-                                                FilewayButton(onClick = {
-                                                    submit("kind") { repository.updateLibrary(it, library.id, library.revision, library.name, kindDraft) }
-                                                }, enabled = !busy && pendingId == null, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                                    Text("保存类型", style = PhoneMediaType.action)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                item(key = "add-source") {
+
+                                // 3. Unified Media Folders Card (all attached folders + add button inside one card)
+                                item(key = "media-folders-card") {
+                                    val colors = MaterialTheme.colorScheme
                                     MediaSettingsGroup("媒体文件夹") {
-                                        MediaSettingsAction("添加文件夹", "可关联多个当前服务器目录", R.drawable.ic_folder,
-                                            enabled = !busy && pendingId == null && draftLibraryId == null) { openDirectory("library") }
-                                    }
-                                }
-                                if (sources.isNotEmpty()) item(key = "scan-controls") {
-                                    MediaSettingsGroup("扫描方式") {
-                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                MediaScanMode.entries.forEach { mode ->
-                                                    MediaSettingsChip(mediaScanModeLabel(mode), scanMode == mode,
-                                                        !busy && pendingId == null && draftLibraryId == null) { scanMode = mode }
+                                        if (sources.isEmpty() && !loading && error == null) {
+                                            Text(
+                                                "还没有关联目录，点击下方“添加文件夹”选择服务器目录。",
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                                style = PhoneMediaType.secondary,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                        sources.forEachIndexed { idx, source ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(
+                                                    Modifier.padding(start = 52.dp),
+                                                    thickness = 0.5.dp,
+                                                    color = colors.outlineVariant.copy(alpha = 0.5f),
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                FilewayIcon(
+                                                    R.drawable.ic_folder,
+                                                    null,
+                                                    Modifier.size(22.dp),
+                                                    tint = if (source.access == MediaSourceAccess.AVAILABLE) colors.primary else colors.error,
+                                                )
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        source.displayRoot ?: "服务器目录",
+                                                        style = PhoneMediaType.itemTitle,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        sourceAccessLabel(source.access),
+                                                        style = PhoneMediaType.badge,
+                                                        color = if (source.access == MediaSourceAccess.AVAILABLE) colors.onSurfaceVariant else colors.error,
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        if (source.access == MediaSourceAccess.REBIND_REQUIRED) {
+                                                            attestingSourceId = source.id
+                                                            openDirectory("attest")
+                                                        } else {
+                                                            val rules = support?.localRulesRevision ?: return@TextButton
+                                                            submit("scan") { repository.startScan(it, library.id, source.id, source.revision, rules, scanMode) }
+                                                        }
+                                                    },
+                                                    enabled = !busy && !loading && pendingId == null && draftLibraryId == null &&
+                                                        (source.access == MediaSourceAccess.REBIND_REQUIRED || source.access == MediaSourceAccess.AVAILABLE && support?.available == true),
+                                                    modifier = Modifier.heightIn(min = 40.dp),
+                                                ) {
+                                                    Text(if (source.access == MediaSourceAccess.REBIND_REQUIRED) "重新确认" else "扫描")
                                                 }
                                             }
-                                            Text(mediaScanModeDescription(scanMode), style = PhoneMediaType.secondary,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                        if (sourceCursor != null && !loading && !paging) {
+                                            HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
+                                            TextButton(
+                                                onClick = {
+                                                    val cursor = sourceCursor ?: return@TextButton
+                                                    scope.launch {
+                                                        paging = true
+                                                        try { when (val result = repository.listSources(library.id, limit = 30, cursor = cursor)) {
+                                                            is MediaReadResult.Success -> if (result.scope == repository.scope && screen == "library" && selectedId == library.id && sourceCursor == cursor) {
+                                                                sources = (sources + result.value.items).distinctBy { it.id }; sourceCursor = result.value.nextCursor
+                                                            }
+                                                            is MediaReadResult.Failure -> if (result.scope == repository.scope && screen == "library" && selectedId == library.id && sourceCursor == cursor) error = managerFailure(result.error)
+                                                        } } catch (cancelled: CancellationException) { throw cancelled }
+                                                        catch (_: Exception) { if (screen == "library" && selectedId == library.id && sourceCursor == cursor) error = "无法加载更多来源，请重试。" }
+                                                        finally { paging = false }
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) { Text("加载更多目录") }
+                                        }
+                                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
+                                        MediaSettingsAction(
+                                            "添加文件夹",
+                                            "可关联多个当前服务器目录",
+                                            R.drawable.ic_folder,
+                                            enabled = !busy && pendingId == null && draftLibraryId == null,
+                                        ) { openDirectory("library") }
                                     }
                                 }
+
+                                // 4. Unified Management Card
                                 item(key = "library-management-group") {
                                     MediaSettingsGroup("管理与记录") {
                                         MediaSettingsAction("扫描记录", if (scan != null) "查看目录扫描、资料补全与待确认条目" else "查看历史扫描任务与匹配结果",
@@ -925,54 +1128,25 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                     }
                                 }
                                 if (!loading && !auxiliaryLoading && support?.available != true) item(key = "scan-unavailable") {
-                                    Column {
-                                        Text(if (support == null) "无法确认扫描服务状态，请重新检查。" else "扫描服务暂不可用，添加来源后可稍后再试。", style = PhoneMediaType.secondary,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        TextButton(onClick = { refreshPage() }, enabled = !loading && !busy) { Text("重新检查扫描服务") }
-                                    }
-                                }
-                                if (sources.isEmpty() && !loading && error == null) item(key = "no-source") {
-                                    FilewayEmptyState(R.drawable.ic_folder, "还没有来源", "选择你有权访问的服务器目录。")
-                                }
-                                items(sources, key = { it.id }) { source ->
-                                    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-                                        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Column(Modifier.weight(1f)) {
-                                            Text(source.displayRoot ?: "服务器目录", style = PhoneMediaType.itemTitle)
-                                            Text(sourceAccessLabel(source.access), style = PhoneMediaType.secondary)
-                                            }
-                                            TextButton(onClick = {
-                                                if (source.access == MediaSourceAccess.REBIND_REQUIRED) {
-                                                    attestingSourceId = source.id
-                                                    openDirectory("attest")
-                                                } else {
-                                                    val rules = support?.localRulesRevision ?: return@TextButton
-                                                    submit("scan") { repository.startScan(it, library.id, source.id, source.revision, rules, scanMode) }
-                                                }
-                                            }, enabled = !busy && !loading && pendingId == null && draftLibraryId == null &&
-                                                (source.access == MediaSourceAccess.REBIND_REQUIRED || source.access == MediaSourceAccess.AVAILABLE && support?.available == true),
-                                                modifier = Modifier.heightIn(min = 48.dp)) {
-                                                Text(if (source.access == MediaSourceAccess.REBIND_REQUIRED) "重新确认" else "开始扫描")
-                                            }
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text(
+                                                if (support == null) "无法确认扫描服务状态" else "扫描服务暂不可用",
+                                                modifier = Modifier.weight(1f),
+                                                style = PhoneMediaType.secondary,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            TextButton(onClick = { refreshPage() }, enabled = !loading && !busy) { Text("重新检查") }
                                         }
                                     }
-                                }
-                                if (sourceCursor != null && !loading && !paging) item(key = "more-sources") {
-                                    TextButton(onClick = {
-                                        val cursor = sourceCursor ?: return@TextButton
-                                        scope.launch {
-                                            paging = true
-                                            try { when (val result = repository.listSources(library.id, limit = 30, cursor = cursor)) {
-                                                is MediaReadResult.Success -> if (result.scope == repository.scope && screen == "library" && selectedId == library.id && sourceCursor == cursor) {
-                                                    sources = (sources + result.value.items).distinctBy { it.id }; sourceCursor = result.value.nextCursor
-                                                }
-                                                is MediaReadResult.Failure -> if (result.scope == repository.scope && screen == "library" && selectedId == library.id && sourceCursor == cursor) error = managerFailure(result.error)
-                                            } } catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { if (screen == "library" && selectedId == library.id && sourceCursor == cursor) error = "无法加载更多来源，请重试。" }
-                                            finally { paging = false }
-                                        }
-                                    }, modifier = Modifier.fillMaxWidth()) { Text("加载更多来源") }
                                 }
                                 items(batchScans.filter { it.libraryId == library.id }, key = { "batch/${it.id}" }) { value ->
                                     MediaScanSummaryCard(value, scanMetadata[value.id],
@@ -1080,37 +1254,16 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                 }
             }
             }
-            val scanLibrary = selected
-            if (screen == "library" && scanLibrary?.role == MediaLibraryRole.OWNER && draftLibraryId == null &&
-                support?.available == true && sources.any { it.access == MediaSourceAccess.AVAILABLE }) {
-                val availableSources = sources.filter { it.access == MediaSourceAccess.AVAILABLE }
-                val scanRunning = scan?.libraryId == scanLibrary.id && scan?.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING)
-                Surface(color = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${mediaScanModeLabel(scanMode)} · ${availableSources.size} 个可用目录",
-                                style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (busy && pendingKind == "scan") LinearProgressIndicator(Modifier.fillMaxWidth())
-                            if (scanRunning) Text("扫描进行中 · 已处理 ${scan?.processed ?: 0} 项，可在上方查看进度或取消。", style = PhoneMediaType.secondary,
-                                color = MaterialTheme.colorScheme.primary)
-                            scanActionError?.let {
-                                Text(it, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.error)
-                            }
-                            val reconciling = pendingId != null && mediaLibraryScanOperation(pendingKind)
-                            FilewayButton(onClick = {
-                                if (reconciling) confirmPending()
-                                else {
-                                    val rules = support?.localRulesRevision ?: return@FilewayButton
-                                    submit("scan") { repository.startScanBatch(it, scanLibrary.id, availableSources, rules, scanMode) }
-                                }
-                            }, enabled = !busy && !loading && !scanRunning && (pendingId == null || reconciling),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text(if (reconciling) mediaLibraryScanRecoveryLabel(scanMode)
-                                    else mediaLibraryScanActionLabel(scanMode, busy && pendingKind == "scan", scanRunning),
-                                    style = PhoneMediaType.action)
-                            }
+            if (scanModeSheetOpen) {
+                io.github.kkwans.nasfilebrowser.ui.FileOperationSheet("选择扫描方式", { scanModeSheetOpen = false }) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MediaScanMode.entries.forEach { mode ->
+                            io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow(
+                                title = mediaScanModeLabel(mode),
+                                subtitle = mediaScanModeDescription(mode),
+                                selected = scanMode == mode,
+                                onClick = { scanMode = mode; scanModeSheetOpen = false },
+                            )
                         }
                     }
                 }

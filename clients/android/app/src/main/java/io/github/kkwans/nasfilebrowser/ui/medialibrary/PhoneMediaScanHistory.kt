@@ -390,6 +390,22 @@ private fun PhoneMediaScanProgress(
                             ScanStatusPill(statusText, statusColor)
                         }
 
+                        if (entry.status == MediaScanStatus.FAILED) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.errorContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(0.5.dp, colors.error.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    mediaScanFailureReason(entry),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    style = PhoneMediaType.secondary,
+                                    color = colors.onErrorContainer,
+                                )
+                            }
+                        }
+
                         metadata?.let { job ->
                             HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
                             MediaScanResultSummaryCard(job)
@@ -764,6 +780,23 @@ internal fun mediaScanDurationLabel(scan: MediaScan): String? {
         scan.createdAt <= 0 || scan.updatedAt < scan.createdAt) return null
     val seconds = (scan.updatedAt - scan.createdAt + 500) / 1000
     return if (seconds < 60) "耗时 $seconds 秒" else "耗时 ${seconds / 60} 分 ${seconds % 60} 秒"
+}
+
+private fun mediaScanFailureReason(scan: MediaScan): String {
+    val phaseLabel = when (scan.phase) {
+        MediaScanPhase.ENUMERATE -> "目录遍历阶段"
+        MediaScanPhase.RECONCILE -> "文件核对阶段"
+        MediaScanPhase.READY -> "收尾阶段"
+        MediaScanPhase.UNKNOWN -> "扫描阶段"
+    }
+    val detail = when (scan.errorCode?.trim().orEmpty()) {
+        "scan_failed" -> "目录文件在核对期间发生变化或无法读取，建议重试扫描"
+        "source_unavailable", "rebind_required" -> "媒体目录暂不可访问或需要重新确认绑定"
+        "rules_unavailable" -> "服务端扫描规则版本不匹配，请刷新后重试"
+        "" -> "任务异常中断，请点击重试"
+        else -> "错误码：${scan.errorCode}"
+    }
+    return "失败原因（$phaseLabel）：$detail"
 }
 
 private fun directoryStatus(status: MediaScanStatus) = when (status) {
