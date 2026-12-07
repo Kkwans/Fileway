@@ -398,26 +398,30 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             changeBrightness(beforeHdrBrightness)
         }
     }
-    // Apply Android 14+ desired HDR headroom when user selects STABLE_HDR custom peak brightness.
+    // Apply Android 15+ (API 35) desired HDR headroom when user selects STABLE_HDR custom peak brightness.
     DisposableEffect(window, hdrFrame, hdrSettings.policy, hdrSettings.headroom) {
-        if (android.os.Build.VERSION.SDK_INT >= 34 && window != null) {
-            val targetHeadroom = if (hdrFrame && hdrSettings.policy == io.github.kkwans.nasfilebrowser.data.HdrDisplayPolicy.STABLE_HDR) {
-                hdrSettings.headroom.coerceIn(1.1f, 8f)
-            } else {
-                0f
-            }
-            val attrs = window.attributes
-            if (attrs.desiredHdrHeadroom != targetHeadroom) {
-                attrs.desiredHdrHeadroom = targetHeadroom
-                window.attributes = attrs
+        if (android.os.Build.VERSION.SDK_INT >= 35 && window != null) {
+            runCatching {
+                val targetHeadroom = if (hdrFrame && hdrSettings.policy == io.github.kkwans.nasfilebrowser.data.HdrDisplayPolicy.STABLE_HDR) {
+                    hdrSettings.headroom.coerceIn(1.1f, 8f)
+                } else {
+                    0f
+                }
+                val attrs = window.attributes
+                if (attrs.desiredHdrHeadroom != targetHeadroom) {
+                    attrs.desiredHdrHeadroom = targetHeadroom
+                    window.attributes = attrs
+                }
             }
         }
         onDispose {
-            if (android.os.Build.VERSION.SDK_INT >= 34 && window != null) {
-                val attrs = window.attributes
-                if (attrs.desiredHdrHeadroom != 0f) {
-                    attrs.desiredHdrHeadroom = 0f
-                    window.attributes = attrs
+            if (android.os.Build.VERSION.SDK_INT >= 35 && window != null) {
+                runCatching {
+                    val attrs = window.attributes
+                    if (attrs.desiredHdrHeadroom != 0f) {
+                        attrs.desiredHdrHeadroom = 0f
+                        window.attributes = attrs
+                    }
                 }
             }
         }

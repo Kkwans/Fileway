@@ -212,7 +212,7 @@ internal fun PlayerHdrAdvancedSettings(
     onHeadroomChange: (Float) -> Unit,
     onBrightnessLockChange: (Boolean) -> Unit,
 ) {
-    val supportsHeadroom = Build.VERSION.SDK_INT >= 34
+    val supportsHeadroom = Build.VERSION.SDK_INT >= 35
     val customHeadroom = settings.policy == HdrDisplayPolicy.STABLE_HDR
     var headroomDraft by remember(settings.headroom) { mutableFloatStateOf(settings.headroom.coerceIn(1.2f, 6.0f)) }
     val normalizedBrightness = screenBrightness.coerceIn(0.05f, 1.0f)
