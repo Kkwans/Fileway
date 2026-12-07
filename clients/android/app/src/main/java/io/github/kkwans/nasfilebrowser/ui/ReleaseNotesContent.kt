@@ -46,8 +46,14 @@ import org.intellij.markdown.ast.getTextInNode
     }
     val uriHandler = remember(context) { object : UriHandler { override fun openUri(uri: String) { open(uri) } } }
     val preview by produceState<MarkdownPreview?>(null, release.tag, release.notes) {
-        value = withContext(Dispatchers.Default) { runCatching { markdownPreview(decodeDocumentText(release.notes.toByteArray(Charsets.UTF_8))) }
-            .getOrElse { MarkdownPreview.SourceOnly("说明暂以原文显示") } }
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val sanitized = release.notes
+                    .removePrefix("\uFEFF")
+                    .filterNot { it < ' ' && it !in setOf('\n', '\r', '\t') }
+                markdownPreview(decodeDocumentText(sanitized.toByteArray(Charsets.UTF_8)))
+            }.getOrElse { MarkdownPreview.SourceOnly("说明暂以原文显示") }
+        }
     }
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

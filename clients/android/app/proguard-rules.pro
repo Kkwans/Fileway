@@ -1,2 +1,4 @@
 -keep class io.github.kkwans.nasfilebrowser.core.NativeTransport { *; }
 -keep class io.github.peerless2012.ass.** { *; }
+-keep class org.intellij.markdown.** { *; }
+-keep class com.mikepenz.markdown.** { *; }
