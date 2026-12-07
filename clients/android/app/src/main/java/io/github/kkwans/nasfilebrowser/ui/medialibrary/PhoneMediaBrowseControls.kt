@@ -50,10 +50,16 @@ internal fun PhoneMediaInlineFilters(
             onChange(value.copy(watchState = when (id) { "unwatched" -> MediaCatalogWatchState.UNWATCHED
                 "in_progress" -> MediaCatalogWatchState.IN_PROGRESS; "watched" -> MediaCatalogWatchState.WATCHED; else -> null }))
         }
-        MediaFilterRow("风格", listOf(null to "全部") + facets?.genres.orEmpty().map { it.id to it.label }, value.facets.genre) {
+        MediaFilterRow("风格", listOf(null to "全部") + facets?.genres.orEmpty().map { it.id to localizeMediaGenreLabel(it.label) }.distinctBy { it.second }, value.facets.genre) {
             onChange(value.copy(facets = value.facets.copy(genre = it)))
         }
-        MediaFilterRow("地区", listOf(null to "全部") + facets?.countries.orEmpty().map { it.id to it.label }, value.facets.country) {
+        val countryOptions = facets?.countries.orEmpty()
+            .map { it.id to localizeMediaCountryLabel(it.label) }
+            .distinctBy { it.second }
+            .ifEmpty {
+                listOf("CN" to "中国大陆", "HK" to "中国香港", "TW" to "中国台湾", "US" to "美国", "JP" to "日本", "KR" to "韩国", "GB" to "英国", "FR" to "法国")
+            }
+        MediaFilterRow("地区", listOf(null to "全部") + countryOptions, value.facets.country) {
             onChange(value.copy(facets = value.facets.copy(country = it)))
         }
         val year = Year.now().value.coerceIn(1800, 2199)
@@ -63,7 +69,7 @@ internal fun PhoneMediaInlineFilters(
                 yearFrom = if (id == "earlier") 1800 else id?.toInt(),
                 yearTo = if (id == "earlier") year - 11 else id?.toInt())))
         }
-        MediaFilterRow("类型", listOf(null to "全部", "movie" to "电影", "series" to "剧集", "video" to "其他视频"),
+        MediaFilterRow("类型", listOf(null to "全部", "movie" to "电影", "series" to "剧集"),
             value.kind.takeUnless { it == "all" }) { id ->
             onChange(value.copy(kind = id ?: "all", sort = value.sort.takeUnless { it == MediaCatalogSort.UPDATED && id != "series" } ?: MediaCatalogSort.NEWEST))
         }
@@ -152,5 +158,65 @@ internal fun PhoneMediaInlineFilters(
                FilewayIcon(Art.drawable.fileway_ic_check, null, Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onPrimary)
            }
         }
+    }
+}
+
+
+private fun localizeMediaGenreLabel(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return trimmed
+    return when (trimmed.lowercase(java.util.Locale.ROOT)) {
+        "action" -> "动作"
+        "adventure" -> "冒险"
+        "animation", "anime" -> "动画"
+        "comedy" -> "喜剧"
+        "crime" -> "犯罪"
+        "documentary" -> "纪录片"
+        "drama" -> "剧情"
+        "family" -> "家庭"
+        "fantasy" -> "奇幻"
+        "history" -> "历史"
+        "horror" -> "恐怖"
+        "music" -> "音乐"
+        "mystery" -> "悬疑"
+        "romance" -> "爱情"
+        "science fiction", "sci-fi", "scifi" -> "科幻"
+        "tv movie" -> "电视电影"
+        "thriller" -> "惊悚"
+        "war" -> "战争"
+        "western" -> "西部"
+        "action & adventure" -> "动作冒险"
+        "sci-fi & fantasy" -> "科幻奇幻"
+        "war & politics" -> "战争政治"
+        "kids" -> "儿童"
+        "news" -> "新闻"
+        "reality" -> "真人秀"
+        "soap" -> "肥皂剧"
+        "talk" -> "脱口秀"
+        else -> trimmed
+    }
+}
+
+private fun localizeMediaCountryLabel(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return trimmed
+    return when (trimmed.uppercase(java.util.Locale.ROOT)) {
+        "CN", "CHN", "CHINA" -> "中国大陆"
+        "HK", "HKG", "HONG KONG" -> "中国香港"
+        "TW", "TWN", "TAIWAN" -> "中国台湾"
+        "US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA" -> "美国"
+        "JP", "JPN", "JAPAN" -> "日本"
+        "KR", "KOR", "SOUTH KOREA", "KOREA" -> "韩国"
+        "GB", "UK", "GBR", "UNITED KINGDOM" -> "英国"
+        "FR", "FRA", "FRANCE" -> "法国"
+        "DE", "DEU", "GERMANY" -> "德国"
+        "IN", "IND", "INDIA" -> "印度"
+        "TH", "THA", "THAILAND" -> "泰国"
+        "CA", "CAN", "CANADA" -> "加拿大"
+        "AU", "AUS", "AUSTRALIA" -> "澳大利亚"
+        "ES", "ESP", "SPAIN" -> "西班牙"
+        "IT", "ITA", "ITALY" -> "意大利"
+        "RU", "RUS", "RUSSIA" -> "俄罗斯"
+        else -> trimmed
     }
 }

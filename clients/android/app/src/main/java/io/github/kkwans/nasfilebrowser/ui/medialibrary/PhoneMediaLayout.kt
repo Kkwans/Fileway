@@ -69,68 +69,75 @@ internal fun PhoneMediaNavigationLayout(
     val window = LocalFilewayWindowLayout.current
     val colors = MaterialTheme.colorScheme
     if (window.useNavigationRail) Row(modifier.fillMaxSize().background(colors.background)) {
-        if (window.usePermanentDrawerDefault) Column(
-            Modifier.width(204.dp).fillMaxHeight()
-                .background(colors.surfaceContainerLow)
+        val railBg = if (colors.background.luminance() > 0.5f) Color(0xFFF6F7F9) else Color(0xFF151618)
+        Column(
+            modifier = Modifier
+                .width(76.dp)
+                .fillMaxHeight()
+                .background(railBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(vertical = 12.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(onExit, Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
-                FilewayIcon(R.drawable.media_ic_sign_out, null, Modifier.size(21.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("返回 Fileway", Modifier.weight(1f), style = PhoneMediaType.action)
-            }
             if (showSourceSwitcher) {
                 PhoneMediaServiceSourceCapsule(
                     active = activeSource,
                     onSelect = onSelectSource,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    compact = true,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            Spacer(Modifier.height(6.dp))
             mediaDestinations.forEach { destination ->
-                NavigationDrawerItem(
-                    label = { Text(destination.label, style = PhoneMediaType.itemTitle) },
-                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(22.dp)) },
-                    selected = destination.id == selected,
+                val isSelected = destination.id == selected
+                val tint = if (isSelected) colors.primary else colors.onSurfaceVariant
+                Surface(
                     onClick = { onSelect(destination.id) },
-                    shape = MaterialTheme.shapes.medium,
-                )
-            }
-        } else NavigationRail(
-            modifier = Modifier.fillMaxHeight().background(colors.background).statusBarsPadding().navigationBarsPadding(),
-            containerColor = colors.background,
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            header = {
-                MediaIconAction(R.drawable.media_ic_sign_out, "返回 Fileway", onExit)
-                if (showSourceSwitcher) {
-                    Spacer(Modifier.height(6.dp))
-                    PhoneMediaServiceSourceCapsule(
-                        active = activeSource,
-                        onSelect = onSelectSource,
-                        compact = true,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = if (isSelected) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    ) {
+                        FilewayIcon(
+                            if (isSelected) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon,
+                            null,
+                            Modifier.size(21.dp),
+                            tint = tint,
+                        )
+                        Text(
+                            destination.label,
+                            style = PhoneMediaType.badge.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = tint,
+                            maxLines = 1,
+                        )
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-            },
-        ) {
-            mediaDestinations.forEach { destination ->
-                NavigationRailItem(
-                    selected = destination.id == selected,
-                    onClick = { onSelect(destination.id) },
-                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(22.dp)) },
-                    label = { Text(destination.label, fontSize = 11.sp) },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = colors.primary,
-                        selectedTextColor = colors.primary,
-                    ),
-                )
+            }
+            Spacer(Modifier.weight(1f))
+            Surface(
+                onClick = onExit,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    FilewayIcon(R.drawable.media_ic_sign_out, "退出影视中心", Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                    Text("退出", style = PhoneMediaType.badge.copy(fontSize = 10.sp), color = colors.onSurfaceVariant, maxLines = 1)
+                }
             }
         }
-        VerticalDivider(color = colors.outlineVariant.copy(alpha = .45f))
+        VerticalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = .45f))
         content(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding())
     } else Column(modifier.fillMaxSize().background(colors.background)) {
         content(Modifier.weight(1f).fillMaxWidth())

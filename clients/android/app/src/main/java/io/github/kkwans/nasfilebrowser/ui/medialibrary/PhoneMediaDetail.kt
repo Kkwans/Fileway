@@ -387,8 +387,14 @@ private fun DetailHero(state: PhoneMediaDetailState, imageLoader: ImageLoader, h
             if (state.backdrop != null) {
                 MediaImage(state.backdrop, imageLoader, Modifier.matchParentSize(), framed = false)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = .32f), .22f to Color.Transparent,
-                    .56f to Color.Transparent, .84f to canvas.copy(alpha = .82f), 1f to canvas)))
+                    0.00f to Color.Black.copy(alpha = .34f),
+                    0.24f to Color.Transparent,
+                    0.48f to Color.Transparent,
+                    0.64f to canvas.copy(alpha = .24f),
+                    0.78f to canvas.copy(alpha = .62f),
+                    0.90f to canvas.copy(alpha = .90f),
+                    1.00f to canvas,
+                )))
             } else if (state.poster != null) {
                 MediaImage(state.poster, imageLoader, Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
                     .width(96.dp).aspectRatio(2f / 3f))
