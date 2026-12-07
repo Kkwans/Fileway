@@ -39,6 +39,8 @@ private val anchorSaver = listSaver<CollectionAnchor, Any>(
 @Composable internal fun <T> FileCollection(entries: List<T>, layout: FileLayout, modifier: Modifier,
     description: String, resetKey: Any?, keyOf: (T) -> String,
     header: @Composable (() -> Unit)? = null, compactGridSize: CompactGridSize = CompactGridSize.MEDIUM,
+    secondaryEntries: List<T> = emptyList(),
+    secondaryHeader: @Composable (() -> Unit)? = null,
     footer: @Composable (() -> Unit)? = null,
     entry: @Composable (T) -> Unit) {
     val holder = rememberSaveableStateHolder()
@@ -121,6 +123,12 @@ private val anchorSaver = listSaver<CollectionAnchor, Any>(
                     horizontalArrangement = Arrangement.spacedBy(gridSpacing), verticalItemSpacing = gridSpacing) {
                     if (header != null) item(key = "collection-header", span = StaggeredGridItemSpan.FullLine) { header() }
                     items(entries, key = { "entry:${keyOf(it)}" }) { entry(it) }
+                    if (secondaryEntries.isNotEmpty() && secondaryHeader != null) {
+                        item(key = "collection-secondary-header", span = StaggeredGridItemSpan.FullLine) { secondaryHeader() }
+                    }
+                    if (secondaryEntries.isNotEmpty()) {
+                        items(secondaryEntries, key = { "hidden:${keyOf(it)}" }) { entry(it) }
+                    }
                     if (footer != null) item(key = "collection-footer", span = StaggeredGridItemSpan.FullLine) { footer() }
                 }
             }
@@ -136,6 +144,12 @@ private val anchorSaver = listSaver<CollectionAnchor, Any>(
                     horizontalArrangement = Arrangement.spacedBy(gridSpacing), verticalArrangement = Arrangement.spacedBy(gridSpacing)) {
                     if (header != null) item(key = "collection-header", span = { GridItemSpan(maxLineSpan) }) { header() }
                     items(entries, key = { "entry:${keyOf(it)}" }) { entry(it) }
+                    if (secondaryEntries.isNotEmpty() && secondaryHeader != null) {
+                        item(key = "collection-secondary-header", span = { GridItemSpan(maxLineSpan) }) { secondaryHeader() }
+                    }
+                    if (secondaryEntries.isNotEmpty()) {
+                        items(secondaryEntries, key = { "hidden:${keyOf(it)}" }) { entry(it) }
+                    }
                     if (footer != null) item(key = "collection-footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
                 }
             }
@@ -143,6 +157,12 @@ private val anchorSaver = listSaver<CollectionAnchor, Any>(
                 verticalArrangement = Arrangement.spacedBy(listSpacing)) {
                 if (header != null) item(key = "collection-header") { header() }
                 items(entries, key = { "entry:${keyOf(it)}" }) { entry(it) }
+                if (secondaryEntries.isNotEmpty() && secondaryHeader != null) {
+                    item(key = "collection-secondary-header") { secondaryHeader() }
+                }
+                if (secondaryEntries.isNotEmpty()) {
+                    items(secondaryEntries, key = { "hidden:${keyOf(it)}" }) { entry(it) }
+                }
                 if (footer != null) item(key = "collection-footer") { footer() }
             }
         }

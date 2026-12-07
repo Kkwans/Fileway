@@ -196,6 +196,8 @@ private fun LocalNativeFileCollection(
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
     selectedPaths: Set<String> = emptySet(),
+    secondaryFiles: List<File> = emptyList(),
+    secondaryHeader: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     onOpen: (File) -> Unit,
     onMore: (File) -> Unit,
@@ -210,6 +212,8 @@ private fun LocalNativeFileCollection(
         description = layout.collectionDescription(),
         resetKey = resetKey,
         keyOf = { it.absolutePath },
+        secondaryEntries = secondaryFiles,
+        secondaryHeader = secondaryHeader,
         footer = footer,
     ) { file ->
         val ref = remember(file.absolutePath, file.length(), file.lastModified()) { file.toLocalResourceRef() }
@@ -440,7 +444,7 @@ internal fun LocalDeviceBrowserScreen(
         searchingRecursive = false
     }
 
-    val (visibleEntries, foldedCount) = remember(entries, searchQuery, recursiveSearch, searchResults, categoryFilter, visibilityMode, foldedExpanded) {
+    val filePartition = remember(entries, searchQuery, recursiveSearch, searchResults, categoryFilter, visibilityMode) {
         val q = searchQuery.trim()
         val base = when {
             q.isNotEmpty() && recursiveSearch -> searchResults
@@ -456,9 +460,13 @@ internal fun LocalDeviceBrowserScreen(
                 LocalCategoryFilter.TEXT -> classifyLocalFile(file) == LocalFileType.TEXT
             }
         }
-        if (q.isNotEmpty()) byCat to 0
-        else FileVisibilityRules.partition(byCat, visibilityMode, foldedExpanded) { it.name }
+        if (q.isNotEmpty()) FilePartition(byCat, emptyList())
+        else FileVisibilityRules.split(byCat, visibilityMode) { it.name }
     }
+    val normalEntries = filePartition.normal
+    val expandedHiddenEntries = if (foldedExpanded) filePartition.hidden else emptyList()
+    val foldedCount = filePartition.hidden.size
+    val visibleEntries = remember(normalEntries, expandedHiddenEntries) { normalEntries + expandedHiddenEntries }
 
     val canNavigateUp = remember(currentPath, currentRootPath) {
         val cur = File(currentPath).canonicalPath
@@ -752,12 +760,16 @@ internal fun LocalDeviceBrowserScreen(
                             )
                         }
                         else -> LocalNativeFileCollection(
-                            files = visibleEntries,
+                            files = normalEntries,
                             layout = layout,
                             resetKey = listOf("local-files", currentPath, sortOrder, categoryFilter, visibilityMode, foldedExpanded, searchQuery, recursiveSearch),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             selecting = selecting,
                             selectedPaths = selectedPaths,
+                            secondaryFiles = expandedHiddenEntries,
+                            secondaryHeader = if (expandedHiddenEntries.isNotEmpty()) {
+                                { HiddenFilesSectionDivider(expandedHiddenEntries.size) }
+                            } else null,
                             footer = if (foldedCount > 0) {
                                 { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
                             } else null,

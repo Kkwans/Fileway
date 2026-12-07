@@ -67,9 +67,13 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     val visibilityMode by remember(browserContext) { FileVisibilityRules.mode(browserContext) }.collectAsStateWithLifecycle()
     var foldedExpanded by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
     val rawDisplayed = remember(state.files, state.fileCategory, state.fileCategories, state.fileOrder, tags.items, tags.filterId, tags.globalFilter) { model.directoryItems() }
-    val (displayed, foldedCount) = remember(rawDisplayed, visibilityMode, foldedExpanded) {
-        FileVisibilityRules.partition(rawDisplayed, visibilityMode, foldedExpanded) { it.name }
+    val partition = remember(rawDisplayed, visibilityMode) {
+        FileVisibilityRules.split(rawDisplayed, visibilityMode) { it.name }
     }
+    val normalDisplayed = partition.normal
+    val hiddenDisplayed = if (foldedExpanded) partition.hidden else emptyList()
+    val foldedCount = partition.hidden.size
+    val displayed = remember(normalDisplayed, hiddenDisplayed) { normalDisplayed + hiddenDisplayed }
     var details by remember(state.previewScope, state.wirePath) { mutableStateOf<ResourceRef?>(null) }
     var createMenu by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
     var selecting by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
@@ -361,7 +365,7 @@ Column(Modifier.fillMaxSize()) {
                         if (state.fileCategory != FileCategory.ALL || state.fileCategories.isNotEmpty()) FilewayTextButton(onClick = { model.fileCategory(FileCategory.ALL) }) { Text("显示全部文件") }
                     }
                 } else FileCollection(
-                    displayed,
+                    normalDisplayed,
                     layout,
                     Modifier.weight(1f).fillMaxWidth(),
                     layout.collectionDescription(),
@@ -369,6 +373,10 @@ Column(Modifier.fillMaxSize()) {
                         tags.filterId, tags.globalFilter, visibilityMode, foldedExpanded),
                     keyOf = { it.wirePath.ifEmpty { it.path } },
                     compactGridSize = state.compactGridSize,
+                    secondaryEntries = hiddenDisplayed,
+                    secondaryHeader = if (hiddenDisplayed.isNotEmpty()) {
+                        { HiddenFilesSectionDivider(hiddenDisplayed.size) }
+                    } else null,
                     footer = if (foldedCount > 0) {
                         { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
                     } else null,

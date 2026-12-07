@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,17 +50,25 @@ import java.util.Locale
     val colors = FilewayTheme.colors
     val context = androidx.compose.ui.platform.LocalContext.current
     val folderColorEnabled by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsStateWithLifecycle()
+    val riskDisplayMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsStateWithLifecycle()
     val moreAction = onMoreClick ?: details
     val tags = model?.tags?.state?.collectAsStateWithLifecycle()?.value
     val associated = if (file.downloadId.isNotEmpty()) emptyList() else tags?.items.orEmpty().filter { collectionPath(file.path) in it.paths }
-    val folderAccent = remember(file.name, file.directory, file.riskLevel, associated, folderColorEnabled, colors.primary, colors.error) {
-        if (!file.directory || !folderColorEnabled) colors.primary
-        else associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) }
-            ?: when (file.riskLevel) {
-                "high" -> colors.error
-                "medium" -> androidx.compose.ui.graphics.Color(0xFFD97706)
-                else -> semanticFolderColor(file.name, colors.primary)
-            }
+    val riskColor = when (file.riskLevel) {
+        "high" -> androidx.compose.ui.graphics.Color(0xFFEF4444)
+        "medium" -> androidx.compose.ui.graphics.Color(0xFFF59E0B)
+        else -> null
+    }
+    val tintFolderByRisk = file.directory && riskColor != null && riskDisplayMode == RiskDisplayMode.FOLDER_COLOR
+    val showRiskIconBadge = riskColor != null && riskDisplayMode == RiskDisplayMode.ICON_BADGE
+    val folderAccent = remember(file.name, file.directory, riskColor, tintFolderByRisk, associated, folderColorEnabled, colors.primary) {
+        when {
+            !file.directory -> colors.primary
+            tintFolderByRisk -> riskColor!!
+            !folderColorEnabled -> colors.primary
+            else -> associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) }
+                ?: semanticFolderColor(file.name, colors.primary)
+        }
     }
     val action = (if (selected != null) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox) { open() }
         else Modifier.combinedClickable(enabled = enabled, role = Role.Button, onClick = if (singleTapOpen) open else details,
@@ -84,7 +93,7 @@ import java.util.Locale
             }
         } else Box((if (layout == FileLayout.UNBOUNDED) modifier.height(if (file.directory) 80.dp else 64.dp) else modifier)
             .background(
-                if (file.directory && folderColorEnabled) folderAccent.copy(alpha = 0.11f) else colors.surfaceContainer,
+                if (file.directory && (folderColorEnabled || tintFolderByRisk)) folderAccent.copy(alpha = 0.11f) else colors.surfaceContainer,
                 MaterialTheme.shapes.medium,
             ), contentAlignment = Alignment.Center) {
             val iconSize = when (layout) {
@@ -100,6 +109,28 @@ import java.util.Locale
                 if (layout == FileLayout.UNBOUNDED && !file.directory && fileArtworkIcon(file) == R.drawable.ic_file) {
                     val extension = file.name.substringAfterLast('.', "").uppercase(Locale.ROOT).take(6)
                     if (extension.isNotEmpty()) Text(extension, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            }
+            if (showRiskIconBadge && riskColor != null) {
+                val badgeSize = if (layout == FileLayout.LIST) 11.dp else 16.dp
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (layout == FileLayout.LIST) 3.dp else 6.dp)
+                        .size(badgeSize),
+                    shape = CircleShape,
+                    color = riskColor,
+                    border = BorderStroke(1.5.dp, colors.surface),
+                ) {
+                    if (layout != FileLayout.LIST) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                "!",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = androidx.compose.ui.graphics.Color.White,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -120,21 +151,6 @@ import java.util.Locale
                     // Keep both fields on one line; full timestamps remain available in details.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (centered) Arrangement.Center else Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        if (file.riskLevel == "high" || file.riskLevel == "medium") {
-                            val riskColor = if (file.riskLevel == "high") colors.error else androidx.compose.ui.graphics.Color(0xFFD97706)
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = riskColor.copy(alpha = 0.14f),
-                            ) {
-                                Text(
-                                    if (file.riskLevel == "high") "高风险" else "中风险",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = riskColor,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    maxLines = 1,
-                                )
-                            }
-                        }
                         if (modified != null) Text(modified, if (centered) Modifier else Modifier.weight(1f),
                             style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
