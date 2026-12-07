@@ -59,7 +59,7 @@ internal fun PlayerPictureSettings(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         shape = RoundedCornerShape(14.dp),
         color = PlayerGlassInk.cardBg,
         border = BorderStroke(0.8.dp, PlayerGlassInk.border),
@@ -211,14 +211,14 @@ internal fun PlayerHdrAdvancedSettings(
     onPolicyChange: (HdrDisplayPolicy) -> Unit,
     onHeadroomChange: (Float) -> Unit,
     onBrightnessLockChange: (Boolean) -> Unit,
+    onEnableSdrDarkBoost: (() -> Unit)? = null,
 ) {
     val supportsHeadroom = Build.VERSION.SDK_INT >= 35
     val customHeadroom = settings.policy == HdrDisplayPolicy.STABLE_HDR
     var headroomDraft by remember(settings.headroom) { mutableFloatStateOf(settings.headroom.coerceIn(1.2f, 6.0f)) }
-    val normalizedBrightness = screenBrightness.coerceIn(0.05f, 1.0f)
 
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         shape = RoundedCornerShape(14.dp),
         color = PlayerGlassInk.cardBg,
         border = BorderStroke(0.8.dp, PlayerGlassInk.border),
@@ -228,7 +228,7 @@ internal fun PlayerHdrAdvancedSettings(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("HDR / 杜比视界专属调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.textPrimary, modifier = Modifier.weight(1f))
+                Text("HDR / 杜比视界调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.textPrimary, modifier = Modifier.weight(1f))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = PlayerGlassInk.goldBg,
@@ -242,60 +242,27 @@ internal fun PlayerHdrAdvancedSettings(
                 }
             }
 
-            PictureAdjustmentSliderRow(
-                title = "播放屏幕亮度",
-                subtitle = "实时提升屏幕背光亮度（立即生效）",
-                badge = "${(normalizedBrightness * 100f).roundToInt()}%",
-                highlighted = normalizedBrightness >= 0.85f,
-                value = normalizedBrightness * 100f,
-                minimum = 5f,
-                maximum = 100f,
-                enabled = !busy,
-                onChange = { onScreenBrightnessChange((it / 100f).coerceIn(0.05f, 1.0f)) },
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                @Composable fun hdrQuickChip(label: String, selected: Boolean, onClick: () -> Unit) {
-                    Surface(
-                        onClick = onClick,
-                        enabled = !busy,
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) PlayerGlassInk.accentBorder else PlayerGlassInk.border,
-                        ),
+            if (onEnableSdrDarkBoost != null) {
+                Surface(
+                    onClick = onEnableSdrDarkBoost,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(10.dp),
+                    color = PlayerGlassInk.accentBg,
+                    border = BorderStroke(1.dp, PlayerGlassInk.accentBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            label,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (selected) PlayerGlassInk.accent else PlayerGlassInk.textPrimary,
-                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("暗场提亮（开启 SDR 映射并增强曝光）", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.accent)
+                            Text("画面偏暗时可绕过系统 HDR 压暗限制，实时调节曝光/亮度/对比度", style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
+                        }
                     }
-                }
-                hdrQuickChip("一键拉满亮度", normalizedBrightness >= 0.99f) {
-                    onScreenBrightnessChange(1.0f)
-                    if (!settings.brightnessLock) onBrightnessLockChange(true)
-                }
-                hdrQuickChip("暗场高亮", customHeadroom && settings.headroom >= 3.2f) {
-                    headroomDraft = 4.0f
-                    onScreenBrightnessChange(1.0f)
-                    onPolicyChange(HdrDisplayPolicy.STABLE_HDR)
-                    onHeadroomChange(4.0f)
-                    if (!settings.brightnessLock) onBrightnessLockChange(true)
-                }
-                hdrQuickChip("原画自动", settings.policy == HdrDisplayPolicy.SYSTEM) {
-                    onPolicyChange(HdrDisplayPolicy.SYSTEM)
                 }
             }
 
-            HorizontalDivider(color = PlayerGlassInk.divider)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("固定播放亮度", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = PlayerGlassInk.textPrimary)
@@ -310,8 +277,8 @@ internal fun PlayerHdrAdvancedSettings(
                 PictureAdjustmentSliderRow(
                     title = "HDR 高光峰值上限",
                     subtitle = display.ratio?.let {
-                        "限制高光动态倍率上限 · 当前屏幕 ${String.format(Locale.US, "%.2f×", it)}"
-                    } ?: "控制 Android 14+ 硬件 HDR 高光上限（视片源与屏幕而定）",
+                        "控制 Android 15+ 硬件 HDR 高光倍率 · 当前屏幕 ${String.format(Locale.US, "%.2f×", it)}"
+                    } ?: "控制 Android 15+ 硬件 HDR 高光上限（视片源与屏幕而定）",
                     badge = if (!customHeadroom) "自动" else String.format(Locale.US, "%.1f×", headroomDraft),
                     highlighted = customHeadroom,
                     value = headroomDraft,

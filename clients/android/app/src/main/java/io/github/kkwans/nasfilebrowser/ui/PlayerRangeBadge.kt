@@ -19,6 +19,7 @@ import io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput
     val vision = output == ActiveVideoOutput.DOLBY_VISION
     Image(painterResource(if (vision) R.drawable.fileway_dolby_vision_mark else R.drawable.fileway_hdr_mark),
         contentDescription = "当前输出：${output.label}",
-        modifier = modifier.size(if (vision) 58.dp else 40.dp, if (vision) 22.dp else 18.dp),
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        modifier = modifier.size(if (vision) 48.dp else 50.dp, if (vision) 18.dp else 14.dp),
         colorFilter = if (LocalContentColor.current.luminance() < .2f) ColorFilter.tint(Color(0xFF97672E)) else null)
 }

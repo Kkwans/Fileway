@@ -878,11 +878,19 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         { touch(); model.nextMedia() },
                                         iconAlphaEnabled && queue?.hasNext == true,
                                     )
-                                    PlayerRangeBadge(activeOutput, Modifier.padding(horizontal = 4.dp))
+                                    PlayerIcon(
+                                        R.drawable.ic_playlist_play,
+                                        "播放列表",
+                                        { touch(); sheet = PlayerSheet.QUEUE },
+                                        iconAlphaEnabled && queue != null,
+                                        description = queue?.let { "第 ${it.index + 1} 项，共 ${it.items.size} 项" } ?: "无播放列表",
+                                    )
+                                    PlayerRangeBadge(activeOutput, Modifier.padding(horizontal = 6.dp))
                                 }
                                 val options: @Composable RowScope.() -> Unit = {
                                     val audioTitle = state.audio.firstOrNull { it.id == state.selectedAudio }?.title ?: "暂无音轨"
                                     val subtitleTitle = state.subtitles.firstOrNull { it.id == state.selectedSubtitle }?.title ?: "关闭"
+                                    PlayerLabel("${state.rate}×", "播放速度", iconAlphaEnabled) { touch(); sheet = PlayerSheet.SPEED }
                                     PlayerIcon(
                                         R.drawable.ic_audio,
                                         "选择音轨",
@@ -897,15 +905,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         iconAlphaEnabled,
                                         description = (if (state.pendingSubtitle != null) "正在切换，当前字幕：" else "当前字幕：") + subtitleTitle,
                                     )
-                                    PlayerLabel("${state.rate}×", "播放速度", iconAlphaEnabled) { touch(); sheet = PlayerSheet.SPEED }
-                                    PlayerIcon(
-                                        R.drawable.ic_playlist_play,
-                                        "播放列表",
-                                        { touch(); sheet = PlayerSheet.QUEUE },
-                                        iconAlphaEnabled && queue != null,
-                                        description = queue?.let { "第 ${it.index + 1} 项，共 ${it.items.size} 项" } ?: "无播放列表",
-                                    )
-                                    PlayerIcon(R.drawable.ic_settings, "画面设置", { touch(); sheet = PlayerSheet.PICTURE }, iconAlphaEnabled && !changingDecoder)
+                                    PlayerIcon(R.drawable.ic_settings, "画面与播放设置", { touch(); sheet = PlayerSheet.PICTURE }, iconAlphaEnabled && !changingDecoder)
                                 }
                                 val display: @Composable RowScope.() -> Unit = {
                                     if (pictureInPicture?.supported == true) {
@@ -1628,15 +1628,16 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 Modifier.padding(horizontal = 24.dp), style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
                         }
                         PlayerSheet.PICTURE -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             PlayerPictureModePanel(activeOutput, state.sourceDynamicRange, sdrToneMapping, toneMapping,
                                 enabled = !client.busy && picture.phase == VideoPicturePhase.ORIGINAL && state.canSavePosition,
                                 choose = { model.setSdrToneMapping(it, state.mediaGeneration) })
-                            if (state.sourceDynamicRange == "SDR") PlayerPictureSettings(picture,
+                            val showSdrAdjustments = state.sourceDynamicRange == "SDR" || sdrToneMapping || activeOutput == io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR
+                            if (showSdrAdjustments) PlayerPictureSettings(picture,
                                 onEnabledChange = { model.setVideoPictureAdjustments(it, picture.adjustments, picture.mediaGeneration) },
                                 onAdjust = { model.setVideoPictureAdjustments(true, it, picture.mediaGeneration) },
                                 onReset = { model.setVideoPictureAdjustments(true, VideoPictureAdjustments(), picture.mediaGeneration) })
-                            if (state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界") {
+                            if ((state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界") && !sdrToneMapping) {
                                 PlayerHdrAdvancedSettings(
                                     settings = hdrSettings,
                                     display = hdrDisplay,
@@ -1670,20 +1671,78 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             finally { savingHdrBrightnessLock = false }
                                         }
                                     },
+                                    onEnableSdrDarkBoost = {
+                                        model.setSdrToneMapping(true, state.mediaGeneration)
+                                        model.setVideoPictureAdjustments(
+                                            true,
+                                            VideoPictureAdjustments(brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.48f, warmth = 0f),
+                                            picture.mediaGeneration,
+                                        )
+                                    },
                                 )
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-                            Text("音量与亮度提示", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleSmall)
-                            PlayerLevelLayout.entries.forEach { layout ->
-                                Choice(if (layout == PlayerLevelLayout.VERTICAL) "两侧竖向" else "居中横向", "", levelLayout == layout) {
-                                    uiScope.launch {
-                                        try { model.playbackPreferences.saveLevelLayout(layout) }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (_: Exception) { feedback.showSnackbar("提示位置未能保存，请重试") }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        "交互与解码",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White.copy(alpha = 0.94f),
+                                    )
+                                    Text(
+                                        "音量与亮度手势提示位置",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White.copy(alpha = 0.64f),
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        PlayerLevelLayout.entries.forEach { layout ->
+                                            val selected = levelLayout == layout
+                                            Surface(
+                                                onClick = {
+                                                    uiScope.launch {
+                                                        try { model.playbackPreferences.saveLevelLayout(layout) }
+                                                        catch (cancelled: CancellationException) { throw cancelled }
+                                                        catch (_: Exception) { feedback.showSnackbar("提示位置未能保存，请重试") }
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
+                                                border = BorderStroke(1.dp, if (selected) FilewayTheme.colors.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f)),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        if (layout == PlayerLevelLayout.VERTICAL) "两侧竖向" else "居中横向",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.80f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                                    Surface(
+                                        onClick = { sheet = PlayerSheet.DECODER; touch() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.05f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("解码与硬件加速设置", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.90f), modifier = Modifier.weight(1f))
+                                            Text("进入 ›", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.60f))
+                                        }
                                     }
                                 }
                             }
-                            TextButton({ sheet = PlayerSheet.DECODER; touch() }, Modifier.padding(horizontal = 12.dp)) { Text("解码设置") }
                         }
                         PlayerSheet.SOURCE -> LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             item { SourceField("文件", file.name) }
@@ -1763,23 +1822,44 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 }
 
 @Composable private fun PlayerIcon(icon: Int, label: String, click: () -> Unit, enabled: Boolean = true, description: String? = null) {
-    FilewayIconButton(onClick = click, enabled = enabled, modifier = Modifier.size(48.dp).clearAndSetSemantics {
+    FilewayIconButton(onClick = click, enabled = enabled, modifier = Modifier.size(44.dp).clearAndSetSemantics {
         contentDescription = label
         description?.let { stateDescription = it }
         role = Role.Button
         if (enabled) onClick { click(); true } else disabled()
     }) {
-        FilewayIcon(icon, null, Modifier.size(22.dp), tint = LocalContentColor.current.copy(alpha = if (enabled) 0.94f else 0.38f))
+        FilewayIcon(icon, null, Modifier.size(20.dp), tint = LocalContentColor.current.copy(alpha = if (enabled) 0.94f else 0.38f))
     }
 }
 @Composable private fun PlayerLabel(text: String, label: String, enabled: Boolean = true, click: () -> Unit) {
-    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, role = Role.Button, onClick = click).clearAndSetSemantics {
-        contentDescription = label
-        stateDescription = text
-        role = Role.Button
-        if (enabled) onClick { click(); true } else disabled()
-    }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = LocalContentColor.current.copy(alpha = if (enabled) 0.94f else 0.38f))
+    val contentTint = LocalContentColor.current.copy(alpha = if (enabled) 0.94f else 0.38f)
+    Box(
+        Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = click)
+            .clearAndSetSemantics {
+                contentDescription = label
+                stateDescription = text
+                role = Role.Button
+                if (enabled) onClick { click(); true } else disabled()
+            }.padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color.White.copy(alpha = if (enabled) 0.10f else 0.04f),
+            border = BorderStroke(1.dp, contentTint.copy(alpha = 0.42f)),
+        ) {
+            Box(Modifier.height(22.dp).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentTint,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1907,14 +1987,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                 .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .18f), Color.White.copy(alpha = .04f))), panelShape)
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() }), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = if (back != null) 4.dp else 24.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = if (back != null) 4.dp else 16.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (back != null) PlayerIcon(R.drawable.ic_arrow_back, backLabel, back)
                     Text(title, style = FilewayTheme.text.appBar, modifier = Modifier.weight(1f))
                     headerDetail?.let { Text(it, Modifier.padding(horizontal = 8.dp), style = FilewayTheme.text.metadata,
                         fontFamily = FontFamily.Monospace, color = FilewayTheme.status.mediaSecondary, maxLines = 1) }
                     PlayerIcon(R.drawable.art_close, "关闭播放设置", dismiss)
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                 Box(Modifier.weight(1f, fill = false).fillMaxWidth()) { content() }
             }
             }
@@ -1929,14 +2009,29 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
 }
 @Composable private fun Choice(title: String, detail: String, selected: Boolean, enabled: Boolean = true, choose: () -> Unit) {
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) FilewayTheme.colors.primary.copy(alpha = 0.10f) else Color.Transparent)
-        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = choose).alpha(if (enabled) 1f else .38f).heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, color = if (selected) FilewayTheme.colors.primary else FilewayTheme.status.mediaContent)
-            if (detail.isNotBlank()) Text(detail, style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
-        }
-        Box(Modifier.size(20.dp)) {
-            if (selected) FilewayIcon(R.drawable.art_check, null, Modifier.size(20.dp), tint = FilewayTheme.colors.primary)
+    Surface(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp).fillMaxWidth()
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = choose)
+            .alpha(if (enabled) 1f else .38f),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f),
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) Color.White else FilewayTheme.status.mediaContent)
+                if (detail.isNotBlank()) Text(detail, style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+            }
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                if (selected) FilewayIcon(R.drawable.art_check, null, Modifier.size(18.dp), tint = FilewayTheme.colors.primary)
+            }
         }
     }
 }
