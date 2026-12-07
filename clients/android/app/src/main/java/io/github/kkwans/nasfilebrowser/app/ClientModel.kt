@@ -73,7 +73,7 @@ data class ClientState(
     val serverLabel: String = "", val accountName: String = "", val path: String = "/", val wirePath: String = "/", val files: List<ResourceRef> = emptyList(),
     val error: String? = null, val selected: ResourceRef? = null, val image: ResourceRef? = null,
     val mediaQueue: MediaQueue? = null,
-    val fileCategory: FileCategory = FileCategory.ALL, val fileCategories: Set<FileCategory> = emptySet(), val fileOrder: FileOrder = FileOrder.NAME,
+    val fileCategory: FileCategory = FileCategory.ALL, val fileCategories: Set<FileCategory> = emptySet(), val fileOrder: FileOrder = FileOrder.MODIFIED,
     val downloadBytesPerSecond: Long? = null,
     val profile: ServerProfile? = null, val accounts: List<AccountRecord> = emptyList(), val editorVersion: Int = 0,
     val librarySection: LibrarySection = LibrarySection.FAVORITES,
@@ -672,7 +672,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val items = data.optJSONArray("items") ?: error("服务器返回了不支持的目录格式")
         return (0 until items.length()).map { index ->
             val item = items.getJSONObject(index)
-            ResourceRef(item.optString("path"), item.optString("wirePath"), item.optString("name"), item.optBoolean("isDir"), item.optString("type"), item.optLong("size"), item.optString("modified"), previewWidth = item.optJSONObject("resolution")?.optInt("width") ?: 0, previewHeight = item.optJSONObject("resolution")?.optInt("height") ?: 0)
+            ResourceRef(item.optString("path"), item.optString("wirePath"), item.optString("name"), item.optBoolean("isDir"), item.optString("type"), item.optLong("size"), item.optString("modified"), previewWidth = item.optJSONObject("resolution")?.optInt("width") ?: 0, previewHeight = item.optJSONObject("resolution")?.optInt("height") ?: 0, riskLevel = item.optString("riskLevel"))
         }.sortedWith(compareByDescending<ResourceRef> { it.directory }.thenBy { it.name.lowercase() })
     }
 

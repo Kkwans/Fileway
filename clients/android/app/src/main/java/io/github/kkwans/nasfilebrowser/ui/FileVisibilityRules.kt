@@ -30,6 +30,7 @@ internal enum class FileVisibilityMode(val title: String, val subtitle: String) 
 internal object FileVisibilityRules {
     private const val PREFS_NAME = "fileway-file-visibility"
     private const val KEY_MODE = "system_file_mode"
+    private const val KEY_FOLDER_COLOR = "folder_color_enabled"
 
     private val BUILTIN_EXACT_NAMES = setOf(
         "@eadir",
@@ -44,6 +45,7 @@ internal object FileVisibilityRules {
     )
 
     private val modeFlow = MutableStateFlow(FileVisibilityMode.FOLD)
+    private val folderColorFlow = MutableStateFlow(true)
     @Volatile private var loaded = false
 
     fun mode(context: Context): StateFlow<FileVisibilityMode> {
@@ -58,16 +60,31 @@ internal object FileVisibilityRules {
         modeFlow.value = mode
     }
 
+    fun folderColorEnabled(context: Context): StateFlow<Boolean> {
+        ensureLoaded(context)
+        return folderColorFlow.asStateFlow()
+    }
+
+    fun setFolderColorEnabled(context: Context, enabled: Boolean) {
+        ensureLoaded(context)
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_FOLDER_COLOR, enabled).apply()
+        folderColorFlow.value = enabled
+    }
+
     private fun ensureLoaded(context: Context) {
         if (loaded) return
         synchronized(this) {
             if (loaded) return
-            val saved = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_MODE, FileVisibilityMode.FOLD.name)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(KEY_MODE, FileVisibilityMode.FOLD.name)
             modeFlow.value = FileVisibilityMode.entries.firstOrNull { it.name == saved } ?: FileVisibilityMode.FOLD
+            folderColorFlow.value = prefs.getBoolean(KEY_FOLDER_COLOR, true)
             loaded = true
         }
     }
+
+    fun isSystemOrHidden(name: String): Boolean = isSystemOrHiddenName(name)
 
     fun isSystemOrHiddenName(name: String): Boolean {
         val trimmed = name.trim()
@@ -142,6 +159,7 @@ internal fun FoldedSystemFilesBar(
 internal fun FileVisibilitySettingsSection() {
     val context = LocalContext.current
     val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsState()
+    val folderColor by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsState()
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
@@ -172,6 +190,21 @@ internal fun FileVisibilitySettingsSection() {
                 }
                 RadioButton(selected = selected, onClick = null)
             }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = colors.outlineVariant.copy(alpha = 0.55f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("文件夹颜色区分", style = MaterialTheme.typography.bodyMedium)
+                Text("按标签颜色、风险等级与目录类型区分文件夹图标颜色", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Switch(checked = folderColor, onCheckedChange = { FileVisibilityRules.setFolderColorEnabled(context, it) })
         }
     }
 }

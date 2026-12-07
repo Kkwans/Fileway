@@ -304,7 +304,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
         val browseRequest = currentDirectory.wirePath to browseRefresh
         val directoryVerified = verifiedBrowse == browseRequest
         var dirSourceTab by rememberSaveable { mutableStateOf("browse") }
-        var dirSortOrder by rememberSaveable { mutableStateOf("name_asc") }
+        var dirSortOrder by rememberSaveable { mutableStateOf("modified_desc") }
         var dirSortMenuOpen by remember { mutableStateOf(false) }
         var dirFoldedExpanded by remember(currentDirectory.wirePath) { mutableStateOf(false) }
         var favDirs by remember(repository) { mutableStateOf<List<ResourceRef>>(emptyList()) }
@@ -1065,18 +1065,14 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                     "name_desc" -> browseEntries.sortedByDescending { it.name.lowercase() }
                                     "modified_desc" -> browseEntries.sortedWith(compareByDescending<ResourceRef> { it.modified }.thenBy { it.name.lowercase() })
                                     else -> browseEntries.sortedBy { it.name.lowercase() }
-                                }
-                                val (visibleFolders, foldedFolderCount) = FileVisibilityRules.partition(sortedFolders, visibilityMode, dirFoldedExpanded) { it.name }
-                                if (visibleFolders.isEmpty() && foldedFolderCount == 0 && directoryVerified) item(key = "no-directories") {
+                                }.filterNot { FileVisibilityRules.isSystemOrHidden(it.name) }
+                                if (sortedFolders.isEmpty() && directoryVerified) item(key = "no-directories") {
                                     FilewayEmptyState(R.drawable.ic_folder, "没有下级文件夹", "可以直接添加当前文件夹。")
                                 }
-                                if (directoryVerified) items(visibleFolders, key = { it.wirePath }) { directory ->
+                                if (directoryVerified) items(sortedFolders, key = { it.wirePath }) { directory ->
                                     FilewayDirectoryRow(directory.name, enabled = !busy) {
                                         browseError = null; browseStack = browseStack + directory
                                     }
-                                }
-                                if (directoryVerified && foldedFolderCount > 0) item(key = "folded-dirs") {
-                                    FoldedSystemFilesBar(foldedFolderCount, dirFoldedExpanded) { dirFoldedExpanded = !dirFoldedExpanded }
                                 }
                             }
                         }

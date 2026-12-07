@@ -575,6 +575,9 @@ func (i *FileInfo) readListing(checker rules.Checker, readHeader bool, calcImgRe
 		}
 
 		if file.IsDir {
+			if file.RiskLevel != risk.High {
+				file.ModTime = latestSubtreeModTime(i.Fs, fPath, file.ModTime, 2, 64)
+			}
 			listing.NumDirs++
 		} else {
 			listing.NumFiles++
@@ -594,6 +597,50 @@ func (i *FileInfo) readListing(checker rules.Checker, readHeader bool, calcImgRe
 
 	i.Listing = listing
 	return nil
+}
+
+// latestSubtreeModTime computes the most recent modification time within a directory
+// up to maxDepth levels and maxEntries total entries so folder sorting by modified time
+// naturally reflects recently updated nested files without unbounded NAS I/O.
+func latestSubtreeModTime(fs afero.Fs, dirPath string, base time.Time, maxDepth int, maxEntries int) time.Time {
+	latest := base
+	if maxDepth <= 0 || maxEntries <= 0 {
+		return latest
+	}
+	budget := maxEntries
+	var walk func(p string, depth int)
+	walk = func(p string, depth int) {
+		if depth <= 0 || budget <= 0 {
+			return
+		}
+		f, err := fs.Open(p)
+		if err != nil {
+			return
+		}
+		entries, err := f.Readdir(budget)
+		_ = f.Close()
+		if err != nil && len(entries) == 0 {
+			return
+		}
+		for _, entry := range entries {
+			if budget <= 0 {
+				return
+			}
+			budget--
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "#") || name == "@eaDir" {
+				continue
+			}
+			if mt := entry.ModTime(); mt.After(latest) {
+				latest = mt
+			}
+			if entry.IsDir() && depth > 1 {
+				walk(path.Join(p, name), depth-1)
+			}
+		}
+	}
+	walk(dirPath, maxDepth)
+	return latest
 }
 
 // detectTypeFromExt determines file type using only the extension.

@@ -30,7 +30,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable internal fun NasSubtitlePicker(model: ClientModel, movie: ResourceRef, chosen: () -> Unit) {
-    val parent = remember(movie) { directoryTrail(movie.path, movie.wirePath).dropLast(1).lastOrNull() }
+    val parent = remember(movie) {
+        val fromMovie = directoryTrail(movie.path, movie.wirePath).dropLast(1).lastOrNull()
+        if (fromMovie != null && fromMovie.path != "/") fromMovie
+        else {
+            val browserState = model.state.value
+            if (browserState.path.isNotBlank() && browserState.path != "/") {
+                directoryTrail(browserState.path, browserState.wirePath).lastOrNull()
+            } else fromMovie
+        }
+    }
     var path by remember(movie) { mutableStateOf(parent?.path ?: "/") }
     var wire by remember(movie) { mutableStateOf(parent?.wirePath ?: "/") }
     var files by remember { mutableStateOf<List<ResourceRef>>(emptyList()) }
@@ -45,7 +54,10 @@ import kotlinx.coroutines.launch
     val scope = rememberCoroutineScope()
     LaunchedEffect(movie, path, wire, attempt) {
         busy = true; error = null; files = emptyList()
-        try { files = model.subtitleFiles(path, wire) }
+        try {
+            files = model.subtitleFiles(path, wire)
+                .filter { !it.directory || !FileVisibilityRules.isSystemOrHidden(it.name) }
+        }
         catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "目录读取失败，请重试" }
         finally { busy = false }
     }

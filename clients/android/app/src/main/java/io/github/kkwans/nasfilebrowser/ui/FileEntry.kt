@@ -47,9 +47,20 @@ import java.util.Locale
     onMoreClick: (() -> Unit)? = null,
     remoteArtwork: (@Composable (Modifier, ContentScale, Boolean) -> Unit)? = null) {
     val colors = FilewayTheme.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val folderColorEnabled by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsStateWithLifecycle()
     val moreAction = onMoreClick ?: details
     val tags = model?.tags?.state?.collectAsStateWithLifecycle()?.value
     val associated = if (file.downloadId.isNotEmpty()) emptyList() else tags?.items.orEmpty().filter { collectionPath(file.path) in it.paths }
+    val folderAccent = remember(file.name, file.directory, file.riskLevel, associated, folderColorEnabled, colors.primary, colors.error) {
+        if (!file.directory || !folderColorEnabled) colors.primary
+        else associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) }
+            ?: when (file.riskLevel) {
+                "high" -> colors.error
+                "medium" -> androidx.compose.ui.graphics.Color(0xFFD97706)
+                else -> semanticFolderColor(file.name, colors.primary)
+            }
+    }
     val action = (if (selected != null) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox) { open() }
         else Modifier.combinedClickable(enabled = enabled, role = Role.Button, onClick = if (singleTapOpen) open else details,
             onDoubleClick = if (singleTapOpen) null else open,
@@ -72,7 +83,10 @@ import java.util.Locale
                     naturalAspect = layout == FileLayout.UNBOUNDED)
             }
         } else Box((if (layout == FileLayout.UNBOUNDED) modifier.height(if (file.directory) 80.dp else 64.dp) else modifier)
-            .background(colors.surfaceContainer, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
+            .background(
+                if (file.directory && folderColorEnabled) folderAccent.copy(alpha = 0.11f) else colors.surfaceContainer,
+                MaterialTheme.shapes.medium,
+            ), contentAlignment = Alignment.Center) {
             val iconSize = when (layout) {
                 FileLayout.COMPACT -> (compactGridSize.previewSizeDp * .66f).dp
                 FileLayout.COVER, FileLayout.UNBOUNDED -> 52.dp
@@ -82,7 +96,7 @@ import java.util.Locale
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 FilewayIcon(fileArtworkIcon(file), null,
                     Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 32.dp else iconSize),
-                    tint = if (file.directory) colors.primary else colors.onSurfaceVariant)
+                    tint = if (file.directory) folderAccent else colors.onSurfaceVariant)
                 if (layout == FileLayout.UNBOUNDED && !file.directory && fileArtworkIcon(file) == R.drawable.ic_file) {
                     val extension = file.name.substringAfterLast('.', "").uppercase(Locale.ROOT).take(6)
                     if (extension.isNotEmpty()) Text(extension, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
@@ -106,6 +120,21 @@ import java.util.Locale
                     // Keep both fields on one line; full timestamps remain available in details.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (centered) Arrangement.Center else Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
+                        if (file.riskLevel == "high" || file.riskLevel == "medium") {
+                            val riskColor = if (file.riskLevel == "high") colors.error else androidx.compose.ui.graphics.Color(0xFFD97706)
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = riskColor.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    if (file.riskLevel == "high") "高风险" else "中风险",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = riskColor,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         if (modified != null) Text(modified, if (centered) Modifier else Modifier.weight(1f),
                             style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -193,3 +222,20 @@ import java.util.Locale
 }
 
 private fun fileArtworkIcon(file: ResourceRef): Int = fileArtworkIcon(file.name, file.directory, file.type)
+
+private fun semanticFolderColor(name: String, fallback: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color {
+    val n = name.lowercase(Locale.ROOT)
+    return when {
+        n.contains("movie") || n.contains("film") || n.contains("video") || n.contains("tv") || n.contains("电影") || n.contains("剧集") || n.contains("影视") || n.contains("视频") || n.contains("动漫") ->
+            androidx.compose.ui.graphics.Color(0xFF4F46E5) // Indigo
+        n.contains("photo") || n.contains("image") || n.contains("pic") || n.contains("dcim") || n.contains("相册") || n.contains("图片") || n.contains("照片") ->
+            androidx.compose.ui.graphics.Color(0xFF059669) // Emerald
+        n.contains("music") || n.contains("audio") || n.contains("音乐") || n.contains("音频") ->
+            androidx.compose.ui.graphics.Color(0xFF9333EA) // Purple
+        n.contains("download") || n.contains("下载") || n.contains("archive") || n.contains("backup") || n.contains("备份") ->
+            androidx.compose.ui.graphics.Color(0xFF0D9488) // Teal
+        n.contains("doc") || n.contains("work") || n.contains("project") || n.contains("文档") || n.contains("项目") ->
+            androidx.compose.ui.graphics.Color(0xFF2563EB) // Blue
+        else -> fallback
+    }
+}
