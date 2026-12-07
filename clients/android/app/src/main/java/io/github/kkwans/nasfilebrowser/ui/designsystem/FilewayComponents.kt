@@ -1,9 +1,12 @@
 package io.github.kkwans.nasfilebrowser.ui.designsystem
 
+import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -146,27 +149,41 @@ fun FilewaySelectionRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val emphasis = if (enabled) 1f else .38f
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = minHeight)
-            .clip(MaterialTheme.shapes.medium)
-            .background(if (selected) colors.primaryContainer else colors.surface)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = FilewaySpace.page, vertical = FilewaySpace.small),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
+    Surface(
+        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) colors.primary.copy(alpha = 0.09f) else colors.surfaceContainerLow,
+        border = BorderStroke(
+            if (selected) 1.dp else 0.5.dp,
+            if (selected) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.55f),
+        ),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FilewaySpace.tiny)) {
-            Text(title, style = titleStyle, color = colors.onSurface.copy(alpha = emphasis))
-            if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant.copy(alpha = emphasis))
+        Row(
+            Modifier.fillMaxWidth()
+                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+                .padding(horizontal = FilewaySpace.page, vertical = FilewaySpace.small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FilewaySpace.tiny)) {
+                Text(
+                    title,
+                    style = titleStyle,
+                    color = (if (selected) colors.primary else colors.onSurface).copy(alpha = emphasis),
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant.copy(alpha = emphasis))
+                }
+            }
+            if (selected) {
+                FilewayIcon(
+                    R.drawable.art_check,
+                    null,
+                    Modifier.size(20.dp).clearAndSetSemantics {},
+                    tint = colors.primary.copy(alpha = emphasis),
+                )
             }
         }
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            enabled = enabled,
-            modifier = Modifier.size(24.dp).clearAndSetSemantics {},
-        )
     }
 }
 

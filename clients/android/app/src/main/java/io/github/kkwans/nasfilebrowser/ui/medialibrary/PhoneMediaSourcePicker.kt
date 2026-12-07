@@ -71,7 +71,7 @@ internal fun phoneMediaDirectPlaySource(
     FileOperationSheet("文件源", onDismiss, footer = {
         Button(onClick = { state.selectedId?.let { onAction(PhoneMediaAction.ConfirmSource(it, state.revision)) } },
             enabled = selectedAvailable && !state.busy && !state.loading,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(9.dp)) {
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
             Text(if (state.busy) "正在恢复片源…" else if (state.playOnConfirm) "播放此版本" else "使用所选片源", style = PhoneMediaType.action)
         }
     }) {

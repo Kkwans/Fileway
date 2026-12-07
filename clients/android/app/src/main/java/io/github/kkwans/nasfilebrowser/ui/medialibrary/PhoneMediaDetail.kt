@@ -158,8 +158,32 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                 if (state.collections.isNotEmpty()) item(key = "collections") {
                     Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PhoneDetailHeading("所属合集")
-                        state.collections.forEach { Text(it, style = PhoneDetailType.body) }
+                        PhoneDetailHeading("所属系列")
+                        state.collections.forEach { collectionName ->
+                            Surface(
+                                onClick = { onAction(PhoneMediaAction.Collections) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        collectionName,
+                                        modifier = Modifier.weight(1f),
+                                        style = PhoneDetailType.item,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text("查看合集", style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.primary)
+                                    FilewayIcon(Art.drawable.fileway_ic_arrow_forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
                 if (display.showFiles && (state.canSelectSources || state.files.isNotEmpty())) item(key = "files") {
@@ -309,34 +333,41 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
 internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.takeIf { it in 1..9999 }
 
 @Composable private fun DetailThreeRatings(ratings: List<MediaRating>, modifier: Modifier) {
+    val selected = phoneMediaDetailRatings(ratings).associateBy { it.source }
     val providers = listOf(
         "豆瓣" to PhoneMediaInk.doubanGreen,
         "IMDb" to PhoneMediaInk.imdbYellow,
         "烂番茄" to PhoneMediaInk.rottenRed,
-    )
-    val selected = phoneMediaDetailRatings(ratings).associateBy { it.source }
+    ).filter { (source, _) -> selected[source] != null }
+    val fallbackTmdb = if (providers.isEmpty()) ratings.firstOrNull { it.source == "TMDB" } else null
+    val activeList: List<Pair<String, Pair<Color, MediaRating>>> = if (providers.isNotEmpty()) {
+        providers.mapNotNull { (source, dotColor) -> selected[source]?.let { source to (dotColor to it) } }
+    } else if (fallbackTmdb != null) {
+        listOf("TMDB" to (MaterialTheme.colorScheme.primary to fallbackTmdb))
+    } else emptyList()
+    if (activeList.isEmpty()) return
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(PhoneMediaRadius.card),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            providers.forEachIndexed { index, (source, dotColor) ->
-                val rating = selected[source]
+            activeList.forEachIndexed { index, (source, pair) ->
+                val (dotColor, rating) = pair
                 if (index > 0) {
                     Box(Modifier.width(0.5.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)))
                 }
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
-                    contentDescription = if (rating == null) "$source，暂无评分" else listOfNotNull(source, rating.metric, rating.value, rating.count).joinToString("，")
+                    contentDescription = listOfNotNull(source, rating.metric, rating.value, rating.count).joinToString("，")
                 }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dotColor.copy(alpha = if (rating != null) 0.9f else 0.35f)))
+                        Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dotColor.copy(alpha = 0.9f)))
                         Text(source, style = phoneMediaTextStyle(12, 16, androidx.compose.ui.text.font.FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(rating?.value ?: "—", style = phoneMediaTextStyle(19, 25, androidx.compose.ui.text.font.FontWeight.SemiBold, tabularNumerals = true),
-                        color = if (rating != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                    rating?.metric?.takeIf(String::isNotBlank)?.let {
+                    Text(rating.value, style = phoneMediaTextStyle(19, 25, androidx.compose.ui.text.font.FontWeight.SemiBold, tabularNumerals = true),
+                        color = MaterialTheme.colorScheme.onSurface)
+                    rating.metric?.takeIf(String::isNotBlank)?.let {
                         Text(it, style = phoneMediaTextStyle(11, 14), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
@@ -505,8 +536,41 @@ private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: 
                     onMenu(false); onAction(PhoneMediaAction.Sources(state.sourceItemId ?: state.id))
                 }, Art.drawable.fileway_ic_video)
                 FilewayMenuItem("我的下载", { onMenu(false); onAction(PhoneMediaAction.Downloads) }, Art.drawable.fileway_ic_download)
-                if (onRatings != null) FilewayMenuItem("评分信息", { onMenu(false); onRatings() }, R.drawable.ic_info)
-                if (onTechnical != null) FilewayMenuItem("技术信息", { onMenu(false); onTechnical() }, R.drawable.ic_info)
+                if (onTechnical != null || onRatings != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("详细信息", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (state.ratings.isNotEmpty()) {
+                                Text(
+                                    state.ratings.joinToString(" · ") { "${it.source} ${it.value}" },
+                                    style = PhoneMediaType.secondary,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            if (state.specs.isNotEmpty()) {
+                                Text(
+                                    state.specs.joinToString(" · "),
+                                    style = PhoneMediaType.secondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.files.isNotEmpty()) {
+                                Text(
+                                    state.files.first().summary.ifBlank { state.files.first().name },
+                                    style = PhoneMediaType.badge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (state.canHandoff) FilewayMenuItem("在 TV 播放", {
                     onMenu(false); onAction(PhoneMediaAction.Handoff(state.id))
                 }, Art.drawable.fileway_ic_cast)
