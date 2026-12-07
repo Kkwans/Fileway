@@ -154,6 +154,15 @@ import kotlin.math.abs
                             if (onToggleFullscreen != null) {
                                 FilewayIconButton(onToggleFullscreen) { FilewayIcon(R.drawable.art_fullscreen_on, "全屏查看图片") }
                             }
+                            if (entries.size > 1) {
+                                FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
+                                    FilewayIcon(
+                                        R.drawable.ic_playlist_play,
+                                        if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
+                                        tint = if (showFilmstrip) FilewayTheme.colors.primary else hostColors.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             TvHandoffIcon(current, client.previewScope, tint = hostColors.onSurfaceVariant)
                             FilewayIconButton({ details = current }) { FilewayIcon(R.drawable.ic_info, "图片详情") }
                             if (!model.isTemporaryContent(current)) {
@@ -213,95 +222,138 @@ import kotlin.math.abs
                             }
                         }
                     }
+                    if (entries.size > 1 && showFilmstrip) {
+                        HorizontalDivider(color = hostColors.outlineVariant.copy(alpha = 0.45f))
+                        androidx.compose.foundation.lazy.LazyRow(
+                            state = filmstripState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(hostColors.surface)
+                                .padding(vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items(entries.size, key = { entries[it].mediaKey }) { idx ->
+                                val entry = entries[idx]
+                                val active = idx == pager.currentPage
+                                val aspect = if (entry.previewWidth > 0 && entry.previewHeight > 0) {
+                                    (entry.previewWidth.toFloat() / entry.previewHeight.toFloat()).coerceIn(0.6f, 2.2f)
+                                } else 1.25f
+                                Surface(
+                                    onClick = { scope.launch { pager.animateScrollToPage(idx) } },
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                    color = hostColors.surfaceContainerHigh,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        if (active) 2.dp else 0.6.dp,
+                                        if (active) FilewayTheme.colors.primary else hostColors.outlineVariant,
+                                    ),
+                                    modifier = Modifier.height(64.dp).aspectRatio(aspect),
+                                ) {
+                                    MediaThumbnail(
+                                        model = model,
+                                        file = entry,
+                                        modifier = Modifier.fillMaxSize(),
+                                        showStatusText = false,
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else {
             Scaffold(containerColor = Color.Black) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(Color.Black)) {
-                    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1,
-                        userScrollEnabled = !zoomed, key = { entries[it].mediaKey }) { index ->
-                        ImagePage(model, entries[index], active = index == pager.settledPage,
-                            sourceScope = client.previewScope,
-                            previewEnabled = abs(index - pager.settledPage) <= 1, previews = previews, chrome = chrome,
-                            onClick = { chrome = !chrome }, onZoom = { zoomedPages[entries[index].mediaKey] = it },
-                            forceOriginal = entries[index].mediaKey in originalOverrides,
-                            placeholderTint = media.mediaSecondary)
-                    }
-                    if (chrome) {
-                        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = .55f)), verticalAlignment = Alignment.CenterVertically) {
-                            FilewayIconButton(onClick = {
-                                if (onToggleFullscreen != null) onToggleFullscreen()
-                                else model.closeImage()
-                            }) {
-                                FilewayIcon(
-                                    R.drawable.ic_arrow_back,
-                                    if (onToggleFullscreen != null) "退出全屏" else "返回文件",
-                                    tint = Color.White,
-                                )
-                            }
-                            Text(current.name, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (onToggleFullscreen != null) {
-                                FilewayIconButton(onClick = onToggleFullscreen) {
-                                    FilewayIcon(R.drawable.art_fullscreen_off, "退出全屏", tint = Color.White)
-                                }
-                            }
-                            if (entries.size > 1) {
-                                FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
+                Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(Color.Black)) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1,
+                            userScrollEnabled = !zoomed, key = { entries[it].mediaKey }) { index ->
+                            ImagePage(model, entries[index], active = index == pager.settledPage,
+                                sourceScope = client.previewScope,
+                                previewEnabled = abs(index - pager.settledPage) <= 1, previews = previews, chrome = chrome,
+                                onClick = { chrome = !chrome }, onZoom = { zoomedPages[entries[index].mediaKey] = it },
+                                forceOriginal = entries[index].mediaKey in originalOverrides,
+                                placeholderTint = media.mediaSecondary)
+                        }
+                        if (chrome) {
+                            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = .55f)), verticalAlignment = Alignment.CenterVertically) {
+                                FilewayIconButton(onClick = {
+                                    if (onToggleFullscreen != null) onToggleFullscreen()
+                                    else model.closeImage()
+                                }) {
                                     FilewayIcon(
-                                        R.drawable.ic_playlist_play,
-                                        if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
-                                        tint = if (showFilmstrip) FilewayTheme.colors.primary else Color.White.copy(alpha = 0.85f),
+                                        R.drawable.ic_arrow_back,
+                                        if (onToggleFullscreen != null) "退出全屏" else "返回文件",
+                                        tint = Color.White,
                                     )
                                 }
-                            }
-                            TvHandoffIcon(current, client.previewScope, tint = Color.White)
-                            FilewayIconButton({ details = current }) { FilewayIcon(R.drawable.ic_info, "图片详情", tint = Color.White) }
-                            if (!model.isTemporaryContent(current)) FilewayIconButton(saveToAlbumAction, enabled = !saving) { FilewayIcon(R.drawable.ic_download, "保存原图到相册", tint = Color.White) }
-                        }
-                        if (entries.size > 1 && showFilmstrip) {
-                            androidx.compose.foundation.lazy.LazyRow(
-                                state = filmstripState,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = 0.62f))
-                                    .padding(vertical = 10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                items(entries.size, key = { entries[it].mediaKey }) { idx ->
-                                    val entry = entries[idx]
-                                    val active = idx == pager.currentPage
-                                    val aspect = if (entry.previewWidth > 0 && entry.previewHeight > 0) {
-                                        (entry.previewWidth.toFloat() / entry.previewHeight.toFloat()).coerceIn(0.6f, 2.2f)
-                                    } else 1.25f
-                                    Surface(
-                                        onClick = { scope.launch { pager.animateScrollToPage(idx) } },
-                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-                                        color = Color.White.copy(alpha = 0.08f),
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            if (active) 2.dp else 0.6.dp,
-                                            if (active) Color.White else Color.White.copy(alpha = 0.24f),
-                                        ),
-                                        modifier = Modifier.height(68.dp).aspectRatio(aspect),
-                                    ) {
-                                        MediaThumbnail(
-                                            model = model,
-                                            file = entry,
-                                            modifier = Modifier.fillMaxSize(),
-                                            showStatusText = false,
-                                            contentScale = ContentScale.Crop,
+                                Text(current.name, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (onToggleFullscreen != null) {
+                                    FilewayIconButton(onClick = onToggleFullscreen) {
+                                        FilewayIcon(R.drawable.art_fullscreen_off, "退出全屏", tint = Color.White)
+                                    }
+                                }
+                                if (entries.size > 1) {
+                                    FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
+                                        FilewayIcon(
+                                            R.drawable.ic_playlist_play,
+                                            if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
+                                            tint = if (showFilmstrip) FilewayTheme.colors.primary else Color.White.copy(alpha = 0.85f),
                                         )
                                     }
                                 }
+                                TvHandoffIcon(current, client.previewScope, tint = Color.White)
+                                FilewayIconButton({ details = current }) { FilewayIcon(R.drawable.ic_info, "图片详情", tint = Color.White) }
+                                if (!model.isTemporaryContent(current)) FilewayIconButton(saveToAlbumAction, enabled = !saving) { FilewayIcon(R.drawable.ic_download, "保存原图到相册", tint = Color.White) }
+                            }
+                            if (!(entries.size > 1 && showFilmstrip)) {
+                                Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.Black.copy(alpha = .5f),
+                                    contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
+                                    Text("${pager.currentPage + 1} / ${entries.size}", Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
-                        Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.Black.copy(alpha = .5f),
-                            contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
-                            Text("${pager.currentPage + 1} / ${entries.size}", Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (entries.size > 1 && showFilmstrip) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        androidx.compose.foundation.lazy.LazyRow(
+                            state = filmstripState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF0B0D11))
+                                .padding(vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items(entries.size, key = { entries[it].mediaKey }) { idx ->
+                                val entry = entries[idx]
+                                val active = idx == pager.currentPage
+                                val aspect = if (entry.previewWidth > 0 && entry.previewHeight > 0) {
+                                    (entry.previewWidth.toFloat() / entry.previewHeight.toFloat()).coerceIn(0.6f, 2.2f)
+                                } else 1.25f
+                                Surface(
+                                    onClick = { scope.launch { pager.animateScrollToPage(idx) } },
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        if (active) 2.dp else 0.6.dp,
+                                        if (active) Color.White else Color.White.copy(alpha = 0.24f),
+                                    ),
+                                    modifier = Modifier.height(68.dp).aspectRatio(aspect),
+                                ) {
+                                    MediaThumbnail(
+                                        model = model,
+                                        file = entry,
+                                        modifier = Modifier.fillMaxSize(),
+                                        showStatusText = false,
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

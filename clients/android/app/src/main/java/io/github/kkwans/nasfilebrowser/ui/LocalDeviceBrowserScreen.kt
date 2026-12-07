@@ -1300,101 +1300,108 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
             runCatching { thumbListState.animateScrollToItem(pager.currentPage) }
         }
     }
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        HorizontalPager(
-            state = pager,
-            modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = 1,
-            userScrollEnabled = !isCurrentZoomed,
-            key = { images[it].absolutePath },
-        ) { page ->
-            val file = images[page]
-            val zoomState = me.saket.telephoto.zoomable.rememberZoomableState(
-                zoomSpec = me.saket.telephoto.zoomable.ZoomSpec(maxZoomFactor = 5f),
-            )
-            val imageState = me.saket.telephoto.zoomable.rememberZoomableImageState(zoomState)
-            LaunchedEffect(zoomState.zoomFraction) {
-                zoomedPages[file.absolutePath] = (zoomState.zoomFraction ?: 0f) > 0.02f
-            }
-            me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(file).build(),
-                contentDescription = file.name,
-                state = imageState,
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            HorizontalPager(
+                state = pager,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
-                onClick = { showChrome = !showChrome },
-            )
-        }
-        if (showChrome) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.58f))
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilewayIconButton(onClick = onClose) {
-                    FilewayIcon(R.drawable.ic_arrow_back, "返回", tint = Color.White)
+                beyondViewportPageCount = 1,
+                userScrollEnabled = !isCurrentZoomed,
+                key = { images[it].absolutePath },
+            ) { page ->
+                val file = images[page]
+                val zoomState = me.saket.telephoto.zoomable.rememberZoomableState(
+                    zoomSpec = me.saket.telephoto.zoomable.ZoomSpec(maxZoomFactor = 5f),
+                )
+                val imageState = me.saket.telephoto.zoomable.rememberZoomableImageState(zoomState)
+                LaunchedEffect(zoomState.zoomFraction) {
+                    zoomedPages[file.absolutePath] = (zoomState.zoomFraction ?: 0f) > 0.02f
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        current?.name.orEmpty(),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "${pager.currentPage + 1} / ${images.size}" + (current?.let { " · ${readableSize(it.length())}" } ?: ""),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = Color.White.copy(alpha = 0.78f),
-                    )
-                }
-                if (images.size > 1) {
-                    FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
-                        FilewayIcon(
-                            R.drawable.ic_playlist_play,
-                            if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
-                            tint = if (showFilmstrip) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+                me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(file).build(),
+                    contentDescription = file.name,
+                    state = imageState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    onClick = { showChrome = !showChrome },
+                )
+            }
+            if (showChrome) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilewayIconButton(onClick = onClose) {
+                        FilewayIcon(R.drawable.ic_arrow_back, "返回", tint = Color.White)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            current?.name.orEmpty(),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        Text(
+                            "${pager.currentPage + 1} / ${images.size}" + (current?.let { " · ${readableSize(it.length())}" } ?: ""),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                    if (images.size > 1) {
+                        FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
+                            FilewayIcon(
+                                R.drawable.ic_playlist_play,
+                                if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
+                                tint = if (showFilmstrip) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+                            )
+                        }
                     }
                 }
             }
-            if (images.size > 1 && showFilmstrip) {
-                LazyRow(
-                    state = thumbListState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .navigationBarsPadding()
-                        .padding(vertical = 10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    itemsIndexed(images, key = { _, f -> f.absolutePath }) { idx, img ->
-                        val active = idx == pager.currentPage
-                        Surface(
-                            onClick = { scope.launch { pager.animateScrollToPage(idx) } },
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color.White.copy(alpha = 0.08f),
-                            border = BorderStroke(if (active) 2.dp else 0.6.dp, if (active) Color.White else Color.White.copy(alpha = 0.25f)),
-                            modifier = Modifier.height(68.dp).widthIn(min = 44.dp, max = 148.dp),
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(img).crossfade(true).build(),
-                                contentDescription = img.name,
-                                contentScale = ContentScale.FillHeight,
-                                modifier = Modifier.fillMaxHeight().wrapContentWidth(),
-                            )
-                        }
+        }
+        if (images.size > 1 && showFilmstrip) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            LazyRow(
+                state = thumbListState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0B0D11))
+                    .navigationBarsPadding()
+                    .padding(vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                itemsIndexed(images, key = { _, f -> f.absolutePath }) { idx, img ->
+                    val active = idx == pager.currentPage
+                    Surface(
+                        onClick = { scope.launch { pager.animateScrollToPage(idx) } },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(if (active) 2.dp else 0.6.dp, if (active) Color.White else Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier.height(68.dp).widthIn(min = 44.dp, max = 148.dp),
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current).data(img).crossfade(true).build(),
+                            contentDescription = img.name,
+                            contentScale = ContentScale.FillHeight,
+                            modifier = Modifier.fillMaxHeight().wrapContentWidth(),
+                        )
                     }
                 }
             }
