@@ -244,18 +244,18 @@ internal fun PhoneMediaPersonWorks(
                     }
                 }
 
-                if (entries.isNotEmpty() && (movieCount > 0 || seriesCount > 0)) {
+                if (entries.isNotEmpty() && movieCount > 0 && seriesCount > 0) {
                     item(key = "person-filter", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val tabs = buildList {
-                                add(PersonWorkFilter.ALL to "全部 (${entries.size})")
-                                if (movieCount > 0) add(PersonWorkFilter.MOVIE to "电影 ($movieCount)")
-                                if (seriesCount > 0) add(PersonWorkFilter.SERIES to "剧集 ($seriesCount)")
-                            }
+                            val tabs = listOf(
+                                PersonWorkFilter.ALL to "全部 (${entries.size})",
+                                PersonWorkFilter.MOVIE to "电影 ($movieCount)",
+                                PersonWorkFilter.SERIES to "剧集 ($seriesCount)",
+                            )
                             tabs.forEach { (tab, label) ->
                                 val selected = filter == tab
                                 Surface(
@@ -277,6 +277,15 @@ internal fun PhoneMediaPersonWorks(
                                 }
                             }
                         }
+                    }
+                } else if (entries.isNotEmpty()) {
+                    item(key = "person-works-heading", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            "参演作品",
+                            style = PhoneMediaType.sectionTitle,
+                            color = colors.onBackground,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
 

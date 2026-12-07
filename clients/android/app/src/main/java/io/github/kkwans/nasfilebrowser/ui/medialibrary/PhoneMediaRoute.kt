@@ -1012,7 +1012,7 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
             listOfNotNull(collection.name, collection.number?.let { "编号 $it" }).joinToString(" · ")
         },
         credits = MediaSection(item?.credits?.items.orEmpty().map { credit ->
-            MediaCredit(credit.id, credit.name, credit.role.ifBlank { credit.roles.joinToString(" · ") },
+            MediaCredit(credit.id, credit.name, formatCreditRoleLabel(credit.kind, credit.role, credit.roles),
                 portrait = credit.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, personId = credit.personId)
         }, hasMore = item?.credits?.nextCursor != null),
         seasons = seasons.map { MediaSeason(it.ref.itemId, it.label) },

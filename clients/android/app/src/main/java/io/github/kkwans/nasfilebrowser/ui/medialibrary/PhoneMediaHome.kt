@@ -256,7 +256,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "搜索影片、剧集、人物",
+                                "搜索影视、人物",
                                 style = PhoneMediaType.secondary,
                                 color = if (overDarkHero) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
