@@ -152,10 +152,10 @@ internal fun PhoneMediaSettings(onBack: () -> Unit, onLibraries: () -> Unit, onP
     preferences: PhoneMediaPreferences? = null, canManageLibraries: Boolean = true,
     canConfigureProvider: Boolean = true, onPlaybackSettings: (() -> Unit)? = null,
     onDownloadSettings: (() -> Unit)? = null, onMembers: ((String) -> Unit)? = null,
-    onScanHistory: ((String) -> Unit)? = null) {
+    onScanHistory: ((String) -> Unit)? = null, onExit: (() -> Unit)? = null) {
     PhoneMediaSettingsHub(onBack, onLibraries, onProvider, libraries, onLibrary, homeState,
         preferences, canManageLibraries, canConfigureProvider, onPlaybackSettings, onDownloadSettings,
-        onMembers, onScanHistory)
+        onMembers, onScanHistory, onExit)
 }
 
 @Composable

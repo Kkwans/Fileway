@@ -1148,14 +1148,6 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                         }
                                     }
                                 }
-                                items(batchScans.filter { it.libraryId == library.id }, key = { "batch/${it.id}" }) { value ->
-                                    MediaScanSummaryCard(value, scanMetadata[value.id],
-                                        onOpen = { historyScanId = value.id; historyReviewOpen = false; screen = "history" },
-                                        onReview = { historyScanId = value.id; historyReviewOpen = true; screen = "history" },
-                                        onCancel = { submit("cancel") { repository.cancelScan(it, library.id, value.id, value.generation) } },
-                                        onRetry = { submit("retry") { repository.retryScan(it, library.id, value.id, value.generation) } },
-                                        enabled = !busy && pendingId == null)
-                                }
                             }
                         }
                     }

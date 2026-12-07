@@ -44,7 +44,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     libraries: List<MediaLibrarySummary>, onLibrary: (String) -> Unit, homeState: MediaCatalogHomeState?,
     preferences: PhoneMediaPreferences?, canManageLibraries: Boolean, canConfigureProvider: Boolean,
     onPlaybackSettings: (() -> Unit)?, onDownloadSettings: (() -> Unit)?, onMembers: ((String) -> Unit)?,
-    onScanHistory: ((String) -> Unit)?) {
+    onScanHistory: ((String) -> Unit)?, onExit: (() -> Unit)? = null) {
     val managed = remember(libraries, canManageLibraries) {
         if (canManageLibraries) libraries.filter { it.role == MediaLibraryRole.OWNER } else emptyList()
     }
@@ -79,9 +79,19 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val hubCanvas = if (isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
     Column(Modifier.fillMaxSize().background(hubCanvas).imePadding()) {
-        PhoneMediaTopAppBar(if (!wide && selected != null) selected.title else "设置",
+        PhoneMediaTopAppBar(
+            if (!wide && selected != null) selected.title else "设置",
             leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
-            leadingDescription = "返回", onLeadingClick = if (!wide && selected != null) ::back else null)
+            leadingDescription = "返回",
+            onLeadingClick = if (!wide && selected != null) ::back else null,
+            actions = {
+                if (selected == null && onExit != null) {
+                    IconButton(onClick = onExit) {
+                        PhoneMediaIcon(R.drawable.media_ic_sign_out, "退出影视中心")
+                    }
+                }
+            },
+        )
         if (wide) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(232.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),

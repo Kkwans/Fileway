@@ -821,7 +821,8 @@ internal fun PhoneMediaRoute(
                         preferences = preferences, canManageLibraries = canManageSession && (home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true || home?.libraries.orEmpty().any { it.role == MediaLibraryRole.OWNER }),
                         canConfigureProvider = providerConfigAvailable, onPlaybackSettings = onPlaybackSettings, onDownloadSettings = { downloadDirectory = true },
                         onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
-                        onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null)
+                        onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null,
+                        onExit = onExit)
                 }
                } else if (activeServiceSource == PhoneMediaServiceSource.UGREEN) {
                 Column(contentModifier) {

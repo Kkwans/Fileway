@@ -274,8 +274,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                         { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
                     MediaIconAction(R.drawable.media_ic_sign_out,
-                        if (page == PhoneMediaPage.HOME) "退出影视中心" else "返回首页",
-                        if (page == PhoneMediaPage.HOME) onExit else onBack, tint = headerForeground)
+                        "退出影视中心",
+                        onExit, tint = headerForeground)
                 }
                 if (page != PhoneMediaPage.HOME) {
                     MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
@@ -286,8 +286,34 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             onChange = { onAction(PhoneMediaAction.BrowseSelection(it)) })
                     }
                 }
+                val swipeTabsModifier = if (page == PhoneMediaPage.LIBRARIES || page == PhoneMediaPage.CATEGORIES) {
+                    Modifier.pointerInput(page, libraries, selectedLibrary, state.categories, state.selectedCategory) {
+                        var totalDragX = 0f
+                        androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                            onDragStart = { totalDragX = 0f },
+                            onHorizontalDrag = { _, dragAmount -> totalDragX += dragAmount },
+                            onDragEnd = {
+                                val threshold = 72.dp.toPx()
+                                if (kotlin.math.abs(totalDragX) >= threshold) {
+                                    val delta = if (totalDragX < 0f) 1 else -1
+                                    if (page == PhoneMediaPage.LIBRARIES) {
+                                        val tabIds: List<String?> = listOf(null) + libraries.map { it.id }
+                                        val cur = tabIds.indexOf(selectedLibrary).coerceAtLeast(0)
+                                        val next = (cur + delta).coerceIn(0, tabIds.lastIndex)
+                                        if (next != cur) onLibrary(tabIds[next])
+                                    } else if (page == PhoneMediaPage.CATEGORIES) {
+                                        val catIds: List<String?> = listOf(null) + state.categories.map { it.id }
+                                        val cur = catIds.indexOf(state.selectedCategory).coerceAtLeast(0)
+                                        val next = (cur + delta).coerceIn(0, catIds.lastIndex)
+                                        if (next != cur) onAction(PhoneMediaAction.SelectCategory(catIds[next]))
+                                    }
+                                }
+                            },
+                        )
+                    }
+                } else Modifier
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.weight(1f).fillMaxWidth().then(swipeTabsModifier),
                     contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
                         top = if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
