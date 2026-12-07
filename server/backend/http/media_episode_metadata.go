@@ -13,11 +13,13 @@ import (
 
 type catalogEpisodeMetadataKey struct{ LibraryID, EpisodeID string }
 type catalogEpisodeMetadata struct {
-	Fields       map[string][]string
-	PosterPath   string
-	SeasonNumber int
-	OnlineFirst  bool
-	Revision     int64
+	Fields        map[string][]string
+	PosterPath    string
+	StillPath     string
+	SeasonNumber  int
+	EpisodeNumber int
+	OnlineFirst   bool
+	Revision      int64
 }
 
 func (v *catalogView) episodeProviderMetadata(ctx context.Context, library *medialibrary.Library, episodeID string) (*catalogEpisodeMetadata, error) {
@@ -47,12 +49,12 @@ func (v *catalogView) episodeProviderMetadata(ctx context.Context, library *medi
 	if err != nil {
 		return nil, err
 	}
-	result := &catalogEpisodeMetadata{}
+	result := &catalogEpisodeMetadata{SeasonNumber: candidate.SeasonNumber, EpisodeNumber: candidate.EpisodeNumber}
 	if match != nil {
 		result.OnlineFirst, result.Revision = match.OnlineFirst, match.Revision
 		for _, episode := range match.Document.Episodes {
 			if episode.SeasonNumber == candidate.SeasonNumber && episode.EpisodeNumber == candidate.EpisodeNumber {
-				result.Fields = episode.Item.Fields
+				result.Fields, result.StillPath = episode.Item.Fields, episode.StillPath
 				break
 			}
 		}

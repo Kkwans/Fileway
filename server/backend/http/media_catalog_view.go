@@ -826,6 +826,15 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 			card.Artwork = poster
 		}
 	}
+	if c.Kind == "episode" {
+		episode, err := v.episodeProviderMetadata(ctx, library, c.ID)
+		if err != nil {
+			return catalogCard{}, err
+		}
+		if still := tmdbEpisodeArtwork(library.ID, c.ID, c.Revision, episode.Revision, int64(episode.SeasonNumber), int64(episode.EpisodeNumber), episode.StillPath); still != nil && (episode.OnlineFirst || card.Backdrop == nil) {
+			card.Backdrop = still
+		}
+	}
 	if match := filtered.providerMatch; match != nil {
 		if poster := tmdbCatalogArtwork(library.ID, c.ID, c.Revision, match, mediaprovider.Poster); poster != nil && (match.OnlineFirst || card.Artwork == nil) {
 			card.Artwork = poster

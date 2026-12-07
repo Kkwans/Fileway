@@ -19,6 +19,7 @@ import (
 
 const tmdbArtworkPrefix = "tmdb_"
 const tmdbSeasonPosterRole mediaprovider.ArtworkKind = "seasonposter"
+const tmdbEpisodeStillRole mediaprovider.ArtworkKind = "episodestill"
 
 func tmdbCatalogArtwork(libraryID, itemID string, itemRevision int64, match *medialibrary.ProviderMatch, role mediaprovider.ArtworkKind) *catalogArtwork {
 	if match == nil || role != mediaprovider.Logo && tmdbArtworkPath(match, role) == "" ||
@@ -62,6 +63,42 @@ func tmdbSeasonPosterArtwork(libraryID, seasonID string, seasonRevision int64, m
 				return nil, ""
 			}
 			return artwork, season.PosterPath
+		}
+	}
+	return nil, ""
+}
+
+func tmdbEpisodeArtwork(libraryID, episodeID string, episodeRevision, matchRevision, seasonNumber, episodeNumber int64, stillPath string) *catalogArtwork {
+	if seasonNumber < 0 || episodeNumber < 0 || stillPath == "" {
+		return nil
+	}
+	if _, err := mediaprovider.CatalogArtworkURL(mediaprovider.Backdrop, stillPath); err != nil {
+		return nil
+	}
+	id := fmt.Sprintf("%sepisodestill_%d_%d_%d", tmdbArtworkPrefix, matchRevision, seasonNumber, episodeNumber)
+	return &catalogArtwork{AssetID: id, Revision: episodeRevision, Role: string(mediaprovider.Backdrop),
+		Endpoint: "/api/media-library/v1/libraries/" + libraryID + "/items/" + episodeID + "/artwork/" + id}
+}
+
+func tmdbEpisodeStillArtwork(libraryID, episodeID string, episodeRevision int64, match *medialibrary.ProviderMatch, assetID string) (*catalogArtwork, string) {
+	rest := strings.TrimPrefix(assetID, tmdbArtworkPrefix+"episodestill_")
+	parts := strings.Split(rest, "_")
+	if len(parts) != 3 || match == nil {
+		return nil, ""
+	}
+	revision, err1 := strconv.ParseInt(parts[0], 10, 64)
+	seasonNumber, err2 := strconv.Atoi(parts[1])
+	episodeNumber, err3 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil || revision != match.Revision {
+		return nil, ""
+	}
+	for _, episode := range match.Document.Episodes {
+		if episode.SeasonNumber == seasonNumber && episode.EpisodeNumber == episodeNumber {
+			artwork := tmdbEpisodeArtwork(libraryID, episodeID, episodeRevision, match.Revision, int64(seasonNumber), int64(episodeNumber), episode.StillPath)
+			if artwork == nil || artwork.AssetID != assetID {
+				return nil, ""
+			}
+			return artwork, episode.StillPath
 		}
 	}
 	return nil, ""
@@ -199,7 +236,7 @@ func (c *logoMissCache) remember(key string) {
 func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *medialibrary.Library, itemID, artID string, flights *previewCoordinator, misses *logoMissCache) (int, error) {
 	role, _, _ := strings.Cut(strings.TrimPrefix(artID, tmdbArtworkPrefix), "_")
 	kind := mediaprovider.ArtworkKind(role)
-	if kind != mediaprovider.Poster && kind != mediaprovider.Backdrop && kind != mediaprovider.Profile && kind != mediaprovider.Logo && kind != tmdbSeasonPosterRole {
+	if kind != mediaprovider.Poster && kind != mediaprovider.Backdrop && kind != mediaprovider.Profile && kind != mediaprovider.Logo && kind != tmdbSeasonPosterRole && kind != tmdbEpisodeStillRole {
 		return mediaAccessError(fs.ErrPermission)
 	}
 	ctx := r.Context()
@@ -237,6 +274,23 @@ func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *
 			return mediaAccessError(err)
 		}
 		art, artworkPath = tmdbSeasonPosterArtwork(library.ID, itemID, item.Revision, match, artID)
+	} else if kind == tmdbEpisodeStillRole {
+		structure, err := store.GetItemStructure(ctx, d.user.ID, library.ID, itemID)
+		if err != nil || structure.Kind != "episode" {
+			return mediaAccessError(fs.ErrPermission)
+		}
+		if _, err := store.GetSeriesEpisodeCandidate(ctx, d.user.ID, library.ID, structure.SeriesID, itemID); err != nil {
+			return mediaAccessError(err)
+		}
+		series, err := store.GetCatalogItem(ctx, d.user.ID, library.ID, structure.SeriesID)
+		if err != nil {
+			return mediaAccessError(err)
+		}
+		match, err := store.VisibleProviderMatch(ctx, d.user.ID, library.ID, series.ID, series.Revision)
+		if err != nil {
+			return mediaAccessError(err)
+		}
+		art, artworkPath = tmdbEpisodeStillArtwork(library.ID, itemID, item.Revision, match, artID)
 	} else {
 		match, err := store.VisibleProviderMatch(ctx, d.user.ID, library.ID, itemID, item.Revision)
 		if err != nil {
@@ -303,6 +357,8 @@ func serveTMDBArtwork(w http.ResponseWriter, r *http.Request, d *data, library *
 	imageKind := kind
 	if kind == tmdbSeasonPosterRole {
 		imageKind = mediaprovider.Poster
+	} else if kind == tmdbEpisodeStillRole {
+		imageKind = mediaprovider.Backdrop
 	}
 	address, err := mediaprovider.CatalogArtworkURL(imageKind, artworkPath)
 	if err != nil {

@@ -96,6 +96,7 @@ var (
 	seriesDirectoryPattern = regexp.MustCompile(`^(?:韩剧|剧集|电视剧)[【\[]([^】\]]+)[】\]]`)
 	directoryAliasPattern  = regexp.MustCompile(`^(.+?)\s*[\[【（(]([^\]】）)]+)[\]】）)]\s*$`)
 	animeTitlePattern      = regexp.MustCompile(`(?i)^\[CoolComic404\]\[([^\]]+)\]`)
+	dirTrailingSeasonPat   = regexp.MustCompile(`(?i)(?:[ ._\-\(\[（【]+)?(?:第[零〇一二两三四五六七八九十百0-9]+季|(?:season|s)[ ._\-]*0?[0-9]{1,3})(?:[\)\]）】]+)?$`)
 	partPattern            = regexp.MustCompile(`(?i)(?:cd|disc|part)[ ._\-]*([0-9]{1,2}|VIII|VII|VI|IV|III|II|IX|X|V|I)`)
 	chinesePartPattern     = regexp.MustCompile(`[上中下][部集篇]`)
 	editionPattern         = regexp.MustCompile(`(?i)director'?s[ ._\-]+cut|extended(?:[ ._\-]+cut)?|theatrical[ ._\-]+cut|final[ ._\-]+cut|unrated|remastered|导演剪辑(?:加长版|版)?|導演剪輯版|加长版|加長版|院线版|院線版|未分级(?:加长版|版)?|未分級版|修复版|修復版|无删减版|無刪減版|完整版|[0-9]{1,3}分钟|终极剪辑版|終極剪輯版`)
@@ -219,8 +220,14 @@ func ParseDirectoryName(directory string) DirectoryNameEvidence {
 	}
 	parsed := ParseName(directory)
 	title := parsed.Title
+	if stripped := cleanNameTitle(dirTrailingSeasonPat.ReplaceAllString(title, "")); stripped != "" && stripped != title {
+		title = stripped
+	}
 	if match := seriesDirectoryPattern.FindStringSubmatch(directory); len(match) == 2 {
 		title = cleanNameTitle(match[1])
+		if stripped := cleanNameTitle(dirTrailingSeasonPat.ReplaceAllString(title, "")); stripped != "" {
+			title = stripped
+		}
 	}
 	if match := directoryAliasPattern.FindStringSubmatch(directory); len(match) == 3 {
 		parts := strings.FieldsFunc(match[2], func(r rune) bool { return r == ',' || r == '，' })

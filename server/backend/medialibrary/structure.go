@@ -474,7 +474,7 @@ func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, 
 	if current.LocalSeriesID == "" {
 		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.revision
 FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
-WHERE i.library_id=? AND i.kind='series' AND i.title=? AND st.match_state='local_confirmed' AND st.superseded_by IS NULL`, binding.LibraryID, title)
+WHERE i.library_id=? AND i.kind='series' AND LOWER(i.title)=LOWER(?) AND st.match_state='local_confirmed' AND st.superseded_by IS NULL`, binding.LibraryID, title)
 		if err != nil {
 			return "", err
 		}
@@ -515,7 +515,7 @@ WHERE i.library_id=? AND i.kind='series' AND i.title=? AND st.match_state='local
 	if err := tx.QueryRowContext(ctx, `SELECT kind,title FROM library_item WHERE library_id=? AND id=?`, binding.LibraryID, current.LocalSeriesID).Scan(&kind, &existing); err != nil {
 		return "", err
 	}
-	if kind != "series" || existing != title {
+	if kind != "series" || !strings.EqualFold(existing, title) {
 		current.SeriesProblem = "conflict"
 		return "", nil
 	}
