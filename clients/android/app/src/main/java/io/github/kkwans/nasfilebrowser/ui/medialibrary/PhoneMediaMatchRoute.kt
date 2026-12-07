@@ -266,8 +266,7 @@ internal fun PhoneMediaMatchRoute(repository: MediaLibraryRepository, ref: Media
                 item?.file?.year?.let { "文件年份 $it" }, item?.file?.directoryTitle?.let { "目录：$it" },
                 item?.file?.directoryYear?.let { "目录年份 $it" },
                 item?.requestedSeason?.let { "第 $it 季" + (item.seasonYear?.let { year -> " · $year" } ?: "") },
-                item?.year?.takeIf { item.yearScope == "work" }?.let { "整剧年份 $it" },
-                if (initialized && presentationKnown && !presentationAvailable) "升级服务端后可查看候选海报、主演与季资料。" else null), query,
+                item?.year?.takeIf { item.yearScope == "work" }?.let { "整剧年份 $it" }), query,
             MediaSection(candidates.map { row ->
                 val yearText = row.year?.let { if (row.kind == MediaProviderMatchKind.SERIES) "首播 $it" else "$it" }
                 val seasonText = row.season?.let { "第 ${it.number} 季" + (it.year?.let { year -> " · $year" } ?: "") }

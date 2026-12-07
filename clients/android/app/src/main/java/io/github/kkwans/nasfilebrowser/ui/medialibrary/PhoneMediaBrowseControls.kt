@@ -67,8 +67,6 @@ internal fun PhoneMediaInlineFilters(
             value.kind.takeUnless { it == "all" }) { id ->
             onChange(value.copy(kind = id ?: "all", sort = value.sort.takeUnless { it == MediaCatalogSort.UPDATED && id != "series" } ?: MediaCatalogSort.NEWEST))
         }
-        if (capabilities == null) Text("名称、评分排序及观看进度筛选需要升级服务器。", style = PhoneMediaType.secondary,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         if (loading) PhoneDetailLoading("正在读取可见筛选选项")
         problem?.let { MediaProblemCard(it, onRetry) }
         if (facets?.hasMore == true && !loading) TextButton(onRetry) { Text("继续准备筛选选项") }
