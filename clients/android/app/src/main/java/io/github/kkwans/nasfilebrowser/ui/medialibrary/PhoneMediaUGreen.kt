@@ -31,6 +31,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.app.SessionContext
+import io.github.kkwans.nasfilebrowser.data.MediaLibraryKind
+import io.github.kkwans.nasfilebrowser.data.MediaLibraryRole
+import io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
 import io.github.kkwans.nasfilebrowser.data.MediaReadResult
 import io.github.kkwans.nasfilebrowser.data.UGreenConnection
@@ -64,6 +67,8 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     onEpisodeNumbers: (Boolean) -> Unit = {},
     embedded: Boolean = false,
+    activeTab: String = "home",
+    onSwitchTab: ((String) -> Unit)? = null,
     onSelectSource: ((PhoneMediaServiceSource) -> Unit)? = null,
     onExit: (() -> Unit)? = null,
 ) {
@@ -81,6 +86,9 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     var librariesLoading by remember(repository) { mutableStateOf(false) }
     var librariesError by remember(repository) { mutableStateOf<String?>(null) }
     var selectedLibraryId by rememberSaveable(session.owner) { mutableStateOf<Long?>(null) }
+    var ugreenCategory by rememberSaveable(session.owner) { mutableStateOf("all") }
+    var allVideos by remember(repository) { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var allVideosLoading by remember(repository) { mutableStateOf(false) }
     var videos by remember(repository) { mutableStateOf<List<UGreenVideo>>(emptyList()) }
     var videoPage by remember(repository) { mutableIntStateOf(0) }
     var videosHaveMore by remember(repository) { mutableStateOf(false) }
@@ -216,6 +224,25 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
         }
         connectionLoading = false
         if (connection?.configured == true) loadLibraries()
+    }
+    LaunchedEffect(repository, connection?.configured, libraries) {
+        if (connection?.configured != true || libraries.isEmpty()) return@LaunchedEffect
+        val viewable = libraries.filter { it.canView }.take(8)
+        if (viewable.isEmpty()) { allVideos = emptyList(); return@LaunchedEffect }
+        allVideosLoading = true
+        try {
+            val collected = mutableListOf<UGreenVideo>()
+            for (lib in viewable) {
+                val res = repository.ugreenVideos(lib.id, 1)
+                coroutineContext.ensureActive()
+                if (res is MediaReadResult.Success && res.scope == repository.scope) {
+                    collected += res.value.items
+                }
+            }
+            allVideos = collected.distinctBy(::ugreenKey)
+        } finally {
+            allVideosLoading = false
+        }
     }
     LaunchedEffect(repository, connection?.configured, selectedLibraryId) {
         if (connection?.configured == true && selectedLibraryId != null) loadVideos(reset = true)
@@ -357,6 +384,118 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
                         onRetry = { searchRefresh++ }, onMore = {}, onOpen = ::openVideo)
                 }
             }
+        }
+        embedded && connection?.configured == true -> {
+            val page = phoneMediaPageForTab(activeTab)
+            val mappedLibraries = remember(libraries) {
+                libraries.filter { it.canView }.map { lib ->
+                    MediaLibrarySummary(
+                        id = lib.id.toString(),
+                        name = lib.name,
+                        revision = 1L,
+                        role = MediaLibraryRole.VIEWER,
+                        archived = false,
+                        contentKind = MediaLibraryKind.MIXED,
+                    )
+                }
+            }
+            val currentList = when (page) {
+                PhoneMediaPage.HOME -> allVideos
+                PhoneMediaPage.LIBRARIES -> if (selectedLibraryId == null) allVideos else videos
+                PhoneMediaPage.CATEGORIES -> when (ugreenCategory) {
+                    "movie" -> allVideos.filter { it.type != 2 }
+                    "series" -> allVideos.filter { it.type == 2 }
+                    else -> allVideos
+                }
+            }
+            val currentLoading = when (page) {
+                PhoneMediaPage.LIBRARIES -> if (selectedLibraryId == null) (librariesLoading || allVideosLoading) else videosLoading
+                else -> librariesLoading || allVideosLoading
+            }
+            val currentError = when (page) {
+                PhoneMediaPage.LIBRARIES -> if (selectedLibraryId == null) (librariesError ?: connectionError) else videosError
+                else -> librariesError ?: connectionError
+            }
+            val featuredList = remember(allVideos) {
+                val withBackdrop = allVideos.filter { it.backdrop != null }
+                (if (withBackdrop.isNotEmpty()) withBackdrop else allVideos).take(5)
+            }
+            val updatedSeriesList = remember(allVideos) {
+                allVideos.filter { it.type == 2 }.take(12)
+            }
+            val videoByKey = remember(allVideos, videos) {
+                (allVideos + videos).associateBy(::ugreenKey)
+            }
+            val homeState = PhoneMediaHomeState(
+                scopeKey = "${session.owner}/ugreen/$activeTab/${selectedLibraryId ?: "all"}/$ugreenCategory",
+                featured = MediaSection(featuredList.map(::ugreenPoster), loading = currentLoading && featuredList.isEmpty()),
+                continuing = MediaSection(),
+                catalog = MediaSection(
+                    entries = currentList.map(::ugreenPoster),
+                    loading = currentLoading,
+                    problem = currentError?.let { MediaProblem("绿联影视中心", it, "重试") },
+                    hasMore = page == PhoneMediaPage.LIBRARIES && selectedLibraryId != null && videosHaveMore,
+                ),
+                updatedSeries = MediaSection(updatedSeriesList.map(::ugreenPoster), loading = currentLoading && updatedSeriesList.isEmpty()),
+                categories = listOf(
+                    MediaCategory("all", "全部"),
+                    MediaCategory("movie", "电影"),
+                    MediaCategory("series", "剧集"),
+                ),
+                selectedCategory = ugreenCategory,
+                catalogTitle = when (ugreenCategory) {
+                    "movie" -> "电影"
+                    "series" -> "剧集"
+                    else -> "全部影视"
+                },
+                libraryExists = libraries.isNotEmpty() || librariesLoading,
+                canManage = false,
+                canSearch = true,
+                canSearchCollections = false,
+                carouselAutoAdvance = display.carouselAutoAdvance,
+                showFeatured = display.isHomeSectionVisible(PhoneMediaHomeSection.FEATURED),
+                density = display.density,
+                display = display,
+            )
+            PhoneMediaHome(
+                state = homeState,
+                imageLoader = imageLoader,
+                onAction = { action ->
+                    when (action) {
+                        is PhoneMediaAction.OpenItem -> videoByKey[action.id]?.let(::openVideo)
+                        PhoneMediaAction.Search -> { searching = true; searchError = null }
+                        is PhoneMediaAction.Category -> ugreenCategory = action.id
+                        PhoneMediaAction.ViewAllCatalog -> onSwitchTab?.invoke("libraries")
+                        PhoneMediaAction.ViewAllSeries -> {
+                            ugreenCategory = "series"
+                            onSwitchTab?.invoke("categories")
+                        }
+                        is PhoneMediaAction.LoadMore -> if (page == PhoneMediaPage.LIBRARIES && selectedLibraryId != null) loadVideos(reset = false)
+                        is PhoneMediaAction.Retry -> {
+                            if (page == PhoneMediaPage.LIBRARIES && selectedLibraryId != null) loadVideos(reset = videoPage == 0)
+                            else loadLibraries()
+                        }
+                        else -> Unit
+                    }
+                },
+                page = page,
+                libraries = mappedLibraries,
+                selectedLibrary = selectedLibraryId?.toString(),
+                onLibrary = { id ->
+                    val parsed = id?.toLongOrNull()
+                    if (parsed != selectedLibraryId) {
+                        cancelVideos()
+                        videos = emptyList(); videoPage = 0; videosHaveMore = false; videosError = null
+                        selectedLibraryId = parsed
+                    }
+                },
+                onBack = { onSwitchTab?.invoke("home") ?: onBack() },
+                onExit = onExit ?: onBack,
+                navigationPreferences = display,
+                showSourceSwitcher = onSelectSource != null,
+                activeSource = PhoneMediaServiceSource.UGREEN,
+                onSelectSource = onSelectSource ?: {},
+            )
         }
         selectedLibraryId != null -> {
             val library = libraries.firstOrNull { it.id == selectedLibraryId }

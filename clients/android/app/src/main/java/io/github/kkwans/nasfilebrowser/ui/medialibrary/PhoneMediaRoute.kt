@@ -796,7 +796,7 @@ internal fun PhoneMediaRoute(
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
             val navRootModifier = when {
-                mediaTab == "home" && activeServiceSource == PhoneMediaServiceSource.FILEWAY -> Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                mediaTab == "home" -> Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                 mediaTab == "settings" -> settingsSafe
                 else -> safe
             }
@@ -835,6 +835,8 @@ internal fun PhoneMediaRoute(
                         display = display,
                         onEpisodeNumbers = { action(PhoneMediaAction.SetEpisodeNumbers(it)) },
                         embedded = true,
+                        activeTab = mediaTab,
+                        onSwitchTab = { mediaTab = it },
                         onSelectSource = selectServiceSource,
                         onExit = onExit,
                     )
