@@ -65,6 +65,14 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     LaunchedEffect(tags.scope) { if (tags.scope.isNotEmpty()) model.tags.refresh() }
     val browserContext = androidx.compose.ui.platform.LocalContext.current
     val visibilityMode by remember(browserContext) { FileVisibilityRules.mode(browserContext) }.collectAsStateWithLifecycle()
+    LaunchedEffect(state.previewScope, state.wirePath) {
+        val dirKey = "${state.previewScope}|${state.wirePath}"
+        val savedName = FileVisibilityRules.directorySortOrder(browserContext, dirKey)
+        val restored = FileOrder.entries.firstOrNull { it.name == savedName } ?: FileOrder.NEWEST
+        if (state.fileOrder != restored) {
+            model.restoreFileOrder(restored)
+        }
+    }
     var foldedExpanded by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
     val rawDisplayed = remember(state.files, state.fileCategory, state.fileCategories, state.fileOrder, tags.items, tags.filterId, tags.globalFilter) { model.directoryItems() }
     val partition = remember(rawDisplayed, visibilityMode) {
@@ -370,7 +378,7 @@ Column(Modifier.fillMaxSize()) {
                     Modifier.weight(1f).fillMaxWidth(),
                     layout.collectionDescription(),
                     resetKey = listOf(state.previewScope, state.wirePath, state.fileCategory, state.fileCategories, state.fileOrder,
-                        tags.filterId, tags.globalFilter, visibilityMode, foldedExpanded),
+                        tags.filterId, tags.globalFilter, visibilityMode),
                     keyOf = { it.wirePath.ifEmpty { it.path } },
                     compactGridSize = state.compactGridSize,
                     secondaryEntries = hiddenDisplayed,

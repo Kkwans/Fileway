@@ -80,9 +80,9 @@ import java.util.Locale
 
 private enum class LocalWorkspaceTab(val label: String, val icon: Int) {
     FILES("文件", R.drawable.ic_folder),
-    RECENT("最近", R.drawable.ic_video),
-    FAVORITES("收藏", R.drawable.ic_storage),
-    TAGS("标签", R.drawable.ic_file),
+    RECENT("最近", R.drawable.ic_nav_history_077),
+    FAVORITES("收藏", R.drawable.ic_bookmark),
+    TAGS("标签", R.drawable.ic_tag),
 }
 
 private enum class LocalSortOrder(val label: String) {
@@ -349,6 +349,10 @@ internal fun LocalDeviceBrowserScreen(
     var currentRootPath by rememberSaveable { mutableStateOf(primaryRoot) }
     var currentPath by rememberSaveable { mutableStateOf(primaryRoot) }
     var sortOrder by rememberSaveable { mutableStateOf(LocalSortOrder.MODIFIED_DESC) }
+    LaunchedEffect(currentPath) {
+        val savedName = FileVisibilityRules.directorySortOrder(context, "local|$currentPath")
+        sortOrder = LocalSortOrder.entries.firstOrNull { it.name == savedName } ?: LocalSortOrder.MODIFIED_DESC
+    }
     var categoryFilter by rememberSaveable { mutableStateOf(LocalCategoryFilter.ALL) }
     var layout by rememberSaveable { mutableStateOf(FileLayout.COVER) }
     var layoutMenuOpen by remember { mutableStateOf(false) }
@@ -695,16 +699,18 @@ internal fun LocalDeviceBrowserScreen(
                         }
                     }
 
-                    LocalPathBreadcrumbs(
-                        rootLabel = storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机存储",
-                        rootPath = currentRootPath,
-                        currentPath = currentPath,
-                        onNavigate = { target ->
-                            searchQuery = ""
-                            recursiveSearch = false
-                            currentPath = target
-                        },
-                    )
+                    if (canNavigateUp) {
+                        LocalPathBreadcrumbs(
+                            rootLabel = storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机存储",
+                            rootPath = currentRootPath,
+                            currentPath = currentPath,
+                            onNavigate = { target ->
+                                searchQuery = ""
+                                recursiveSearch = false
+                                currentPath = target
+                            },
+                        )
+                    }
 
                     Row(
                         modifier = Modifier
@@ -762,7 +768,7 @@ internal fun LocalDeviceBrowserScreen(
                         else -> LocalNativeFileCollection(
                             files = normalEntries,
                             layout = layout,
-                            resetKey = listOf("local-files", currentPath, sortOrder, categoryFilter, visibilityMode, foldedExpanded, searchQuery, recursiveSearch),
+                            resetKey = listOf("local-files", currentPath, sortOrder, categoryFilter, visibilityMode, searchQuery, recursiveSearch),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             selecting = selecting,
                             selectedPaths = selectedPaths,
@@ -926,10 +932,37 @@ internal fun LocalDeviceBrowserScreen(
     actionFile?.let { file ->
         val isFav = file.absolutePath in workspace.favoritePaths
         val currentTags = workspace.fileTags[file.absolutePath].orEmpty()
+        val folderStats by produceState<Pair<Long, Int>?>(null, file.absolutePath) {
+            if (!file.isDirectory) { value = null; return@produceState }
+            value = withContext(Dispatchers.IO) {
+                var totalBytes = 0L
+                var count = 0
+                val stack = ArrayDeque<File>()
+                stack.add(file)
+                var visited = 0
+                while (stack.isNotEmpty() && visited < 4000) {
+                    val cur = stack.removeFirst()
+                    val children = cur.listFiles() ?: continue
+                    for (c in children) {
+                        visited++
+                        if (c.isDirectory) {
+                            stack.addLast(c)
+                        } else {
+                            totalBytes += c.length().coerceAtLeast(0L)
+                            count++
+                        }
+                    }
+                }
+                totalBytes to count
+            }
+        }
         FileOperationSheet(file.name, { actionFile = null }) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val sizeSummary = if (file.isDirectory) {
+                    folderStats?.let { (bytes, cnt) -> "文件夹 · 共 $cnt 个文件 · ${readableSize(bytes)}" } ?: "文件夹 · 正在统计占用空间…"
+                } else readableSize(file.length())
                 Text(
-                    "${file.absolutePath}\n${if (file.isDirectory) "文件夹" else readableSize(file.length())}",
+                    "${file.absolutePath}\n$sizeSummary",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1002,7 +1035,11 @@ internal fun LocalDeviceBrowserScreen(
                     FilewaySelectionRow(
                         title = option.label,
                         selected = sortOrder == option,
-                        onClick = { sortOrder = option; sortMenuOpen = false },
+                        onClick = {
+                            sortOrder = option
+                            FileVisibilityRules.setDirectorySortOrder(context, "local|$currentPath", option.name)
+                            sortMenuOpen = false
+                        },
                     )
                 }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

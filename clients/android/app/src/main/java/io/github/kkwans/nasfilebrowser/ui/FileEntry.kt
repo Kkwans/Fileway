@@ -64,10 +64,9 @@ import java.util.Locale
     val folderAccent = remember(file.name, file.directory, riskColor, tintFolderByRisk, associated, folderColorEnabled, colors.primary) {
         when {
             !file.directory -> colors.primary
-            tintFolderByRisk -> riskColor!!
+            tintFolderByRisk -> riskColor
             !folderColorEnabled -> colors.primary
-            else -> associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) }
-                ?: semanticFolderColor(file.name, colors.primary)
+            else -> associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) } ?: colors.primary
         }
     }
     val action = (if (selected != null) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox) { open() }

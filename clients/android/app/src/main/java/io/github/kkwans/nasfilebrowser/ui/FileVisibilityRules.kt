@@ -94,6 +94,18 @@ internal object FileVisibilityRules {
         riskDisplayModeFlow.value = mode
     }
 
+    fun directorySortOrder(context: Context, directoryKey: String): String? {
+        return context.applicationContext
+            .getSharedPreferences("fileway-dir-sort", Context.MODE_PRIVATE)
+            .getString(directoryKey, null)
+    }
+
+    fun setDirectorySortOrder(context: Context, directoryKey: String, orderName: String) {
+        context.applicationContext
+            .getSharedPreferences("fileway-dir-sort", Context.MODE_PRIVATE)
+            .edit().putString(directoryKey, orderName).apply()
+    }
+
     private fun ensureLoaded(context: Context) {
         if (loaded) return
         synchronized(this) {

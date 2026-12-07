@@ -682,7 +682,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val selected = values - FileCategory.ALL
         mutable.value = mutable.value.copy(fileCategory = selected.singleOrNull() ?: FileCategory.ALL, fileCategories = selected)
     }
-    fun fileOrder(value: FileOrder) { mutable.value = mutable.value.copy(fileOrder = value) }
+    fun fileOrder(value: FileOrder) {
+        val dirKey = "${mutable.value.previewScope}|${mutable.value.wirePath}"
+        io.github.kkwans.nasfilebrowser.ui.FileVisibilityRules.setDirectorySortOrder(getApplication(), dirKey, value.name)
+        mutable.value = mutable.value.copy(fileOrder = value)
+    }
+    fun restoreFileOrder(value: FileOrder) { mutable.value = mutable.value.copy(fileOrder = value) }
     fun open(file: ResourceRef) = openFrom(file, directoryItems(), MediaQueueSource.DIRECTORY)
     fun startFileCreation(sourceScope: String) {
         val bound = context ?: return
