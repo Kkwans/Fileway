@@ -882,14 +882,37 @@ func splitBilingualTitle(value string) (string, string) {
 	for _, field := range fields {
 		if containsCJK(field) {
 			cjk = append(cjk, field)
-		} else if romanizedTitle(field) {
-			latin = append(latin, field)
+		} else if latinTitleToken(field) {
+			normalized := strings.ReplaceAll(field, "：", ": ")
+			latin = append(latin, strings.TrimSpace(normalized))
 		}
 	}
 	if len(cjk) == 0 || len(latin) == 0 {
 		return "", ""
 	}
-	return strings.Join(cjk, " "), strings.Join(latin, " ")
+	return strings.Join(cjk, " "), strings.Join(strings.Fields(strings.Join(latin, " ")), " ")
+}
+
+func latinTitleToken(token string) bool {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false
+	}
+	hasLetter := false
+	for _, r := range token {
+		if unicode.Is(unicode.Han, r) {
+			return false
+		}
+		if unicode.IsLetter(r) {
+			hasLetter = true
+			continue
+		}
+		if unicode.IsDigit(r) || unicode.IsSpace(r) || r == '-' || r == '\'' || r == '’' || r == ':' || r == '：' || r == '&' || r == '!' || r == '?' || r == '.' {
+			continue
+		}
+		return false
+	}
+	return hasLetter
 }
 
 func romanizedTitle(title string) bool {

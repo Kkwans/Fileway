@@ -471,10 +471,14 @@ func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, 
 		return "", nil
 	}
 	var revision int64
+	baseTitle := leadingCJKSeriesTitle(title)
+	if baseTitle == "" {
+		baseTitle = title
+	}
 	if current.LocalSeriesID == "" {
 		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.revision
 FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
-WHERE i.library_id=? AND i.kind='series' AND LOWER(i.title)=LOWER(?) AND st.match_state='local_confirmed' AND st.superseded_by IS NULL`, binding.LibraryID, title)
+WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state='local_confirmed' AND st.superseded_by IS NULL`, binding.LibraryID, title, baseTitle, baseTitle)
 		if err != nil {
 			return "", err
 		}
@@ -515,7 +519,7 @@ WHERE i.library_id=? AND i.kind='series' AND LOWER(i.title)=LOWER(?) AND st.matc
 	if err := tx.QueryRowContext(ctx, `SELECT kind,title FROM library_item WHERE library_id=? AND id=?`, binding.LibraryID, current.LocalSeriesID).Scan(&kind, &existing); err != nil {
 		return "", err
 	}
-	if kind != "series" || !strings.EqualFold(existing, title) {
+	if kind != "series" || (!strings.EqualFold(existing, title) && !strings.EqualFold(existing, baseTitle) && !strings.HasPrefix(strings.ToLower(existing), strings.ToLower(baseTitle)+" ")) {
 		current.SeriesProblem = "conflict"
 		return "", nil
 	}
@@ -1602,4 +1606,35 @@ func (store *Store) GetStructureFileMapping(ctx context.Context, actor uint, lib
 		value.CoveredEpisodeIDs = append(value.CoveredEpisodeIDs, id)
 	}
 	return value, rows.Err()
+}
+
+
+func leadingCJKSeriesTitle(title string) string {
+	fields := strings.Fields(strings.TrimSpace(title))
+	if len(fields) < 2 {
+		return ""
+	}
+	hasHan := func(s string) bool {
+		for _, r := range s {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasHan(fields[0]) {
+		return ""
+	}
+	var cjk []string
+	for _, f := range fields {
+		if hasHan(f) {
+			cjk = append(cjk, f)
+		} else {
+			break
+		}
+	}
+	if len(cjk) == 0 || len(cjk) == len(fields) {
+		return ""
+	}
+	return strings.Join(cjk, " ")
 }

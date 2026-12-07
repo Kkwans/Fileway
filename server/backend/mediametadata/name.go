@@ -952,3 +952,42 @@ func chineseNumber(raw string) (int, bool) {
 	}
 	return total + number, total+number <= 9999
 }
+
+
+// extractLeadingCJKDirectoryTitle extracts the leading CJK series title from bilingual
+// release folder names such as "洛基 Loki Mp4er" -> "洛基" so multiple seasons with
+// different release groups merge under the same canonical series.
+func extractLeadingCJKDirectoryTitle(title string) string {
+	fields := strings.Fields(strings.TrimSpace(title))
+	if len(fields) < 2 {
+		return ""
+	}
+	hasHan := func(s string) bool {
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasHan(fields[0]) {
+		return ""
+	}
+	var cjk []string
+	var sawLatin bool
+	for _, f := range fields {
+		if !sawLatin && hasHan(f) {
+			cjk = append(cjk, f)
+		} else {
+			sawLatin = true
+		}
+	}
+	if !sawLatin || len(cjk) == 0 {
+		return ""
+	}
+	candidate := cleanNameTitle(dirTrailingSeasonPat.ReplaceAllString(strings.Join(cjk, " "), ""))
+	if candidate == "" || candidate == title {
+		return ""
+	}
+	return candidate
+}
