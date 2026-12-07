@@ -5,6 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeader
@@ -41,11 +43,19 @@ internal fun PhoneDetailHeading(title: String, modifier: Modifier = Modifier,
 @Composable
 internal fun PhoneDetailLoading(label: String, modifier: Modifier = Modifier) {
     var visible by remember(label) { mutableStateOf(false) }
-    LaunchedEffect(label) { delay(300); visible = true }
-    if (visible) Row(modifier.fillMaxWidth().padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        Text(label, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LaunchedEffect(label) { delay(280); visible = true }
+    if (visible) Box(
+        modifier
+            .fillMaxWidth()
+            .padding(vertical = 14.dp)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(20.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+        )
     }
 }
 

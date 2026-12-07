@@ -222,11 +222,21 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
 }
 
 @Composable internal fun MediaLoading(label: String, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(vertical = 48.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
-        Spacer(Modifier.height(16.dp))
-        Text(label, style = PhoneMediaType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(vertical = 36.dp)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = label
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(24.dp),
+            strokeWidth = 2.2.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.80f),
+        )
     }
 }
 

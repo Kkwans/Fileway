@@ -184,11 +184,12 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val statusTop = if (page == PhoneMediaPage.HOME) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
             val shortLandscape = maxHeight < 480.dp
             val heroHeight = when {
-                shortLandscape -> 172.dp
-                maxWidth >= 840.dp -> (maxHeight * 0.42f).coerceIn(220.dp, 340.dp)
-                else -> ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(180.dp, 280.dp)
+                shortLandscape -> 168.dp
+                maxWidth >= 840.dp -> (maxHeight * 0.40f).coerceIn(220.dp, 330.dp)
+                maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(200.dp, 290.dp)
+                else -> ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(180.dp, 268.dp)
             }
-            val heroBackdropHeight = statusTop + 56.dp + heroHeight + 36.dp
+            val heroBackdropHeight = statusTop + 48.dp + heroHeight + 32.dp
 
             if (hasHeroSection) {
                 val backdropAlpha = (1f - scrollCollapse * 0.92f).coerceIn(0f, 1f)
@@ -213,7 +214,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         .background(headerBarBg)
                         .then(if (page == PhoneMediaPage.HOME) Modifier.statusBarsPadding() else Modifier)
                         .padding(start = spec.pageInset, end = 6.dp)
-                        .heightIn(min = 56.dp),
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -245,7 +246,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         PhoneMediaGlassPill(
                             onClick = if (state.canSearch) ({ onAction(PhoneMediaAction.Search) }) else null,
                             onDarkBackdrop = overDarkHero,
-                            modifier = Modifier.weight(1f).height(38.dp).padding(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f).height(34.dp).padding(horizontal = 4.dp),
                         ) {
                             Spacer(Modifier.width(12.dp))
                             FilewayIcon(

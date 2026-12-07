@@ -1,15 +1,23 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.FileOperationWindowMotion
@@ -59,42 +67,46 @@ internal fun PhoneMediaNavigationLayout(
     content: @Composable (Modifier) -> Unit,
 ) {
     val window = LocalFilewayWindowLayout.current
-    if (window.useNavigationRail) Row(modifier.fillMaxSize()) {
+    val colors = MaterialTheme.colorScheme
+    if (window.useNavigationRail) Row(modifier.fillMaxSize().background(colors.background)) {
         if (window.usePermanentDrawerDefault) Column(
-            Modifier.width(200.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .statusBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.width(204.dp).fillMaxHeight()
+                .background(colors.surfaceContainerLow)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TextButton(onExit, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                FilewayIcon(Art.drawable.fileway_ic_arrow_back, null, Modifier.size(24.dp))
-                Spacer(Modifier.width(12.dp))
+            TextButton(onExit, Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                FilewayIcon(R.drawable.media_ic_sign_out, null, Modifier.size(21.dp))
+                Spacer(Modifier.width(10.dp))
                 Text("返回 Fileway", Modifier.weight(1f), style = PhoneMediaType.action)
             }
             if (showSourceSwitcher) {
                 PhoneMediaServiceSourceCapsule(
                     active = activeSource,
                     onSelect = onSelectSource,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             mediaDestinations.forEach { destination ->
                 NavigationDrawerItem(
                     label = { Text(destination.label, style = PhoneMediaType.itemTitle) },
-                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(24.dp)) },
+                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(22.dp)) },
                     selected = destination.id == selected,
                     onClick = { onSelect(destination.id) },
                     shape = MaterialTheme.shapes.medium,
                 )
             }
         } else NavigationRail(
-            modifier = Modifier.fillMaxHeight().statusBarsPadding(),
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxHeight().background(colors.background).statusBarsPadding().navigationBarsPadding(),
+            containerColor = colors.background,
             windowInsets = WindowInsets(0, 0, 0, 0),
             header = {
-                MediaIconAction(Art.drawable.fileway_ic_arrow_back, "返回 Fileway", onExit)
+                MediaIconAction(R.drawable.media_ic_sign_out, "返回 Fileway", onExit)
                 if (showSourceSwitcher) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     PhoneMediaServiceSourceCapsule(
                         active = activeSource,
                         onSelect = onSelectSource,
@@ -102,39 +114,73 @@ internal fun PhoneMediaNavigationLayout(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
             },
         ) {
             mediaDestinations.forEach { destination ->
                 NavigationRailItem(
                     selected = destination.id == selected,
                     onClick = { onSelect(destination.id) },
-                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(24.dp)) },
-                    label = { Text(destination.label) },
+                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(22.dp)) },
+                    label = { Text(destination.label, fontSize = 11.sp) },
                     colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
                     ),
                 )
             }
         }
-        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+        VerticalDivider(color = colors.outlineVariant.copy(alpha = .45f))
         content(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding())
-    } else Column(modifier.fillMaxSize()) {
+    } else Column(modifier.fillMaxSize().background(colors.background)) {
         content(Modifier.weight(1f).fillMaxWidth())
-        NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
-            mediaDestinations.forEach { destination ->
-                NavigationBarItem(
-                    selected = destination.id == selected,
-                    onClick = { onSelect(destination.id) },
-                    icon = { FilewayIcon(if (selected == destination.id) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon, null, Modifier.size(24.dp)) },
-                    label = { Text(destination.label) },
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = Color.Transparent,
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
+        Surface(
+            color = colors.background,
+            tonalElevation = 0.dp,
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    mediaDestinations.forEach { destination ->
+                        val isSelected = destination.id == selected
+                        val tint = if (isSelected) colors.primary else colors.onSurfaceVariant
+                        val interaction = remember { MutableInteractionSource() }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .semantics { this.selected = isSelected }
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    role = Role.Tab,
+                                    onClick = { onSelect(destination.id) },
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                        ) {
+                            FilewayIcon(
+                                if (isSelected) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon,
+                                null,
+                                Modifier.size(21.dp),
+                                tint = tint,
+                            )
+                            Text(
+                                text = destination.label,
+                                style = PhoneMediaType.badge.copy(
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = tint,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

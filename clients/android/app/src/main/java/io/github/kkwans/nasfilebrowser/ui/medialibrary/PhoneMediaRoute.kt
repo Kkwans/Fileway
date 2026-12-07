@@ -795,11 +795,9 @@ internal fun PhoneMediaRoute(
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
-            val navRootModifier = when {
-                mediaTab == "home" -> Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                mediaTab == "settings" -> settingsSafe
-                else -> safe
-            }
+            val navRootModifier = Modifier.fillMaxSize().background(
+                if (mediaTab == "settings") settingsCanvas else MaterialTheme.colorScheme.background
+            )
             PhoneMediaNavigationLayout(
                 selected = mediaTab,
                 onSelect = { target ->
@@ -814,7 +812,7 @@ internal fun PhoneMediaRoute(
                 onSelectSource = selectServiceSource,
             ) { contentModifier ->
                if (mediaTab == "settings") {
-                Column(contentModifier) {
+                Column(contentModifier.background(settingsCanvas).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
                     PhoneMediaSettings(::restoreSettingsTab, { openLibraryManager(null) }, { settings = "provider" },
                         home?.libraries.orEmpty(), ::openLibraryFromSettings, home?.state,
                         preferences = preferences, canManageLibraries = canManageSession && (home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true || home?.libraries.orEmpty().any { it.role == MediaLibraryRole.OWNER }),
@@ -841,7 +839,10 @@ internal fun PhoneMediaRoute(
                         onExit = onExit,
                     )
                 }
-               } else Column(contentModifier) {
+               } else Column(
+                   if (mediaTab == "home") contentModifier
+                   else contentModifier.statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
+               ) {
                 val restoring = if (mediaTab == "libraries") restoringLibraryAnchor else if (mediaTab == "categories") restoringCategoryAnchor else null
                 if (restoring != null) Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("正在恢复浏览位置…", Modifier.weight(1f), style = PhoneMediaType.secondary)

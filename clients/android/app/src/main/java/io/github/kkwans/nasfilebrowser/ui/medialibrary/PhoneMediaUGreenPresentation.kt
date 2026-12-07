@@ -126,19 +126,26 @@ internal fun ugreenDetailState(scope: String, detail: UGreenDetail, loading: Boo
 }
 
 @Composable internal fun UGreenCredits(detail: UGreenDetail, loader: ImageLoader, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        FilewayTopAppBar("演职人员", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
-        LazyVerticalGrid(GridCells.Adaptive(120.dp), contentPadding = PaddingValues(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            gridItems(detail.actors, key = { it.id }) { actor ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MediaImage(actor.avatar?.let { MediaArtwork(endpoint = it.url) }, loader, Modifier.fillMaxWidth().aspectRatio(1f), person = true)
-                    Text(actor.name, style = PhoneMediaType.itemTitle)
-                    Text(ugreenActorRole(actor), style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+    val credits = remember(detail.actors) {
+        detail.actors.map { actor ->
+            MediaCredit(
+                id = actor.id.toString(),
+                name = actor.name,
+                role = ugreenActorRole(actor),
+                portrait = actor.avatar?.let { MediaArtwork(endpoint = it.url) },
+            )
         }
     }
+    PhoneMediaCredits(
+        title = detail.video.name,
+        credits = credits,
+        loading = false,
+        problem = null,
+        hasMore = false,
+        imageLoader = loader,
+        onBack = onBack,
+        onAction = {},
+    )
 }
 
 @Composable internal fun UGreenFileChooser(detail: UGreenDetail, selectedId: Long?, playOnConfirm: Boolean,

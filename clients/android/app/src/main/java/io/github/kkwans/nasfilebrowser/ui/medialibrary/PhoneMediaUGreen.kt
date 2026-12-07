@@ -284,6 +284,15 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
             }
         } finally { if (generation == detailGeneration) detailLoading = false }
     }
+    LaunchedEffect(activeTab) {
+        detailVideoId = null
+        detailLibraryId = null
+        detail = null
+        detailError = null
+        creditsOpen = false
+        choosingFiles = ""
+        searching = false
+    }
     LaunchedEffect(initialVideo) {
         if (initialVideo != null) { openVideo(initialVideo); onInitialVideoConsumed() }
     }
@@ -297,8 +306,14 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     BackHandler { back() }
 
     val current = detail
+    val showingHome = !configuring && detailVideoId == null && !searching && !connectionLoading && connection?.configured == true
     val immersiveDetail = current != null && !creditsOpen && !configuring
-    Column(Modifier.fillMaxSize().then(if (immersiveDetail || embedded) Modifier else Modifier.statusBarsPadding())) {
+    val needsStatusBarPadding = when {
+        immersiveDetail -> false
+        embedded && showingHome && activeTab == "home" -> false
+        else -> true
+    }
+    Column(Modifier.fillMaxSize().then(if (needsStatusBarPadding) Modifier.statusBarsPadding() else Modifier)) {
     when {
         configuring -> UGreenConnectionForm(connection, savingConnection, connectionError, onBack = ::back,
             onSave = { host, port, username, password, insecure ->
