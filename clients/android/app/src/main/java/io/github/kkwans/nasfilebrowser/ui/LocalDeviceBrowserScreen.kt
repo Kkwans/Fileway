@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -149,15 +150,56 @@ private fun File.toLocalResourceRef(): ResourceRef {
     )
 }
 
+private val localVideoThumbCache = android.util.LruCache<String, android.graphics.Bitmap>(96)
+
+@Composable
+private fun LocalVideoThumbnail(
+    file: File,
+    modifier: Modifier,
+    contentScale: ContentScale,
+) {
+    val key = remember(file.absolutePath, file.lastModified()) { "${file.absolutePath}|${file.lastModified()}" }
+    var bitmap by remember(key) { mutableStateOf(localVideoThumbCache.get(key)) }
+    LaunchedEffect(key) {
+        if (bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                android.media.ThumbnailUtils.createVideoThumbnail(file, android.util.Size(480, 320), null)
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            localVideoThumbCache.put(key, loaded)
+            bitmap = loaded
+        }
+    }
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+        val current = bitmap
+        if (current != null) {
+            androidx.compose.foundation.Image(
+                bitmap = current.asImageBitmap(),
+                contentDescription = file.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+            )
+        } else {
+            FilewayIcon(R.drawable.ic_video, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 private fun LocalNativeFileCollection(
     files: List<File>,
     layout: FileLayout,
     resetKey: Any?,
     modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    selectedPaths: Set<String> = emptySet(),
     footer: (@Composable () -> Unit)? = null,
     onOpen: (File) -> Unit,
     onMore: (File) -> Unit,
+    onToggleSelect: (File) -> Unit = {},
+    onStartSelect: (File) -> Unit = {},
 ) {
     val context = LocalContext.current
     FileCollection(
@@ -176,20 +218,36 @@ private fun LocalNativeFileCollection(
             file = ref,
             layout = layout,
             enabled = true,
-            open = { onOpen(file) },
-            details = { onMore(file) },
-            singleTapOpen = true,
+            open = {
+                if (selecting) onToggleSelect(file) else onOpen(file)
+            },
+            details = {
+                if (selecting) onToggleSelect(file)
+                else if (file.isDirectory) onOpen(file)
+                else onMore(file)
+            },
+            selected = if (selecting) file.absolutePath in selectedPaths else null,
+            onSelect = { onStartSelect(file) },
+            singleTapOpen = false,
             onMoreClick = { onMore(file) },
-            remoteArtwork = if (fileType == LocalFileType.IMAGE) {
-                { artModifier, scale, _ ->
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(file).crossfade(true).build(),
-                        contentDescription = file.name,
-                        modifier = artModifier,
-                        contentScale = scale,
-                    )
+            remoteArtwork = when (fileType) {
+                LocalFileType.IMAGE -> {
+                    { artModifier, scale, _ ->
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(file).crossfade(true).build(),
+                            contentDescription = file.name,
+                            modifier = artModifier,
+                            contentScale = scale,
+                        )
+                    }
                 }
-            } else null,
+                LocalFileType.VIDEO -> {
+                    { artModifier, scale, _ ->
+                        LocalVideoThumbnail(file, artModifier, scale)
+                    }
+                }
+                else -> null
+            },
         )
     }
 }
@@ -286,10 +344,12 @@ internal fun LocalDeviceBrowserScreen(
     var activeTab by rememberSaveable { mutableStateOf(LocalWorkspaceTab.FILES) }
     var currentRootPath by rememberSaveable { mutableStateOf(primaryRoot) }
     var currentPath by rememberSaveable { mutableStateOf(primaryRoot) }
-    var sortOrder by rememberSaveable { mutableStateOf(LocalSortOrder.NAME_ASC) }
+    var sortOrder by rememberSaveable { mutableStateOf(LocalSortOrder.MODIFIED_DESC) }
     var categoryFilter by rememberSaveable { mutableStateOf(LocalCategoryFilter.ALL) }
     var layout by rememberSaveable { mutableStateOf(FileLayout.COVER) }
     var layoutMenuOpen by remember { mutableStateOf(false) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var foldedExpanded by remember(currentPath) { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -494,17 +554,30 @@ internal fun LocalDeviceBrowserScreen(
             Surface(color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.statusBarsPadding()) {
                     FilewayTopAppBar(
-                        when (activeTab) {
+                        if (selecting) "已选择 ${selectedPaths.size} 项" else when (activeTab) {
                             LocalWorkspaceTab.FILES -> storageRoots.firstOrNull { it.path == currentRootPath }?.label ?: "本机文件"
                             LocalWorkspaceTab.RECENT -> "最近访问"
                             LocalWorkspaceTab.FAVORITES -> "收藏"
                             LocalWorkspaceTab.TAGS -> "标签"
                         },
-                        if (activeTab == LocalWorkspaceTab.FILES) (storageSummary ?: "本机存储") else "本机存储",
-                        if (showingSubdirBack) R.drawable.ic_arrow_back else R.drawable.ic_storage,
-                        if (showingSubdirBack) "返回上一级" else if (connected) "切换服务器" else "服务器与登录",
-                        if (showingSubdirBack) ::navigateUpOrExit else onBack,
+                        if (selecting) "长按可多选文件" else if (activeTab == LocalWorkspaceTab.FILES) (storageSummary ?: "本机存储") else "本机存储",
+                        if (selecting) R.drawable.art_close else if (showingSubdirBack) R.drawable.ic_arrow_back else R.drawable.ic_storage,
+                        if (selecting) "退出多选" else if (showingSubdirBack) "返回上一级" else if (connected) "切换服务器" else "服务器与登录",
+                        if (selecting) ({ selecting = false; selectedPaths = emptySet() }) else if (showingSubdirBack) ::navigateUpOrExit else onBack,
                     ) {
+                        if (selecting) {
+                            FilewayTextButton(onClick = {
+                                selectedPaths = if (selectedPaths.size == visibleEntries.size) emptySet()
+                                else visibleEntries.map { it.absolutePath }.toSet()
+                                if (selectedPaths.isEmpty()) selecting = false
+                            }) { Text(if (selectedPaths.size == visibleEntries.size) "全不选" else "全选") }
+                            FilewayTextButton(onClick = {
+                                selectedPaths.forEach { p ->
+                                    if (p !in workspace.favoritePaths) LocalWorkspaceStore.toggleFavorite(context, p)
+                                }
+                                selecting = false; selectedPaths = emptySet()
+                            }, enabled = selectedPaths.isNotEmpty()) { Text("收藏") }
+                        } else {
                         if (activeTab == LocalWorkspaceTab.FILES) {
                             FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) { searchQuery = ""; recursiveSearch = false } }) {
                                 FilewayIcon(R.drawable.ic_search, "搜索本机文件")
@@ -529,6 +602,7 @@ internal fun LocalDeviceBrowserScreen(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -694,11 +768,21 @@ internal fun LocalDeviceBrowserScreen(
                             layout = layout,
                             resetKey = listOf("local-files", currentPath, sortOrder, categoryFilter, visibilityMode, foldedExpanded, searchQuery, recursiveSearch),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
+                            selecting = selecting,
+                            selectedPaths = selectedPaths,
                             footer = if (foldedCount > 0) {
                                 { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
                             } else null,
                             onOpen = { openEntry(it, visibleEntries) },
                             onMore = { actionFile = it },
+                            onToggleSelect = { f ->
+                                selectedPaths = if (f.absolutePath in selectedPaths) selectedPaths - f.absolutePath else selectedPaths + f.absolutePath
+                                if (selectedPaths.isEmpty()) selecting = false
+                            },
+                            onStartSelect = { f ->
+                                selecting = true
+                                selectedPaths = selectedPaths + f.absolutePath
+                            },
                         )
                     }
                 }
@@ -849,6 +933,17 @@ internal fun LocalDeviceBrowserScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                FilewayButton(
+                    onClick = { actionFile = null; openEntry(file, visibleEntries) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(when (classifyLocalFile(file)) {
+                        LocalFileType.DIRECTORY -> "打开文件夹"
+                        LocalFileType.VIDEO, LocalFileType.AUDIO -> "立即播放"
+                        LocalFileType.IMAGE, LocalFileType.TEXT -> "查看文件"
+                        LocalFileType.OTHER -> "打开文件"
+                    })
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilewayOutlinedButton(
                         onClick = { LocalWorkspaceStore.toggleFavorite(context, file.absolutePath) },
