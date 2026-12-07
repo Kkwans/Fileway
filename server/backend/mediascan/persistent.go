@@ -152,7 +152,7 @@ func Run(ctx context.Context, actor uint, store *medialibrary.Store, coord *medi
 			for _, candidate := range page.Items {
 				missing, missingReason, err := w.missingCandidate(ctx, candidate.Locator)
 				if err != nil {
-					if errors.Is(err, ErrCandidateUncertain) || errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrInvalid) {
+					if errors.Is(err, ErrCandidateUncertain) || errors.Is(err, ErrDirectoryChanged) || errors.Is(err, ErrFileChanged) || errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrInvalid) {
 						continue
 					}
 					return result, err
@@ -171,6 +171,11 @@ func Run(ctx context.Context, actor uint, store *medialibrary.Store, coord *medi
 				next := checkpoint
 				next.Sequence++
 				if err := coord.CommitScanMissing(ctx, actor, lease, confirmations, next); err != nil {
+					if errors.Is(err, medialibrary.ErrRevisionConflict) {
+						// A candidate changed revision concurrently; skip remaining missing marks
+						// rather than failing the entire full_cover scan.
+						break
+					}
 					return result, err
 				}
 				checkpoint = next

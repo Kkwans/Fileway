@@ -53,6 +53,13 @@ type tmdbProjectionFields struct {
 	Genres        []struct {
 		Name string `json:"name"`
 	} `json:"genres"`
+	Runtime             *int     `json:"runtime"`
+	EpisodeRunTime      []int    `json:"episode_run_time"`
+	OriginCountry       []string `json:"origin_country"`
+	ProductionCountries []struct {
+		ISO31661 string `json:"iso_3166_1"`
+		Name     string `json:"name"`
+	} `json:"production_countries"`
 	IMDbID      string `json:"imdb_id"`
 	ExternalIDs *struct {
 		IMDbID string `json:"imdb_id"`
@@ -106,7 +113,36 @@ func ProjectTMDB(document Document) (TMDBProjection, error) {
 		addTMDBField(result.Item.Fields, "premiered", parsed.Format(time.DateOnly))
 	}
 	for _, genre := range source.Genres {
-		addTMDBField(result.Item.Fields, "genre", genre.Name)
+		for _, piece := range splitTMDBCompoundGenre(genre.Name) {
+			addTMDBField(result.Item.Fields, "genre", piece)
+		}
+	}
+	if source.Runtime != nil && *source.Runtime > 0 && *source.Runtime <= 24*60 {
+		addTMDBField(result.Item.Fields, "runtime", strconv.Itoa(*source.Runtime))
+	} else if len(source.EpisodeRunTime) > 0 && source.EpisodeRunTime[0] > 0 && source.EpisodeRunTime[0] <= 24*60 {
+		addTMDBField(result.Item.Fields, "runtime", strconv.Itoa(source.EpisodeRunTime[0]))
+	}
+	seenCountries := make(map[string]struct{}, 4)
+	for _, pc := range source.ProductionCountries {
+		code := strings.ToUpper(strings.TrimSpace(pc.ISO31661))
+		if code == "" {
+			code = strings.TrimSpace(pc.Name)
+		}
+		if code != "" {
+			if _, ok := seenCountries[code]; !ok {
+				seenCountries[code] = struct{}{}
+				addTMDBField(result.Item.Fields, "country", code)
+			}
+		}
+	}
+	for _, oc := range source.OriginCountry {
+		code := strings.ToUpper(strings.TrimSpace(oc))
+		if code != "" {
+			if _, ok := seenCountries[code]; !ok {
+				seenCountries[code] = struct{}{}
+				addTMDBField(result.Item.Fields, "country", code)
+			}
+		}
 	}
 	result.Item.ExternalIDs = append(result.Item.ExternalIDs, mediametadata.ExternalID{Provider: "tmdb", Value: strconv.FormatInt(document.Entity.ID, 10), Tag: "tmdbid"})
 	imdb := strings.TrimSpace(source.IMDbID)
@@ -341,6 +377,23 @@ func containsHan(value string) bool {
 		}
 	}
 	return false
+}
+
+func splitTMDBCompoundGenre(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	switch strings.ToLower(trimmed) {
+	case "sci-fi & fantasy", "科幻奇幻", "科幻与奇幻":
+		return []string{"科幻", "奇幻"}
+	case "action & adventure", "动作冒险", "动作与冒险":
+		return []string{"动作", "冒险"}
+	case "war & politics", "战争政治", "战争与政治":
+		return []string{"战争", "政治"}
+	default:
+		if trimmed == "" {
+			return nil
+		}
+		return []string{trimmed}
+	}
 }
 
 func addTMDBField(fields map[string][]string, name, value string) {

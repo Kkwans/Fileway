@@ -648,22 +648,37 @@ func catalogActions(library *medialibrary.Library, kind string, playable, mediaD
 	return actions, reasons
 }
 
+func splitCatalogFacetValue(value string) []string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sci-fi & fantasy", "科幻奇幻", "科幻与奇幻":
+		return []string{"科幻", "奇幻"}
+	case "action & adventure", "动作冒险", "动作与冒险":
+		return []string{"动作", "冒险"}
+	case "war & politics", "战争政治", "战争与政治":
+		return []string{"战争", "政治"}
+	default:
+		return []string{value}
+	}
+}
+
 func catalogFacetValues(field medialibrary.MetadataField) []string {
 	values := make([]string, 0, 8)
 	seen := make(map[string]struct{}, 8)
-	for _, value := range field.Values {
-		value = strings.TrimSpace(value)
-		if value == "" || len(value) > 128 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-			continue
-		}
-		key := strings.ToLower(norm.NFKC.String(value))
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		values = append(values, value)
-		if len(values) == 32 {
-			break
+	for _, rawValue := range field.Values {
+		for _, value := range splitCatalogFacetValue(rawValue) {
+			value = strings.TrimSpace(value)
+			if value == "" || len(value) > 128 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+				continue
+			}
+			key := strings.ToLower(norm.NFKC.String(value))
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			values = append(values, value)
+			if len(values) == 32 {
+				return values
+			}
 		}
 	}
 	return values
