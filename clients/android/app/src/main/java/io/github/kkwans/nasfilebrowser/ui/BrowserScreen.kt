@@ -360,26 +360,35 @@ Column(Modifier.fillMaxSize()) {
                         Text(if (state.files.isEmpty()) "这个目录还没有文件。" else "当前目录没有此类型的文件。", color = colors.onSurfaceVariant)
                         if (state.fileCategory != FileCategory.ALL || state.fileCategories.isNotEmpty()) FilewayTextButton(onClick = { model.fileCategory(FileCategory.ALL) }) { Text("显示全部文件") }
                     }
-                } else Column(Modifier.weight(1f).fillMaxWidth()) {
-                    FileCollection(displayed, layout, Modifier.weight(1f), layout.collectionDescription(),
-                        resetKey = listOf(state.previewScope, state.wirePath, state.fileCategory, state.fileCategories, state.fileOrder,
-                            tags.filterId, tags.globalFilter, visibilityMode, foldedExpanded), keyOf = { it.wirePath.ifEmpty { it.path } }, compactGridSize = state.compactGridSize) { file ->
-                        FileEntry(
-                            model = model,
-                            file = file,
-                            layout = layout,
-                            enabled = !state.busy && (!selecting || !selectionBusy),
-                            open = {
-                                if (selecting) selected = if (key(file) in selected) selected - key(file) else selected + key(file)
-                                else {
-                                    workspaceHost?.clearInspection()
-                                    model.open(file)
-                                }
-                            },
-                            details = {
-                                if (workspaceHost != null) handleWorkspaceTap(file)
-                                else details = file
-                            },
+                } else FileCollection(
+                    displayed,
+                    layout,
+                    Modifier.weight(1f).fillMaxWidth(),
+                    layout.collectionDescription(),
+                    resetKey = listOf(state.previewScope, state.wirePath, state.fileCategory, state.fileCategories, state.fileOrder,
+                        tags.filterId, tags.globalFilter, visibilityMode, foldedExpanded),
+                    keyOf = { it.wirePath.ifEmpty { it.path } },
+                    compactGridSize = state.compactGridSize,
+                    footer = if (foldedCount > 0) {
+                        { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
+                    } else null,
+                ) { file ->
+                    FileEntry(
+                        model = model,
+                        file = file,
+                        layout = layout,
+                        enabled = !state.busy && (!selecting || !selectionBusy),
+                        open = {
+                            if (selecting) selected = if (key(file) in selected) selected - key(file) else selected + key(file)
+                            else {
+                                workspaceHost?.clearInspection()
+                                model.open(file)
+                            }
+                        },
+                        details = {
+                            if (workspaceHost != null) handleWorkspaceTap(file)
+                            else details = file
+                        },
                         selected = if (selecting) key(file) in selected else null,
                         compactGridSize = state.compactGridSize,
                         onSelect = { if (!selectionBusy) { selecting = true; selected = selected + key(file) } },
@@ -391,10 +400,6 @@ Column(Modifier.fillMaxSize()) {
                             }
                         } else null,
                     )
-                }
-                if (foldedCount > 0) {
-                    FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded }
-                }
                 }
             }
 }
