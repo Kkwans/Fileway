@@ -1635,10 +1635,10 @@ func (store *Store) ConsolidateDuplicateSeries(ctx context.Context) (int, error)
 			title      string
 			externalID string
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT i.library_id, i.id, i.title, COALESCE(pm.external_id, '')
+		rows, err := tx.QueryContext(ctx, `SELECT i.library_id, i.id, i.title, COALESCE(CAST(pm.external_id AS TEXT), '')
 FROM library_item i
 JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
-LEFT JOIN item_provider_match pm ON pm.library_id=i.library_id AND pm.item_id=i.id AND pm.provider='tmdb' AND pm.status='confirmed'
+LEFT JOIN item_provider_match pm ON pm.library_id=i.library_id AND pm.item_id=i.id AND pm.provider='tmdb'
 WHERE i.kind='series' AND st.superseded_by IS NULL
 ORDER BY i.library_id ASC, i.created_at ASC, i.id ASC`)
 		if err != nil {
@@ -1688,6 +1688,9 @@ ORDER BY i.library_id ASC, i.created_at ASC, i.id ASC`)
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, `UPDATE directory_context SET local_series_id=? WHERE library_id=? AND local_series_id=?`, canonical, r.libraryID, r.id); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE directory_context SET series_id=? WHERE library_id=? AND series_id=?`, canonical, r.libraryID, r.id); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET superseded_by=?,structure_revision=structure_revision+1 WHERE library_id=? AND item_id=? AND superseded_by IS NULL`, canonical, r.libraryID, r.id); err != nil {
