@@ -47,6 +47,11 @@ internal val LocalNaturalPreviewAspects = staticCompositionLocalOf<MutableMap<St
 /** Every layout consumes the same uncropped bytes; only its viewport differs. */
 @Composable internal fun MediaThumbnail(model: ClientModel, file: ResourceRef, modifier: Modifier, showStatusText: Boolean = true,
     contentScale: ContentScale = ContentScale.Crop, naturalAspect: Boolean = false) {
+    if (file.path.startsWith("device-file:")) {
+        val localFile = remember(file.path) { java.io.File(file.path.removePrefix("device-file:")) }
+        LocalVideoThumbnail(localFile, modifier.fileThumbnailFrame(), contentScale)
+        return
+    }
     val client by model.state.collectAsStateWithLifecycle()
     val cache by model.cache.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
