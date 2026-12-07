@@ -73,7 +73,7 @@ data class ClientState(
     val serverLabel: String = "", val accountName: String = "", val path: String = "/", val wirePath: String = "/", val files: List<ResourceRef> = emptyList(),
     val error: String? = null, val selected: ResourceRef? = null, val image: ResourceRef? = null,
     val mediaQueue: MediaQueue? = null,
-    val fileCategory: FileCategory = FileCategory.ALL, val fileCategories: Set<FileCategory> = emptySet(), val fileOrder: FileOrder = FileOrder.MODIFIED,
+    val fileCategory: FileCategory = FileCategory.ALL, val fileCategories: Set<FileCategory> = emptySet(), val fileOrder: FileOrder = FileOrder.NEWEST,
     val downloadBytesPerSecond: Long? = null,
     val profile: ServerProfile? = null, val accounts: List<AccountRecord> = emptyList(), val editorVersion: Int = 0,
     val librarySection: LibrarySection = LibrarySection.FAVORITES,
