@@ -164,7 +164,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                                 onClick = { onAction(PhoneMediaAction.Collections) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -540,7 +540,7 @@ private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -552,9 +552,9 @@ private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: 
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
-                            if (state.specs.isNotEmpty()) {
+                            if (state.metadata.isNotBlank()) {
                                 Text(
-                                    state.specs.joinToString(" · "),
+                                    state.metadata,
                                     style = PhoneMediaType.secondary,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

@@ -303,42 +303,7 @@ private fun PhoneMediaScanProgress(
                         break
                     }
                 }
-                if (scan?.status in activeScanStates) {
-            item(key = "live-progress") {
-                val entry = scan!!
-                val colors = MaterialTheme.colorScheme
-                val phaseLabel = when (entry.phase) {
-                    MediaScanPhase.ENUMERATE -> "正在遍历目录与识别媒体文件…"
-                    MediaScanPhase.RECONCILE -> "正在核对文件变更记录…"
-                    MediaScanPhase.READY -> "正在写入索引并准备资料补全…"
-                    MediaScanPhase.UNKNOWN -> "正在执行扫描任务…"
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("实时进度", style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
-                            Text(
-                                "已处理 ${entry.processed} 项",
-                                style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
-                                color = colors.primary,
-                            )
-                        }
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)))
-                        Text(phaseLabel, style = PhoneMediaType.secondary, color = colors.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-
-        if (scan?.status == MediaScanStatus.COMPLETED) {
+                if (scan?.status == MediaScanStatus.COMPLETED) {
                     if (previous?.status != MediaScanStatus.COMPLETED) onCatalogChanged()
                     when (val result = repository.metadataJob(libraryId, scanId)) {
                         is MediaReadResult.Success -> {

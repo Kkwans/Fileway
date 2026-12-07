@@ -1114,7 +1114,7 @@ private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
 
 internal fun poster(card: MediaCatalogCard): MediaPoster {
     val badge = when (card.structureKind) {
-        MediaCatalogStructureKind.SERIES -> card.episodes?.collected?.let { "共${it}集" }
+        MediaItemKind.SERIES -> card.episodes?.collected?.let { "共${it}集" }
         else -> card.duration?.seconds?.takeIf { it >= 60 }?.let { "${(it / 60).toInt()}分钟" }
             ?: card.size?.takeIf { it > 0L }?.let { io.github.kkwans.nasfilebrowser.ui.readableSize(it) }
     }

@@ -1,6 +1,5 @@
 package io.github.kkwans.nasfilebrowser.ui.designsystem
 
-import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 

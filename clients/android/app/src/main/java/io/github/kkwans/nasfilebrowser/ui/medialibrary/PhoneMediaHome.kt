@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -286,10 +287,17 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             onChange = { onAction(PhoneMediaAction.BrowseSelection(it)) })
                     }
                 }
+                val dedupedContinue = remember(state.continuing.entries) {
+                    val seenKeys = LinkedHashSet<String>()
+                    state.continuing.entries.filter { entry ->
+                        val workKey = entry.item.id.ifBlank { entry.item.title.trim().lowercase() }
+                        seenKeys.add(workKey)
+                    }
+                }
                 val swipeTabsModifier = if (page == PhoneMediaPage.LIBRARIES || page == PhoneMediaPage.CATEGORIES) {
                     Modifier.pointerInput(page, libraries, selectedLibrary, state.categories, state.selectedCategory) {
                         var totalDragX = 0f
-                        androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                        detectHorizontalDragGestures(
                             onDragStart = { totalDragX = 0f },
                             onHorizontalDrag = { _, dragAmount -> totalDragX += dragAmount },
                             onDragEnd = {
@@ -301,11 +309,11 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                         val cur = tabIds.indexOf(selectedLibrary).coerceAtLeast(0)
                                         val next = (cur + delta).coerceIn(0, tabIds.lastIndex)
                                         if (next != cur) onLibrary(tabIds[next])
-                                    } else if (page == PhoneMediaPage.CATEGORIES) {
-                                        val catIds: List<String?> = listOf(null) + state.categories.map { it.id }
+                                    } else if (page == PhoneMediaPage.CATEGORIES && state.categories.isNotEmpty()) {
+                                        val catIds = state.categories.map { it.id }
                                         val cur = catIds.indexOf(state.selectedCategory).coerceAtLeast(0)
                                         val next = (cur + delta).coerceIn(0, catIds.lastIndex)
-                                        if (next != cur) onAction(PhoneMediaAction.SelectCategory(catIds[next]))
+                                        if (next != cur) onAction(PhoneMediaAction.Category(catIds[next]))
                                     }
                                 }
                             },
@@ -354,13 +362,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     }
                                 }
                                 PhoneMediaHomeSection.CONTINUE -> {
-                                    val dedupedContinue = remember(state.continuing.entries) {
-                                        val seenKeys = LinkedHashSet<String>()
-                                        state.continuing.entries.filter { entry ->
-                                            val workKey = entry.item.id.ifBlank { entry.item.title.trim().lowercase() }
-                                            seenKeys.add(workKey)
-                                        }
-                                    }
                                     if (dedupedContinue.isNotEmpty() || state.continuing.loading ||
                                         state.continuing.problem != null || state.continuing.hasMore) {
                                         item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {

@@ -68,7 +68,8 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     LaunchedEffect(state.previewScope, state.wirePath) {
         val dirKey = "${state.previewScope}|${state.wirePath}"
         val savedName = FileVisibilityRules.directorySortOrder(browserContext, dirKey)
-        val restored = FileOrder.entries.firstOrNull { it.name == savedName } ?: FileOrder.NEWEST
+        val restored = io.github.kkwans.nasfilebrowser.app.FileOrder.entries.firstOrNull { it.name == savedName }
+            ?: io.github.kkwans.nasfilebrowser.app.FileOrder.NEWEST
         if (state.fileOrder != restored) {
             model.restoreFileOrder(restored)
         }
