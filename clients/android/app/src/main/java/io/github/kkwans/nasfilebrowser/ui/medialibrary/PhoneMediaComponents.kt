@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import coil3.BitmapImage
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -43,9 +45,11 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewayTextStyle
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal data class MediaArtworkBinding(val session: SessionContext, val repository: MediaLibraryRepository)
 internal val LocalMediaArtworkBinding = staticCompositionLocalOf<MediaArtworkBinding?> { null }
@@ -87,29 +91,71 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
     val context = LocalContext.current
     val currentOnBitmap by rememberUpdatedState(onBitmapLoaded)
     val needSoftwareBitmap = onBitmapLoaded != null
-    var leasedRequest by remember(artwork?.catalog, artwork?.endpoint, binding, needSoftwareBitmap) { mutableStateOf<ImageRequest?>(null) }
-    var leaseFailed by remember(artwork?.catalog, artwork?.endpoint, binding) { mutableStateOf(false) }
-    LaunchedEffect(artwork?.catalog, artwork?.endpoint, binding, needSoftwareBitmap) {
+    val resolvedEndpoint = remember(artwork?.catalog, artwork?.endpoint, binding) {
+        val owner = binding ?: return@remember null
+        artwork?.catalog?.let { owner.repository.artworkEndpoint(it) } ?: artwork?.endpoint
+    }
+    val cacheKey = remember(resolvedEndpoint, binding, needSoftwareBitmap) {
+        val owner = binding ?: return@remember null
+        val endpoint = resolvedEndpoint ?: return@remember null
+        val suffix = if (needSoftwareBitmap) "|sw" else ""
+        "media-artwork|${owner.session.owner}|$endpoint$suffix"
+    }
+    val memoryCachedRequest = remember(cacheKey, loader, needSoftwareBitmap, artwork?.request) {
+        if (artwork?.request != null || cacheKey == null) return@remember null
+        if (loader.memoryCache?.get(MemoryCache.Key(cacheKey)) != null) {
+            ImageRequest.Builder(context).data(cacheKey)
+                .memoryCacheKey(cacheKey)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .apply { if (needSoftwareBitmap) allowHardware(false) }
+                .build()
+        } else null
+    }
+    var leasedRequest by remember(cacheKey, binding, needSoftwareBitmap) { mutableStateOf<ImageRequest?>(null) }
+    var leaseFailed by remember(cacheKey, binding) { mutableStateOf(false) }
+    LaunchedEffect(cacheKey, resolvedEndpoint, binding, needSoftwareBitmap, memoryCachedRequest) {
+        if (artwork?.request != null || memoryCachedRequest != null) return@LaunchedEffect
         val owner = binding ?: return@LaunchedEffect
-        val endpoint = artwork?.catalog?.let { owner.repository.artworkEndpoint(it) } ?: artwork?.endpoint ?: return@LaunchedEffect
+        val endpoint = resolvedEndpoint ?: return@LaunchedEffect
+        val key = cacheKey ?: return@LaunchedEffect
         var lease: PreviewLease? = null
+        var snapshot: DiskCache.Snapshot? = null
         try {
+            snapshot = withContext(Dispatchers.IO) { runCatching { loader.diskCache?.openSnapshot(key) }.getOrNull() }
+            if (snapshot != null) {
+                leasedRequest = ImageRequest.Builder(context).data(snapshot.data.toFile())
+                    .memoryCacheKey(key)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .apply { if (needSoftwareBitmap) allowHardware(false) }
+                    .build()
+                awaitCancellation()
+            }
             lease = owner.session.api.assetLease(endpoint)
             leasedRequest = ImageRequest.Builder(context).data(lease.url)
+                .memoryCacheKey(key)
+                .diskCacheKey(key)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .apply { if (needSoftwareBitmap) allowHardware(false) }
-                .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
+                .build()
             awaitCancellation()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { leaseFailed = true }
-        finally { leasedRequest = null; runCatching { lease?.release() } }
+        finally {
+            leasedRequest = null
+            runCatching { snapshot?.close() }
+            runCatching { lease?.release() }
+        }
     }
-    val rawRequest = artwork?.request ?: leasedRequest
+    val rawRequest = artwork?.request ?: memoryCachedRequest ?: leasedRequest
     val request = remember(rawRequest, needSoftwareBitmap) {
         if (rawRequest != null && needSoftwareBitmap && artwork?.request != null) {
             rawRequest.newBuilder().allowHardware(false).build()
         } else rawRequest
     }
-    var loaded by remember(request) { mutableStateOf(false) }
+    var loaded by remember(request) { mutableStateOf(memoryCachedRequest != null && request === memoryCachedRequest) }
     var failed by remember(request) { mutableStateOf(false) }
     var showLoading by remember(request) { mutableStateOf(false) }
     LaunchedEffect(request, loaded, failed) {
