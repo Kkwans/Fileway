@@ -97,13 +97,20 @@ import kotlin.math.abs
     key(client.previewScope, queue?.snapshotId ?: file.mediaKey) {
         val entries = queue?.items ?: listOf(file)
         val pager = rememberPagerState(initialPage = queue?.index ?: 0) { entries.size }
+        val filmstripState = androidx.compose.foundation.lazy.rememberLazyListState()
         val previews = remember { Semaphore(2) }
         var chrome by rememberSaveable { mutableStateOf(true) }
+        var showFilmstrip by rememberSaveable { mutableStateOf(true) }
         var details by remember { mutableStateOf<ResourceRef?>(null) }
         var originalOverrides by rememberSaveable { mutableStateOf(emptySet<String>()) }
         val zoomedPages = remember { mutableStateMapOf<String, Boolean>() }
         val zoomed = zoomedPages[entries[pager.settledPage].mediaKey] == true
         val current = entries[pager.currentPage.coerceIn(entries.indices)]
+        LaunchedEffect(pager.currentPage, showFilmstrip) {
+            if (entries.size > 1 && showFilmstrip) {
+                runCatching { filmstripState.animateScrollToItem(pager.currentPage) }
+            }
+        }
         LaunchedEffect(queue?.index) {
             queue?.index?.let { if (pager.currentPage != it) pager.animateScrollToPage(it) }
         }
@@ -239,9 +246,57 @@ import kotlin.math.abs
                                     FilewayIcon(R.drawable.art_fullscreen_off, "退出全屏", tint = Color.White)
                                 }
                             }
+                            if (entries.size > 1) {
+                                FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
+                                    FilewayIcon(
+                                        R.drawable.ic_playlist_play,
+                                        if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
+                                        tint = if (showFilmstrip) FilewayTheme.colors.primary else Color.White.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
                             TvHandoffIcon(current, client.previewScope, tint = Color.White)
                             FilewayIconButton({ details = current }) { FilewayIcon(R.drawable.ic_info, "图片详情", tint = Color.White) }
                             if (!model.isTemporaryContent(current)) FilewayIconButton(saveToAlbumAction, enabled = !saving) { FilewayIcon(R.drawable.ic_download, "保存原图到相册", tint = Color.White) }
+                        }
+                        if (entries.size > 1 && showFilmstrip) {
+                            androidx.compose.foundation.lazy.LazyRow(
+                                state = filmstripState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .background(Color.Black.copy(alpha = 0.62f))
+                                    .padding(vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                items(entries.size, key = { entries[it].mediaKey }) { idx ->
+                                    val entry = entries[idx]
+                                    val active = idx == pager.currentPage
+                                    val aspect = if (entry.previewWidth > 0 && entry.previewHeight > 0) {
+                                        (entry.previewWidth.toFloat() / entry.previewHeight.toFloat()).coerceIn(0.6f, 2.2f)
+                                    } else 1.25f
+                                    Surface(
+                                        onClick = { scope.launch { pager.animateScrollToPage(idx) } },
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            if (active) 2.dp else 0.6.dp,
+                                            if (active) Color.White else Color.White.copy(alpha = 0.24f),
+                                        ),
+                                        modifier = Modifier.height(68.dp).aspectRatio(aspect),
+                                    ) {
+                                        MediaThumbnail(
+                                            model = model,
+                                            file = entry,
+                                            modifier = Modifier.fillMaxSize(),
+                                            showStatusText = false,
+                                            contentScale = ContentScale.Crop,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.Black.copy(alpha = .5f),
                             contentColor = Color.White, shape = MaterialTheme.shapes.medium) {

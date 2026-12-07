@@ -1263,10 +1263,15 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
     val pager = rememberPagerState(initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))) { images.size }
     val thumbListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var showChrome by remember { mutableStateOf(true) }
+    var showChrome by rememberSaveable { mutableStateOf(true) }
+    var showFilmstrip by rememberSaveable { mutableStateOf(true) }
+    val zoomedPages = remember { mutableStateMapOf<String, Boolean>() }
     val current = images.getOrNull(pager.currentPage)
-    LaunchedEffect(pager.currentPage) {
-        if (images.size > 1) thumbListState.animateScrollToItem(pager.currentPage)
+    val isCurrentZoomed = current?.let { zoomedPages[it.absolutePath] == true } == true
+    LaunchedEffect(pager.currentPage, showFilmstrip) {
+        if (images.size > 1 && showFilmstrip) {
+            runCatching { thumbListState.animateScrollToItem(pager.currentPage) }
+        }
     }
     Box(
         modifier = Modifier
@@ -1276,57 +1281,34 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+            userScrollEnabled = !isCurrentZoomed,
+            key = { images[it].absolutePath },
         ) { page ->
             val file = images[page]
-            var scale by remember(file.absolutePath) { mutableFloatStateOf(1f) }
-            var offset by remember(file.absolutePath) { mutableStateOf(Offset.Zero) }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(file.absolutePath) {
-                        detectTapGestures(
-                            onTap = { showChrome = !showChrome },
-                            onDoubleTap = {
-                                if (scale > 1.1f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else {
-                                    scale = 2.5f
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(file.absolutePath) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = nextScale
-                            offset = if (nextScale > 1f) offset + pan else Offset.Zero
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(file).build(),
-                    contentDescription = file.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offset.x,
-                            translationY = offset.y,
-                        ),
-                )
+            val zoomState = me.saket.telephoto.zoomable.rememberZoomableState(
+                zoomSpec = me.saket.telephoto.zoomable.ZoomSpec(maxZoomFactor = 5f),
+            )
+            val imageState = me.saket.telephoto.zoomable.rememberZoomableImageState(zoomState)
+            LaunchedEffect(zoomState.zoomFraction) {
+                zoomedPages[file.absolutePath] = (zoomState.zoomFraction ?: 0f) > 0.02f
             }
+            me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(file).build(),
+                contentDescription = file.name,
+                state = imageState,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                onClick = { showChrome = !showChrome },
+            )
         }
         if (showChrome) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.58f))
                     .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1347,32 +1329,43 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
                         color = Color.White.copy(alpha = 0.78f),
                     )
                 }
+                if (images.size > 1) {
+                    FilewayIconButton(onClick = { showFilmstrip = !showFilmstrip }) {
+                        FilewayIcon(
+                            R.drawable.ic_playlist_play,
+                            if (showFilmstrip) "隐藏图片列表" else "显示图片列表",
+                            tint = if (showFilmstrip) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+                }
             }
-            if (images.size > 1) {
+            if (images.size > 1 && showFilmstrip) {
                 LazyRow(
                     state = thumbListState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .background(Color.Black.copy(alpha = 0.62f))
                         .navigationBarsPadding()
                         .padding(vertical = 10.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     itemsIndexed(images, key = { _, f -> f.absolutePath }) { idx, img ->
                         val active = idx == pager.currentPage
                         Surface(
                             onClick = { scope.launch { pager.animateScrollToPage(idx) } },
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(if (active) 2.dp else 0.5.dp, if (active) Color.White else Color.White.copy(alpha = 0.25f)),
-                            modifier = Modifier.size(if (active) 56.dp else 48.dp),
+                            color = Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(if (active) 2.dp else 0.6.dp, if (active) Color.White else Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier.height(68.dp).widthIn(min = 44.dp, max = 148.dp),
                         ) {
                             AsyncImage(
                                 model = ImageRequest.Builder(LocalContext.current).data(img).crossfade(true).build(),
                                 contentDescription = img.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.FillHeight,
+                                modifier = Modifier.fillMaxHeight().wrapContentWidth(),
                             )
                         }
                     }
