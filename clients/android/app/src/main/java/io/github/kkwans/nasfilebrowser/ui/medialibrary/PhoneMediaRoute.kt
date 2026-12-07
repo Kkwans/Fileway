@@ -308,13 +308,16 @@ internal fun PhoneMediaRoute(
     }
 
     BackHandler {
-        if (ugreenOpen) ugreenOpen = false
+        if (downloadDirectory) downloadDirectory = false
+        else if (ugreenOpen) ugreenOpen = false
         else if (settings != null) closeSettings()
         else if (navigation.current != null || route.sourceRef != null) back()
         else if (managing) { managing = false; managingLibraryId = null }
         else if (mediaTab == "settings") restoreSettingsTab()
         else if (phoneMediaShowsBack(phoneMediaPageForTab(mediaTab))) back()
-        else onExit()
+        // Mini-program exit model: system back never exits Media Center to main server page.
+        // Only the explicit top-right exit button calls onExit().
+        else Unit
     }
     fun dismissDownloadPlan() {
         downloadPlanGeneration++
@@ -826,7 +829,9 @@ internal fun PhoneMediaRoute(
                         session = session,
                         repository = repository,
                         imageLoader = imageLoader,
-                        onBack = onExit,
+                        onBack = {
+                            if (mediaTab != "home") mediaTab = "home"
+                        },
                         onPlayback = onUGreenPlayback,
                         initialVideo = ugreenReturnVideo,
                         onInitialVideoConsumed = onUGreenReturnConsumed,

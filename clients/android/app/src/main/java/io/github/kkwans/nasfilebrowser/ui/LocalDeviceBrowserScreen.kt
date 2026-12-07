@@ -68,6 +68,7 @@ import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.FileLayout
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -153,7 +154,7 @@ private fun File.toLocalResourceRef(): ResourceRef {
 private val localVideoThumbCache = android.util.LruCache<String, android.graphics.Bitmap>(96)
 
 @Composable
-private fun LocalVideoThumbnail(
+internal fun LocalVideoThumbnail(
     file: File,
     modifier: Modifier,
     contentScale: ContentScale,
@@ -223,7 +224,6 @@ private fun LocalNativeFileCollection(
             },
             details = {
                 if (selecting) onToggleSelect(file)
-                else if (file.isDirectory) onOpen(file)
                 else onMore(file)
             },
             selected = if (selecting) file.absolutePath in selectedPaths else null,
@@ -466,11 +466,18 @@ internal fun LocalDeviceBrowserScreen(
         cur != root && cur.startsWith(root)
     }
 
-    fun navigateUpOrExit() {
+    fun navigateBackInsideWorkspace() {
         when {
             viewerImages != null -> viewerImages = null
             viewerTextFile != null -> viewerTextFile = null
+            newTagDialogOpen -> newTagDialogOpen = false
             actionFile != null -> actionFile = null
+            layoutMenuOpen -> layoutMenuOpen = false
+            sortMenuOpen -> sortMenuOpen = false
+            selecting -> {
+                selecting = false
+                selectedPaths = emptySet()
+            }
             searchOpen -> {
                 searchOpen = false
                 searchQuery = ""
@@ -483,11 +490,13 @@ internal fun LocalDeviceBrowserScreen(
                     parent.absolutePath
                 } else currentRootPath
             }
-            else -> onBack()
+            // Mini-program exit model: system back never exits Local Device Browser.
+            // Only the top-right exit button exits back to main server/login.
+            else -> Unit
         }
     }
 
-    BackHandler { navigateUpOrExit() }
+    BackHandler { navigateBackInsideWorkspace() }
 
     if (viewerImages != null) {
         LocalImageGalleryViewer(
@@ -561,9 +570,9 @@ internal fun LocalDeviceBrowserScreen(
                             LocalWorkspaceTab.TAGS -> "标签"
                         },
                         if (selecting) "长按可多选文件" else if (activeTab == LocalWorkspaceTab.FILES) (storageSummary ?: "本机存储") else "本机存储",
-                        if (selecting) R.drawable.art_close else if (showingSubdirBack) R.drawable.ic_arrow_back else R.drawable.ic_storage,
-                        if (selecting) "退出多选" else if (showingSubdirBack) "返回上一级" else if (connected) "切换服务器" else "服务器与登录",
-                        if (selecting) ({ selecting = false; selectedPaths = emptySet() }) else if (showingSubdirBack) ::navigateUpOrExit else onBack,
+                        if (selecting) R.drawable.art_close else if (showingSubdirBack) R.drawable.ic_arrow_back else null,
+                        if (selecting) "退出多选" else if (showingSubdirBack) "返回上一级" else "",
+                        if (selecting) ({ selecting = false; selectedPaths = emptySet() }) else if (showingSubdirBack) ::navigateBackInsideWorkspace else null,
                     ) {
                         if (selecting) {
                             FilewayTextButton(onClick = {
@@ -578,31 +587,27 @@ internal fun LocalDeviceBrowserScreen(
                                 selecting = false; selectedPaths = emptySet()
                             }, enabled = selectedPaths.isNotEmpty()) { Text("收藏") }
                         } else {
-                        if (activeTab == LocalWorkspaceTab.FILES) {
-                            FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) { searchQuery = ""; recursiveSearch = false } }) {
-                                FilewayIcon(R.drawable.ic_search, "搜索本机文件")
+                            if (activeTab == LocalWorkspaceTab.FILES) {
+                                FilewayIconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) { searchQuery = ""; recursiveSearch = false } }) {
+                                    FilewayIcon(R.drawable.ic_search, "搜索本机文件")
+                                }
+                            } else if (activeTab == LocalWorkspaceTab.RECENT && workspace.recentPaths.isNotEmpty()) {
+                                FilewayTextButton(onClick = { LocalWorkspaceStore.clearRecent(context) }) { Text("清空") }
+                            } else if (activeTab == LocalWorkspaceTab.TAGS) {
+                                FilewayTextButton(onClick = { newTagName = ""; newTagDialogOpen = true }) { Text("新建标签") }
                             }
-                        } else if (activeTab == LocalWorkspaceTab.RECENT && workspace.recentPaths.isNotEmpty()) {
-                            FilewayTextButton(onClick = { LocalWorkspaceStore.clearRecent(context) }) { Text("清空") }
-                        } else if (activeTab == LocalWorkspaceTab.TAGS) {
-                            FilewayTextButton(onClick = { newTagName = ""; newTagDialogOpen = true }) { Text("新建标签") }
-                        }
-                        Box {
                             FilewayIconButton(onClick = { layoutMenuOpen = true }) {
                                 FilewayIcon(
                                     if (layout == FileLayout.LIST || layout == FileLayout.DETAIL) R.drawable.media_ic_list else R.drawable.media_ic_grid_four,
                                     "切换布局方式",
                                 )
                             }
-                            DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
-                                FileLayout.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text("${if (layout == option) "✓ " else ""}${option.collectionDescription()}") },
-                                        onClick = { layout = option; layoutMenuOpen = false },
-                                    )
-                                }
+                            FilewayIconButton(onClick = onBack) {
+                                FilewayIcon(
+                                    R.drawable.media_ic_sign_out,
+                                    if (connected) "返回服务器" else "退出本机文件",
+                                )
                             }
-                        }
                         }
                     }
                 }
@@ -723,26 +728,9 @@ internal fun LocalDeviceBrowserScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        Box {
-                            FilewayTextButton(onClick = { sortMenuOpen = true }) {
-                                Text(sortOrder.label)
-                                FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(18.dp))
-                            }
-                            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                                LocalSortOrder.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text("${if (sortOrder == option) "✓ " else ""}${option.label}") },
-                                        onClick = { sortOrder = option; sortMenuOpen = false },
-                                    )
-                                }
-                                HorizontalDivider()
-                                FileVisibilityMode.entries.forEach { mode ->
-                                    DropdownMenuItem(
-                                        text = { Text("${if (visibilityMode == mode) "✓ " else ""}${mode.title}") },
-                                        onClick = { FileVisibilityRules.setMode(context, mode); sortMenuOpen = false },
-                                    )
-                                }
-                            }
+                        FilewayTextButton(onClick = { sortMenuOpen = true }) {
+                            Text(sortOrder.label)
+                            FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(18.dp))
                         }
                     }
 
@@ -974,6 +962,45 @@ internal fun LocalDeviceBrowserScreen(
                         onClick = { newTagName = ""; newTagDialogOpen = true },
                         label = { Text("+ 新标签") },
                         shape = RoundedCornerShape(10.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (layoutMenuOpen) {
+        FileOperationSheet("排列与视图", { layoutMenuOpen = false }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FileLayout.entries.forEach { option ->
+                    FilewaySelectionRow(
+                        title = option.collectionDescription(),
+                        selected = layout == option,
+                        onClick = { layout = option; layoutMenuOpen = false },
+                    )
+                }
+            }
+        }
+    }
+
+    if (sortMenuOpen) {
+        FileOperationSheet("排序与隐藏规则", { sortMenuOpen = false }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("排序方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LocalSortOrder.entries.forEach { option ->
+                    FilewaySelectionRow(
+                        title = option.label,
+                        selected = sortOrder == option,
+                        onClick = { sortOrder = option; sortMenuOpen = false },
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Text("系统与隐藏文件", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FileVisibilityMode.entries.forEach { mode ->
+                    FilewaySelectionRow(
+                        title = mode.title,
+                        subtitle = mode.subtitle,
+                        selected = visibilityMode == mode,
+                        onClick = { FileVisibilityRules.setMode(context, mode); sortMenuOpen = false },
                     )
                 }
             }
