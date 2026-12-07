@@ -139,8 +139,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 }
             }
         }
-        LaunchedEffect(state.featured.entries.isNotEmpty(), state.queryCapabilities?.favorites, page) {
-            if (page == PhoneMediaPage.HOME && !userScrolledHome && state.featured.entries.isNotEmpty()) {
+        LaunchedEffect(state.featured.entries.firstOrNull()?.id, state.continuing.entries.firstOrNull()?.id, page) {
+            if (page == PhoneMediaPage.HOME && !userScrolledHome &&
+                (state.featured.entries.isNotEmpty() || state.continuing.entries.isNotEmpty())) {
                 gridState.scrollToItem(0)
             }
         }
@@ -299,14 +300,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             if (state.canManage) ({ onAction(PhoneMediaAction.CreateLibrary) }) else null)
                     }
                     if (page == PhoneMediaPage.HOME) {
-                        var favoritesPlaced = false
                         state.display.homeSectionOrder.filter(state.display::isHomeSectionVisible).forEach { section ->
                             when (section) {
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
-                                    (state.featured.entries.isNotEmpty() || state.featured.loading || state.featured.problem != null)) {
+                                    (state.featured.entries.isNotEmpty() || state.featured.loading || state.catalog.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton(heroHeight)
+                                            if (state.featured.entries.isEmpty() && (state.featured.loading || state.catalog.loading)) PhoneFeaturedSkeleton(heroHeight)
                                             else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
                                                 state = state,
                                                 loader = imageLoader,
@@ -326,30 +326,30 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                             state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
                                         }
                                     }
-                                    if (state.queryCapabilities?.favorites == true && !favoritesPlaced) {
-                                        favoritesPlaced = true
-                                        item(key = "favorites-entry", span = { GridItemSpan(maxLineSpan) }) {
-                                            TextButton({ onAction(PhoneMediaAction.ViewFavorites) }, Modifier.heightIn(min = 44.dp)) {
-                                                FilewayIcon(Art.drawable.fileway_ic_bookmark, null, Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp)); Text("我的收藏", style = PhoneMediaType.action)
-                                            }
+                                }
+                                PhoneMediaHomeSection.CONTINUE -> {
+                                    val dedupedContinue = remember(state.continuing.entries) {
+                                        val seenKeys = LinkedHashSet<String>()
+                                        state.continuing.entries.filter { entry ->
+                                            val workKey = entry.item.id.ifBlank { entry.item.title.trim().lowercase() }
+                                            seenKeys.add(workKey)
                                         }
                                     }
-                                }
-                                PhoneMediaHomeSection.CONTINUE -> if (state.continuing.entries.isNotEmpty() || state.continuing.loading ||
-                                    state.continuing.problem != null || state.continuing.hasMore) {
-                                    item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            MediaHeading("继续观看")
-                                            state.continuing.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("continue")) }) }
-                                            if (state.continuing.loading && state.continuing.entries.isEmpty()) PhoneContinueSkeleton()
-                                            else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                items(state.continuing.entries, key = { it.id }) { entry ->
-                                                    ContinueCard(entry, imageLoader, onAction) { continueMenuOpen = it }
+                                    if (dedupedContinue.isNotEmpty() || state.continuing.loading ||
+                                        state.continuing.problem != null || state.continuing.hasMore) {
+                                        item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                MediaHeading("继续观看")
+                                                state.continuing.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("continue")) }) }
+                                                if (state.continuing.loading && dedupedContinue.isEmpty()) PhoneContinueSkeleton()
+                                                else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    items(dedupedContinue, key = { it.id }) { entry ->
+                                                        ContinueCard(entry, imageLoader, onAction) { continueMenuOpen = it }
+                                                    }
                                                 }
-                                            }
-                                            if (state.continuing.entries.isNotEmpty() && state.continuing.hasMore) {
-                                                MediaPaging("continue", state.continuing.loading, state.continuing.hasMore, onAction)
+                                                if (dedupedContinue.isNotEmpty() && state.continuing.hasMore) {
+                                                    MediaPaging("continue", state.continuing.loading, state.continuing.hasMore, onAction)
+                                                }
                                             }
                                         }
                                     }
@@ -357,7 +357,34 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 PhoneMediaHomeSection.RECENTLY_ADDED -> {
                                     if (state.catalog.entries.isNotEmpty() || state.catalog.loading || state.catalog.problem != null) {
                                         item(key = "recent-title", span = { GridItemSpan(maxLineSpan) }) {
-                                            MediaHeading("最近添加", actionLabel = "全部") { onAction(PhoneMediaAction.ViewAllCatalog) }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    "最近添加",
+                                                    modifier = Modifier.weight(1f),
+                                                    style = PhoneMediaType.sectionTitle,
+                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                )
+                                                if (state.queryCapabilities?.favorites == true) {
+                                                    TextButton(
+                                                        onClick = { onAction(PhoneMediaAction.ViewFavorites) },
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                    ) {
+                                                        FilewayIcon(Art.drawable.fileway_ic_bookmark, null, Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("收藏", style = PhoneMediaType.secondary)
+                                                    }
+                                                }
+                                                TextButton(
+                                                    onClick = { onAction(PhoneMediaAction.ViewAllCatalog) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                ) {
+                                                    Text("全部", style = PhoneMediaType.secondary)
+                                                }
+                                            }
                                         }
                                         state.catalog.problem?.let { issue -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
                                             MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
@@ -549,24 +576,27 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val accessibility = LocalContext.current.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-    var accessible by remember(accessibility) { mutableStateOf(accessibility.isEnabled) }
+    var touchExploration by remember(accessibility) { mutableStateOf(accessibility.isTouchExplorationEnabled) }
     LaunchedEffect(pager.currentPage, entries) {
         onActiveId(entries.getOrNull(pager.currentPage)?.id)
     }
     DisposableEffect(accessibility) {
-        val listener = AccessibilityManager.AccessibilityStateChangeListener { accessible = it }
-        accessibility.addAccessibilityStateChangeListener(listener)
-        onDispose { accessibility.removeAccessibilityStateChangeListener(listener) }
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { touchExploration = it }
+        accessibility.addTouchExplorationStateChangeListener(listener)
+        onDispose { accessibility.removeTouchExplorationStateChangeListener(listener) }
     }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ -> resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val canAdvance = state.carouselAutoAdvance && resumed && !accessible && !focused && !pressed && !hovered &&
+    val canAdvance = state.carouselAutoAdvance && resumed && !touchExploration && !focused && !pressed && !hovered &&
         !parentScrolling && !state.interactionBlocked && !pager.isScrollInProgress && entries.size > 1
-    LaunchedEffect(canAdvance, pager.currentPage, entries.map { it.id }) {
-        if (canAdvance) { kotlinx.coroutines.delay(8_000); pager.animateScrollToPage((pager.currentPage + 1) % entries.size) }
+    LaunchedEffect(canAdvance, pager.currentPage, entries.size) {
+        if (canAdvance) {
+            kotlinx.coroutines.delay(5_000)
+            pager.animateScrollToPage((pager.currentPage + 1) % entries.size)
+        }
     }
     val heroShape = RoundedCornerShape(PhoneMediaRadius.hero)
     Box(Modifier.fillMaxWidth().clip(heroShape)) {
@@ -656,7 +686,23 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                 val art = entry.item.backdrop ?: entry.item.poster
                 MediaImage(art, loader, Modifier.fillMaxSize(), framed = false)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0.65f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.45f))))
+                    0.50f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.68f))))
+                val remaining = if (entry.removing) "正在移出…" else entry.progressLabel.takeIf(String::isNotBlank)
+                if (remaining != null) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 9.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.64f),
+                    ) {
+                        Text(
+                            remaining,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 entry.progress?.takeIf { it.isFinite() }?.let { fraction ->
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
                         .background(Color.White.copy(alpha = 0.28f))) {
@@ -670,11 +716,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(entry.item.title, style = PhoneMediaType.action, color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val meta = listOfNotNull(
-                    mediaPosterSubtitle(entry.item),
-                    if (entry.removing) "正在移出…" else entry.progressLabel.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
-                if (meta.isNotBlank()) Text(meta, style = PhoneMediaType.badge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+                val sub = mediaPosterSubtitle(entry.item)
+                if (!sub.isNullOrBlank()) Text(sub, style = PhoneMediaType.badge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 entry.item.availability?.let { Text(it, style = PhoneMediaType.badge,
                     color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis) }

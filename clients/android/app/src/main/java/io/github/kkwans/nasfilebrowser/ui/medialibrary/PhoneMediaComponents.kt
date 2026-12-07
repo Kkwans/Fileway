@@ -319,11 +319,31 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(posterShape)) {
             MediaImage(item.poster, loader, Modifier.fillMaxSize(), framed = false)
             item.primaryRating?.takeIf { showRating }?.let { rating ->
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.64f),
+                ) {
+                    Text(
+                        mediaPosterRatingLabel(rating),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
+                        color = PhoneMediaInk.ratingAmber,
+                        style = PhoneMediaType.rating,
+                        maxLines = 1,
+                    )
+                }
+            }
+            item.cornerBadge?.takeIf(String::isNotBlank)?.let { badge ->
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0.68f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.56f))))
-                Text(mediaPosterRatingLabel(rating), Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 5.dp)
-                    .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
-                    color = PhoneMediaInk.ratingAmber, style = PhoneMediaType.rating, maxLines = 1)
+                    0.70f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.58f))))
+                Text(
+                    badge,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 5.dp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
             }
         }
         Text(item.title, Modifier.padding(top = 7.dp).fillMaxWidth(), style = PhoneMediaType.action,

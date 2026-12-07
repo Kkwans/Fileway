@@ -1111,23 +1111,35 @@ private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
     return poster(entry.card.copy(title = title)).copy(subtitle = subtitle ?: summary(entry.card, null))
 }
 
-internal fun poster(card: MediaCatalogCard): MediaPoster = MediaPoster(
-    id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED),
-    subtitle = listOfNotNull(card.year?.toString(), card.episodes?.collected?.let { "收录${it}集" },
-        "未识别".takeIf { card.matchState == MediaCatalogMatchState.UNMATCHED }, "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW }).joinToString(" · "),
-    poster = card.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
-    backdrop = card.backdrop?.let { MediaArtwork(catalog = it) },
-    primaryRating = card.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) },
-    availability = availability(card),
-)
+internal fun poster(card: MediaCatalogCard): MediaPoster {
+    val badge = when (card.structureKind) {
+        MediaCatalogStructureKind.SERIES -> card.episodes?.collected?.let { "共${it}集" }
+        else -> card.duration?.seconds?.takeIf { it >= 60 }?.let { "${(it / 60).toInt()}分钟" }
+            ?: card.size?.takeIf { it > 0L }?.let { io.github.kkwans.nasfilebrowser.ui.readableSize(it) }
+    }
+    return MediaPoster(
+        id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED),
+        subtitle = listOfNotNull(card.year?.toString(), card.episodes?.collected?.let { "收录${it}集" },
+            "未识别".takeIf { card.matchState == MediaCatalogMatchState.UNMATCHED }, "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW }).joinToString(" · "),
+        poster = card.artwork?.takeIf { it.role == "poster" }?.let { MediaArtwork(catalog = it) },
+        backdrop = card.backdrop?.let { MediaArtwork(catalog = it) },
+        primaryRating = card.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) },
+        availability = availability(card),
+        cornerBadge = badge,
+    )
+}
 
 private fun detailSummary(card: MediaCatalogCard, detail: MediaItemDetail?): String {
     val countries = card.countries.ifEmpty {
         detail?.fields?.get("country")?.values?.let(::phoneMediaGenreLabels).orEmpty()
     }.filter(String::isNotBlank).joinToString("/")
     val year = card.year?.toString()
+    val runtimeMinutes = card.duration?.seconds?.takeIf { it >= 60 }?.let { (it / 60).toInt() }
+        ?: detail?.fields?.get("runtime")?.values?.firstOrNull()?.toIntOrNull()?.takeIf { it > 0 }
+    val runtimeLabel = runtimeMinutes?.let { "${it}分钟" }
     return listOfNotNull(
         if (year != null && countries.isNotEmpty()) "$year($countries)" else year ?: countries.takeIf(String::isNotBlank),
+        runtimeLabel,
         detail?.fields?.get("genre")?.values?.let { phoneMediaGenreLabels(it).joinToString(" · ").takeIf(String::isNotBlank) },
         "待确认".takeIf { card.matchState == MediaCatalogMatchState.NEEDS_REVIEW },
         "未匹配".takeIf { card.matchState == MediaCatalogMatchState.UNMATCHED },
@@ -1170,12 +1182,11 @@ private fun rating(id: String, source: String, metric: MediaRatingMetric, value:
         else -> source
     }
     val score = formatMediaRating(value, scale, metric)
-    val detailScore = formatMediaRating(value, scale, metric, detailed = true)
     return MediaRating(id, name, score, when (metric) {
         MediaRatingMetric.CRITIC_APPROVAL, MediaRatingMetric.CRITIC_AVERAGE -> "影评人"
         MediaRatingMetric.AUDIENCE_APPROVAL -> "观众"
         else -> null
-    }, phoneMediaRatingCountLabel(source, count, countPrecision), detailValue = detailScore)
+    }, phoneMediaRatingCountLabel(source, count, countPrecision), detailValue = score)
 }
 
 internal fun phoneMediaRatingCountLabel(source: String, count: Long?, countPrecision: String? = null): String? {
