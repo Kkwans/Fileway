@@ -152,12 +152,15 @@ func Run(ctx context.Context, actor uint, store *medialibrary.Store, coord *medi
 			for _, candidate := range page.Items {
 				missing, missingReason, err := w.missingCandidate(ctx, candidate.Locator)
 				if err != nil {
+					if errors.Is(err, ErrCandidateUncertain) || errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrInvalid) {
+						continue
+					}
 					return result, err
 				}
 				if !missing {
-					// The object may have moved or been replaced while enumerating. A
-					// fresh whole-root scan is safer than asserting absence.
-					return result, ErrCandidateUncertain
+					// The object still exists on disk (e.g. skipped by a rule or moved while
+					// enumerating). Skip marking it missing rather than failing the whole scan.
+					continue
 				}
 				confirmations = append(confirmations, medialibrary.ScanMissingConfirmation{
 					SourceFileID: candidate.SourceFileID, Locator: append([]byte(nil), candidate.Locator...), FileRevision: candidate.FileRevision, LocatorRevision: candidate.LocatorRevision,

@@ -478,7 +478,8 @@ func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, 
 	if current.LocalSeriesID == "" {
 		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.revision
 FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
-WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state='local_confirmed' AND st.superseded_by IS NULL`, binding.LibraryID, title, baseTitle, baseTitle)
+WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state IN ('local_confirmed','provider_confirmed') AND st.superseded_by IS NULL
+ORDER BY i.created_at ASC, i.id ASC`, binding.LibraryID, title, baseTitle, baseTitle)
 		if err != nil {
 			return "", err
 		}
@@ -500,19 +501,32 @@ WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i
 		if err := rows.Close(); err != nil {
 			return "", err
 		}
-		switch len(ids) {
-		case 0:
+		if len(ids) == 0 {
 			created, err := createCatalogItemTx(ctx, tx, actor, binding.LibraryID, NewCatalogItem{Kind: "series", Title: title, initialSource: "filename", initialBinding: &binding})
 			if err != nil {
 				return "", err
 			}
 			current.LocalSeriesID = created.ID
 			revision = created.Revision
-		case 1:
+		} else {
 			current.LocalSeriesID = ids[0]
-		default:
-			current.SeriesProblem = "conflict"
-			return "", nil
+		}
+	} else {
+		// Consolidate previously split multi-season series folders that share the same canonical baseTitle.
+		var canonicalID string
+		err := tx.QueryRowContext(ctx, `SELECT i.id
+FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
+WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state IN ('local_confirmed','provider_confirmed') AND st.superseded_by IS NULL
+ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitle, baseTitle).Scan(&canonicalID)
+		if err == nil && canonicalID != "" && canonicalID != current.LocalSeriesID {
+			duplicateID := current.LocalSeriesID
+			if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET series_id=?,structure_revision=structure_revision+1 WHERE library_id=? AND series_id=? AND superseded_by IS NULL`, canonicalID, binding.LibraryID, duplicateID); err != nil {
+				return "", err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET superseded_by=?,structure_revision=structure_revision+1 WHERE library_id=? AND item_id=? AND superseded_by IS NULL`, canonicalID, binding.LibraryID, duplicateID); err != nil {
+				return "", err
+			}
+			current.LocalSeriesID = canonicalID
 		}
 	}
 	var kind, existing string
