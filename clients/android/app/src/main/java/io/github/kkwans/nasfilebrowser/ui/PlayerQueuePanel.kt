@@ -94,8 +94,13 @@ internal fun PlayerQueuePanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(width = 96.dp, height = 54.dp).clip(RoundedCornerShape(12.dp))) {
-                            MediaThumbnail(model, file, Modifier.matchParentSize(), showStatusText = false,
-                                contentScale = ContentScale.Crop)
+                            if (file.path.startsWith("device-file:")) {
+                                val localFile = remember(file.path) { java.io.File(file.path.removePrefix("device-file:")) }
+                                LocalVideoThumbnail(localFile, Modifier.matchParentSize(), ContentScale.Crop)
+                            } else {
+                                MediaThumbnail(model, file, Modifier.matchParentSize(), showStatusText = false,
+                                    contentScale = ContentScale.Crop)
+                            }
                             if (duration != null) Text(duration,
                                 Modifier.align(Alignment.BottomEnd).padding(3.dp)
                                     .clip(RoundedCornerShape(3.dp)).background(FilewayTheme.status.mediaCanvas.copy(alpha = .88f))
