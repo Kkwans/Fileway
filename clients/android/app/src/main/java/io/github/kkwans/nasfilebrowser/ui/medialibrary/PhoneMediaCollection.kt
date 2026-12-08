@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -54,16 +55,20 @@ internal fun PhoneMediaCollectionResult(collection: MediaCatalogCollection, imag
 internal fun PhoneMediaCollectionWorks(name: String, entries: List<MediaPoster>, loading: Boolean,
     problem: MediaProblem?, hasMore: Boolean, imageLoader: ImageLoader, onBack: () -> Unit,
     onAction: (PhoneMediaAction) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val grid = phoneMediaGridSpec(maxWidth)
         val gridState = rememberLazyGridState()
         PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
             onAction(PhoneMediaAction.LoadMore("collection-works"))
         }
         Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar("合集作品", leadingIcon = Art.drawable.fileway_ic_arrow_back,
-                leadingDescription = "返回合集搜索", onLeadingClick = onBack)
-            Text(name, Modifier.fillMaxWidth().padding(horizontal = grid.pageInset), style = PhoneMediaType.pageTitle)
+            FilewayTopAppBar(
+                title = name.ifBlank { "合集作品" },
+                subtitle = if (entries.isNotEmpty()) "共 ${entries.size} 部作品" else null,
+                leadingIcon = Art.drawable.fileway_ic_arrow_back,
+                leadingDescription = "返回",
+                onLeadingClick = onBack,
+            )
             LazyVerticalGrid(columns = GridCells.Fixed(grid.columns), state = gridState, modifier = Modifier.weight(1f).fillMaxSize(),
                 contentPadding = PaddingValues(start = grid.pageInset, end = grid.pageInset, top = grid.pageInset, bottom = FilewaySpace.section),
                 horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content), verticalArrangement = Arrangement.spacedBy(FilewaySpace.page)) {

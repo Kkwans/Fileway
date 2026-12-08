@@ -42,12 +42,12 @@ internal fun FilewayAlertDialog(
     var blurred by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.filewayGlassFrame(),
+        modifier = modifier.filewayGlassFrame(RoundedCornerShape(16.dp)),
         dismissButton = dismissButton,
         icon = icon,
         title = title,
         text = text,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         containerColor = filewayGlassColor(blurred),
         iconContentColor = if (iconContentColor == Color.Unspecified) AlertDialogDefaults.iconContentColor else iconContentColor,
         titleContentColor = if (titleContentColor == Color.Unspecified) AlertDialogDefaults.titleContentColor else titleContentColor,
@@ -55,7 +55,7 @@ internal fun FilewayAlertDialog(
         tonalElevation = 0.dp,
         properties = properties,
         confirmButton = {
-            FilewayDialogGlass { blurred = it }
+            FilewayDialogGlass(bottomAttached = false) { blurred = it }
             FilewayDialogKeyboardFit()
             confirmButton()
         },

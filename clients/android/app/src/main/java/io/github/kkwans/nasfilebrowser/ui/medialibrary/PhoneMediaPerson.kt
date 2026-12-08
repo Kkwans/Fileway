@@ -307,9 +307,7 @@ internal fun PhoneMediaPersonWorks(
                 }
                 if (loading && entries.isNotEmpty()) {
                     item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
+                        PhoneDetailLoading("正在加载更多作品")
                     }
                 }
             }

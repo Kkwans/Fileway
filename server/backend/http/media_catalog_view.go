@@ -705,6 +705,23 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 			card.overview = &value
 		}
 	}
+	if field, ok := filtered.Fields["runtime"]; ok && !field.ExplicitClear && len(field.Values) > 0 {
+		raw := strings.TrimSpace(field.Values[0])
+		digits := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(raw, "分钟"), "min"), "m"))
+		if mins, err := strconv.Atoi(digits); err == nil && mins > 0 {
+			card.Duration = &catalogDuration{Seconds: float64(mins * 60), Basis: "metadata"}
+		}
+	}
+	if card.Duration == nil && c.Kind != "series" {
+		if _, durs, err := v.d.store.MediaLibrary.MetadataDurationsForItem(ctx, v.d.user.ID, library.ID, c.ID); err == nil {
+			for _, ms := range durs {
+				if ms >= 60_000 {
+					card.Duration = &catalogDuration{Seconds: float64(ms) / 1000.0, Basis: "media"}
+					break
+				}
+			}
+		}
+	}
 	card.sortTitle = card.Title
 	if strings.TrimSpace(card.sortTitle) == "" {
 		card.sortTitle = access.fallbackTitle

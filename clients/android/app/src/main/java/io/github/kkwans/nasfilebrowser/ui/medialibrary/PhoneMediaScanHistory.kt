@@ -289,7 +289,7 @@ private fun PhoneMediaScanProgress(
         } finally { fileLoading = false }
     }
     LaunchedEffect(repository, scanId, resultFilter, metadata != null) { if (metadata != null) loadResults() }
-    LaunchedEffect(repository, scanId, fileFilter) { loadFiles() }
+    LaunchedEffect(repository, scanId, fileFilter, scan?.processed) { loadFiles() }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
         try {

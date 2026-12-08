@@ -93,8 +93,26 @@ internal fun PlayerQueuePanel(
                         }.heightIn(min = 80.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(width = 96.dp, height = 54.dp).clip(RoundedCornerShape(12.dp))) {
-                            if (file.path.startsWith("device-file:")) {
+                        Box(Modifier.size(width = 96.dp, height = 54.dp).clip(RoundedCornerShape(10.dp))) {
+                            if (file.path.startsWith("catalog-ep:")) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(
+                                            if (current) FilewayTheme.colors.primary.copy(alpha = 0.22f)
+                                            else Color.White.copy(alpha = 0.08f),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "E${(index + 1).toString().padStart(2, '0')}",
+                                        color = if (current) FilewayTheme.colors.primary else Color.White.copy(alpha = 0.82f),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            } else if (file.path.startsWith("device-file:")) {
                                 val localFile = remember(file.path) { java.io.File(file.path.removePrefix("device-file:")) }
                                 LocalVideoThumbnail(localFile, Modifier.matchParentSize(), ContentScale.Crop)
                             } else {

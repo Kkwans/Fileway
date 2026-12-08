@@ -46,6 +46,9 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
             if (bottomAttached) {
                 it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 it.setDimAmount(0f)
+            } else {
+                it.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                it.setDimAmount(if (enabled) 0.22f else 0.36f)
             }
         }
     }
