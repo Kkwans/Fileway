@@ -290,7 +290,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 val dedupedContinue = remember(state.continuing.entries) {
                     val seenKeys = LinkedHashSet<String>()
                     state.continuing.entries.filter { entry ->
-                        val workKey = entry.item.id.ifBlank { entry.item.title.trim().lowercase() }
+                        val workKey = entry.item.title.trim().lowercase().ifBlank { entry.item.id }
                         seenKeys.add(workKey)
                     }
                 }
@@ -395,16 +395,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                                     style = PhoneMediaType.sectionTitle,
                                                     color = MaterialTheme.colorScheme.onBackground,
                                                 )
-                                                if (state.queryCapabilities?.favorites == true) {
-                                                    TextButton(
-                                                        onClick = { onAction(PhoneMediaAction.ViewFavorites) },
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                                    ) {
-                                                        FilewayIcon(Art.drawable.fileway_ic_bookmark, null, Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("收藏", style = PhoneMediaType.secondary)
-                                                    }
-                                                }
                                                 TextButton(
                                                     onClick = { onAction(PhoneMediaAction.ViewAllCatalog) },
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -495,8 +485,20 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                 items(shortcuts, key = { it.id }) { library ->
                     MediaBrowseTab(library.name, selectedLibrary == library.id) { onLibrary(library.id) }
                 }
-            } else items(state.categories, key = { it.id }) { category ->
-                MediaBrowseTab(category.label, state.selectedCategory == category.id) { onAction(PhoneMediaAction.Category(category.id)) }
+                if (state.canSearchCollections) {
+                    item(key = "collections-shortcut") {
+                        MediaBrowseTab("系列合集", false) { onAction(PhoneMediaAction.Collections) }
+                    }
+                }
+            } else {
+                items(state.categories, key = { it.id }) { category ->
+                    MediaBrowseTab(category.label, state.selectedCategory == category.id) { onAction(PhoneMediaAction.Category(category.id)) }
+                }
+                if (state.canSearchCollections) {
+                    item(key = "collections-shortcut-cat") {
+                        MediaBrowseTab("系列合集", false) { onAction(PhoneMediaAction.Collections) }
+                    }
+                }
             }
         }
         IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },

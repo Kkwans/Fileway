@@ -33,7 +33,7 @@ func (c ContinueCandidate) Revision() string {
 
 const continueCandidatesQuery = `SELECT w.library_id,w.item_id,w.edition_id,w.variant_id,w.source_file_id,
 w.native_stamp,w.session_id,w.file_revision,w.identity_epoch,w.edition_revision,w.mapping_revision,w.reset_revision,w.series_watch_reset_revision,
-w.sequence,w.position_ms,w.duration_ms,w.completed,w.updated_at
+w.sequence,w.position_ms,w.duration_ms,w.completed,w.updated_at,COALESCE(NULLIF(i.series_id,''),w.item_id)
 FROM user_watch_progress w JOIN library l ON l.id=w.library_id
 JOIN item_structure i ON i.library_id=w.library_id AND i.item_id=w.item_id AND i.superseded_by IS NULL
 JOIN library_item li ON li.library_id=w.library_id AND li.id=w.item_id AND li.archived_at IS NULL
@@ -54,22 +54,36 @@ func (store *Store) ListContinueCandidates(ctx context.Context, viewer uint, onl
 	if viewer == 0 || limit < 1 || limit > 100 {
 		return nil, ErrInvalid
 	}
-	rows, err := store.db.QueryContext(ctx, continueCandidatesQuery, viewer, viewer, onlyOwned, before, after, limit)
+	fetchLimit := limit * 4
+	if fetchLimit > 200 {
+		fetchLimit = 200
+	}
+	rows, err := store.db.QueryContext(ctx, continueCandidatesQuery, viewer, viewer, onlyOwned, before, after, fetchLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	result := make([]ContinueCandidate, 0, limit)
+	seenWorks := make(map[string]struct{}, limit)
 	for rows.Next() {
 		var c ContinueCandidate
+		var workGroup string
 		err = rows.Scan(&c.LibraryID, &c.ItemID, &c.EditionID, &c.VariantID, &c.source,
 			&c.stamp, &c.session, &c.fileRevision, &c.identityEpoch, &c.editionRevision, &c.mappingRevision, &c.resetRevision, &c.seriesResetRevision,
-			&c.Sequence, &c.PositionMs, &c.DurationMs, &c.Completed, &c.updatedAt)
+			&c.Sequence, &c.PositionMs, &c.DurationMs, &c.Completed, &c.updatedAt, &workGroup)
 		if err != nil {
 			return nil, err
 		}
+		dedupKey := c.LibraryID + "\x00" + workGroup
+		if _, dup := seenWorks[dedupKey]; dup {
+			continue
+		}
+		seenWorks[dedupKey] = struct{}{}
 		c.variant = c.VariantID
 		result = append(result, c)
+		if len(result) >= limit {
+			break
+		}
 	}
 	return result, rows.Err()
 }
