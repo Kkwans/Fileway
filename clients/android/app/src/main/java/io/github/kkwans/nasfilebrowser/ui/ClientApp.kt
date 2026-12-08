@@ -708,7 +708,7 @@ private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
                     }
                     LinearProgressIndicator(
                         progress = { animatedProgress },
-                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)),
+                        modifier = Modifier.fillMaxWidth().height(5.dp),
                         color = colors.primary,
                         trackColor = colors.surfaceContainerHighest,
                     )
