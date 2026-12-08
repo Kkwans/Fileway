@@ -128,9 +128,25 @@ func Run(ctx context.Context, actor uint, store *medialibrary.Store, coord *medi
 		return resolve(ctx, current)
 	}
 	sink := &persistentSink{coord: coord, actor: actor, lease: lease, checkpoint: &checkpoint}
-	result, err = ScanLocal(ctx, actor, binding, boundResolve, sink, options)
-	if err != nil {
-		return result, err
+	for attempt := 0; attempt < 3; attempt++ {
+		result, err = ScanLocal(ctx, actor, binding, boundResolve, sink, options)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrDirectoryChanged) && !errors.Is(err, ErrFileChanged) {
+			return result, err
+		}
+		// On a live NAS, background writes or mtime jitter during ffprobe can briefly
+		// change a directory stamp; settle briefly and retry enumeration instead of
+		// failing the entire full_cover scan with source_changed.
+		if attempt == 2 {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 500 * time.Millisecond):
+		}
 	}
 	if err := coord.CompleteScanEnumeration(ctx, actor, lease, checkpoint.Sequence); err != nil {
 		return result, err
