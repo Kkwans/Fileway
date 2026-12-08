@@ -513,11 +513,11 @@ internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.
         "IMDb" to PhoneMediaInk.imdbYellow,
         "烂番茄" to PhoneMediaInk.rottenRed,
     ).filter { (source, _) -> selected[source] != null }
-    val fallbackTmdb = if (providers.isEmpty()) ratings.firstOrNull { it.source == "TMDB" } else null
+    val fallbackTmdb = if (providers.isEmpty()) ratings.firstOrNull { it.source == "TMDB" || it.source == "绿联" } else null
     val activeList: List<Pair<String, Pair<Color, MediaRating>>> = if (providers.isNotEmpty()) {
         providers.mapNotNull { (source, dotColor) -> selected[source]?.let { source to (dotColor to it) } }
     } else if (fallbackTmdb != null) {
-        listOf("TMDB" to (MaterialTheme.colorScheme.primary to fallbackTmdb))
+        listOf(fallbackTmdb.source to (MaterialTheme.colorScheme.primary to fallbackTmdb))
     } else emptyList()
     if (activeList.isEmpty()) return
     Surface(
@@ -680,7 +680,7 @@ private fun TabletCinematicDetailHero(
             }
             if (showRatings) {
                 val ratings = phoneMediaDetailRatings(state.ratings).ifEmpty {
-                    state.ratings.filter { it.source == "TMDB" }.take(1)
+                    state.ratings.filter { it.source == "TMDB" || it.source == "绿联" }.take(1)
                 }
                 if (ratings.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -532,11 +532,11 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
             FilewayTopAppBar("绿联影视源", leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
             MediaProblemCard(MediaProblem("无法读取连接", connectionError!!, "重试"), { connectionRefresh++ }, Modifier.padding(20.dp))
         }
-        connection?.configured == true -> Column(Modifier.fillMaxSize()) {
+        connection?.configured == true -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val isPhone = !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail
             if (embedded && onSelectSource != null) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = PhoneMediaSpace.gutterPhone, end = 6.dp).heightIn(min = 56.dp),
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(start = PhoneMediaSpace.gutterPhone, end = 6.dp).heightIn(min = 56.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -561,7 +561,7 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
                     }
                     MediaIconAction(Art.drawable.fileway_ic_settings, "绿联连接设置", { configuring = true })
                     onExit?.let { exit ->
-                        MediaIconAction(io.github.kkwans.nasfilebrowser.R.drawable.media_ic_arrow_counter_clockwise, "返回 Fileway", exit)
+                        MediaIconAction(io.github.kkwans.nasfilebrowser.R.drawable.media_ic_sign_out, "退出影视中心", exit)
                     }
                 }
             } else {

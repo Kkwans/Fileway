@@ -126,8 +126,12 @@ import kotlinx.coroutines.launch
 ) {
     val colors = FilewayTheme.colors
     val shape = RoundedCornerShape(12.dp)
-    Surface(Modifier.fillMaxWidth().clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onOpen),
-        shape = shape, color = colors.surface) {
+    Surface(
+        Modifier.fillMaxWidth().clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onOpen),
+        shape = shape,
+        color = colors.onSurface.copy(alpha = 0.045f),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+    ) {
         Row(Modifier.heightIn(min = 76.dp).padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(44.dp).background(colors.surfaceContainer, MaterialTheme.shapes.medium),

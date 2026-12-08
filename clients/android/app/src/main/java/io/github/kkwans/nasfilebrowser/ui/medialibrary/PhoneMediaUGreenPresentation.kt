@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -37,7 +38,7 @@ import io.github.kkwans.fileway.design.R as Art
     var insecure by remember(connection) { mutableStateOf(connection?.insecureSkipVerify ?: true) }
     val valid = host.isNotBlank() && username.isNotBlank() && (password.isNotBlank() || connection?.configured == true) &&
         port.toIntOrNull() in 1..65535
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         FilewayTopAppBar("连接绿联影视源", leadingIcon = R.drawable.ic_arrow_back,
             leadingDescription = "返回", onLeadingClick = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -57,38 +58,61 @@ import io.github.kkwans.fileway.design.R as Art
                 Text("允许自签名 NAS 证书", style = PhoneMediaType.secondary)
             }
             error?.let { MediaProblemCard(MediaProblem("连接未完成", it), {}) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) },
-                    enabled = !busy && valid) { Text("保存并检查") }
-            }
+            Button(
+                onClick = { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) },
+                enabled = !busy && valid,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) { Text("保存并检查") }
             if (busy) PhoneDetailLoading("正在连接绿联")
         }
     }
 }
 
+private fun formatUGreenScore(score: Double): String = String.format(java.util.Locale.ROOT, "%.1f", score)
+
 internal fun ugreenPoster(video: UGreenVideo): MediaPoster = MediaPoster(
     id = "${video.libraryId}/${video.id}", title = video.name, subtitle = video.year.takeIf { it > 0 }?.toString().orEmpty(),
     poster = video.poster?.let { MediaArtwork(endpoint = it.url) }, backdrop = video.backdrop?.let { MediaArtwork(endpoint = it.url) },
-    primaryRating = video.score.takeIf { it > 0 && it.isFinite() }?.let { MediaRating("ugreen", "绿联", it.toString()) },
+    primaryRating = video.score.takeIf { it > 0 && it.isFinite() }?.let { MediaRating("ugreen", "绿联", formatUGreenScore(it)) },
+    cornerBadge = if (video.type == 2) "剧集" else null,
 )
 
 internal fun ugreenDetailState(scope: String, detail: UGreenDetail, loading: Boolean, error: String?): PhoneMediaDetailState {
     val video = detail.video
+    val isSeries = video.type == 2
     val files = detail.files.sortedWith(compareBy<UGreenFile> { it.episode.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }.thenBy { it.id })
+    val runtimeMinutes = files.firstOrNull { it.durationMs >= 60_000L }?.let { (it.durationMs / 60_000L).toInt() }
+    val metadataLine = listOfNotNull(
+        video.year.takeIf { it > 0 }?.toString(),
+        runtimeMinutes?.let { "${it}分钟" },
+        if (isSeries) "剧集" else "电影",
+    ).joinToString("  ")
+    val fallbackStill = video.backdrop?.let { MediaArtwork(endpoint = it.url) } ?: video.poster?.let { MediaArtwork(endpoint = it.url) }
     return PhoneMediaDetailState(scope, "${video.libraryId}/${video.id}", "",
-        title = video.name, metadata = video.year.takeIf { it > 0 }?.toString().orEmpty(),
+        title = video.name, metadata = metadataLine,
         backdrop = video.backdrop?.let { MediaArtwork(endpoint = it.url) }, poster = video.poster?.let { MediaArtwork(endpoint = it.url) },
-        ratings = listOfNotNull(video.score.takeIf { it > 0 && it.isFinite() }?.let { MediaRating("ugreen", "绿联", it.toString()) }),
+        ratings = listOfNotNull(video.score.takeIf { it > 0 && it.isFinite() }?.let { MediaRating("ugreen", "绿联", formatUGreenScore(it)) }),
         overview = video.introduction.takeIf(String::isNotBlank), canPlay = files.isNotEmpty(), canSelectSources = files.size > 1,
         sourceCount = files.size, sourceSummary = files.size.takeIf { it > 0 }?.let { "$it 个文件" },
-        playLabel = if (detail.progressMs > 0) "继续播放" else "播放",
+        playLabel = when {
+            detail.progressMs > 0 -> "继续播放"
+            isSeries -> "播放第 1 集"
+            else -> "播放"
+        },
         credits = MediaSection(detail.actors.take(12).map { MediaCredit(it.id.toString(), it.name, ugreenActorRole(it),
             portrait = it.avatar?.let { art -> MediaArtwork(endpoint = art.url) }) }),
-        episodes = MediaSection(if (video.type == 2) files.map { file -> MediaEpisode(file.id.toString(),
-            if (file.episode > 0) "第 ${file.episode} 集" else file.name, file.name, ugreenFileSubtitle(video.type, file),
-            progress = if (file.durationMs > 0 && detail.progressFileId == file.id) (detail.progressMs.toFloat() / file.durationMs).coerceIn(0f, 1f) else null) } else emptyList()),
-        episodeSummary = if (video.type == 2) "已收录 ${files.size} 个文件" else null,
+        episodes = MediaSection(if (isSeries) files.map { file -> MediaEpisode(
+            id = file.id.toString(),
+            numberLabel = if (file.episode > 0) "第 ${file.episode} 集" else file.name,
+            title = if (file.episode > 0) "第 ${file.episode} 集" else file.name,
+            subtitle = ugreenFileSubtitle(video.type, file),
+            image = fallbackStill,
+            progress = if (file.durationMs > 0 && detail.progressFileId == file.id) (detail.progressMs.toFloat() / file.durationMs).coerceIn(0f, 1f) else null,
+        ) } else emptyList()),
+        episodeSummary = if (isSeries) "共 ${files.size} 集" else null,
         files = files.map { MediaDetailFile(it.id.toString(), it.name, readableSize(it.size)) },
+        isSeries = isSeries,
         loading = loading, problem = error?.let { MediaProblem("无法读取影视详情", it, "重试") },
         canDownload = false, canOpenPeople = false, canOpenEpisodeDetails = false, canSelectEpisodeSources = false)
 }
