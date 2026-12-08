@@ -141,6 +141,8 @@ func NewHandler(
 	api.Handle("/signup", monkey(signupHandler, ""))
 	api.Handle("/renew", monkey(renewHandler(), ""))
 	api.Handle("/instance", monkey(deviceInstanceHandler, "")).Methods("GET")
+	api.HandleFunc("/app-updates/releases", appUpdatesReleasesHandler).Methods("GET")
+	api.HandleFunc("/app-updates/download", appUpdatesDownloadHandler).Methods("GET")
 	api.Handle("/media-library/v1/scan-support", monkey(mediaScanSupportHandler(mediaScans), "")).Methods("GET")
 	api.Handle("/media-library/v1/provider-status", monkey(mediaProviderStatusHandler(mediaScans), "")).Methods("GET")
 	api.Handle("/media-library/v1/provider-connections", monkey(mediaProviderConnectionsHandler, "")).Methods("GET", "POST")

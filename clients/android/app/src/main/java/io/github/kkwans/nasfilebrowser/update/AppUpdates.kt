@@ -91,8 +91,12 @@ internal class UpdateDownloads(private val context: Context) {
     }
 }
 
-internal class AppUpdates(private val context: Context, private val scope: CoroutineScope,
-    private val installedVersion: String = BuildConfig.VERSION_NAME) {
+internal class AppUpdates(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val installedVersion: String = BuildConfig.VERSION_NAME,
+    private val serverBaseUrl: () -> String? = { null },
+) {
     private val mutable = MutableStateFlow(UpdateState())
     val state = mutable.asStateFlow()
     private val preferences = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
@@ -127,7 +131,7 @@ internal class AppUpdates(private val context: Context, private val scope: Corou
         historyMutable.value = previous.copy(loading = true, message = null)
         historyTask = scope.launch {
             try {
-                val result = ReleaseClient().catalog()
+                val result = ReleaseClient(serverBaseUrl()).catalog()
                 if (revision == historyRevision && mutable.value.update?.release?.tag == target.tag) {
                     catalog = result; historyMutable.value = historyFor(result, target)
                 }
@@ -166,7 +170,7 @@ internal class AppUpdates(private val context: Context, private val scope: Corou
             mutable.value = UpdateState(UpdatePhase.CHECKING)
             try {
                 withContext(Dispatchers.IO) { if (owned != null) clearDownload() }
-                val snapshot = ReleaseClient().catalog()
+                val snapshot = ReleaseClient(serverBaseUrl()).catalog()
                 catalog = snapshot
                 val releases = snapshot.releases
                 check(releases.any { UpdatePolicy.compatible(it, Build.SUPPORTED_ABIS.toList()) != null }) {

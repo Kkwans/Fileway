@@ -13,51 +13,64 @@ import kotlin.coroutines.resumeWithException
 
 internal data class ReleaseCatalog(val releases: List<AppRelease>, val complete: Boolean, val warning: String? = null)
 
-internal class ReleaseClient {
+internal class ReleaseClient(private val serverBaseUrl: String? = null) {
     private val client = OkHttpClient.Builder().cache(null).followRedirects(false).followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
+        .connectTimeout(12, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
     private data class Page(val releases: List<AppRelease>, val hasNext: Boolean, val bytes: Int)
 
     suspend fun catalog(): ReleaseCatalog = withContext(Dispatchers.IO) {
-        val releases = mutableListOf<AppRelease>()
-        try {
-            withTimeout(60_000) {
-                var bytes = 0
-                for (pageNumber in 1..5) {
-                    val result = page(pageNumber, minOf(2 * 1024 * 1024, 8 * 1024 * 1024 - bytes))
-                    releases.addAll(result.releases); bytes += result.bytes
-                    if (!result.hasNext) return@withTimeout ReleaseCatalog(releases.distinctBy { it.tag }, true)
-                }
-                ReleaseCatalog(releases.distinctBy { it.tag }, false, "历史版本较多，发布说明尚未全部读取")
+        val directError = try {
+            val result = withTimeout(30_000) {
+                page(UpdatePolicy.RELEASES + "&page=1", 4 * 1024 * 1024, isGitHub = true)
             }
-        } catch (timeout: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            if (releases.isEmpty()) throw IOException("读取更新信息超时，请稍后重试", timeout)
-            ReleaseCatalog(releases.distinctBy { it.tag }, false, "部分历史说明读取超时，可稍后重试")
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
-            if (releases.isEmpty()) throw error
-            ReleaseCatalog(releases.distinctBy { it.tag }, false, "部分历史说明暂未读取，可稍后重试")
+            return@withContext ReleaseCatalog(result.releases.distinctBy { it.tag }, true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            error
         }
+
+        val base = serverBaseUrl?.trimEnd('/')?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        if (base != null) {
+            try {
+                val proxied = withTimeout(30_000) {
+                    page("$base/api/app-updates/releases", 4 * 1024 * 1024, isGitHub = false)
+                }
+                val rewritten = proxied.releases.map { rel ->
+                    rel.copy(assets = rel.assets.map { asset ->
+                        val encoded = java.net.URLEncoder.encode(asset.url, "UTF-8")
+                        asset.copy(url = "$base/api/app-updates/download?url=$encoded")
+                    })
+                }
+                return@withContext ReleaseCatalog(rewritten.distinctBy { it.tag }, true, "已通过当前服务器中转获取更新")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Fall through and report a clear combined message below.
+            }
+        }
+        throw directError
     }
 
     /** The continuation owns the whole response, including body reads, so cancellation closes it. */
-    private suspend fun page(number: Int, limit: Int): Page {
+    private suspend fun page(url: String, limit: Int, isGitHub: Boolean): Page {
         check(limit > 0) { "更新信息超过读取预算" }
-        val call = client.newCall(Request.Builder().url(UpdatePolicy.RELEASES + "&page=$number")
-            .header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2026-03-10")
-            .header("User-Agent", "Fileway-Android-Update").build())
+        val builder = Request.Builder().url(url).header("User-Agent", "Fileway-Android-Update")
+        if (isGitHub) {
+            builder.header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2026-03-10")
+        }
+        val call = client.newCall(builder.build())
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(IOException("无法连接更新服务，请检查网络后重试", e))
+                    if (continuation.isActive) continuation.resumeWithException(IOException("无法直连 GitHub 且未连接到可用的中转服务器，请检查网络或连接 NAS 后重试", e))
                 }
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         val value = response.use {
-                            check(it.code !in listOf(403, 429)) { "更新服务暂时限制请求，请稍后重试" }
-                            check(it.isSuccessful) { "更新服务暂不可用（${it.code}），请稍后重试" }
+                            check(it.code !in listOf(403, 429)) { "GitHub 匿名请求已达每小时上限，请连接 NAS 服务器自动中转更新或稍后重试" }
+                            check(it.isSuccessful) { "更新服务暂不可用（HTTP ${it.code}），请稍后重试" }
                             val bytes = it.body?.byteStream()?.use { stream ->
                                 val output = ByteArrayOutputStream(); val buffer = ByteArray(8192)
                                 while (continuation.isActive) {

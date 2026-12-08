@@ -147,7 +147,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val cache = CacheController(application, viewModelScope)
     val videoStreamCache get() = cache.playbackStreams
     val downloads = DownloadController(application, viewModelScope)
-    internal val updates = io.github.kkwans.nasfilebrowser.update.AppUpdates(application, viewModelScope)
+    internal val updates = io.github.kkwans.nasfilebrowser.update.AppUpdates(
+        application,
+        viewModelScope,
+        serverBaseUrl = { mutable.value.server.takeIf { it.isNotBlank() } },
+    )
     val uploads = UploadController(application, viewModelScope) { context === it && generation == it.generation }
     val previewImageLoader get() = cache.thumbnailLoader.value
     fun cacheAccount(): String = context?.account?.key.orEmpty()

@@ -79,9 +79,15 @@ internal object UpdatePolicy {
     fun trusted(asset: UpdateAsset, tag: String): Boolean = runCatching {
         val uri = URI(asset.url)
         val path = uri.rawPath?.split('/').orEmpty()
-        asset.id > 0 && asset.size in 1..MAX_APK_BYTES && tagVersion(tag) != null &&
-            Regex("[A-Za-z0-9._-]+\\.[aA][pP][kK]").matches(asset.name) &&
-            uri.scheme == "https" && uri.host == "github.com" && uri.port in listOf(-1, 443) &&
+        if (asset.id <= 0 || asset.size !in 1..MAX_APK_BYTES || tagVersion(tag) == null ||
+            !Regex("[A-Za-z0-9._-]+\\.[aA][pP][kK]").matches(asset.name)) return@runCatching false
+        // Allow NAS server update proxy URL only when its embedded target URL is a trusted official GitHub release asset.
+        if (uri.rawPath?.endsWith("/api/app-updates/download") == true && uri.rawQuery != null) {
+            val targetParam = uri.rawQuery.split('&').firstOrNull { it.startsWith("url=") }?.removePrefix("url=")
+                ?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: return@runCatching false
+            return@runCatching trusted(asset.copy(url = targetParam), tag)
+        }
+        uri.scheme == "https" && uri.host == "github.com" && uri.port in listOf(-1, 443) &&
             uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
             // GitHub owner/repository names are case insensitive. Release tags
             // and asset names retain their exact identity; never lowercase the URL.
