@@ -1355,21 +1355,30 @@ private fun MediaLibraryRow(library: MediaLibrarySummary, enabled: Boolean, onOp
 @Composable
 private fun MediaScanSummaryCard(scan: MediaScan, metadata: MediaMetadataJob?, onOpen: () -> Unit, onReview: () -> Unit,
     onCancel: () -> Unit, onRetry: () -> Unit, enabled: Boolean) {
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onOpen,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilewayIcon(R.drawable.ic_search, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(scan.sourceLabel ?: "最近扫描", style = PhoneMediaType.itemTitle)
+                    Text(scan.sourceLabel ?: "最近扫描", style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${scanStatusLabel(scan.status)} · 已处理 ${scan.processed} 项", style = PhoneMediaType.secondary,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = colors.onSurfaceVariant)
                 }
+                Text("查看详情", style = PhoneMediaType.badge, color = colors.primary)
+                FilewayIcon(R.drawable.media_ic_caret_right, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
             }
             if (scan.status == MediaScanStatus.RUNNING || scan.status == MediaScanStatus.QUEUED) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             metadata?.let { job ->
-                Text("资料补全", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.45f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MediaScanStat("已匹配", job.matched, Modifier.weight(1f))
                     MediaScanStat("待确认", job.review, Modifier.weight(1f))
@@ -1379,23 +1388,33 @@ private fun MediaScanSummaryCard(scan: MediaScan, metadata: MediaMetadataJob?, o
                     if (job.skipped > 0) add("已跳过 ${job.skipped}")
                     if (job.failed > 0) add("失败 ${job.failed}")
                 }.joinToString(" · ")
-                if (secondary.isNotEmpty()) Text(secondary, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (secondary.isNotEmpty()) Text(secondary, style = PhoneMediaType.badge, color = colors.onSurfaceVariant)
             }
-            FilewayButton(onClick = onOpen, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("查看扫描与补全", style = PhoneMediaType.action)
-            }
-            if ((metadata?.review ?: 0) > 0) {
-                FilewayOutlinedButton(onClick = onReview, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("待确认 · ${metadata?.review ?: 0}", style = PhoneMediaType.action)
-                }
-            }
-            if (scan.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.FAILED,
-                    MediaScanStatus.CANCELED, MediaScanStatus.INTERRUPTED)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = if (scan.status == MediaScanStatus.QUEUED || scan.status == MediaScanStatus.RUNNING) onCancel else onRetry,
-                        enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (scan.status == MediaScanStatus.QUEUED || scan.status == MediaScanStatus.RUNNING) "取消扫描" else "重试扫描",
-                            style = PhoneMediaType.action)
+            val hasAction = (metadata?.review ?: 0) > 0 || scan.status in setOf(
+                MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.FAILED,
+                MediaScanStatus.CANCELED, MediaScanStatus.INTERRUPTED,
+            )
+            if (hasAction) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    if ((metadata?.review ?: 0) > 0) {
+                        FilledTonalButton(
+                            onClick = onReview,
+                            enabled = enabled,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                        ) { Text("待确认 · ${metadata?.review ?: 0}", style = MaterialTheme.typography.labelMedium) }
+                    }
+                    if (scan.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.FAILED,
+                            MediaScanStatus.CANCELED, MediaScanStatus.INTERRUPTED)) {
+                        TextButton(
+                            onClick = if (scan.status == MediaScanStatus.QUEUED || scan.status == MediaScanStatus.RUNNING) onCancel else onRetry,
+                            enabled = enabled,
+                            modifier = Modifier.height(36.dp),
+                        ) {
+                            Text(if (scan.status == MediaScanStatus.QUEUED || scan.status == MediaScanStatus.RUNNING) "取消扫描" else "重试扫描",
+                                style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

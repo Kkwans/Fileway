@@ -92,14 +92,14 @@ private fun shortEpisodeNumber(label: String): String {
         Column {
             if (section.entries.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val cardWidth = if (maxWidth >= 600.dp) {
-                    (maxWidth * 0.34f).coerceIn(216.dp, 260.dp)
+                    (maxWidth * 0.28f).coerceIn(176.dp, 224.dp)
                 } else {
-                    (maxWidth * 0.58f).coerceIn(196.dp, 232.dp)
+                    (maxWidth * 0.39f).coerceIn(142.dp, 168.dp)
                 }
                 LazyRow(
                     state = scroll,
                     contentPadding = PaddingValues(horizontal = inset),
-                    horizontalArrangement = Arrangement.spacedBy(if (snapshot.numbers) 10.dp else 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (snapshot.numbers) 10.dp else 10.dp),
                 ) {
                     items(section.entries, key = { it.id }) { episode ->
                         val enabled = !state.busy && snapshot.season == state.selectedSeason &&
@@ -108,55 +108,48 @@ private fun shortEpisodeNumber(label: String): String {
                             EpisodeNumberTile(
                                 episode = episode,
                                 enabled = enabled,
-                                modifier = Modifier.width(56.dp).height(48.dp),
+                                modifier = Modifier.width(56.dp).height(46.dp),
                                 onClick = { action(episodeAction(episode, state)) },
                             )
                         } else {
-                            Surface(
-                                onClick = { action(episodeAction(episode, state)) },
-                                enabled = enabled,
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                                modifier = Modifier.width(cardWidth),
+                            Column(
+                                modifier = Modifier
+                                    .width(cardWidth)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = enabled) { action(episodeAction(episode, state)) },
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Column {
-                                    EpisodeThumbnail(
-                                        episode = episode,
-                                        loader = loader,
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                                        rounded = false,
+                                EpisodeThumbnail(
+                                    episode = episode,
+                                    loader = loader,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                                    rounded = true,
+                                )
+                                Text(
+                                    text = phoneMediaEpisodeTitle(episode.numberLabel, episode.title),
+                                    style = phoneMediaTextStyle(13, 18, FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                episode.overview?.takeIf(String::isNotBlank)?.let {
+                                    Text(
+                                        text = it,
+                                        style = phoneMediaTextStyle(11, 15),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
+                                }
+                                if (!episode.playable) {
+                                    episode.unavailableReason?.let {
                                         Text(
-                                            text = phoneMediaEpisodeTitle(episode.numberLabel, episode.title),
-                                            style = PhoneDetailType.item.copy(fontWeight = FontWeight.SemiBold),
+                                            text = it,
+                                            style = phoneMediaTextStyle(11, 15),
+                                            color = MaterialTheme.colorScheme.error,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        episode.overview?.takeIf(String::isNotBlank)?.let {
-                                            Text(
-                                                text = it,
-                                                style = PhoneDetailType.metadata,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (!episode.playable) {
-                                            episode.unavailableReason?.let {
-                                                Text(
-                                                    text = it,
-                                                    style = PhoneDetailType.metadata,
-                                                    color = MaterialTheme.colorScheme.error,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -196,14 +189,14 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
     val inProgress = progress != null && progress > 0.02f && progress < 0.92f
     val watched = progress != null && progress >= 0.92f
     val containerColor = when {
-        inProgress -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        watched -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+        inProgress -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     }
     val borderColor = if (inProgress) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     }
     val textColor = when {
         inProgress -> MaterialTheme.colorScheme.primary
@@ -379,23 +372,22 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
                 state.episodes.problem?.let { issue -> item(span = { GridItemSpan(maxLineSpan) }) {
                     MediaProblemCard(issue, { action(PhoneMediaAction.Retry("episodes")) }) } }
             } else LazyColumn(state = list, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).weight(1f, fill = false),
-                contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(episodes, key = { it.id }) { episode ->
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val thumbnailWidth = if (maxWidth >= 460.dp) 164.dp else (maxWidth * 0.38f).coerceIn(112.dp, 144.dp)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(
-                                enabled = !state.busy && (episode.playable || canMore),
-                                onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
-                                onLongClickLabel = "剧集操作",
-                                onLongClick = if (canMore) ({ more = episode }) else null,
-                            ),
-                        ) {
+                contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(episodes, key = { _, it -> it.id }) { idx, episode ->
+                    Column(Modifier.fillMaxWidth()) {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val thumbnailWidth = if (maxWidth >= 460.dp) 156.dp else (maxWidth * 0.36f).coerceIn(108.dp, 136.dp)
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .combinedClickable(
+                                        enabled = !state.busy && (episode.playable || canMore),
+                                        onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
+                                        onLongClickLabel = "剧集操作",
+                                        onLongClick = if (canMore) ({ more = episode }) else null,
+                                    )
+                                    .padding(vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
@@ -403,7 +395,7 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         text = phoneMediaEpisodeTitle(episode.numberLabel, episode.title),
-                                        style = PhoneDetailType.item.copy(fontWeight = FontWeight.SemiBold),
+                                        style = PhoneDetailType.item.copy(fontWeight = FontWeight.Medium),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -445,6 +437,9 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
                                     }
                                 }
                             }
+                        }
+                        if (idx < episodes.lastIndex) {
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
                     }
                 }

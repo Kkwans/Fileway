@@ -575,23 +575,31 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
+    private fun isOnWifiNetwork(): Boolean {
+        val cm = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
     private suspend fun resolveSmartNetworkProfile(
         profile: ServerProfile,
         account: AccountRecord,
     ): Triple<ServerProfile, AccountRecord, String>? {
+        val onWifi = isOnWifiNetwork()
         return when (profile.network) {
             ConnectionMode.DIRECT -> {
                 if (!isPrivateLanAddress(profile.address)) return null
-                mutable.value = mutable.value.copy(stage = "正在检测局域网连接")
-                if (isTcpReachable(profile.address, timeoutMs = 1500)) return null
+                // On cellular (not Wi-Fi), private LAN is immediately unreachable — switch to Tailscale with zero wait.
+                if (onWifi && isTcpReachable(profile.address, timeoutMs = 450)) return null
                 val tailnet = findAlternateProfile(profile, ConnectionMode.TAILNET, account.username) ?: return null
                 Triple(tailnet.first, tailnet.second, "当前不在局域网，已自动切换至 Tailscale 连接")
             }
             ConnectionMode.TAILNET -> {
+                if (!onWifi) return null
                 val lan = findAlternateProfile(profile, ConnectionMode.DIRECT, account.username)
                     ?.takeIf { isPrivateLanAddress(it.first.address) } ?: return null
-                mutable.value = mutable.value.copy(stage = "正在检测局域网直连")
-                if (!isTcpReachable(lan.first.address, timeoutMs = 900)) return null
+                if (!isTcpReachable(lan.first.address, timeoutMs = 350)) return null
                 Triple(lan.first, lan.second, "检测到局域网服务可达，已自动切换至内网直连")
             }
         }
@@ -619,18 +627,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             try {
                 closing?.join()
                 val profile = store.save(draft)
-                var waitedForTailnet = false
                 if (profile.network == ConnectionMode.TAILNET) {
                     phase = LoginPhase.EMBEDDED_NETWORK
                     mutable.value = mutable.value.copy(stage = "正在连接 Tailscale 节点")
                     var status = if (restored == null) embeddedNetwork.status() else embeddedNetwork.start()
                     if (restored != null) {
                         networkActivated = true
-                        if (!status.connected) waitedForTailnet = true
                         try {
                             kotlinx.coroutines.withTimeout(20_000) {
                                 while (!status.connected && status.state !in setOf("NeedsLogin", "NeedsMachineAuth", "Error")) {
-                                    delay(200); status = embeddedNetwork.status()
+                                    delay(150); status = embeddedNetwork.status()
                                 }
                             }
                         } catch (_: kotlinx.coroutines.TimeoutCancellationException) { throw IllegalStateException("内嵌节点尚未连接，请检查网络并重试。") }
@@ -638,7 +644,6 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     }
                     networkMutable.value = status
                     if (!status.connected) throw IllegalStateException("请先连接并登录 Tailscale")
-                    if (waitedForTailnet) delay(300)
                 }
                 phase = if (restored != null) LoginPhase.RESTORE else LoginPhase.SIGN_IN
                 mutable.value = mutable.value.copy(stage = if (restored != null) "正在恢复登录" else "正在登录服务器")

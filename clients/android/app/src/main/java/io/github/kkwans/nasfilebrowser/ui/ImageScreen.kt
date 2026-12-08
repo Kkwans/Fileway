@@ -264,7 +264,10 @@ import kotlin.math.abs
                 }
             }
         } else {
-            Scaffold(containerColor = Color.Black) { padding ->
+            Scaffold(
+                containerColor = Color.Black,
+                contentWindowInsets = WindowInsets.safeDrawing,
+            ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).background(Color.Black)) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1,
