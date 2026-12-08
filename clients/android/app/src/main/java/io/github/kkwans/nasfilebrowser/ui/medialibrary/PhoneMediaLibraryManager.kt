@@ -1325,27 +1325,36 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
 @Composable
 private fun MediaLibraryRow(library: MediaLibrarySummary, enabled: Boolean, onOpen: () -> Unit, onHistory: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.surface) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(
+        onClick = onOpen,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Surface(
                 modifier = Modifier.size(38.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(11.dp),
+                shape = RoundedCornerShape(11.dp),
                 color = colors.surfaceContainerHigh,
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     FilewayIcon(R.drawable.media_ic_film_reel, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
                 }
             }
-            Column(Modifier.weight(1f).clickable(enabled = enabled, role = Role.Button, onClick = onOpen).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(library.name, style = PhoneMediaType.body, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(library.name, style = PhoneMediaType.body, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(mediaLibraryRowSubtitle(library), style = PhoneMediaType.secondary,
-                    color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (library.role == MediaLibraryRole.OWNER) TextButton(onClick = onHistory, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            if (library.role == MediaLibraryRole.OWNER) TextButton(onClick = onHistory, enabled = enabled, modifier = Modifier.heightIn(min = 44.dp)) {
                 Text("扫描记录", style = PhoneMediaType.action)
             }
         }

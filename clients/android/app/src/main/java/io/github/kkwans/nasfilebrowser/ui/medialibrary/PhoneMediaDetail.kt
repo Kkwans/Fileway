@@ -665,12 +665,14 @@ private fun DetailHero(
 private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu: Boolean, onMenu: (Boolean) -> Unit,
     onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, modifier: Modifier, overArtwork: Boolean,
     onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null) {
-    Box(modifier.background(if (collapsed) MaterialTheme.colorScheme.background.copy(alpha = 0.88f) else Color.Transparent).statusBarsPadding()) {
-        if (collapsed) FilewayTopAppBar(state.title, leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回",
-            onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
-                DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
-            })
-        else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
+    Column(modifier.background(if (collapsed) MaterialTheme.colorScheme.background else Color.Transparent).statusBarsPadding()) {
+        if (collapsed) {
+            FilewayTopAppBar(state.title, leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回",
+                onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
+                    DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
+                })
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        } else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val ink = if (overArtwork) Color.White else MaterialTheme.colorScheme.onBackground
             val buttonBg = if (overArtwork) Color.Black.copy(alpha = 0.28f) else Color.Transparent
@@ -684,16 +686,23 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
                     border = buttonBorder,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(22.dp), tint = ink)
+                        FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(20.dp), tint = ink)
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(buttonBg),
-                    contentAlignment = Alignment.Center,
+                Surface(
+                    onClick = { onMenu(true) },
+                    modifier = Modifier.size(40.dp),
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = buttonBg,
+                    border = buttonBorder,
                 ) {
-                    DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
+                    Box(contentAlignment = Alignment.Center) {
+                        FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多操作", Modifier.size(20.dp), tint = ink)
+                    }
+                }
+                if (menu) {
+                    DetailMoreMenu(state, true, onMenu, onAction, imageLoader, onTechnical, onRatings, showTrigger = false)
                 }
             }
         }
@@ -713,10 +722,13 @@ private fun DetailFavoriteButton(state: PhoneMediaDetailState, onAction: (PhoneM
 
 @Composable
 private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: (Boolean) -> Unit,
-    onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null) {
+    onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null,
+    showTrigger: Boolean = true) {
     if (state.canChangeUserState || state.canReviewMatch || state.canEditMetadata || state.canDownload || state.canRefreshMetadata || state.canHandoff || state.canSelectSources || onTechnical != null || onRatings != null) Box {
-        IconButton({ onMenu(true) }, Modifier.size(48.dp)) {
-            FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多操作", Modifier.size(24.dp), tint = LocalContentColor.current)
+        if (showTrigger) {
+            IconButton({ onMenu(true) }, Modifier.size(48.dp)) {
+                FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多操作", Modifier.size(24.dp), tint = LocalContentColor.current)
+            }
         }
         if (menu) io.github.kkwans.nasfilebrowser.ui.FileOperationSheet("更多操作", { onMenu(false) }) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {

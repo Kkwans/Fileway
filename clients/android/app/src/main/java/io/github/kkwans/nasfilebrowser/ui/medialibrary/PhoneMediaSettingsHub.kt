@@ -89,7 +89,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
             actions = {
                 if (selected == null && onExit != null) {
                     IconButton(onClick = onExit) {
-                        PhoneMediaIcon(R.drawable.media_ic_sign_out, "退出影视中心")
+                        PhoneMediaIcon(R.drawable.ic_close, "退出影视中心")
                     }
                 }
             },
