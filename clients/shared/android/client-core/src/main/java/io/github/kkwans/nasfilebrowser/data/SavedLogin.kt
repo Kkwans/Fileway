@@ -20,7 +20,8 @@ suspend fun restoreSavedSession(
     try {
         val restored = NasSession.restore(profile, token, account.userId, native)
         saved = restored
-        restored.refreshAuthentication()
+        // Verify directly with the first authenticated read to avoid blocking cold-start
+        // on a serial /api/renew round-trip; expired tokens still trigger 401 recovery below.
         return SavedSession(restored, restored.request("GET", verificationEndpoint))
     } catch (failure: Exception) {
         withContext(NonCancellable) { runCatching { saved?.close() }.onFailure(failure::addSuppressed) }
