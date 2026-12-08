@@ -62,7 +62,8 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
     onOpen: (DownloadRecord) -> Unit, modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
-    var completed by rememberSaveable { mutableStateOf(false) }
+    val all = state.items.filter { it.mediaDownload && it.accountKey == accountKey }
+    var completed by rememberSaveable { mutableStateOf(all.none { !it.complete } && all.any { it.complete }) }
     var openedWork by rememberSaveable { mutableStateOf<String?>(null) }
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selection by remember { mutableStateOf(emptySet<String>()) }
@@ -82,7 +83,6 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
         controller.visible(true, "media-downloads")
         onStopOrDispose { controller.visible(false, "media-downloads") }
     }
-    val all = state.items.filter { it.mediaDownload && it.accountKey == accountKey }
     val records = all.filter { it.complete == completed }
     val works = records.groupBy { it.mediaWorkKey }.toList()
     val selected = records.filter { it.id in selection }
@@ -154,6 +154,11 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
             BoxWithConstraints(Modifier.weight(1f)) {
                 val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
                 val dual = maxWidth >= 840.dp && maxWidth >= (300.dp + 360.dp) * fontScale
+                LaunchedEffect(dual, works.firstOrNull()?.first) {
+                    if (dual && (openedWork == null || works.none { it.first == openedWork }) && works.isNotEmpty()) {
+                        openedWork = works.first().first
+                    }
+                }
                 val expanded = works.firstOrNull { it.first == openedWork }?.second
                 Row(Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.weight(if (dual) .42f else 1f).fillMaxHeight(), contentPadding = PaddingValues(vertical = 8.dp)) {

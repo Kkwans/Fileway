@@ -35,9 +35,14 @@ internal fun PhoneMediaInlineFilters(
     onChange: (PhoneMediaBrowseSelection) -> Unit,
 ) {
     val extended = capabilities?.filters.orEmpty()
+    val horizontalInset = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) {
+        PhoneMediaSpace.gutterTablet
+    } else {
+        PhoneMediaSpace.gutterPhone
+    }
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f))
         .heightIn(max = 320.dp).verticalScroll(rememberScrollState())
-        .padding(horizontal = PhoneMediaSpace.gutterPhone, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        .padding(horizontal = horizontalInset, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if ("identificationSource" in extended) MediaFilterRow("状态", listOf(
             null to "全部", "nfo" to "NFO 识别", "tmdb" to "TMDB 识别", "unmatched" to "未识别"),
             when (value.identificationSource) { MediaCatalogIdentificationSource.NFO -> "nfo"; MediaCatalogIdentificationSource.TMDB -> "tmdb"

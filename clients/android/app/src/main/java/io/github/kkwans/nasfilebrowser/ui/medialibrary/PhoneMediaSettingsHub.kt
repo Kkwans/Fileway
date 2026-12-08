@@ -96,8 +96,31 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
         )
         if (wide) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.width(232.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.width(288.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isLight) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ProfileStatTile("媒体库", "${libraries.size}", Modifier.weight(1f)) { onLibraries() }
+                                ProfileStatTile("在看", "$continueCount", Modifier.weight(1f)) { onBack() }
+                                ProfileStatTile("下载", "$downloadCount", Modifier.weight(1f)) { onDownloads?.invoke() }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (onFavorites != null) {
+                                    ProfileShortcutButton("我的收藏", R.drawable.ic_bookmark, Modifier.weight(1f), onFavorites)
+                                }
+                                if (onDownloads != null) {
+                                    ProfileShortcutButton("我的下载", R.drawable.media_ic_download_simple, Modifier.weight(1f), onDownloads)
+                                }
+                            }
+                        }
+                    }
                     groups.forEach { (title, entries) ->
                         SettingsSection(title) {
                             entries.forEach { entry -> SettingsTextRow(entry.title, selected = entry.page != null && entry.page == active) {
