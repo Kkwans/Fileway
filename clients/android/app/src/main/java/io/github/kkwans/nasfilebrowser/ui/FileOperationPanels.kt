@@ -138,14 +138,9 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                 attributes.y = 0
                 attributes.width = surfaceWidth
                 attributes.height = WindowManager.LayoutParams.WRAP_CONTENT
-                attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                if (bottomAttached) {
-                    attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
-                    attributes.dimAmount = 0f
-                } else {
-                    attributes.flags = attributes.flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
-                    attributes.dimAmount = if (blurred) 0.22f else 0.36f
-                }
+                attributes.flags = attributes.flags and
+                    (WindowManager.LayoutParams.FLAG_BLUR_BEHIND or WindowManager.LayoutParams.FLAG_DIM_BEHIND).inv()
+                attributes.dimAmount = 0f
                 window.attributes = attributes
             }
         }

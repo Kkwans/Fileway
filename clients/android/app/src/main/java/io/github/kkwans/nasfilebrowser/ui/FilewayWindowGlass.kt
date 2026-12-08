@@ -36,20 +36,14 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
         mutableStateOf(Build.VERSION.SDK_INT >= 31 && manager?.isCrossWindowBlurEnabled == true)
     }
     val radius = with(LocalDensity.current) { blurRadius.roundToPx().coerceAtMost(120) }
-    val corner = with(LocalDensity.current) { 12.dp.toPx() }
+    val corner = with(LocalDensity.current) { (if (bottomAttached) 12.dp else 16.dp).toPx() }
     val background = remember(window, corner, bottomAttached) {
         filewayWindowGlassBackground(corner, bottomAttached)
     }
     SideEffect {
         window?.let {
-            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            if (bottomAttached) {
-                it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                it.setDimAmount(0f)
-            } else {
-                it.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                it.setDimAmount(if (enabled) 0.22f else 0.36f)
-            }
+            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND or WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            it.setDimAmount(0f)
         }
     }
     DisposableEffect(window, manager, radius, background) {
@@ -58,6 +52,11 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
         } else {
             val oldBackground = window.decorView.background
             window.setBackgroundDrawable(background)
+            window.decorView.clipToOutline = true
+            if (manager.isCrossWindowBlurEnabled) {
+                enabled = true
+                window.setBackgroundBlurRadius(radius)
+            }
             var attached = true
             val listener = Consumer<Boolean> { available ->
                 if (!attached) return@Consumer
@@ -113,5 +112,9 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
 
 @Composable internal fun filewayGlassColor(blurred: Boolean): ComposeColor {
     val surface = FilewayTheme.colors.surface
-    return surface.copy(alpha = if (!blurred) 1f else if (surface.luminance() > .5f) .78f else .64f)
+    return if (surface.luminance() > .5f) {
+        surface.copy(alpha = if (blurred) .76f else .94f)
+    } else {
+        surface.copy(alpha = if (blurred) .64f else .92f)
+    }
 }
