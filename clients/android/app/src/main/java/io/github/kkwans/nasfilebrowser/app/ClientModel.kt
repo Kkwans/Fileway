@@ -1313,10 +1313,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val item = epDetail.detail.item
         if (item.kind != MediaItemKind.EPISODE) return
         val seasonId = item.parentId?.takeIf(String::isNotBlank) ?: return
-        val seasonRef = selected.ref.copy(itemId = seasonId)
+        val seasonRef = selected.ref.withItemId(seasonId)
         val seasonDetail = (repository.catalogDetail(seasonRef) as? MediaReadResult.Success)?.value as? MediaCatalogDetail.Complete ?: return
         val seriesId = seasonDetail.detail.item.parentId?.takeIf(String::isNotBlank) ?: return
-        val seriesRef = selected.ref.copy(itemId = seriesId)
+        val seriesRef = selected.ref.withItemId(seriesId)
         val page = (repository.episodesById(seriesRef, seasonId, limit = 100) as? MediaReadResult.Success)?.value ?: return
         if (page.items.size < 2) return
         if (!sessionCurrent(bound) || mediaRequest != request) return

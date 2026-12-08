@@ -12,6 +12,8 @@ class MediaCatalogRef internal constructor(
     internal val deviceSession: String,
     val browseGroupId: String? = null,
 ) {
+    fun withItemId(nextItemId: String): MediaCatalogRef =
+        MediaCatalogRef(scope, libraryId, nextItemId, deviceSession, browseGroupId)
     init { requireMediaRouteId(libraryId); requireMediaRouteId(itemId); browseGroupId?.let(::requireMediaRouteId) }
     internal fun requireBound(scope: MediaSessionScope, deviceSession: String) {
         require(this.scope == scope && this.deviceSession == deviceSession) { "影视条目不属于当前会话" }
