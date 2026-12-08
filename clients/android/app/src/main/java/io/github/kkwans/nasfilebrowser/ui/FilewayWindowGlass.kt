@@ -42,8 +42,11 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
     }
     SideEffect {
         window?.let {
-            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND or WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            it.setDimAmount(0f)
+            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            if (bottomAttached) {
+                it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                it.setDimAmount(0f)
+            }
         }
     }
     DisposableEffect(window, manager, radius, background) {

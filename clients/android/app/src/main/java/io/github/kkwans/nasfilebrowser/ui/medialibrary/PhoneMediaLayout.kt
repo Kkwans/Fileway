@@ -133,7 +133,7 @@ internal fun PhoneMediaNavigationLayout(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
-                    FilewayIcon(R.drawable.ic_close, "退出影视中心", Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                    FilewayIcon(R.drawable.media_ic_sign_out, "退出影视中心", Modifier.size(20.dp), tint = colors.onSurfaceVariant)
                     Text("退出", style = PhoneMediaType.badge.copy(fontSize = 10.sp), color = colors.onSurfaceVariant, maxLines = 1)
                 }
             }

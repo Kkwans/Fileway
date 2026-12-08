@@ -218,7 +218,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     } else {
         pipMode || landscapeOrientation || displayMode != PlayerDisplayMode.AUTOMATIC
     }
-    val useTabletTheater = !fullscreen && (embedded || isTabletWindow)
+    val useTabletTheater = !fullscreen && embedded
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
     val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)

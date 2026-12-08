@@ -275,7 +275,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         { sortOpen = true }, tint = headerForeground)
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                         { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
-                    MediaIconAction(R.drawable.ic_close,
+                    MediaIconAction(R.drawable.media_ic_sign_out,
                         "退出影视中心",
                         onExit, tint = headerForeground)
                 }

@@ -321,20 +321,29 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(posterShape)) {
             MediaImage(item.poster, loader, Modifier.fillMaxSize(), framed = false)
             item.primaryRating?.takeIf { showRating }?.let { rating ->
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.Black.copy(alpha = 0.64f),
-                ) {
-                    Text(
-                        mediaPosterRatingLabel(rating),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
-                        color = PhoneMediaInk.ratingAmber,
-                        style = PhoneMediaType.rating,
-                        maxLines = 1,
-                    )
-                }
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent))),
+                )
+                Text(
+                    mediaPosterRatingLabel(rating),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 7.dp)
+                        .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
+                    color = PhoneMediaInk.ratingAmber,
+                    style = PhoneMediaType.rating.copy(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            offset = androidx.compose.ui.geometry.Offset(0f, 1.5f),
+                            blurRadius = 4f,
+                        ),
+                    ),
+                    maxLines = 1,
+                )
             }
             item.cornerBadge?.takeIf(String::isNotBlank)?.let { badge ->
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
