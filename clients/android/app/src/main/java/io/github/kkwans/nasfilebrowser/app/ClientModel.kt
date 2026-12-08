@@ -872,6 +872,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     private var catalogPlayback: CatalogMediaBinding? = null
     private var catalogSelection: CatalogSelection? = null
+    private var catalogEpisodeQueueMap: Map<String, Pair<MediaCatalogRef, String>> = emptyMap()
 
     fun isDeviceVideo(file: ResourceRef): Boolean = deviceVideo?.file?.mediaKey == file.mediaKey
 
@@ -1009,7 +1010,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     internal fun currentCatalogRef(): MediaCatalogRef? = catalogSelection?.variant?.ref
 
     internal fun openCatalogVideo(repository: MediaLibraryRepository, selected: MediaCatalogVariant,
-        fromStart: Boolean = false, checkpoint: MediaCatalogContinue? = null, workTitle: String? = null) {
+        fromStart: Boolean = false, checkpoint: MediaCatalogContinue? = null, workTitle: String? = null,
+        existingQueue: MediaQueue? = null) {
         val bound = context ?: return
         if (catalogRepository?.first !== bound || catalogRepository?.second !== repository ||
             selected.ref.scope != repository.scope) return
@@ -1025,7 +1027,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val display = ResourceRef("", "/@catalog/${selected.ref.libraryId}/${selected.variantId}",
             displayTitle, false, selected.contentType, selected.size)
         catalogSelection = CatalogSelection(repository, selected, fromStart, checkpoint, displayTitle)
-        mutable.value = mutable.value.copy(selected = display, image = null, mediaQueue = null,
+        if (existingQueue == null) catalogEpisodeQueueMap = emptyMap()
+        mutable.value = mutable.value.copy(selected = display, image = null, mediaQueue = existingQueue,
             busy = true, stage = "正在打开片源", error = null, progressStatus = null)
         operation = viewModelScope.launch {
             var acquired: CatalogPlaybackLease? = null
@@ -1085,6 +1088,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 catalogPlayback = CatalogMediaBinding(connection, progress, maintenance, sourceFactory)
                 acquired = null
                 mutable.value = mutable.value.copy(busy = false, stage = "")
+                if (existingQueue == null) {
+                    launch {
+                        populateCatalogEpisodeQueue(bound, repository, selected, request)
+                    }
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (sessionCurrent(bound) && mediaRequest == request) {
@@ -1295,11 +1303,71 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val bound = context ?: return
         openQueued(file, MediaQueue.snapshot(++queueSequence, bound.account.key, file, candidates, source))
     }
+    private suspend fun populateCatalogEpisodeQueue(
+        bound: SessionContext,
+        repository: MediaLibraryRepository,
+        selected: MediaCatalogVariant,
+        request: Long,
+    ) {
+        val epDetail = (repository.catalogDetail(selected.ref) as? MediaReadResult.Success)?.value as? MediaCatalogDetail.Complete ?: return
+        val item = epDetail.detail.item
+        if (item.kind != MediaItemKind.EPISODE) return
+        val seasonId = item.parentId?.takeIf(String::isNotBlank) ?: return
+        val seasonRef = MediaCatalogRef(repository.scope, selected.ref.libraryId, seasonId)
+        val seasonDetail = (repository.catalogDetail(seasonRef) as? MediaReadResult.Success)?.value as? MediaCatalogDetail.Complete ?: return
+        val seriesId = seasonDetail.detail.item.parentId?.takeIf(String::isNotBlank) ?: return
+        val seriesRef = MediaCatalogRef(repository.scope, selected.ref.libraryId, seriesId)
+        val page = (repository.episodesById(seriesRef, seasonId, limit = 100) as? MediaReadResult.Success)?.value ?: return
+        if (page.items.size < 2) return
+        if (!sessionCurrent(bound) || mediaRequest != request) return
+        val refs = LinkedHashMap<String, Pair<MediaCatalogRef, String>>(page.items.size)
+        val queueItems = page.items.map { ep ->
+            val keyPath = "catalog-ep:${ep.ref.libraryId}/${ep.ref.itemId}"
+            val label = if (ep.episodeNumber > 0) {
+                "第 ${ep.episodeNumber} 集" + ep.card.title.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
+            } else {
+                ep.card.title.ifBlank { "剧集" }
+            }
+            refs[keyPath] = ep.ref to label
+            ResourceRef(
+                path = keyPath,
+                wirePath = "/@catalog/${ep.ref.libraryId}/${ep.ref.itemId}",
+                name = label,
+                directory = false,
+                type = "video/mp4",
+                size = 0L,
+            )
+        }
+        val currentPath = "catalog-ep:${selected.ref.libraryId}/${selected.ref.itemId}"
+        val currentItem = queueItems.firstOrNull { it.path == currentPath } ?: return
+        val queue = MediaQueue.snapshot(++queueSequence, "catalog-episodes", currentItem, queueItems, MediaQueueSource.DIRECTORY) ?: return
+        if (!sessionCurrent(bound) || mediaRequest != request) return
+        catalogEpisodeQueueMap = refs
+        mutable.value = mutable.value.copy(mediaQueue = queue)
+    }
+
     fun navigateMedia(index: Int) {
         val current = mutable.value.mediaQueue ?: return
-        if (current.owner != "local-downloads" && current.owner != "local-device" && current.owner != context?.account?.key) return
+        if (current.owner != "local-downloads" && current.owner != "local-device" && current.owner != "catalog-episodes" && current.owner != context?.account?.key) return
         val queue = current.select(index) ?: return
         if (queue.index == mutable.value.mediaQueue?.index) return
+        if (queue.owner == "catalog-episodes") {
+            val bound = context ?: return
+            val repo = catalogRepository?.takeIf { it.first === bound }?.second ?: return
+            val (epRef, epTitle) = catalogEpisodeQueueMap[queue.current.path] ?: return
+            operation?.cancel()
+            mutable.value = mutable.value.copy(busy = true, stage = "正在切换剧集", mediaQueue = queue, error = null)
+            operation = viewModelScope.launch {
+                val variants = (repo.playbackVariants(epRef) as? MediaReadResult.Success)?.value?.items.orEmpty()
+                val chosen = defaultAvailableCatalogVariant(variants)
+                if (chosen != null) {
+                    openCatalogVideo(repo, chosen, fromStart = false, workTitle = epTitle, existingQueue = queue)
+                } else {
+                    mutable.value = mutable.value.copy(busy = false, stage = "", error = "该集暂无可用片源")
+                }
+            }
+            return
+        }
         if (queue.owner == "local-device") {
             val localPath = queue.current.path.removePrefix("device-file:")
             openLocalDeviceMedia(java.io.File(localPath), existingQueue = queue)
