@@ -69,6 +69,7 @@ enum class LibrarySection(val label: String, val title: String) { FAVORITES("收
 
 data class ClientState(
     val startupPending: Boolean = false,
+    val restoreProgress: Float = 0f,
     val connected: Boolean = false, val busy: Boolean = false, val stage: String = "",
     val serverLabel: String = "", val accountName: String = "", val path: String = "/", val wirePath: String = "/", val files: List<ResourceRef> = emptyList(),
     val error: String? = null, val selected: ResourceRef? = null, val image: ResourceRef? = null,
@@ -620,7 +621,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         operation?.cancel(); generation++
         closeSession(); navigation.clear()
         val expected = generation
-        mutable.value = mutable.value.copy(startupPending = automatic, busy = true, stage = if (restored == null) "正在登录服务器" else "正在恢复登录", error = null, selected = null, image = null, mediaQueue = null, previewScope = "", fileLayout = FileLayout.COVER, searchDisplayed = false)
+        mutable.value = mutable.value.copy(startupPending = automatic, restoreProgress = 0.12f, busy = true, stage = if (restored == null) "正在登录服务器" else "正在准备连接", error = null, selected = null, image = null, mediaQueue = null, previewScope = "", fileLayout = FileLayout.COVER, searchDisplayed = false)
         operation = viewModelScope.launch {
             var opened: NasSession? = null
             var phase = LoginPhase.LOCAL_RECORDS
@@ -629,14 +630,18 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 val profile = store.save(draft)
                 if (profile.network == ConnectionMode.TAILNET) {
                     phase = LoginPhase.EMBEDDED_NETWORK
-                    mutable.value = mutable.value.copy(stage = "正在连接 Tailscale 节点")
+                    mutable.value = mutable.value.copy(stage = "正在连接 Tailscale 节点", restoreProgress = 0.28f)
                     var status = if (restored == null) embeddedNetwork.status() else embeddedNetwork.start()
                     if (restored != null) {
                         networkActivated = true
+                        var polls = 0
                         try {
                             kotlinx.coroutines.withTimeout(20_000) {
                                 while (!status.connected && status.state !in setOf("NeedsLogin", "NeedsMachineAuth", "Error")) {
-                                    delay(150); status = embeddedNetwork.status()
+                                    delay(150); polls++
+                                    status = embeddedNetwork.status()
+                                    val p = (0.28f + (polls * 0.02f)).coerceAtMost(0.56f)
+                                    mutable.value = mutable.value.copy(restoreProgress = p)
                                 }
                             }
                         } catch (_: kotlinx.coroutines.TimeoutCancellationException) { throw IllegalStateException("内嵌节点尚未连接，请检查网络并重试。") }
@@ -644,9 +649,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     }
                     networkMutable.value = status
                     if (!status.connected) throw IllegalStateException("请先连接并登录 Tailscale")
+                    mutable.value = mutable.value.copy(stage = "Tailscale 节点已就绪，正在建立通道", restoreProgress = 0.60f)
+                } else {
+                    mutable.value = mutable.value.copy(stage = "正在连接服务器", restoreProgress = 0.45f)
                 }
                 phase = if (restored != null) LoginPhase.RESTORE else LoginPhase.SIGN_IN
-                mutable.value = mutable.value.copy(stage = if (restored != null) "正在恢复登录" else "正在登录服务器")
+                mutable.value = mutable.value.copy(stage = if (restored != null) "正在验证登录状态" else "正在登录服务器", restoreProgress = 0.68f)
                 val prefetchedDir = restored?.let { store.directory(it) }
                 val verifyEndpoint = if (prefetchedDir != null && prefetchedDir.path != "/") {
                     val encoded = prefetchedDir.wirePath.ifEmpty {
@@ -657,16 +665,30 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 var verifiedDirDirectly = prefetchedDir != null && prefetchedDir.path != "/"
                 val saved = restored?.let { target ->
                     suspend fun attemptRestore(endpoint: String): SavedSession {
-                        return try {
-                            restoreSavedSession(store, profile, target, verificationEndpoint = endpoint)
-                        } catch (first: Exception) {
-                            val isAuthError = first is ServiceException && first.status in setOf(401, 403, 404)
-                            if (first is CancellationException || isAuthError) throw first
-                            // Cold-start Wi-Fi/Tailscale routes occasionally fail on the first packet;
-                            // retry once quickly before surfacing a failure.
-                            delay(500)
-                            restoreSavedSession(store, profile, target, verificationEndpoint = endpoint)
+                        val backoffs = if (profile.network == ConnectionMode.TAILNET) {
+                            longArrayOf(400L, 700L, 1000L, 1300L, 1600L)
+                        } else {
+                            longArrayOf(400L)
                         }
+                        var lastError: Exception? = null
+                        for (attempt in 0..backoffs.size) {
+                            try {
+                                return restoreSavedSession(store, profile, target, verificationEndpoint = endpoint)
+                            } catch (err: Exception) {
+                                val isAuthError = err is ServiceException && err.status in setOf(401, 403, 404)
+                                if (err is CancellationException || isAuthError || attempt >= backoffs.size) throw err
+                                lastError = err
+                                val progress = (0.70f + attempt * 0.04f).coerceAtMost(0.86f)
+                                val label = if (profile.network == ConnectionMode.TAILNET) {
+                                    "正在等待 Tailscale 加密隧道就绪 (${attempt + 1}/${backoffs.size})…"
+                                } else {
+                                    "网络波动，正在重新连接…"
+                                }
+                                mutable.value = mutable.value.copy(stage = label, restoreProgress = progress)
+                                delay(backoffs[attempt])
+                            }
+                        }
+                        throw lastError ?: IllegalStateException("暂时无法连接服务器")
                     }
                     try {
                         attemptRestore(verifyEndpoint)
@@ -677,6 +699,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         } else throw dirError
                     }
                 }
+                mutable.value = mutable.value.copy(stage = "正在载入文件库", restoreProgress = 0.92f)
                 opened = saved?.api ?: NasSession.login(profile, username, password)
                 if (generation != expected) return@launch
                 // A restored token is accepted only after an authenticated read.

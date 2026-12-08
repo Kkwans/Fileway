@@ -147,13 +147,7 @@ import java.util.Locale
         CreateFileDialog(model.documentEdits, model::verifyDocumentDirectory)
     }
     if (state.startupPending) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                Text(state.stage.ifBlank { "正在打开文件库" }, style = MaterialTheme.typography.bodyMedium)
-                FilewayTextButton(onClick = model::cancel) { Text("取消") }
-            }
-        }
+        StartupRestoreScreen(state = state, onCancel = model::cancel)
         return
     }
     if (!supportsUnifiedFileSplit) {
@@ -599,3 +593,128 @@ private fun MediaCatalogDestination(model: ClientModel) {
 }
 
 internal fun clock(ms: Long): String { val s = ms.coerceAtLeast(0) / 1000; return if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) }
+
+@Composable
+private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = state.restoreProgress.coerceIn(0.08f, 1f),
+        animationSpec = androidx.compose.animation.core.tween(320),
+        label = "restoreProgress",
+    )
+    val percent = (animatedProgress * 100).toInt().coerceIn(1, 100)
+    val profile = state.profile
+    val networkBadge = when (profile?.network) {
+        io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET -> "Tailscale 隧道"
+        io.github.kkwans.nasfilebrowser.data.ConnectionMode.DIRECT -> "直连"
+        null -> null
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .safeDrawingPadding()
+            .padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(72.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                color = colors.surfaceContainerLow,
+                shadowElevation = 6.dp,
+            ) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.widget.ImageView(ctx).apply {
+                            setImageDrawable(ctx.packageManager.getApplicationIcon(ctx.applicationInfo))
+                            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "栖卷 · Fileway",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    color = colors.onBackground,
+                )
+                if (profile != null) {
+                    val accountLine = listOfNotNull(
+                        profile.name.takeIf(String::isNotBlank),
+                        state.accountName.takeIf(String::isNotBlank),
+                    ).joinToString(" · ")
+                    if (accountLine.isNotBlank()) {
+                        Text(
+                            text = accountLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (networkBadge != null) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                        color = colors.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Text(
+                            text = networkBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                            color = colors.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = colors.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = state.stage.ifBlank { "正在恢复登录…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Text(
+                            text = "$percent%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                            color = colors.primary,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)),
+                        color = colors.primary,
+                        trackColor = colors.surfaceContainerHighest,
+                    )
+                }
+            }
+            FilewayTextButton(onClick = onCancel) { Text("取消并切换服务器") }
+        }
+    }
+}
