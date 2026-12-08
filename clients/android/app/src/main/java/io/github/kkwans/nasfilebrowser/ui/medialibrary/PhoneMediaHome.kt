@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -294,6 +295,12 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         seenKeys.add(workKey)
                     }
                 }
+                var tabSlideDirection by remember { mutableIntStateOf(1) }
+                val activeTabKey = when (page) {
+                    PhoneMediaPage.LIBRARIES -> "lib:${selectedLibrary ?: "all"}"
+                    PhoneMediaPage.CATEGORIES -> "cat:${state.selectedCategory ?: "all"}"
+                    else -> "home"
+                }
                 val swipeTabsModifier = if (page == PhoneMediaPage.LIBRARIES || page == PhoneMediaPage.CATEGORIES) {
                     Modifier.pointerInput(page, libraries, selectedLibrary, state.categories, state.selectedCategory) {
                         var totalDragX = 0f
@@ -304,6 +311,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 val threshold = 72.dp.toPx()
                                 if (kotlin.math.abs(totalDragX) >= threshold) {
                                     val delta = if (totalDragX < 0f) 1 else -1
+                                    tabSlideDirection = delta
                                     if (page == PhoneMediaPage.LIBRARIES) {
                                         val tabIds: List<String?> = listOf(null) + libraries.map { it.id }
                                         val cur = tabIds.indexOf(selectedLibrary).coerceAtLeast(0)
@@ -320,8 +328,22 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         )
                     }
                 } else Modifier
-                LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
+                androidx.compose.animation.AnimatedContent(
+                    targetState = activeTabKey,
                     modifier = Modifier.weight(1f).fillMaxWidth().then(swipeTabsModifier),
+                    transitionSpec = {
+                        val dir = tabSlideDirection
+                        (androidx.compose.animation.slideInHorizontally(tween(220)) { width -> dir * (width / 4) } +
+                            androidx.compose.animation.fadeIn(tween(200)))
+                            .togetherWith(
+                                androidx.compose.animation.slideOutHorizontally(tween(180)) { width -> -dir * (width / 4) } +
+                                    androidx.compose.animation.fadeOut(tween(150)),
+                            )
+                    },
+                    label = "browseTabSlide",
+                ) { _ ->
+                LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
                         top = if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -456,6 +478,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
                         }
                     }
+                }
                 }
             }
             if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)

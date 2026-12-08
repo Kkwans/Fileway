@@ -69,10 +69,11 @@ internal fun PhoneMediaNavigationLayout(
     val window = LocalFilewayWindowLayout.current
     val colors = MaterialTheme.colorScheme
     if (window.useNavigationRail) Row(modifier.fillMaxSize().background(colors.background)) {
-        val railBg = if (colors.background.luminance() > 0.5f) Color(0xFFF6F7F9) else Color(0xFF151618)
+        val isLight = colors.background.luminance() > 0.5f
+        val railBg = if (isLight) colors.surfaceContainerLow else Color(0xFF13151A)
         Column(
             modifier = Modifier
-                .width(76.dp)
+                .width(80.dp)
                 .fillMaxHeight()
                 .background(railBg)
                 .statusBarsPadding()

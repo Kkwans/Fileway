@@ -101,7 +101,7 @@ private data class SeasonEpisodes(val season: String?, val section: MediaSection
                             Text(phoneMediaEpisodeTitle(episode.numberLabel, episode.title), style = PhoneDetailType.item,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             episode.overview?.takeIf(String::isNotBlank)?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             if (!episode.playable) episode.unavailableReason?.let { Text(it, style = PhoneDetailType.metadata,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
@@ -213,8 +213,10 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
                         EpisodeThumbnail(episode, loader, Modifier.width(thumbnailWidth).aspectRatio(16f / 9f))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(phoneMediaEpisodeTitle(episode.numberLabel, episode.title), style = PhoneDetailType.item, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (episode.subtitle.isNotBlank()) Text(episode.subtitle, style = PhoneDetailType.metadata,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             episode.overview?.takeIf(String::isNotBlank)?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                             episode.progress?.let { Text("已看 ${(it.coerceIn(0f, 1f) * 100).toInt()}%", style = PhoneDetailType.metadata,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             if (!episode.playable) episode.unavailableReason?.let { Text(it, style = PhoneDetailType.metadata,

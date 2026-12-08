@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
@@ -71,7 +73,26 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 if (phoneMediaShouldLoadMore(last, count, true, false)) latestAction(PhoneMediaAction.LoadMore("credits"))
             }
         }
+        val detailToneScope = rememberCoroutineScope()
+        var detailHeroTone by remember(state.id) { mutableStateOf<Color?>(null) }
+        val animatedDetailTone by androidx.compose.animation.animateColorAsState(
+            targetValue = detailHeroTone ?: MaterialTheme.colorScheme.background,
+            animationSpec = androidx.compose.animation.core.tween(420),
+            label = "detailHeroTone",
+        )
         BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            val isLightCanvas = MaterialTheme.colorScheme.background.luminance() > 0.5f
+            if (detailHeroTone != null) {
+                Box(
+                    Modifier.fillMaxWidth().height(360.dp).background(
+                        Brush.verticalGradient(
+                            0.0f to animatedDetailTone.copy(alpha = if (isLightCanvas) 0.22f else 0.36f),
+                            0.65f to animatedDetailTone.copy(alpha = if (isLightCanvas) 0.06f else 0.10f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+                )
+            }
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val split = (hasEpisodes || display.showCredits || display.showFiles || state.collections.isNotEmpty()) &&
                 maxWidth >= 840.dp && maxHeight >= 480.dp && maxWidth >= (300.dp + 360.dp) * font.coerceAtMost(1.6f)
@@ -97,8 +118,26 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val canvas = MaterialTheme.colorScheme.background
 
             fun LazyListScope.workItems() {
-                item(key = "hero") { DetailHero(state, imageLoader, heroHeight, inset, fullTitle,
-                    { fullTitle = !fullTitle }) }
+                item(key = "hero") {
+                    DetailHero(
+                        state = state,
+                        imageLoader = imageLoader,
+                        heroHeight = heroHeight,
+                        inset = inset,
+                        fullTitle = fullTitle,
+                        onFullTitle = { fullTitle = !fullTitle },
+                        tabletCard = split,
+                        onArtworkBitmap = { bmp ->
+                            if (detailHeroTone == null) {
+                                detailToneScope.launch {
+                                    detailHeroTone = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                        extractDominantHeroTone(bmp)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
                 if (state.loading) item(key = "loading") { PhoneDetailLoading("正在加载影视详情", Modifier.padding(horizontal = inset)) }
                 state.problem?.let { issue -> item(key = "problem") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset)) } }
@@ -222,10 +261,10 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
 
             if (split) Row(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.width(workWidth).fillMaxHeight(), state = workScroll,
-                    contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) { workItems() }
-                VerticalDivider(Modifier.padding(top = statusTop), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+                    contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { workItems() }
+                VerticalDivider(Modifier.padding(top = 64.dp + statusTop), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState,
-                    contentPadding = PaddingValues(top = 64.dp + statusTop, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     contentItems()
                 }
             } else LazyColumn(Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter), state = listState,
@@ -410,14 +449,69 @@ internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.
 }
 
 @Composable
-private fun DetailHero(state: PhoneMediaDetailState, imageLoader: ImageLoader, heroHeight: Dp, inset: Dp,
-    fullTitle: Boolean, onFullTitle: () -> Unit) {
+private fun DetailHero(
+    state: PhoneMediaDetailState,
+    imageLoader: ImageLoader,
+    heroHeight: Dp,
+    inset: Dp,
+    fullTitle: Boolean,
+    onFullTitle: () -> Unit,
+    tabletCard: Boolean = false,
+    onArtworkBitmap: (android.graphics.Bitmap) -> Unit = {},
+) {
     val canvas = MaterialTheme.colorScheme.background
+    if (tabletCard) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = inset),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val showcaseArt = state.poster ?: state.backdrop
+            val isPoster = state.poster != null
+            Surface(
+                modifier = if (isPoster) Modifier.width(196.dp).aspectRatio(2f / 3f) else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            ) {
+                MediaImage(showcaseArt, imageLoader, Modifier.fillMaxSize(), framed = false, onBitmapLoaded = onArtworkBitmap)
+            }
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (state.titleArtwork != null) {
+                    MediaImage(state.titleArtwork, imageLoader, Modifier.fillMaxWidth(.72f).height(64.dp),
+                        description = state.title, framed = false, scale = androidx.compose.ui.layout.ContentScale.Fit,
+                        fallback = { Text(state.title, style = PhoneDetailType.title, textAlign = androidx.compose.ui.text.style.TextAlign.Center) })
+                } else {
+                    Text(
+                        state.title,
+                        style = PhoneDetailType.title,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = if (fullTitle) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.semantics { heading() }.clickable { onFullTitle() },
+                    )
+                }
+                state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
+                    Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                if (state.metadata.isNotBlank()) {
+                    Text(state.metadata, style = phoneMediaTextStyle(14, 21), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().heightIn(min = heroHeight)) {
+        Box(Modifier.fillMaxWidth().height(heroHeight)) {
             if (state.backdrop != null) {
-                MediaImage(state.backdrop, imageLoader, Modifier.matchParentSize(), framed = false)
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                MediaImage(state.backdrop, imageLoader, Modifier.fillMaxSize(), framed = false, onBitmapLoaded = onArtworkBitmap)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0.00f to Color.Black.copy(alpha = .34f),
                     0.24f to Color.Transparent,
                     0.48f to Color.Transparent,
@@ -428,7 +522,7 @@ private fun DetailHero(state: PhoneMediaDetailState, imageLoader: ImageLoader, h
                 )))
             } else if (state.poster != null) {
                 MediaImage(state.poster, imageLoader, Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
-                    .width(96.dp).aspectRatio(2f / 3f))
+                    .width(96.dp).aspectRatio(2f / 3f), onBitmapLoaded = onArtworkBitmap)
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = inset, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -460,7 +554,7 @@ private fun DetailHero(state: PhoneMediaDetailState, imageLoader: ImageLoader, h
 private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu: Boolean, onMenu: (Boolean) -> Unit,
     onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, modifier: Modifier, overArtwork: Boolean,
     onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null) {
-    Box(modifier.background(if (collapsed) MaterialTheme.colorScheme.background else Color.Transparent).statusBarsPadding()) {
+    Box(modifier.background(if (collapsed) MaterialTheme.colorScheme.background.copy(alpha = 0.88f) else Color.Transparent).statusBarsPadding()) {
         if (collapsed) FilewayTopAppBar(state.title, leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回",
             onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
                 DetailMoreMenu(state, menu, onMenu, onAction, imageLoader, onTechnical, onRatings)
