@@ -1,10 +1,13 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,23 +42,35 @@ internal fun PhoneDetailHeading(title: String, modifier: Modifier = Modifier,
     )
 }
 
-/** Conditional composition cancels the delay immediately when the request finishes. */
+/** Shimmer skeleton placeholder replacing spinning loaders across media pages. */
 @Composable
 internal fun PhoneDetailLoading(label: String, modifier: Modifier = Modifier) {
     var visible by remember(label) { mutableStateOf(false) }
-    LaunchedEffect(label) { delay(280); visible = true }
-    if (visible) Box(
-        modifier
-            .fillMaxWidth()
-            .padding(vertical = 14.dp)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(20.dp),
-            strokeWidth = 2.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+    LaunchedEffect(label) { delay(180); visible = true }
+    if (visible) {
+        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeletonPulse")
+        val alpha by pulse.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.72f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+            ),
+            label = "skeletonAlpha",
         )
+        val tone = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+        Column(
+            modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+                .semantics { contentDescription = label },
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.fillMaxWidth(0.42f).height(14.dp).clip(shape).background(tone))
+            Box(Modifier.fillMaxWidth().height(12.dp).clip(shape).background(tone))
+            Box(Modifier.fillMaxWidth(0.76f).height(12.dp).clip(shape).background(tone))
+        }
     }
 }
 

@@ -14,7 +14,7 @@ fun formatMediaRating(
         (metric == MediaRatingMetric.CRITIC_APPROVAL || metric == MediaRatingMetric.AUDIENCE_APPROVAL)
     val number = if (percentage) value / validScale * 100 else value
     val formatted = if (detailed) detailedRatingNumber(number) else String.format(Locale.ROOT, "%.1f", number)
-    val suffix = if (percentage) "%" else validScale?.let { " / ${plainRatingNumber(it)}" }.orEmpty()
+    val suffix = if (percentage) "%" else ""
     return formatted + suffix
 }
 

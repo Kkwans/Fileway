@@ -184,7 +184,9 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
                     }
                 }, onError = { failed = true })
         }
-        if (showLoading) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp)
+        if (showLoading) {
+            Box(Modifier.fillMaxSize().background(colors.surfaceContainerHigh.copy(alpha = 0.55f)))
+        }
     }
 }
 

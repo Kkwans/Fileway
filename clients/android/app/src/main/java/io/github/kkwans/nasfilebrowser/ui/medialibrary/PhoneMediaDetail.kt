@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -138,7 +139,9 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                         },
                     )
                 }
-                if (state.loading) item(key = "loading") { PhoneDetailLoading("正在加载影视详情", Modifier.padding(horizontal = inset)) }
+                if (state.loading) item(key = "loading") {
+                    DetailContentSkeleton(Modifier.padding(horizontal = inset))
+                }
                 state.problem?.let { issue -> item(key = "problem") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset)) } }
                 if (display.showRatings && phoneMediaDetailRatings(state.ratings).isNotEmpty()) item(key = "ratings-strip") {
@@ -273,7 +276,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
 
             DetailAppBar(state, if (split) true else collapsed, menu, { menu = it }, onAction,
                 imageLoader, Modifier.fillMaxWidth(), overArtwork = !split && workWidth == maxWidth && state.backdrop != null && !collapsed,
-                onTechnical = if (display.showTechnical && state.technical != null) ({ technicalOpen = true }) else null,
+                onTechnical = { technicalOpen = true },
                 onRatings = if (display.showRatings && state.ratings.isNotEmpty()) ({ ratingsOpen = true }) else null)
             if (!split && stickyPlayback && state.canPlay) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 color = canvas, tonalElevation = 0.dp) {
@@ -298,10 +301,67 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                 }
             }
-            if (technicalOpen) io.github.kkwans.nasfilebrowser.ui.FileOperationSheet("技术信息", { technicalOpen = false }) {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    state.technical?.let { technical ->
-                        MediaTechnicalFormatter.lines(technical).forEach { line -> Text(line, style = PhoneMediaType.body) }
+            if (technicalOpen) io.github.kkwans.nasfilebrowser.ui.FileOperationSheet("详细信息", { technicalOpen = false }) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("基本资料", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.primary)
+                        DetailInfoRow("片名", state.title)
+                        state.originalTitle?.takeIf { it.isNotBlank() && it != state.title }?.let {
+                            DetailInfoRow("原名", it)
+                        }
+                        if (state.metadata.isNotBlank()) DetailInfoRow("发行与分类", state.metadata)
+                        if (state.collections.isNotEmpty()) DetailInfoRow("所属系列", state.collections.joinToString(" · "))
+                        state.sourceSummary?.takeIf(String::isNotBlank)?.let { DetailInfoRow("片源概览", it) }
+                    }
+                    if (state.ratings.isNotEmpty()) {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("评分来源", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.primary)
+                            state.ratings.forEach { rating ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(rating.source, style = PhoneMediaType.itemTitle)
+                                        listOfNotNull(rating.metric, rating.count).takeIf { it.isNotEmpty() }?.let {
+                                            Text(it.joinToString(" · "), style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Text(rating.value, style = phoneMediaTextStyle(18, 24, FontWeight.SemiBold, tabularNumerals = true))
+                                }
+                            }
+                        }
+                    }
+                    val techLines = state.technical?.let { MediaTechnicalFormatter.lines(it) }.orEmpty()
+                    if (techLines.isNotEmpty()) {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("视频与音轨参数", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.primary)
+                            techLines.forEach { line ->
+                                val parts = line.split("：", ":", limit = 2)
+                                if (parts.size == 2) DetailInfoRow(parts[0].trim(), parts[1].trim())
+                                else Text(line, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                    if (state.files.isNotEmpty()) {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("媒体文件（${state.files.size}）", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.primary)
+                            state.files.forEach { file ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(file.name, style = PhoneMediaType.secondary.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface)
+                                    if (file.summary.isNotBlank()) {
+                                        Text(file.summary, style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    state.overview?.takeIf(String::isNotBlank)?.let { synopsis ->
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("剧情简介", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.primary)
+                            Text(synopsis, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -366,6 +426,57 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             }
         }
         if (failed) Text("无法打开链接，请确认本机已安装浏览器。", style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun DetailInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = PhoneMediaType.secondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(84.dp),
+        )
+        Text(
+            text = value,
+            style = PhoneMediaType.secondary,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun DetailContentSkeleton(modifier: Modifier = Modifier) {
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "detailSkeleton")
+    val alpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.72f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "detailSkeletonAlpha",
+    )
+    val tone = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp)).background(tone))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(0.32f).height(16.dp).clip(RoundedCornerShape(6.dp)).background(tone))
+            Box(Modifier.fillMaxWidth().height(13.dp).clip(RoundedCornerShape(6.dp)).background(tone))
+            Box(Modifier.fillMaxWidth(0.86f).height(13.dp).clip(RoundedCornerShape(6.dp)).background(tone))
+            Box(Modifier.fillMaxWidth(0.62f).height(13.dp).clip(RoundedCornerShape(6.dp)).background(tone))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            repeat(2) {
+                Box(Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(tone))
+            }
+        }
     }
 }
 
@@ -630,40 +741,11 @@ private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: 
                     onMenu(false); onAction(PhoneMediaAction.Sources(state.sourceItemId ?: state.id))
                 }, Art.drawable.fileway_ic_video)
                 FilewayMenuItem("我的下载", { onMenu(false); onAction(PhoneMediaAction.Downloads) }, Art.drawable.fileway_ic_download)
-                if (onTechnical != null || onRatings != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("详细信息", style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (state.ratings.isNotEmpty()) {
-                                Text(
-                                    state.ratings.joinToString(" · ") { "${it.source} ${it.value}" },
-                                    style = PhoneMediaType.secondary,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            if (state.metadata.isNotBlank()) {
-                                Text(
-                                    state.metadata,
-                                    style = PhoneMediaType.secondary,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (state.files.isNotEmpty()) {
-                                Text(
-                                    state.files.first().summary.ifBlank { state.files.first().name },
-                                    style = PhoneMediaType.badge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
+                if (onTechnical != null || onRatings != null || state.metadata.isNotBlank() || state.files.isNotEmpty()) {
+                    FilewayMenuItem("详细信息", {
+                        onMenu(false)
+                        onTechnical?.invoke() ?: onRatings?.invoke()
+                    }, R.drawable.media_ic_info)
                 }
                 if (state.canHandoff) FilewayMenuItem("在 TV 播放", {
                     onMenu(false); onAction(PhoneMediaAction.Handoff(state.id))
