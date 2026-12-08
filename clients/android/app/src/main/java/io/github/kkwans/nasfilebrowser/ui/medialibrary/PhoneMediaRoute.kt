@@ -826,7 +826,7 @@ internal fun PhoneMediaRoute(
                         onFavorites = { action(PhoneMediaAction.ViewFavorites) },
                         onDownloads = { action(PhoneMediaAction.Downloads) },
                         continueCount = watching.items.size,
-                        downloadCount = downloads.state.collectAsStateWithLifecycle().value.records.count { it.mediaLibraryId.isNotBlank() })
+                        downloadCount = downloads.state.collectAsStateWithLifecycle().value.items.count { it.mediaLibraryId.isNotBlank() })
                 }
                } else if (activeServiceSource == PhoneMediaServiceSource.UGREEN) {
                 Column(contentModifier) {

@@ -150,7 +150,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     internal val updates = io.github.kkwans.nasfilebrowser.update.AppUpdates(
         application,
         viewModelScope,
-        serverBaseUrl = { mutable.value.server.takeIf { it.isNotBlank() } },
+        serverBaseUrl = { mutable.value.profile?.url?.takeIf { it.isNotBlank() } },
     )
     val uploads = UploadController(application, viewModelScope) { context === it && generation == it.generation }
     val previewImageLoader get() = cache.thumbnailLoader.value

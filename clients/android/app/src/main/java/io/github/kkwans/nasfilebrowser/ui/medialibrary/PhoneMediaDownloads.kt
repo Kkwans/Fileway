@@ -296,10 +296,10 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
     val interaction = if (selecting) Modifier.toggleable(allSelected, enabled = !busy, role = Role.Checkbox) { onSelect() }
         else Modifier.clickable(enabled = !busy, onClick = onClick).semantics { stateDescription = if (expanded) "已展开" else "已收起" }
     val status = when {
-        entries.all { it.complete } -> "已下载" to Color(0xFF1F9D55)
+        entries.all { it.complete } -> "已下载" to androidx.compose.ui.graphics.Color(0xFF1F9D55)
         entries.any { it.status == "failed" } -> "下载失败" to colors.error
         entries.any { it.active } -> "下载中" to colors.primary
-        entries.any { it.status == "interrupted" } -> "已中断" to Color(0xFFD97706)
+        entries.any { it.status == "interrupted" } -> "已中断" to androidx.compose.ui.graphics.Color(0xFFD97706)
         entries.all { it.status == "paused" } -> "已暂停" to colors.onSurfaceVariant
         else -> "待查看" to colors.onSurfaceVariant
     }
