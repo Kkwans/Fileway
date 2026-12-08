@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,17 +20,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.ui.FileOperationSheet
 
 private data class SeasonEpisodes(val season: String?, val section: MediaSection<MediaEpisode>, val numbers: Boolean)
+
+private fun shortEpisodeNumber(label: String): String {
+    val cleaned = label.trim()
+        .removePrefix("第")
+        .removeSuffix("集")
+        .trim()
+    return cleaned.ifBlank { label.trim() }
+}
 
 @Composable internal fun PhoneMediaSeasonTabs(state: PhoneMediaDetailState, action: (PhoneMediaAction) -> Unit,
     modifier: Modifier = Modifier) {
@@ -51,8 +63,8 @@ private data class SeasonEpisodes(val season: String?, val section: MediaSection
                         Text(season.label, style = phoneMediaTextStyle(15, 22, if (selected) FontWeight.SemiBold else FontWeight.Medium),
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Box(Modifier.width(20.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent))
+                    Box(Modifier.width(22.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent))
                 }
             }
         }
@@ -79,36 +91,79 @@ private data class SeasonEpisodes(val season: String?, val section: MediaSection
         }
         Column {
             if (section.entries.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val width = (maxWidth * .35f).coerceIn(128.dp, 200.dp)
-                LazyRow(state = scroll, contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val cardWidth = if (maxWidth >= 600.dp) {
+                    (maxWidth * 0.34f).coerceIn(216.dp, 260.dp)
+                } else {
+                    (maxWidth * 0.58f).coerceIn(196.dp, 232.dp)
+                }
+                LazyRow(
+                    state = scroll,
+                    contentPadding = PaddingValues(horizontal = inset),
+                    horizontalArrangement = Arrangement.spacedBy(if (snapshot.numbers) 10.dp else 12.dp),
+                ) {
                     items(section.entries, key = { it.id }) { episode ->
+                        val enabled = !state.busy && snapshot.season == state.selectedSeason &&
+                            (episode.playable || state.canSelectEpisodeSources || state.canOpenEpisodeDetails)
                         if (snapshot.numbers) {
-                            Surface(onClick = { action(episodeAction(episode, state)) },
-                                enabled = !state.busy && snapshot.season == state.selectedSeason && (episode.playable || state.canSelectEpisodeSources || state.canOpenEpisodeDetails),
-                                modifier = Modifier.width(52.dp).heightIn(min = 48.dp).semantics { contentDescription = "${episode.numberLabel}，${episode.title}" },
-                                shape = RoundedCornerShape(PhoneMediaRadius.chip), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                Box(Modifier.padding(6.dp), contentAlignment = Alignment.Center) {
-                                    Text(episode.numberLabel.removePrefix("第 ").removeSuffix(" 集"),
-                                        style = phoneMediaTextStyle(17, 22, FontWeight.Medium, tabularNumerals = true))
+                            EpisodeNumberTile(
+                                episode = episode,
+                                enabled = enabled,
+                                modifier = Modifier.width(56.dp).height(48.dp),
+                                onClick = { action(episodeAction(episode, state)) },
+                            )
+                        } else {
+                            Surface(
+                                onClick = { action(episodeAction(episode, state)) },
+                                enabled = enabled,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                modifier = Modifier.width(cardWidth),
+                            ) {
+                                Column {
+                                    EpisodeThumbnail(
+                                        episode = episode,
+                                        loader = loader,
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                                        rounded = false,
+                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = phoneMediaEpisodeTitle(episode.numberLabel, episode.title),
+                                            style = PhoneDetailType.item.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        episode.overview?.takeIf(String::isNotBlank)?.let {
+                                            Text(
+                                                text = it,
+                                                style = PhoneDetailType.metadata,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (!episode.playable) {
+                                            episode.unavailableReason?.let {
+                                                Text(
+                                                    text = it,
+                                                    style = PhoneDetailType.metadata,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        } else {
-                        Column(Modifier.width(width).clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !state.busy && snapshot.season == state.selectedSeason && (episode.playable || state.canSelectEpisodeSources || state.canOpenEpisodeDetails)) {
-                                action(episodeAction(episode, state))
-                            }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            EpisodeThumbnail(episode, loader, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                            Text(phoneMediaEpisodeTitle(episode.numberLabel, episode.title), style = PhoneDetailType.item,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            episode.overview?.takeIf(String::isNotBlank)?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                            if (!episode.playable) episode.unavailableReason?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
                         }
                     }
                     if (section.loading) item(key = "loading") {
-                        Box(Modifier.width(width).aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(cardWidth).aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         }
                     }
@@ -130,12 +185,134 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
     else -> PhoneMediaAction.OpenItem(episode.id)
 }
 
-@Composable private fun EpisodeThumbnail(episode: MediaEpisode, loader: ImageLoader, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(PhoneMediaRadius.poster))) {
+@Composable private fun EpisodeNumberTile(
+    episode: MediaEpisode,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val progress = episode.progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+    val inProgress = progress != null && progress > 0.02f && progress < 0.92f
+    val watched = progress != null && progress >= 0.92f
+    val containerColor = when {
+        inProgress -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        watched -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = if (inProgress) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    }
+    val textColor = when {
+        inProgress -> MaterialTheme.colorScheme.primary
+        watched -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .semantics { contentDescription = "${episode.numberLabel}，${episode.title}" },
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(0.75.dp, borderColor),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Text(
+                text = shortEpisodeNumber(episode.numberLabel),
+                style = phoneMediaTextStyle(15, 20, if (inProgress) FontWeight.SemiBold else FontWeight.Medium, tabularNumerals = true),
+                color = textColor,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 4.dp),
+            )
+            if (progress != null && progress > 0.01f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun EpisodeThumbnail(
+    episode: MediaEpisode,
+    loader: ImageLoader,
+    modifier: Modifier,
+    rounded: Boolean = true,
+) {
+    val progress = episode.progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+    Box(modifier.then(if (rounded) Modifier.clip(RoundedCornerShape(10.dp)) else Modifier)) {
         MediaImage(episode.image, loader, Modifier.matchParentSize(), framed = false)
-        episode.progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.let { progress ->
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = .18f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary))
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(36.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f)))),
+        )
+        Surface(
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp),
+            shape = RoundedCornerShape(5.dp),
+            color = Color.Black.copy(alpha = 0.62f),
+        ) {
+            Text(
+                text = episode.numberLabel.trim(),
+                color = Color.White,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        if (progress != null && progress > 0.02f) {
+            val statusText = if (progress >= 0.92f) "已看" else "${(progress * 100).toInt()}%"
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp),
+                shape = RoundedCornerShape(5.dp),
+                color = if (progress >= 0.92f) Color.Black.copy(alpha = 0.62f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+            ) {
+                Text(
+                    text = statusText,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.White.copy(alpha = 0.24f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progress)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
             }
         }
     }
@@ -169,60 +346,106 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
             pending = value to if (grid) numbers.firstVisibleItemIndex else list.firstVisibleItemIndex
             onGrid(value)
         } }
+        val canMore = state.canOpenEpisodeDetails || state.canSelectEpisodeSources
         FileOperationSheet("选集", onDismiss, stableHeight = holdHeight,
-            headerDetail = if (!state.episodes.hasMore && episodes.isNotEmpty()) "共${episodes.size}集" else null,
+            headerDetail = if (!state.episodes.hasMore && episodes.isNotEmpty()) "共 ${episodes.size} 集" else null,
             headerActions = {
                 listOf(false to R.drawable.media_ic_list, true to R.drawable.media_ic_squares_four).forEach { (value, icon) ->
-                    IconButton({ mode(value) }, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
-                        .background(if (grid == value) MaterialTheme.colorScheme.surfaceContainerHigh else androidx.compose.ui.graphics.Color.Transparent)
+                    IconButton({ mode(value) }, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (grid == value) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
                         .semantics { selected = grid == value }) {
-                        PhoneMediaIcon(icon, if (value) "数字选集" else "详细列表", Modifier.size(22.dp),
-                            tint = if (grid == value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                        PhoneMediaIcon(icon, if (value) "数字选集" else "详细列表", Modifier.size(20.dp),
+                            tint = if (grid == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }) {
             PhoneMediaSeasonTabs(state, action)
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            if (grid) LazyVerticalGrid(GridCells.Adaptive(48.dp * fontScale), state = numbers,
+            if (grid) LazyVerticalGrid(GridCells.Adaptive(58.dp * fontScale), state = numbers,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).weight(1f, fill = false),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)) {
                 items(episodes, key = { it.id }) { episode ->
-                    Surface(onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
-                        enabled = !state.busy && (episode.playable || state.canSelectEpisodeSources || state.canOpenEpisodeDetails),
-                        modifier = Modifier.heightIn(min = 52.dp).semantics { contentDescription = "${episode.numberLabel}，${episode.title}" },
-                        shape = RoundedCornerShape(5.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
-                            Text(episode.numberLabel.removePrefix("第 ").removeSuffix(" 集"), style = phoneMediaTextStyle(20, 28))
-                        }
-                    }
+                    EpisodeNumberTile(
+                        episode = episode,
+                        enabled = !state.busy && (episode.playable || canMore),
+                        modifier = Modifier.height(50.dp),
+                        onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
+                        onLongClick = if (canMore) ({ more = episode }) else null,
+                    )
                 }
                 if (state.episodes.loading) item(span = { GridItemSpan(maxLineSpan) }) { PhoneDetailLoading("正在读取剧集") }
                 state.episodes.problem?.let { issue -> item(span = { GridItemSpan(maxLineSpan) }) {
                     MediaProblemCard(issue, { action(PhoneMediaAction.Retry("episodes")) }) } }
             } else LazyColumn(state = list, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).weight(1f, fill = false),
-                contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(episodes, key = { it.id }) { episode ->
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val thumbnailWidth = (maxWidth * .39f).coerceIn(72.dp, 160.dp)
-                    Row(Modifier.fillMaxWidth().combinedClickable(
-                        enabled = !state.busy && (episode.playable || state.canSelectEpisodeSources || state.canOpenEpisodeDetails),
-                        onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
-                        onLongClickLabel = "剧集操作", onLongClick = if (state.canOpenEpisodeDetails || state.canSelectEpisodeSources) ({ more = episode }) else null),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                        EpisodeThumbnail(episode, loader, Modifier.width(thumbnailWidth).aspectRatio(16f / 9f))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(phoneMediaEpisodeTitle(episode.numberLabel, episode.title), style = PhoneDetailType.item, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (episode.subtitle.isNotBlank()) Text(episode.subtitle, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            episode.overview?.takeIf(String::isNotBlank)?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-                            episode.progress?.let { Text("已看 ${(it.coerceIn(0f, 1f) * 100).toInt()}%", style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            if (!episode.playable) episode.unavailableReason?.let { Text(it, style = PhoneDetailType.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        val thumbnailWidth = if (maxWidth >= 460.dp) 164.dp else (maxWidth * 0.38f).coerceIn(112.dp, 144.dp)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(
+                                enabled = !state.busy && (episode.playable || canMore),
+                                onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
+                                onLongClickLabel = "剧集操作",
+                                onLongClick = if (canMore) ({ more = episode }) else null,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                EpisodeThumbnail(episode, loader, Modifier.width(thumbnailWidth).aspectRatio(16f / 9f))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = phoneMediaEpisodeTitle(episode.numberLabel, episode.title),
+                                        style = PhoneDetailType.item.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (episode.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = episode.subtitle,
+                                            style = PhoneDetailType.metadata,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    episode.overview?.takeIf(String::isNotBlank)?.let {
+                                        Text(
+                                            text = it,
+                                            style = PhoneDetailType.metadata,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (!episode.playable) {
+                                        episode.unavailableReason?.let {
+                                            Text(
+                                                text = it,
+                                                style = PhoneDetailType.metadata,
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (canMore) {
+                                    IconButton(
+                                        onClick = { more = episode },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        PhoneMediaIcon(R.drawable.ic_more_vert, "更多操作", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
-                    }
                     }
                 }
                 if (state.episodes.loading) item { PhoneDetailLoading("正在读取剧集") }

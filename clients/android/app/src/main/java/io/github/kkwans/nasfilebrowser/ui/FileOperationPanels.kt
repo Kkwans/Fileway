@@ -97,7 +97,7 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
     val hostWidth = hostSize.width.takeIf { it > 0 } ?: with(density) { configuration.screenWidthDp.dp.roundToPx() }
     val hostHeight = hostSize.height.takeIf { it > 0 } ?: with(density) { configuration.screenHeightDp.dp.roundToPx() }
     val horizontalMargin = with(density) { if (bottomAttached) 0.dp.roundToPx() else 24.dp.roundToPx() }
-    val maxWidth = with(density) { (if (bottomAttached) 640.dp else if (sheet) 540.dp else 460.dp).roundToPx() }
+    val maxWidth = with(density) { (if (bottomAttached) 640.dp else if (sheet) 620.dp else 480.dp).roundToPx() }
     val surfaceWidth = (hostWidth - safeLeft - safeRight - horizontalMargin * 2)
         .coerceAtLeast(1)
         .coerceAtMost(maxWidth)
