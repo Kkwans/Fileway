@@ -95,59 +95,83 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 )
             }
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val split = (hasEpisodes || display.showCredits || display.showFiles || state.collections.isNotEmpty()) &&
-                maxWidth >= 840.dp && maxHeight >= 480.dp && maxWidth >= (300.dp + 360.dp) * font.coerceAtMost(1.6f)
-            val workWidth = if (split) (maxWidth * .4f).coerceIn(300.dp * font.coerceAtMost(1.4f), 500.dp)
-                else if (maxWidth >= 840.dp) minOf(maxWidth, 720.dp) else maxWidth
-            val heroHeight = if (state.backdrop != null) (workWidth * 1.12f).coerceAtMost(maxHeight * .72f).coerceAtLeast(240.dp)
-                else if (state.poster != null) 252.dp else 180.dp
-            val activeWorkScroll = if (split) workScroll else listState
+            val isTabletCinematic = maxWidth >= 600.dp && maxHeight >= 480.dp
+            val split = false
+            val workWidth = maxWidth
+            val heroHeight = if (isTabletCinematic) {
+                (maxHeight * 0.56f).coerceIn(360.dp, 500.dp)
+            } else if (state.backdrop != null) {
+                (workWidth * 1.12f).coerceAtMost(maxHeight * .72f).coerceAtLeast(240.dp)
+            } else if (state.poster != null) 252.dp else 180.dp
+            val activeWorkScroll = listState
             val collapseThreshold = with(LocalDensity.current) { (heroHeight * .55f).roundToPx() }
             val collapsed by remember(activeWorkScroll, collapseThreshold) { derivedStateOf {
                 activeWorkScroll.firstVisibleItemIndex > 0 || activeWorkScroll.firstVisibleItemScrollOffset > collapseThreshold
             } }
             val stickyPlayback by remember(listState) { derivedStateOf {
-                listState.firstVisibleItemIndex > 0 && listState.layoutInfo.visibleItemsInfo.none { it.key == "primary-actions" }
+                listState.firstVisibleItemIndex > 0 && listState.layoutInfo.visibleItemsInfo.none { it.key == "primary-actions" || it.key == "hero" }
             } }
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
-            SideEffect { statusIcons(statusOwner, true.takeIf { !split && workWidth == maxWidth && !collapsed && state.backdrop != null }) }
+            SideEffect { statusIcons(statusOwner, true.takeIf { !collapsed && (state.backdrop != null || (isTabletCinematic && state.poster != null)) }) }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val inset = if (split) PhoneMediaSpace.gutterTablet else PhoneMediaSpace.gutterPhone
-            val columns = ((if (split) maxWidth - workWidth - 48.dp else maxWidth - 32.dp) / (56.dp * font)).toInt().coerceIn(1, 6)
+            val inset = if (isTabletCinematic) 32.dp else PhoneMediaSpace.gutterPhone
+            val columns = ((maxWidth - inset * 2) / (56.dp * font)).toInt().coerceIn(1, 6)
             val canvas = MaterialTheme.colorScheme.background
 
             fun LazyListScope.workItems() {
                 item(key = "hero") {
-                    DetailHero(
-                        state = state,
-                        imageLoader = imageLoader,
-                        heroHeight = heroHeight,
-                        inset = inset,
-                        fullTitle = fullTitle,
-                        onFullTitle = { fullTitle = !fullTitle },
-                        tabletCard = split,
-                        onArtworkBitmap = { bmp ->
-                            if (detailHeroTone == null) {
-                                detailToneScope.launch {
-                                    detailHeroTone = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                        extractDominantHeroTone(bmp)
+                    if (isTabletCinematic) {
+                        TabletCinematicDetailHero(
+                            state = state,
+                            imageLoader = imageLoader,
+                            heroHeight = heroHeight,
+                            inset = inset,
+                            showRatings = display.showRatings,
+                            onAction = onAction,
+                            onArtworkBitmap = { bmp ->
+                                if (detailHeroTone == null) {
+                                    detailToneScope.launch {
+                                        detailHeroTone = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                            extractDominantHeroTone(bmp)
+                                        }
                                     }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    } else {
+                        DetailHero(
+                            state = state,
+                            imageLoader = imageLoader,
+                            heroHeight = heroHeight,
+                            inset = inset,
+                            fullTitle = fullTitle,
+                            onFullTitle = { fullTitle = !fullTitle },
+                            tabletCard = false,
+                            onArtworkBitmap = { bmp ->
+                                if (detailHeroTone == null) {
+                                    detailToneScope.launch {
+                                        detailHeroTone = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                            extractDominantHeroTone(bmp)
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
                 if (state.loading) item(key = "loading") {
                     DetailContentSkeleton(Modifier.padding(horizontal = inset))
                 }
                 state.problem?.let { issue -> item(key = "problem") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset)) } }
-                if (display.showRatings && phoneMediaDetailRatings(state.ratings).isNotEmpty()) item(key = "ratings-strip") {
+                if (!isTabletCinematic && display.showRatings && phoneMediaDetailRatings(state.ratings).isNotEmpty()) item(key = "ratings-strip") {
                     DetailThreeRatings(state.ratings, Modifier.padding(horizontal = inset))
                 }
-                item(key = "primary-actions") { DetailPrimaryActions(state, onAction, Modifier.padding(horizontal = inset)) }
+                if (!isTabletCinematic) {
+                    item(key = "primary-actions") { DetailPrimaryActions(state, onAction, Modifier.padding(horizontal = inset)) }
+                }
                 state.userStateProblem?.let { issue -> item(key = "user-state") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("user-state")) }, Modifier.padding(horizontal = inset)) } }
                 state.playProblem?.let { issue -> item(key = "play-problem") { MediaProblemCard(issue,
@@ -557,6 +581,194 @@ internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
     )
+}
+
+@Composable
+private fun TabletCinematicDetailHero(
+    state: PhoneMediaDetailState,
+    imageLoader: ImageLoader,
+    heroHeight: Dp,
+    inset: Dp,
+    showRatings: Boolean,
+    onAction: (PhoneMediaAction) -> Unit,
+    onArtworkBitmap: (android.graphics.Bitmap) -> Unit = {},
+) {
+    val canvas = MaterialTheme.colorScheme.background
+    val heroArt = state.backdrop ?: state.poster
+    Box(Modifier.fillMaxWidth().height(heroHeight)) {
+        if (heroArt != null) {
+            MediaImage(heroArt, imageLoader, Modifier.fillMaxSize(), framed = false, onBitmapLoaded = onArtworkBitmap)
+        } else {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh))
+        }
+        // Left-to-right atmospheric readability scrim (NetEase Filmly / Infuse style)
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0.00f to Color.Black.copy(alpha = 0.72f),
+                    0.46f to Color.Black.copy(alpha = 0.42f),
+                    0.78f to Color.Black.copy(alpha = 0.12f),
+                    1.00f to Color.Transparent,
+                ),
+            ),
+        )
+        // Top status bar + bottom melt into canvas
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.00f to Color.Black.copy(alpha = 0.36f),
+                    0.22f to Color.Transparent,
+                    0.62f to Color.Transparent,
+                    0.86f to canvas.copy(alpha = 0.72f),
+                    1.00f to canvas,
+                ),
+            ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .widthIn(max = 660.dp)
+                .fillMaxWidth()
+                .padding(start = inset, end = inset, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.titleArtwork != null) {
+                MediaImage(
+                    state.titleArtwork,
+                    imageLoader,
+                    Modifier.widthIn(max = 360.dp).height(84.dp),
+                    description = state.title,
+                    framed = false,
+                    scale = androidx.compose.ui.layout.ContentScale.Fit,
+                    fallback = {
+                        Text(
+                            state.title,
+                            style = phoneMediaTextStyle(34, 42, FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            } else {
+                Text(
+                    text = state.title,
+                    style = phoneMediaTextStyle(34, 42, FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
+                Text(
+                    text = it,
+                    style = phoneMediaTextStyle(14, 20, FontWeight.Medium),
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (state.metadata.isNotBlank()) {
+                Text(
+                    text = state.metadata,
+                    style = phoneMediaTextStyle(14, 20, FontWeight.Medium),
+                    color = Color.White.copy(alpha = 0.90f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showRatings) {
+                val ratings = phoneMediaDetailRatings(state.ratings).ifEmpty {
+                    state.ratings.filter { it.source == "TMDB" }.take(1)
+                }
+                if (ratings.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ratings.forEach { rating ->
+                            val dot = when (rating.source) {
+                                "豆瓣" -> PhoneMediaInk.doubanGreen
+                                "IMDb" -> PhoneMediaInk.imdbYellow
+                                "烂番茄" -> PhoneMediaInk.rottenRed
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.45f),
+                                border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+                                    Text(rating.source, style = phoneMediaTextStyle(12, 16, FontWeight.Medium), color = Color.White.copy(alpha = 0.85f))
+                                    Text(rating.value, style = phoneMediaTextStyle(13, 17, FontWeight.Bold, tabularNumerals = true), color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { onAction(PhoneMediaAction.Play(state.id)) },
+                    enabled = state.canPlay && !state.busy,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(48.dp).widthIn(min = 184.dp),
+                    contentPadding = PaddingValues(horizontal = 22.dp),
+                ) {
+                    FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(state.playLabel, style = phoneMediaTextStyle(15, 20, FontWeight.SemiBold))
+                }
+                if (state.canChangeUserState) {
+                    Surface(
+                        onClick = { onAction(PhoneMediaAction.Favorite(state.id, !state.favorite, state.userStateRevision)) },
+                        enabled = !state.userStateBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (state.favorite) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            FilewayIcon(Art.drawable.fileway_ic_bookmark, if (state.favorite) "取消收藏" else "收藏", Modifier.size(21.dp), tint = Color.White)
+                        }
+                    }
+                }
+                if (state.canDownload) {
+                    Surface(
+                        onClick = { onAction(if (state.isSeries) PhoneMediaAction.DownloadSeason else PhoneMediaAction.DownloadItem) },
+                        enabled = !state.downloadBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            FilewayIcon(Art.drawable.fileway_ic_download, "下载", Modifier.size(21.dp), tint = Color.White)
+                        }
+                    }
+                }
+            }
+            state.resumeProgress?.takeIf { it > 0f && it < 1f }?.let { progress ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.width(184.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.28f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary))
+                    }
+                    Text(
+                        listOfNotNull(state.resumeLabel, "${(progress * 100).toInt()}%").joinToString(" · "),
+                        style = phoneMediaTextStyle(12, 16, FontWeight.Medium),
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

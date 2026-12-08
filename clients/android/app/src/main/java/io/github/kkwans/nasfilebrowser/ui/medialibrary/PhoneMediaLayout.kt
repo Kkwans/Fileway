@@ -70,15 +70,15 @@ internal fun PhoneMediaNavigationLayout(
     val colors = MaterialTheme.colorScheme
     if (window.useNavigationRail) Row(modifier.fillMaxSize().background(colors.background)) {
         val isLight = colors.background.luminance() > 0.5f
-        val railBg = if (isLight) colors.surfaceContainerLow else Color(0xFF13151A)
+        val railBg = if (isLight) Color(0xFFEDF1F7) else Color(0xFF12141A)
         Column(
             modifier = Modifier
-                .width(80.dp)
+                .width(84.dp)
                 .fillMaxHeight()
                 .background(railBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(vertical = 12.dp, horizontal = 8.dp),
+                .padding(vertical = 14.dp, horizontal = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

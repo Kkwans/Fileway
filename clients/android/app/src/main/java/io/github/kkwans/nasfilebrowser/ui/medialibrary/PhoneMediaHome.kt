@@ -184,7 +184,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val headerForeground = if (hasHeroSection) lerp(Color.White, MaterialTheme.colorScheme.onBackground, scrollCollapse)
                 else MaterialTheme.colorScheme.onBackground
             val headerBarBg = if (hasHeroSection) canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f)) else Color.Transparent
-            val statusTop = if (page == PhoneMediaPage.HOME) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val shortLandscape = maxHeight < 480.dp
             val heroHeight = when {
                 shortLandscape -> 168.dp
@@ -215,7 +215,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 Row(
                     Modifier.fillMaxWidth()
                         .background(headerBarBg)
-                        .then(if (page == PhoneMediaPage.HOME) Modifier.statusBarsPadding() else Modifier)
+                        .statusBarsPadding()
                         .padding(start = spec.pageInset, end = 6.dp)
                         .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
