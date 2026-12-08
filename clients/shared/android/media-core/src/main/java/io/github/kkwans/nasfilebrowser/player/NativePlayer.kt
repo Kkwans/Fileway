@@ -346,6 +346,18 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         if (android.os.Build.VERSION.SDK_INT >= 35) viewport?.video?.setDesiredHdrHeadroom(value)
     }
 
+    private var currentUsesTexture = false
+    private fun bindVideoOutput(player: ExoPlayer, target: PlayerViewport) {
+        target.setUseTextureSurface(currentUsesTexture)
+        if (currentUsesTexture) {
+            player.clearVideoSurfaceView(target.video)
+            player.setVideoTextureView(target.sdrTexture)
+        } else {
+            player.clearVideoTextureView(target.sdrTexture)
+            player.setVideoSurfaceView(target.video)
+        }
+    }
+
     fun attach(view: ViewGroup) {
         if (released) return
         detach()
@@ -356,12 +368,16 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         if (android.os.Build.VERSION.SDK_INT >= 35) target.video.setDesiredHdrHeadroom(requestedVideoHeadroom)
         target.textAppearance(subtitleAppearance)
         target.subtitles(layer)
-        engine?.let { target.videoSize(it.videoSize.width, it.videoSize.height, it.videoSize.pixelWidthHeightRatio); it.setVideoSurfaceView(target.video) }
+        engine?.let { target.videoSize(it.videoSize.width, it.videoSize.height, it.videoSize.pixelWidthHeightRatio); bindVideoOutput(it, target) }
         trace.record(PlaybackTraceAction.ATTACH)
     }
     fun detach(view: PlayerViewport) { if (viewport === view) detach() }
     fun detach() {
-        viewport?.let { engine?.clearVideoSurfaceView(it.video); it.subtitles(null) }
+        viewport?.let {
+            engine?.clearVideoSurfaceView(it.video)
+            engine?.clearVideoTextureView(it.sdrTexture)
+            it.subtitles(null)
+        }
         viewport = null
         trace.record(PlaybackTraceAction.DETACH)
     }
@@ -380,6 +396,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         picture: VideoPictureAdjustments?, pictureTransition: Boolean, requestSdr: Boolean = false, sdrUseGl: Boolean = false) {
         if (released) return
         require(!sdrUseGl || requestSdr)
+        currentUsesTexture = requestSdr
         val sdrFailure = sdrToneMappingMutable.value.takeIf { pictureTransition && it.phase == SdrToneMappingPhase.FAILED }
         disposeMedia()
         requestedSdrMutable.value = requestSdr
@@ -722,7 +739,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 if (current() && mutable.value.audioDecoder == decoderName) mutable.value = mutable.value.copy(audioDecoder = "未知")
             }
         })
-        viewport?.let { player.setVideoSurfaceView(it.video) }
+        viewport?.let { bindVideoOutput(player, it) }
         player.setPlaybackSpeed(session.preferredRate)
         val item = MediaItem.Builder().setUri(url).apply {
             if (url.substringBefore('?').endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)

@@ -10,6 +10,8 @@ import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.media3.common.util.UnstableApi
@@ -36,6 +38,7 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     private val content = AspectRatioFrameLayout(context).apply { setAspectRatio(16f / 9f) }
     private val pictureSubtitles = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
     val video = SurfaceView(context)
+    val sdrTexture = TextureView(context).apply { visibility = View.GONE }
     val text = SubtitleView(context)
     val stageText = SubtitleView(context)
     private var subtitles: MediaSubtitleLayer? = null
@@ -87,6 +90,7 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
         clipToPadding = true
         addView(content, LayoutParams(-1, -1, Gravity.CENTER))
         content.addView(video, LayoutParams(-1, -1))
+        content.addView(sdrTexture, LayoutParams(-1, -1))
         addView(pictureSubtitles, LayoutParams(-1, -1))
         pictureSubtitles.addView(text, LayoutParams(-1, -1))
         addView(stageText, LayoutParams(-1, -1))
@@ -163,6 +167,10 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
             it.onVisibleBounds = { bounds -> authoredBounds = bounds; updateSubtitleOffset() }
         }
         showCues(emptyList())
+    }
+    fun setUseTextureSurface(useTexture: Boolean) {
+        video.visibility = if (useTexture) View.GONE else View.VISIBLE
+        sdrTexture.visibility = if (useTexture) View.VISIBLE else View.GONE
     }
     fun resizeMode(mode: Int) {
         require(mode in listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_FILL, AspectRatioFrameLayout.RESIZE_MODE_ZOOM))
