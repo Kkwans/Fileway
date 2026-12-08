@@ -51,7 +51,7 @@ private val mediaDestinations = listOf(
     MediaDestination("home", "首页", Art.drawable.fileway_ic_home),
     MediaDestination("libraries", "媒体库", Art.drawable.fileway_ic_library),
     MediaDestination("categories", "分类", Art.drawable.fileway_ic_layout_cover),
-    MediaDestination("settings", "设置", Art.drawable.fileway_ic_settings),
+    MediaDestination("settings", "我的", R.drawable.ic_person),
 )
 
 /** One navigation region; its width is removed before the content computes columns. */

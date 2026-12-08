@@ -44,7 +44,9 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     libraries: List<MediaLibrarySummary>, onLibrary: (String) -> Unit, homeState: MediaCatalogHomeState?,
     preferences: PhoneMediaPreferences?, canManageLibraries: Boolean, canConfigureProvider: Boolean,
     onPlaybackSettings: (() -> Unit)?, onDownloadSettings: (() -> Unit)?, onMembers: ((String) -> Unit)?,
-    onScanHistory: ((String) -> Unit)?, onExit: (() -> Unit)? = null) {
+    onScanHistory: ((String) -> Unit)?, onExit: (() -> Unit)? = null,
+    onFavorites: (() -> Unit)? = null, onDownloads: (() -> Unit)? = null,
+    continueCount: Int = 0, downloadCount: Int = 0) {
     val managed = remember(libraries, canManageLibraries) {
         if (canManageLibraries) libraries.filter { it.role == MediaLibraryRole.OWNER } else emptyList()
     }
@@ -80,7 +82,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     val hubCanvas = if (isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
     Column(Modifier.fillMaxSize().background(hubCanvas).imePadding()) {
         PhoneMediaTopAppBar(
-            if (!wide && selected != null) selected.title else "设置",
+            if (!wide && selected != null) selected.title else "我的",
             leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
             leadingDescription = "返回",
             onLeadingClick = if (!wide && selected != null) ::back else null,
@@ -119,7 +121,31 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 if (selected == null) {
                     Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        // Personal Hub Overview & Primary Shortcuts (My Favorites, My Downloads, Watch Stats)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ProfileStatTile("媒体库", "${libraries.size}", Modifier.weight(1f)) { onLibraries() }
+                                    ProfileStatTile("在看", "$continueCount", Modifier.weight(1f)) { onBack() }
+                                    ProfileStatTile("本机下载", "$downloadCount", Modifier.weight(1f)) { onDownloads?.invoke() }
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (onFavorites != null) {
+                                        ProfileShortcutButton("我的收藏", R.drawable.ic_bookmark, Modifier.weight(1f), onFavorites)
+                                    }
+                                    if (onDownloads != null) {
+                                        ProfileShortcutButton("我的下载", R.drawable.media_ic_download_simple, Modifier.weight(1f), onDownloads)
+                                    }
+                                }
+                            }
+                        }
                         groups.forEach { (title, entries) ->
                             SettingsSection(title) {
                                 entries.forEach { entry -> SettingsTextRow(entry.title) {
@@ -304,6 +330,54 @@ private fun SettingsSortableRow(title: String, checked: Boolean, canMoveUp: Bool
         }
         IconButton(onClick = { onMove(1) }, enabled = enabled && canMoveDown, modifier = Modifier.size(48.dp)) {
             PhoneMediaIcon(R.drawable.media_ic_arrow_down, "下移$title", Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun ProfileStatTile(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.onSurface,
+            )
+            Text(label, style = PhoneMediaType.badge, color = colors.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ProfileShortcutButton(label: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.primary.copy(alpha = 0.09f),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.primary.copy(alpha = 0.28f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PhoneMediaIcon(icon, null, Modifier.size(18.dp), tint = colors.primary)
+            Text(label, style = PhoneMediaType.action, color = colors.primary, maxLines = 1)
         }
     }
 }

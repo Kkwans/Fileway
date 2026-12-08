@@ -204,78 +204,174 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
 @Composable
 private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selected: Boolean, busy: Boolean, speed: Long?,
     onSelect: () -> Unit, onOpen: () -> Unit, onMenu: () -> Unit, onPause: () -> Unit, onResume: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     val interaction = if (selecting) Modifier.toggleable(selected, enabled = !busy, role = Role.Checkbox) { onSelect() }
         else Modifier.clickable(enabled = !busy) {
             if (item.localUri.isNotBlank() && (item.complete || item.downloaded > 0)) onOpen() else onMenu()
         }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 23.dp)) {
-        Row(Modifier.fillMaxWidth().then(interaction).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy)
-            Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集" else item.name,
-                    style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (item.mediaEpisodeNumber > 0) Text(item.name, style = PhoneMediaType.secondary,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(mediaDownloadStatus(item), style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!item.complete) Text(buildString {
-                    append("${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)}")
-                    speed?.takeIf { it > 0 }?.let { append(" · ${readableSize(it)}/s") }
-                }, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (!selecting) {
-                if (item.complete) TextButton(onOpen, enabled = !busy && item.localUri.isNotBlank()) { Text("播放") }
-                else if (item.status in setOf("queued", "running", "paused", "interrupted", "failed")) {
-                    IconButton(if (item.active) onPause else onResume, enabled = !busy) {
-                        PhoneMediaIcon(if (item.active) R.drawable.media_ic_pause else R.drawable.media_ic_play,
-                            if (item.active) "暂停下载" else "继续下载")
+    val displayTitle = if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集"
+        else item.mediaWorkTitle.ifBlank { item.name.substringBeforeLast('.') }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+    ) {
+        Column(Modifier.fillMaxWidth().then(interaction).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        displayTitle,
+                        style = PhoneMediaType.itemTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val metaText = if (item.complete) {
+                        val sizeStr = if (item.expectedSize > 0) readableSize(item.expectedSize) else readableSize(item.downloaded)
+                        "已下载 · $sizeStr"
+                    } else {
+                        buildString {
+                            append(mediaDownloadStatus(item))
+                            append(" · ${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)}")
+                            speed?.takeIf { it > 0 }?.let { append(" · ${readableSize(it)}/s") }
+                        }
+                    }
+                    Text(
+                        metaText,
+                        style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!selecting) {
+                    if (item.complete) {
+                        FilledTonalIconButton(
+                            onClick = onOpen,
+                            enabled = !busy && item.localUri.isNotBlank(),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            PhoneMediaIcon(R.drawable.media_ic_play_fill, "播放", Modifier.size(16.dp))
+                        }
+                    } else if (item.status in setOf("queued", "running", "paused", "interrupted", "failed")) {
+                        FilledTonalIconButton(
+                            onClick = if (item.active) onPause else onResume,
+                            enabled = !busy,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            PhoneMediaIcon(
+                                if (item.active) R.drawable.media_ic_pause else R.drawable.media_ic_play,
+                                if (item.active) "暂停下载" else "继续下载",
+                                Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    IconButton(onMenu, enabled = !busy, modifier = Modifier.size(36.dp)) {
+                        PhoneMediaIcon(R.drawable.media_ic_dots_three_vertical, "下载操作", Modifier.size(18.dp))
                     }
                 }
-                IconButton(onMenu, enabled = !busy) { PhoneMediaIcon(R.drawable.media_ic_dots_three_vertical, "下载操作") }
+            }
+            if (!item.complete && item.expectedSize > 0) {
+                LinearProgressIndicator(
+                    progress = { (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)),
+                )
+            } else if (!item.complete && item.active && item.expectedSize < 0) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)))
+            }
+            if (item.error.isNotBlank()) {
+                Text(item.error, style = PhoneMediaType.badge, color = colors.error)
             }
         }
-        if (!item.complete && item.expectedSize > 0) LinearProgressIndicator(
-            { (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) },
-            Modifier.fillMaxWidth().height(2.dp))
-        else if (!item.complete && item.active && item.expectedSize < 0) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-        if (item.error.isNotBlank()) Text(item.error, Modifier.padding(vertical = 6.dp), style = PhoneMediaType.secondary,
-            color = MaterialTheme.colorScheme.error)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
 @Composable private fun MediaDownloadWork(entries: List<DownloadRecord>, selecting: Boolean, selection: Set<String>, expanded: Boolean, busy: Boolean,
     onClick: () -> Unit, onSelect: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     val first = entries.first()
     val poster = entries.firstOrNull { it.mediaPosterPath.isNotBlank() }?.mediaPosterPath
     val allSelected = entries.all { it.id in selection }
     val interaction = if (selecting) Modifier.toggleable(allSelected, enabled = !busy, role = Role.Checkbox) { onSelect() }
         else Modifier.clickable(enabled = !busy, onClick = onClick).semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-    Row(Modifier.fillMaxWidth().then(interaction).padding(horizontal = 23.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (selecting) Checkbox(allSelected, onCheckedChange = null, enabled = !busy)
-        Box(Modifier.size(84.dp, 118.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
-            if (poster != null) AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else PhoneMediaIcon(R.drawable.media_ic_film_reel, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(first.mediaWorkTitle.ifBlank { first.name }, style = PhoneMediaType.sectionTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val status = when {
-                entries.all { it.complete } -> "已下载"
-                entries.any { it.status == "failed" } -> "部分下载失败"
-                entries.any { it.active } -> "正在下载"
-                entries.any { it.status == "interrupted" } -> "下载中断"
-                entries.all { it.status == "paused" } -> "已暂停"
-                else -> "状态待查看"
+    val status = when {
+        entries.all { it.complete } -> "已下载" to Color(0xFF1F9D55)
+        entries.any { it.status == "failed" } -> "下载失败" to colors.error
+        entries.any { it.active } -> "下载中" to colors.primary
+        entries.any { it.status == "interrupted" } -> "已中断" to Color(0xFFD97706)
+        entries.all { it.status == "paused" } -> "已暂停" to colors.onSurfaceVariant
+        else -> "待查看" to colors.onSurfaceVariant
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = androidx.compose.foundation.BorderStroke(
+            if (expanded) 1.dp else 0.5.dp,
+            if (expanded) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().then(interaction).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selecting) Checkbox(allSelected, onCheckedChange = null, enabled = !busy)
+            Box(
+                Modifier.size(72.dp, 102.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (poster != null && File(poster).exists()) {
+                    AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    PhoneMediaIcon(R.drawable.media_ic_film_reel, null, Modifier.size(26.dp), tint = colors.onSurfaceVariant)
+                }
             }
-            Text(if (entries.any { it.mediaEpisodeNumber > 0 }) "${entries.size} 集 · $status" else status,
-                style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
-            val total = if (entries.any { it.expectedSize < 0 }) "总大小未知" else readableSize(entries.sumOf { it.expectedSize })
-            Text("${readableSize(downloaded)} / $total",
-                style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },
+                    style = PhoneMediaType.itemTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = status.second.copy(alpha = 0.12f),
+                    ) {
+                        Text(
+                            status.first,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            style = PhoneMediaType.badge,
+                            color = status.second,
+                        )
+                    }
+                    if (entries.any { it.mediaEpisodeNumber > 0 }) {
+                        Text(
+                            "共 ${entries.size} 集",
+                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+                val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
+                val total = if (entries.any { it.expectedSize < 0 }) "大小未知" else readableSize(entries.sumOf { it.expectedSize })
+                Text(
+                    if (entries.all { it.complete }) "占用空间 $total" else "${readableSize(downloaded)} / $total",
+                    style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            if (!selecting) {
+                PhoneMediaIcon(
+                    if (expanded) R.drawable.media_ic_caret_up else R.drawable.media_ic_caret_down,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
         }
-        if (!selecting) PhoneMediaIcon(if (expanded) R.drawable.media_ic_caret_up else R.drawable.media_ic_caret_down,
-            null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

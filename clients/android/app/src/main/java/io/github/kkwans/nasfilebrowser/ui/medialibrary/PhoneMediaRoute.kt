@@ -822,7 +822,11 @@ internal fun PhoneMediaRoute(
                         canConfigureProvider = providerConfigAvailable, onPlaybackSettings = onPlaybackSettings, onDownloadSettings = { downloadDirectory = true },
                         onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
                         onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null,
-                        onExit = onExit)
+                        onExit = onExit,
+                        onFavorites = { action(PhoneMediaAction.ViewFavorites) },
+                        onDownloads = { action(PhoneMediaAction.Downloads) },
+                        continueCount = watching.items.size,
+                        downloadCount = downloads.state.collectAsStateWithLifecycle().value.records.count { it.mediaLibraryId.isNotBlank() })
                 }
                } else if (activeServiceSource == PhoneMediaServiceSource.UGREEN) {
                 Column(contentModifier) {
