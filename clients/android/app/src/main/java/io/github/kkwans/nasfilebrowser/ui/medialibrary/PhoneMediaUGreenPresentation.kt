@@ -78,7 +78,13 @@ internal fun ugreenPoster(video: UGreenVideo): MediaPoster = MediaPoster(
     cornerBadge = if (video.type == 2) "剧集" else null,
 )
 
-internal fun ugreenDetailState(scope: String, detail: UGreenDetail, loading: Boolean, error: String?): PhoneMediaDetailState {
+internal fun ugreenDetailState(
+    scope: String,
+    detail: UGreenDetail,
+    loading: Boolean,
+    error: String?,
+    fallbackVideo: UGreenVideo? = null,
+): PhoneMediaDetailState {
     val video = detail.video
     val isSeries = video.type == 2
     val files = detail.files.sortedWith(compareBy<UGreenFile> { it.episode.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }.thenBy { it.id })
@@ -88,11 +94,14 @@ internal fun ugreenDetailState(scope: String, detail: UGreenDetail, loading: Boo
         runtimeMinutes?.let { "${it}分钟" },
         if (isSeries) "剧集" else "电影",
     ).joinToString("  ")
-    val fallbackStill = video.backdrop?.let { MediaArtwork(endpoint = it.url) } ?: video.poster?.let { MediaArtwork(endpoint = it.url) }
+    val resolvedPoster = (video.poster ?: fallbackVideo?.poster)?.let { MediaArtwork(endpoint = it.url) }
+    val resolvedBackdrop = (video.backdrop ?: fallbackVideo?.backdrop)?.let { MediaArtwork(endpoint = it.url) } ?: resolvedPoster
+    val fallbackStill = resolvedBackdrop ?: resolvedPoster
+    val score = video.score.takeIf { it > 0 && it.isFinite() } ?: fallbackVideo?.score?.takeIf { it > 0 && it.isFinite() }
     return PhoneMediaDetailState(scope, "${video.libraryId}/${video.id}", "",
         title = video.name, metadata = metadataLine,
-        backdrop = video.backdrop?.let { MediaArtwork(endpoint = it.url) }, poster = video.poster?.let { MediaArtwork(endpoint = it.url) },
-        ratings = listOfNotNull(video.score.takeIf { it > 0 && it.isFinite() }?.let { MediaRating("ugreen", "绿联", formatUGreenScore(it)) }),
+        backdrop = resolvedBackdrop, poster = resolvedPoster,
+        ratings = listOfNotNull(score?.let { MediaRating("ugreen", "绿联", formatUGreenScore(it)) }),
         overview = video.introduction.takeIf(String::isNotBlank), canPlay = files.isNotEmpty(), canSelectSources = files.size > 1,
         sourceCount = files.size, sourceSummary = files.size.takeIf { it > 0 }?.let { "$it 个文件" },
         playLabel = when {

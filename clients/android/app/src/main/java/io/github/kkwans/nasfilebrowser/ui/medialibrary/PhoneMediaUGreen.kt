@@ -71,6 +71,7 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     onSwitchTab: ((String) -> Unit)? = null,
     onSelectSource: ((PhoneMediaServiceSource) -> Unit)? = null,
     onExit: (() -> Unit)? = null,
+    onSubrouteChanged: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -306,6 +307,9 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
     BackHandler { back() }
 
     val current = detail
+    val inSubroute = configuring || detailVideoId != null || current != null || searching || creditsOpen
+    LaunchedEffect(inSubroute) { onSubrouteChanged(inSubroute) }
+    DisposableEffect(Unit) { onDispose { onSubrouteChanged(false) } }
     val showingHome = !configuring && detailVideoId == null && !searching && !connectionLoading && connection?.configured == true
     val immersiveDetail = current != null && !creditsOpen && !configuring
     val needsStatusBarPadding = when {
@@ -350,7 +354,10 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
         }
         current != null && creditsOpen -> UGreenCredits(current, imageLoader, ::back)
         current != null -> {
-            val state = ugreenDetailState(session.owner, current, detailLoading, detailError)
+            val fallbackVideo = remember(current.video.libraryId, current.video.id, allVideos, videos) {
+                (allVideos + videos).firstOrNull { it.libraryId == current.video.libraryId && it.id == current.video.id }
+            }
+            val state = ugreenDetailState(session.owner, current, detailLoading, detailError, fallbackVideo = fallbackVideo)
             PhoneMediaDetail(state, imageLoader, onAction = { action ->
                 when (action) {
                     PhoneMediaAction.Back -> back()

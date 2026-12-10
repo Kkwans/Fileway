@@ -64,10 +64,17 @@ internal fun PhoneMediaNavigationLayout(
     showSourceSwitcher: Boolean = false,
     activeSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
     onSelectSource: (PhoneMediaServiceSource) -> Unit = {},
+    showChrome: Boolean = true,
     content: @Composable (Modifier) -> Unit,
 ) {
     val window = LocalFilewayWindowLayout.current
     val colors = MaterialTheme.colorScheme
+    if (!showChrome) {
+        Box(modifier.fillMaxSize().background(colors.background).navigationBarsPadding()) {
+            content(Modifier.fillMaxSize())
+        }
+        return
+    }
     if (window.useNavigationRail) Row(modifier.fillMaxSize().background(colors.background)) {
         val isLight = colors.background.luminance() > 0.5f
         val railBg = if (isLight) Color(0xFFEDF1F7) else Color(0xFF12141A)

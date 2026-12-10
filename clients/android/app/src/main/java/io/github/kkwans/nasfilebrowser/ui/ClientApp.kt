@@ -651,7 +651,7 @@ private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
                     val accountLine = listOfNotNull(
                         profile.name.takeIf(String::isNotBlank),
                         state.accountName.takeIf(String::isNotBlank),
-                    ).joinToString(" · ")
+                    ).distinct().joinToString(" · ")
                     if (accountLine.isNotBlank()) {
                         Text(
                             text = accountLine,

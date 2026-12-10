@@ -166,7 +166,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 }
                 state.problem?.let { issue -> item(key = "problem") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset)) } }
-                if (!isTabletCinematic && display.showRatings && phoneMediaDetailRatings(state.ratings).isNotEmpty()) item(key = "ratings-strip") {
+                if (!isTabletCinematic && display.showRatings && state.ratings.isNotEmpty()) item(key = "ratings-strip") {
                     DetailThreeRatings(state.ratings, Modifier.padding(horizontal = inset))
                 }
                 if (!isTabletCinematic) {
@@ -520,6 +520,35 @@ internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.
         listOf(fallbackTmdb.source to (MaterialTheme.colorScheme.primary to fallbackTmdb))
     } else emptyList()
     if (activeList.isEmpty()) return
+    if (activeList.size == 1) {
+        val (source, pair) = activeList.first()
+        val (dotColor, rating) = pair
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = listOfNotNull(source, rating.metric, rating.value, rating.count).joinToString("，")
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dotColor.copy(alpha = 0.92f)))
+                    Text(source, style = phoneMediaTextStyle(13, 18, androidx.compose.ui.text.font.FontWeight.Medium), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(rating.value, style = phoneMediaTextStyle(17, 22, androidx.compose.ui.text.font.FontWeight.Bold, tabularNumerals = true), color = MaterialTheme.colorScheme.onSurface)
+                    rating.metric?.takeIf(String::isNotBlank)?.let {
+                        Text(it, style = phoneMediaTextStyle(11, 14), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
+        return
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(PhoneMediaRadius.card),
@@ -877,7 +906,16 @@ private fun DetailHero(
 private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu: Boolean, onMenu: (Boolean) -> Unit,
     onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, modifier: Modifier, overArtwork: Boolean,
     onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null) {
-    Column(modifier.background(if (collapsed) MaterialTheme.colorScheme.background else Color.Transparent).statusBarsPadding()) {
+    val topScrim = if (!collapsed && overArtwork) {
+        Modifier.background(
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.46f),
+                0.7f to Color.Black.copy(alpha = 0.16f),
+                1f to Color.Transparent,
+            ),
+        )
+    } else Modifier.background(if (collapsed) MaterialTheme.colorScheme.background else Color.Transparent)
+    Column(modifier.then(topScrim).statusBarsPadding()) {
         if (collapsed) {
             FilewayTopAppBar(state.title, leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回",
                 onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
@@ -887,8 +925,8 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
         } else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val ink = if (overArtwork) Color.White else MaterialTheme.colorScheme.onBackground
-            val buttonBg = if (overArtwork) Color.Black.copy(alpha = 0.28f) else Color.Transparent
-            val buttonBorder = if (overArtwork) androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f)) else null
+            val buttonBg = if (overArtwork) Color.Black.copy(alpha = 0.46f) else Color.Transparent
+            val buttonBorder = if (overArtwork) androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)) else null
             CompositionLocalProvider(LocalContentColor provides ink) {
                 Surface(
                     onClick = { onAction(PhoneMediaAction.Back) },

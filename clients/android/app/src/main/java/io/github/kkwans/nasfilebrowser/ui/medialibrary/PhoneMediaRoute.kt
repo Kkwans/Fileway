@@ -801,6 +801,7 @@ internal fun PhoneMediaRoute(
             val navRootModifier = Modifier.fillMaxSize().background(
                 if (mediaTab == "settings") settingsCanvas else MaterialTheme.colorScheme.background
             )
+            var ugreenSubrouteActive by remember(session.owner) { mutableStateOf(false) }
             PhoneMediaNavigationLayout(
                 selected = mediaTab,
                 onSelect = { target ->
@@ -813,6 +814,7 @@ internal fun PhoneMediaRoute(
                 showSourceSwitcher = ugreenConfigured,
                 activeSource = activeServiceSource,
                 onSelectSource = selectServiceSource,
+                showChrome = !(activeServiceSource == PhoneMediaServiceSource.UGREEN && mediaTab != "settings" && ugreenSubrouteActive),
             ) { contentModifier ->
                if (mediaTab == "settings") {
                 Column(contentModifier.background(settingsCanvas).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
@@ -847,6 +849,7 @@ internal fun PhoneMediaRoute(
                         onSwitchTab = { mediaTab = it },
                         onSelectSource = selectServiceSource,
                         onExit = onExit,
+                        onSubrouteChanged = { ugreenSubrouteActive = it },
                     )
                 }
                } else Column(

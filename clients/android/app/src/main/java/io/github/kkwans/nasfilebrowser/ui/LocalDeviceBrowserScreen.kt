@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -887,16 +888,18 @@ internal fun LocalDeviceBrowserScreen(
     }
 
     if (useRail) {
+        val isLightCanvas = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        val railSurface = if (isLightCanvas) Color(0xFFEDF1F7) else Color(0xFF12141A)
         Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             NavigationRail(
                 modifier = Modifier.fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(railSurface)
                     .statusBarsPadding()
                     .navigationBarsPadding(),
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = railSurface,
                 windowInsets = WindowInsets(0, 0, 0, 0),
             ) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(14.dp))
                 LocalWorkspaceTab.entries.forEach { tab ->
                     NavigationRailItem(
                         selected = activeTab == tab,
@@ -1110,7 +1113,7 @@ private fun LocalStoragePermissionPrompt(onRequest: () -> Unit) {
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        FilewayIcon(R.drawable.ic_storage, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                        FilewayIcon(R.drawable.ic_folder, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Text("需要本机文件访问权限", style = MaterialTheme.typography.titleMedium)
