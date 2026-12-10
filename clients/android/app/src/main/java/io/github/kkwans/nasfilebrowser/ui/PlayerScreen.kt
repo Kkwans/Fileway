@@ -218,7 +218,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     } else {
         pipMode || landscapeOrientation || displayMode != PlayerDisplayMode.AUTOMATIC
     }
-    val useTabletTheater = !fullscreen && embedded
+    val useTabletTheater = !fullscreen && (embedded || isTabletWindow)
+    val useHostChrome = useTabletTheater && embedded
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
     val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
@@ -457,8 +458,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     SideEffect { view.keepScreenOn = state.playing }
     val registerDarkCanvas = LocalFilewayDarkCanvasOwner.current
     val darkCanvasToken = remember { Any() }
-    DisposableEffect(registerDarkCanvas, darkCanvasToken, embedded, fullscreen, useTabletTheater) {
-        registerDarkCanvas(darkCanvasToken, !embedded && (fullscreen || !useTabletTheater))
+    DisposableEffect(registerDarkCanvas, darkCanvasToken, embedded, fullscreen, useHostChrome) {
+        registerDarkCanvas(darkCanvasToken, !embedded && (fullscreen || !useHostChrome))
         onDispose { registerDarkCanvas(darkCanvasToken, false) }
     }
     val registerTabletFullscreen = LocalFilewayDetailFullscreenOwner.current
@@ -474,7 +475,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         PlayerWindowBars(
             window,
             fullscreen && !exploration,
-            fullscreen || !useTabletTheater || hostIsDark,
+            fullscreen || !useHostChrome || hostIsDark,
         )
     }
     DisposableEffect(context, onToggleFullscreen, isTabletWindow) {
@@ -484,16 +485,16 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                 owner?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         }
     }
-    val activeThemeScheme = if (useTabletTheater) hostColors else pageColors
+    val activeThemeScheme = if (useHostChrome) hostColors else pageColors
     val activeContentColor = when {
         fullscreen -> FilewayTheme.status.mediaContent
-        useTabletTheater -> hostColors.onBackground
+        useHostChrome -> hostColors.onBackground
         else -> pageColors.onBackground
     }
     io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaTheme(
         activeThemeScheme,
         fullscreen,
-        harmoniousHostScheme = useTabletTheater,
+        harmoniousHostScheme = useHostChrome,
     ) {
         CompositionLocalProvider(LocalContentColor provides activeContentColor, LocalPlayerHdrFeedback provides
             (state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界")) {
@@ -964,12 +965,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     .background(
                         when {
                             fullscreen -> FilewayTheme.status.mediaCanvas
-                            useTabletTheater -> hostColors.background
+                            useHostChrome -> hostColors.background
                             else -> pageColors.background
                         },
                     ),
             ) {
-                if (!fullscreen && !useTabletTheater) {
+                if (!fullscreen && !useHostChrome) {
                     PlayerAmbient(artwork.atmosphere, state.playing && gestureForeground, Modifier.fillMaxSize())
                 }
                 BoxWithConstraints(
@@ -1009,8 +1010,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
-                                color = hostColors.surface,
-                                border = BorderStroke(1.dp, hostColors.outlineVariant.copy(alpha = 0.6f)),
+                                color = if (useHostChrome) hostColors.surface else pageColors.surface.copy(alpha = 0.42f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (useHostChrome) hostColors.outlineVariant.copy(alpha = 0.6f)
+                                    else Color.White.copy(alpha = 0.14f),
+                                ),
                             ) {
                                 Column(
                                     Modifier.fillMaxWidth().padding(12.dp),
@@ -1069,11 +1074,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
                                     },
                                 )
-                                HorizontalDivider(color = hostColors.outlineVariant.copy(alpha = 0.55f))
+                                HorizontalDivider(
+                                    color = if (useHostChrome) hostColors.outlineVariant.copy(alpha = 0.55f)
+                                    else Color.White.copy(alpha = 0.12f),
+                                )
                                 FilewaySessionNotice(model)
                             }
 
-                            val standaloneCinema = !embedded && theaterAvailableWidth >= 900.dp
+                            val standaloneCinema = !embedded && theaterAvailableWidth >= 800.dp
                             if (standaloneCinema) {
                                 Row(
                                     Modifier
@@ -1096,7 +1104,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             client.previewScope,
                                             state,
                                             activeOutput,
-                                            harmoniousSurface = true,
+                                            harmoniousSurface = useHostChrome,
                                         )
                                     }
                                     LazyColumn(
@@ -1113,7 +1121,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                 controlsEnabled,
                                                 audio = { touch(); sheet = PlayerSheet.AUDIO },
                                                 subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
-                                                harmoniousSurface = true,
+                                                harmoniousSurface = useHostChrome,
                                             )
                                         }
                                         queue?.takeIf { it.hasNext }?.let { snapshot ->
@@ -1125,7 +1133,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                 ) {
                                                     Text("接下来", style = MaterialTheme.typography.titleSmall)
-                                                    Text("${upcoming.size} 项", style = FilewayTheme.text.metadata, color = hostColors.onSurfaceVariant)
+                                                    Text("${upcoming.size} 项", style = FilewayTheme.text.metadata, color = activeThemeScheme.onSurfaceVariant)
                                                 }
                                             }
                                             itemsIndexed(upcoming, key = { _, next -> next.mediaKey }) { offset, next ->
@@ -1136,7 +1144,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                             model.navigateMedia(snapshot.index + offset + 1); touch()
                                                         },
                                                     contentPadding = 8.dp,
-                                                    harmoniousSurface = true,
+                                                    harmoniousSurface = useHostChrome,
                                                 ) {
                                                     Row(
                                                         Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -1152,7 +1160,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                         PlayerFileName(
                                                             next.name,
                                                             style = FilewayTheme.text.fileName,
-                                                            color = hostColors.onSurface,
+                                                            color = activeThemeScheme.onSurface,
                                                             modifier = Modifier.weight(1f),
                                                         )
                                                     }
@@ -1185,7 +1193,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     state,
                                                     activeOutput,
                                                     modifier = Modifier.weight(1f),
-                                                    harmoniousSurface = true,
+                                                    harmoniousSurface = useHostChrome,
                                                 )
                                                 PlayerTrackInformation(
                                                     state,
@@ -1193,7 +1201,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     audio = { touch(); sheet = PlayerSheet.AUDIO },
                                                     subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
                                                     modifier = Modifier.weight(1f),
-                                                    harmoniousSurface = true,
+                                                    harmoniousSurface = useHostChrome,
                                                 )
                                             }
                                         } else {
@@ -1204,14 +1212,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     client.previewScope,
                                                     state,
                                                     activeOutput,
-                                                    harmoniousSurface = true,
+                                                    harmoniousSurface = useHostChrome,
                                                 )
                                                 PlayerTrackInformation(
                                                     state,
                                                     controlsEnabled,
                                                     audio = { touch(); sheet = PlayerSheet.AUDIO },
                                                     subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
-                                                    harmoniousSurface = true,
+                                                    harmoniousSurface = useHostChrome,
                                                 )
                                             }
                                         }
@@ -1225,7 +1233,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
                                                 Text("接下来", style = MaterialTheme.typography.titleSmall)
-                                                Text("${upcoming.size} 项", style = FilewayTheme.text.metadata, color = hostColors.onSurfaceVariant)
+                                                Text("${upcoming.size} 项", style = FilewayTheme.text.metadata, color = activeThemeScheme.onSurfaceVariant)
                                             }
                                         }
                                         itemsIndexed(upcoming, key = { _, next -> next.mediaKey }) { offset, next ->
@@ -1236,7 +1244,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                         model.navigateMedia(snapshot.index + offset + 1); touch()
                                                     },
                                                 contentPadding = 8.dp,
-                                                harmoniousSurface = true,
+                                                harmoniousSurface = useHostChrome,
                                             ) {
                                                 Row(
                                                     Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -1252,7 +1260,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     PlayerFileName(
                                                         next.name,
                                                         style = FilewayTheme.text.fileName,
-                                                        color = hostColors.onSurface,
+                                                        color = activeThemeScheme.onSurface,
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                 }
@@ -1427,7 +1435,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     { sheet = PlayerSheet.SPEED; speedError = null; touch() }
                 } else null, feedback = feedback, backLabel = when (sheet) { PlayerSheet.DECODER -> "返回画面设置"; PlayerSheet.SPEED_EDIT, PlayerSheet.SPEED_PRESETS -> "返回播放速度"; PlayerSheet.SUBTITLE_FONT -> "返回字幕调整"; else -> "返回字幕轨道" },
                     floating = useTabletTheater && isTabletWindow,
-                    lightPanel = useTabletTheater && isTabletWindow && hostColors.background.luminance() > .5f,
+                    lightPanel = useHostChrome && isTabletWindow && hostColors.background.luminance() > .5f,
                     headerDetail = if (sheet == PlayerSheet.QUEUE) queue?.let { "${it.index + 1} / ${it.items.size}" } else null,
                     feedbackBottomInset = if (sheet == PlayerSheet.SUBTITLE_ADJUST) with(LocalDensity.current) { subtitleFooterHeight.toDp() } else 0.dp) {
                     when (sheet) {
