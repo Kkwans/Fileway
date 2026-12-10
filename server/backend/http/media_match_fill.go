@@ -196,8 +196,8 @@ func fillCatalogMatch(ctx context.Context, d *data, library *medialibrary.Librar
 	if err != nil {
 		return fillMatchResult{}, err
 	}
-	input.Incomplete = input.Incomplete || detail.FileCount > 1
 	if detail.Kind == "video" || detail.Kind == "movie" {
+		input.Incomplete = input.Incomplete || detail.FileCount > 1
 		page, err := store.ListItemSourceAccess(ctx, d.user.ID, library.ID, itemID, "", 1)
 		if err != nil {
 			return fillMatchResult{}, err

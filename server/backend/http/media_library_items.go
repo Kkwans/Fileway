@@ -111,15 +111,29 @@ func seriesFilenameFieldVisible(access *mediaItemAccess, name string, field medi
 		return true
 	}
 	for dir := path.Dir(file); dir != root && dir != "/" && dir != "."; dir = path.Dir(dir) {
-		evidence := mediametadata.ParseDirectoryName(path.Base(dir))
-		if name == "title" && wanted != "" && strings.EqualFold(wanted, strings.TrimSpace(evidence.Title)) {
-			return true
+		dirBase := path.Base(dir)
+		evidence := mediametadata.ParseDirectoryName(dirBase)
+		dirTitle := strings.TrimSpace(evidence.Title)
+		if name == "title" && wanted != "" {
+			if strings.EqualFold(wanted, dirTitle) {
+				return true
+			}
+			for _, alias := range mediametadata.TitleAliases(dirTitle) {
+				if strings.EqualFold(wanted, strings.TrimSpace(alias)) {
+					return true
+				}
+			}
 		}
-		// Episode titles are used to identify the series directory; season
-		// directories and episode years must not become the series premiere.
-		if name == "year" && evidence.Year != nil && fileTitle != "" &&
-			strings.EqualFold(strings.TrimSpace(evidence.Title), fileTitle) && wanted == strconv.Itoa(*evidence.Year) {
-			return true
+		// Allow series premiere year from the authorized series directory even when
+		// the directory title is Chinese (e.g. "旺达幻视") and episode filenames are
+		// English (e.g. "WandaVision.S01E01.2021...").
+		if name == "year" && evidence.Year != nil && wanted == strconv.Itoa(*evidence.Year) {
+			if fileTitle != "" && strings.EqualFold(dirTitle, fileTitle) {
+				return true
+			}
+			if dirTitle != "" && !genericMediaDirectoryTitle(dirTitle) {
+				return true
+			}
 		}
 	}
 	return false
@@ -236,7 +250,29 @@ func itemDetailFields(ctx context.Context, d *data, library *medialibrary.Librar
 	} else if allowed && len(title.Values) > 0 {
 		item.Title = title.Values[0]
 	} else {
-		item.Title = access.fallbackTitle
+		fallback := access.fallbackTitle
+		if item.Kind == "series" && fallback == "剧集" && access.metadataState != "restricted" && len(access.sourceLocator) > 0 && len(access.sourceRoot) > 0 {
+			file, root := string(access.sourceLocator), string(access.sourceRoot)
+			if path.Clean(file) == file && path.Clean(root) == root && strings.HasPrefix(file, strings.TrimSuffix(root, "/")+"/") {
+				for dir := path.Dir(file); dir != root && dir != "/" && dir != "."; dir = path.Dir(dir) {
+					base := path.Base(dir)
+					lowerBase := strings.ToLower(strings.TrimSpace(base))
+					if strings.HasPrefix(lowerBase, "season ") || strings.HasPrefix(lowerBase, "season_") || strings.HasPrefix(lowerBase, "season.") || (strings.HasPrefix(lowerBase, "s") && len(lowerBase) <= 4 && len(lowerBase) >= 2 && lowerBase[1] >= '0' && lowerBase[1] <= '9') || (strings.HasPrefix(base, "第") && strings.HasSuffix(base, "季")) {
+						continue
+					}
+					if candidate := strings.TrimSpace(mediametadata.ParseDirectoryName(base).Title); candidate != "" && !genericMediaDirectoryTitle(candidate) {
+						fallback = candidate
+						break
+					}
+				}
+				if fallback == "剧集" {
+					if candidate := strings.TrimSpace(mediametadata.ParseName(path.Base(file)).Title); candidate != "" && !genericMediaDirectoryTitle(candidate) {
+						fallback = candidate
+					}
+				}
+			}
+		}
+		item.Title = fallback
 	}
 	return mediaItemDetail{Item: itemSummary(item, *access), MetadataRevision: detail.MetadataRevision, Fields: fields, providerMatch: match,
 		Credits: []mediaCredit{}, Ratings: []medialibrary.MetadataRating{}, Artwork: []medialibrary.MetadataArtwork{}, ExternalIDs: []medialibrary.MetadataExternalID{}, Collections: []medialibrary.MetadataCollection{}, Issues: []string{}, Candidates: []mediaMetadataCandidate{}}, nil

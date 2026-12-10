@@ -363,9 +363,27 @@ func (store *Store) CommitScanContext(ctx context.Context, actor uint, lease Sca
 						return err
 					}
 					if current.LocalSeasonID != "" && current.LocalSeasonID != seasonID {
-						current.SeriesProblem = "conflict"
-						current.SeriesID, current.SeasonID = "", ""
-						current.SeasonNumber = sql.NullInt64{}
+						// When a previously split multi-season directory is consolidated into
+						// a canonical series, migrate its old local season instead of raising
+						// a false series_context_conflict.
+						var oldSeasonSeriesID string
+						_ = tx.QueryRowContext(ctx, `SELECT COALESCE(series_id,'') FROM item_structure WHERE library_id=? AND item_id=?`, r.LibraryID, current.LocalSeasonID).Scan(&oldSeasonSeriesID)
+						if oldSeasonSeriesID == "" || oldSeasonSeriesID != seriesID {
+							if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET season_id=?,series_id=?,structure_revision=structure_revision+1 WHERE library_id=? AND season_id=? AND superseded_by IS NULL`, seasonID, seriesID, r.LibraryID, current.LocalSeasonID); err != nil {
+								return err
+							}
+							if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET superseded_by=?,structure_revision=structure_revision+1 WHERE library_id=? AND item_id=? AND superseded_by IS NULL`, seasonID, r.LibraryID, current.LocalSeasonID); err != nil {
+								return err
+							}
+							current.LocalSeasonID = seasonID
+							current.SeasonID = seasonID
+							current.SeasonNumber = sql.NullInt64{Int64: int64(season), Valid: true}
+							current.SeriesProblem, current.SeasonProblem = "", ""
+						} else {
+							current.SeriesProblem = "conflict"
+							current.SeriesID, current.SeasonID = "", ""
+							current.SeasonNumber = sql.NullInt64{}
+						}
 					} else {
 						current.LocalSeasonID = seasonID
 						current.SeasonID = seasonID
@@ -533,7 +551,16 @@ ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitl
 	if err := tx.QueryRowContext(ctx, `SELECT kind,title FROM library_item WHERE library_id=? AND id=?`, binding.LibraryID, current.LocalSeriesID).Scan(&kind, &existing); err != nil {
 		return "", err
 	}
-	if kind != "series" || (!strings.EqualFold(existing, title) && !strings.EqualFold(existing, baseTitle) && !strings.HasPrefix(strings.ToLower(existing), strings.ToLower(baseTitle)+" ")) {
+	dirParsed := strings.TrimSpace(mediametadata.ParseDirectoryName(evidence.OriginalName).Title)
+	dirBase := leadingCJKSeriesTitle(dirParsed)
+	if dirBase == "" {
+		dirBase = dirParsed
+	}
+	titleMatchesExisting := strings.EqualFold(existing, title) ||
+		strings.EqualFold(existing, baseTitle) ||
+		strings.HasPrefix(strings.ToLower(existing), strings.ToLower(baseTitle)+" ") ||
+		(dirParsed != "" && (strings.EqualFold(existing, dirParsed) || strings.EqualFold(existing, dirBase) || strings.HasPrefix(strings.ToLower(existing), strings.ToLower(dirBase)+" ")))
+	if kind != "series" || !titleMatchesExisting {
 		current.SeriesProblem = "conflict"
 		return "", nil
 	}
