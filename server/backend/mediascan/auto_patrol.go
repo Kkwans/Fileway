@@ -22,12 +22,21 @@ const (
 	DefaultAutoPatrolInterval = 5 * time.Minute
 	patrolDirsPerBatch        = 128
 	patrolReadBatch           = 128
+	patrolEventDebounce       = 2 * time.Second
+	patrolMaxEventDelay       = 8 * time.Second
 )
 
-// StartAutoPatrol launches a lightweight periodic incremental patrol goroutine
-// that watches all active attested library sources for added/removed/renamed
-// media files (compatible with NAS / Docker / FUSE volumes where OS inotify
-// may not fire) and enqueues ScanModeIncremental scans automatically.
+type patrolEvents interface {
+	begin()
+	add(*os.File)
+	finish()
+	changed() bool
+	close()
+}
+
+// StartAutoPatrol reconciles attested sources periodically and after local file
+// events where supported. Events trigger tree verification; they are not used
+// as authorization or as evidence that a file should be indexed.
 // Calling StartAutoPatrol with interval <= 0 or more than once is a no-op.
 func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 	if s == nil || interval <= 0 {
@@ -44,19 +53,39 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 
 	go func() {
 		defer s.wg.Done()
-		_, _ = s.PatrolOnce(s.ctx)
+		events := newPatrolEvents()
+		var eventTick <-chan time.Time
+		if events != nil {
+			defer events.close()
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			eventTick = ticker.C
+		}
+		_, _ = s.patrolOnce(s.ctx, events)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		var firstChange, lastChange time.Time
 		for {
 			select {
 			case <-s.ctx.Done():
 				return
-			case <-ticker.C:
-				if err := s.Ready(s.ctx); err != nil {
-					return
+			case now := <-eventTick:
+				if events.changed() {
+					if firstChange.IsZero() {
+						firstChange = now
+					}
+					lastChange = now
 				}
-				_, _ = s.PatrolOnce(s.ctx)
+				if firstChange.IsZero() || (now.Sub(lastChange) < patrolEventDebounce && now.Sub(firstChange) < patrolMaxEventDelay) {
+					continue
+				}
+			case <-ticker.C:
 			}
+			firstChange, lastChange = time.Time{}, time.Time{}
+			if err := s.Ready(s.ctx); err != nil {
+				return
+			}
+			_, _ = s.patrolOnce(s.ctx, events)
 		}
 	}()
 }
@@ -66,6 +95,10 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 // New sources and changed observations enqueue an incremental scan; the catalog
 // keeps the last accepted observation so downtime cannot hide new files.
 func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
+	return s.patrolOnce(ctx, nil)
+}
+
+func (s *Scheduler) patrolOnce(ctx context.Context, events patrolEvents) (int, error) {
 	if err := s.Ready(ctx); err != nil {
 		return 0, err
 	}
@@ -73,6 +106,9 @@ func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	defer s.patrolMu.Unlock()
+	if events != nil {
+		events.begin()
+	}
 	enqueued := 0
 	var firstErr error
 	after := ""
@@ -86,7 +122,7 @@ func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 				return enqueued, ctx.Err()
 			}
 			b := binding
-			fp, ok := s.fingerprintSource(ctx, &b)
+			fp, ok := s.fingerprintSource(ctx, &b, events)
 			if !ok {
 				continue
 			}
@@ -103,6 +139,9 @@ func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 			}
 		}
 		if page.NextCursor == "" {
+			if events != nil {
+				events.finish()
+			}
 			break
 		}
 		after = page.NextCursor
@@ -110,7 +149,7 @@ func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 	return enqueued, firstErr
 }
 
-func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary.LibrarySource) ([sha256.Size]byte, bool) {
+func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary.LibrarySource, events patrolEvents) ([sha256.Size]byte, bool) {
 	var fingerprint [sha256.Size]byte
 	resolve := func(reqCtx context.Context) (mediasource.LocalAuthority, error) {
 		return s.resolve(reqCtx, binding)
@@ -119,7 +158,7 @@ func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary
 	if err != nil {
 		return fingerprint, false
 	}
-	walk := patrolWalk{pending: []patrolDirectory{{}}, digest: sha256.New()}
+	walk := patrolWalk{pending: []patrolDirectory{{}}, digest: sha256.New(), events: events}
 	for len(walk.pending) != 0 {
 		if err := walk.advance(ctx, source, patrolDirsPerBatch); err != nil {
 			return fingerprint, false
@@ -147,6 +186,7 @@ type patrolDirectory struct {
 type patrolWalk struct {
 	pending []patrolDirectory
 	digest  hash.Hash
+	events  patrolEvents
 }
 
 func (walk *patrolWalk) advance(ctx context.Context, source *mediasource.Local, limit int) error {
@@ -158,7 +198,7 @@ func (walk *patrolWalk) advance(ctx context.Context, source *mediasource.Local, 
 		if entry.depth > defaultScanMaxDepth {
 			return ErrDepthLimit
 		}
-		children, err := readPatrolDirectory(ctx, source, entry.locator, walk.digest)
+		children, err := readPatrolDirectory(ctx, source, entry.locator, walk.digest, walk.events)
 		if err != nil {
 			return err
 		}
@@ -169,7 +209,7 @@ func (walk *patrolWalk) advance(ctx context.Context, source *mediasource.Local, 
 	return nil
 }
 
-func readPatrolDirectory(ctx context.Context, source *mediasource.Local, locator string, hasher io.Writer) ([]string, error) {
+func readPatrolDirectory(ctx context.Context, source *mediasource.Local, locator string, hasher io.Writer, events patrolEvents) ([]string, error) {
 	dir, err := source.Open(ctx, locator, true)
 	if err != nil {
 		return nil, err
@@ -181,6 +221,9 @@ func readPatrolDirectory(ctx context.Context, source *mediasource.Local, locator
 	}
 	if info == nil || files.IsPrivateMediaFile(info) {
 		return nil, fs.ErrPermission
+	}
+	if events != nil && dir.File != nil {
+		events.add(dir.File)
 	}
 	_, _ = fmt.Fprintf(hasher, "D:%q:%d\n", locator, info.ModTime().UnixNano())
 	var subdirs []string
@@ -200,7 +243,7 @@ func readPatrolDirectory(ctx context.Context, source *mediasource.Local, locator
 					continue
 				}
 				subdirs = append(subdirs, appendLocator(locator, name))
-			} else if entry.Type().IsRegular() && (videoName(name) || strings.EqualFold(strings.TrimPrefix(name, "."), "nfo") || strings.HasSuffix(strings.ToLower(name), ".nfo")) {
+			} else if entry.Type().IsRegular() && isPatrolMediaName(name) {
 				fi, infoErr := entry.Info()
 				if infoErr != nil {
 					return nil, infoErr
@@ -232,4 +275,8 @@ func readPatrolDirectory(ctx context.Context, source *mediasource.Local, locator
 	}
 	slices.Sort(subdirs)
 	return subdirs, nil
+}
+
+func isPatrolMediaName(name string) bool {
+	return videoName(name) || strings.EqualFold(strings.TrimPrefix(name, "."), "nfo") || strings.HasSuffix(strings.ToLower(name), ".nfo")
 }
