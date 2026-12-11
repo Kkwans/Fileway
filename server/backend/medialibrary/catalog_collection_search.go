@@ -36,13 +36,17 @@ JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id AND st.
 JOIN json_each(pm.document_json,'$.item.collections') c
 LEFT JOIN json_each(c.value,'$.externalIds') e ON lower(json_extract(e.value,'$.provider'))='tmdb'
 ),identity AS (
-SELECT library_id,name_key,min(name) name,external_id FROM declaration
+SELECT library_id,CASE WHEN external_id IS NULL THEN name_key ELSE '' END group_name,
+external_id FROM declaration
 WHERE name_key IS NOT NULL AND name_key<>'' AND length(name_key)<=1024
-GROUP BY library_id,name_key,external_id
+GROUP BY library_id,group_name,external_id
 )`
 
+const collectionDeclarationIdentity = `((?='' AND d.external_id IS NULL AND d.name_key=?) OR d.external_id=?)`
+
 type CollectionCandidate struct {
-	ID, LibraryID, Name, NameKey, ExternalID string
+	ID, LibraryID, NameKey, ExternalID string
+	searchQuery                        string
 }
 
 type CollectionCandidateOptions struct {
@@ -57,6 +61,7 @@ type CollectionCandidatePage struct {
 
 type CollectionSource struct {
 	InputID, ItemID string
+	Name            string
 }
 
 type CollectionSourcePage struct {
@@ -78,11 +83,14 @@ func (store *Store) ListCollectionCandidates(ctx context.Context, viewer uint, o
 		return nil, fmt.Errorf("%w: collection candidate options", ErrInvalid)
 	}
 	pattern := "%" + escapeCatalogLike(options.Query) + "%"
-	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT i.library_id,i.name_key,i.name,COALESCE(i.external_id,'') FROM identity i
+	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT i.library_id,i.group_name,COALESCE(i.external_id,'') FROM identity i
 JOIN library l ON l.id=i.library_id LEFT JOIN library_member m ON m.library_id=l.id AND m.user_id=? AND m.revoked_at IS NULL
 WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?='' OR i.library_id=?)
-AND (i.library_id,i.name_key,COALESCE(i.external_id,''))>(?,?,?) AND (?='' OR i.name LIKE ? ESCAPE '\')
-ORDER BY i.library_id,i.name_key,COALESCE(i.external_id,'') LIMIT ?`,
+AND (i.library_id,i.group_name,COALESCE(i.external_id,''))>(?,?,?)
+AND (?='' OR EXISTS(SELECT 1 FROM declaration d WHERE d.library_id=i.library_id
+ AND ((i.external_id IS NULL AND d.external_id IS NULL AND d.name_key=i.group_name) OR d.external_id=i.external_id)
+ AND d.name LIKE ? ESCAPE '\'))
+ORDER BY i.library_id,i.group_name,COALESCE(i.external_id,'') LIMIT ?`,
 		viewer, viewer, options.LibraryID, options.LibraryID, options.AfterLibrary, options.AfterName, options.AfterExternal,
 		options.Query, pattern, options.Limit+1)
 	if err != nil {
@@ -92,7 +100,7 @@ ORDER BY i.library_id,i.name_key,COALESCE(i.external_id,'') LIMIT ?`,
 	page := &CollectionCandidatePage{Items: make([]CollectionCandidate, 0, options.Limit)}
 	for rows.Next() {
 		var candidate CollectionCandidate
-		if err := rows.Scan(&candidate.LibraryID, &candidate.NameKey, &candidate.Name, &candidate.ExternalID); err != nil {
+		if err := rows.Scan(&candidate.LibraryID, &candidate.NameKey, &candidate.ExternalID); err != nil {
 			return nil, err
 		}
 		if len(page.Items) == options.Limit {
@@ -100,6 +108,7 @@ ORDER BY i.library_id,i.name_key,COALESCE(i.external_id,'') LIMIT ?`,
 			break
 		}
 		candidate.ID = collectionCandidateID(candidate.LibraryID, candidate.NameKey, candidate.ExternalID)
+		candidate.searchQuery = options.Query
 		page.Items = append(page.Items, candidate)
 	}
 	return page, rows.Err()
@@ -112,14 +121,14 @@ func (store *Store) FindCollectionCandidate(ctx context.Context, viewer uint, li
 	if _, err := activeCatalogLibrary(ctx, store.db, viewer, libraryID); err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT i.library_id,i.name_key,i.name,COALESCE(i.external_id,'') FROM identity i WHERE i.library_id=? ORDER BY i.name_key,COALESCE(i.external_id,'')`, libraryID)
+	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT i.library_id,i.group_name,COALESCE(i.external_id,'') FROM identity i WHERE i.library_id=? ORDER BY i.group_name,COALESCE(i.external_id,'')`, libraryID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var candidate CollectionCandidate
-		if err := rows.Scan(&candidate.LibraryID, &candidate.NameKey, &candidate.Name, &candidate.ExternalID); err != nil {
+		if err := rows.Scan(&candidate.LibraryID, &candidate.NameKey, &candidate.ExternalID); err != nil {
 			return nil, err
 		}
 		candidate.ID = collectionCandidateID(candidate.LibraryID, candidate.NameKey, candidate.ExternalID)
@@ -134,17 +143,36 @@ func (store *Store) FindCollectionCandidate(ctx context.Context, viewer uint, li
 }
 
 func (store *Store) ListCollectionSources(ctx context.Context, viewer uint, candidate CollectionCandidate, afterInput, afterItem string, limit int) (*CollectionSourcePage, error) {
+	return store.listCollectionSources(ctx, viewer, candidate, "", afterInput, afterItem, limit)
+}
+
+func (store *Store) ListCollectionWorkSources(ctx context.Context, viewer uint, candidate CollectionCandidate, itemID, afterInput string, limit int) (*CollectionSourcePage, error) {
+	if itemID == "" || len(itemID) > 200 {
+		return nil, ErrInvalid
+	}
+	candidate.searchQuery = ""
+	afterItem := ""
+	if afterInput != "" {
+		afterItem = itemID
+	}
+	return store.listCollectionSources(ctx, viewer, candidate, itemID, afterInput, afterItem, limit)
+}
+
+func (store *Store) listCollectionSources(ctx context.Context, viewer uint, candidate CollectionCandidate, itemID, afterInput, afterItem string, limit int) (*CollectionSourcePage, error) {
 	if viewer == 0 || limit < 1 || limit > 200 {
 		return nil, ErrInvalid
 	}
 	if _, err := activeCatalogLibrary(ctx, store.db, viewer, candidate.LibraryID); err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT DISTINCT d.input_id,d.item_id FROM declaration d
+	pattern := "%" + escapeCatalogLike(candidate.searchQuery) + "%"
+	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT d.input_id,d.item_id,MIN(d.name) FROM declaration d
 JOIN item_structure st ON st.library_id=d.library_id AND st.item_id=d.item_id AND st.superseded_by IS NULL
-WHERE d.library_id=? AND d.name_key=? AND ((?='' AND d.external_id IS NULL) OR d.external_id=?)
-AND (d.input_id,d.item_id)>(?,?) ORDER BY d.input_id,d.item_id LIMIT ?`,
-		candidate.LibraryID, candidate.NameKey, candidate.ExternalID, candidate.ExternalID, afterInput, afterItem, limit+1)
+WHERE d.library_id=? AND `+collectionDeclarationIdentity+` AND length(d.name_key) BETWEEN 1 AND 1024
+AND (?='' OR d.item_id=?) AND (?='' OR d.name LIKE ? ESCAPE '\') AND (d.input_id,d.item_id)>(?,?)
+GROUP BY d.input_id,d.item_id ORDER BY d.input_id,d.item_id LIMIT ?`,
+		candidate.LibraryID, candidate.ExternalID, candidate.NameKey, candidate.ExternalID,
+		itemID, itemID, candidate.searchQuery, pattern, afterInput, afterItem, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +180,7 @@ AND (d.input_id,d.item_id)>(?,?) ORDER BY d.input_id,d.item_id LIMIT ?`,
 	page := &CollectionSourcePage{Items: make([]CollectionSource, 0, limit)}
 	for rows.Next() {
 		var item CollectionSource
-		if err := rows.Scan(&item.InputID, &item.ItemID); err != nil {
+		if err := rows.Scan(&item.InputID, &item.ItemID, &item.Name); err != nil {
 			return nil, err
 		}
 		if len(page.Items) == limit {
@@ -175,9 +203,9 @@ func (store *Store) ListCollectionWorkCandidates(ctx context.Context, viewer uin
 FROM declaration d JOIN library_item i ON i.library_id=d.library_id AND i.id=d.item_id
 JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id AND st.superseded_by IS NULL
 JOIN library l ON l.id=i.library_id
-WHERE d.library_id=? AND d.name_key=? AND ((?='' AND d.external_id IS NULL) OR d.external_id=?)
+WHERE d.library_id=? AND `+collectionDeclarationIdentity+`
 AND i.kind IN ('movie','series','video') AND `+libraryContentKindFence+` AND i.id>? ORDER BY i.id LIMIT ?`,
-		candidate.LibraryID, candidate.NameKey, candidate.ExternalID, candidate.ExternalID, afterID, limit+1)
+		candidate.LibraryID, candidate.ExternalID, candidate.NameKey, candidate.ExternalID, afterID, limit+1)
 	if err != nil {
 		return nil, err
 	}

@@ -74,33 +74,59 @@ func (v *catalogView) collectionSourceAllowed(ctx context.Context, library *medi
 	return allowed && state != mediascan.ReferenceReplaced, nil
 }
 
-func (v *catalogView) collectionAllowed(ctx context.Context, library *medialibrary.Library, candidate medialibrary.CollectionCandidate, afterInput, afterItem string) (bool, string, string, error) {
+func (v *catalogView) collectionAllowed(ctx context.Context, library *medialibrary.Library, candidate medialibrary.CollectionCandidate, afterInput, afterItem string) (bool, string, string, string, error) {
 	for {
 		if v.budget.remaining <= catalogContinuationReserve {
-			return false, afterInput, afterItem, errCatalogWorkPending
+			return false, afterInput, afterItem, "", errCatalogWorkPending
 		}
 		page, err := v.d.store.MediaLibrary.ListCollectionSources(ctx, v.d.user.ID, candidate, afterInput, afterItem, 100)
 		if err != nil {
-			return false, afterInput, afterItem, err
+			return false, afterInput, afterItem, "", err
 		}
 		for _, source := range page.Items {
 			if !v.budget.take() {
-				return false, afterInput, afterItem, errCatalogWorkPending
+				return false, afterInput, afterItem, "", errCatalogWorkPending
 			}
 			afterInput, afterItem = source.InputID, source.ItemID
 			allowed, err := v.collectionSourceAllowed(ctx, library, source.InputID, source.ItemID)
 			if err != nil {
-				return false, afterInput, afterItem, err
+				return false, afterInput, afterItem, "", err
 			}
 			if allowed {
-				return true, afterInput, afterItem, nil
+				return true, afterInput, afterItem, source.Name, nil
 			}
 		}
 		if !page.HasMore {
-			return false, "", "", nil
+			return false, "", "", "", nil
 		}
 		last := page.Items[len(page.Items)-1]
 		afterInput, afterItem = last.InputID, last.ItemID
+	}
+}
+
+func (v *catalogView) projectCollectionWork(ctx context.Context, library *medialibrary.Library, collection medialibrary.CollectionCandidate, work medialibrary.BrowseCandidate) (catalogCard, bool, error) {
+	after := ""
+	for {
+		page, err := v.d.store.MediaLibrary.ListCollectionWorkSources(ctx, v.d.user.ID, collection, work.ID, after, 50)
+		if err != nil {
+			return catalogCard{}, false, err
+		}
+		for _, source := range page.Items {
+			if !v.budget.take() {
+				return catalogCard{}, false, errCatalogWorkPending
+			}
+			allowed, err := v.collectionSourceAllowed(ctx, library, source.InputID, source.ItemID)
+			if err != nil {
+				return catalogCard{}, false, err
+			}
+			if allowed {
+				return v.projectPersonWork(ctx, library, work)
+			}
+			after = source.InputID
+		}
+		if !page.HasMore {
+			return catalogCard{}, false, nil
+		}
 	}
 }
 
@@ -113,7 +139,7 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 	if err != nil {
 		return catalogError(w, err)
 	}
-	cursorKey := fmt.Sprintf("collections:%q:%q:%d", libraryID, query, limit)
+	cursorKey := fmt.Sprintf("collections:v2:%q:%q:%d", libraryID, query, limit)
 	cursor, err := newCatalogCursor(d, snapshot, cursorKey, r.URL.Query().Get("cursor"))
 	if err != nil {
 		return catalogError(w, err)
@@ -155,8 +181,8 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 		}
 		allowed := cursor.Pending.CollectionAuthorized
 		if !allowed {
-			var nextInput, nextItem string
-			allowed, nextInput, nextItem, err = view.collectionAllowed(r.Context(), library, candidate,
+			var nextInput, nextItem, name string
+			allowed, nextInput, nextItem, name, err = view.collectionAllowed(r.Context(), library, candidate,
 				cursor.Pending.CollectionAfterInput, cursor.Pending.CollectionAfterItem)
 			if err != nil {
 				if errors.Is(err, errCatalogWorkPending) {
@@ -168,6 +194,7 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 			}
 			cursor.Pending.CollectionAuthorized = allowed
 			cursor.Pending.CollectionAllowedInput, cursor.Pending.CollectionAllowedItem = nextInput, nextItem
+			cursor.Pending.CollectionAllowedName = name
 		} else {
 			allowed, err = view.collectionSourceAllowed(r.Context(), library, cursor.Pending.CollectionAllowedInput, cursor.Pending.CollectionAllowedItem)
 			if err != nil {
@@ -191,7 +218,7 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 						page.PageState, page.HasMore = "deferred", true
 						break
 					}
-					card, visible, err := view.projectPersonWork(r.Context(), library, work)
+					card, visible, err := view.projectCollectionWork(r.Context(), library, candidate, work)
 					if err != nil {
 						if errors.Is(err, errCatalogWorkPending) {
 							page.PageState, page.HasMore = "deferred", true
@@ -222,7 +249,7 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 			}
 			page.Items = append(page.Items, catalogCollection{
 				Ref:  catalogCollectionRef{LibraryID: candidate.LibraryID, CollectionID: candidate.ID},
-				Name: candidate.Name, Preview: preview,
+				Name: cursor.Pending.CollectionAllowedName, Preview: preview,
 			})
 		}
 		cursor.Pending = nil
@@ -282,7 +309,7 @@ var mediaCatalogCollectionWorksHandler = catalogLibraryRead(func(w http.Response
 	if err != nil {
 		return catalogError(w, err)
 	}
-	query := fmt.Sprintf("collection-works:%q:%q:%d", libraryID, collectionID, limit)
+	query := fmt.Sprintf("collection-works:v2:%q:%q:%d", libraryID, collectionID, limit)
 	cursor, err := newCatalogCursor(d, snapshot, query, r.URL.Query().Get("cursor"))
 	if err != nil {
 		return catalogError(w, err)
@@ -302,7 +329,7 @@ var mediaCatalogCollectionWorksHandler = catalogLibraryRead(func(w http.Response
 	allowed := cursor.Pending.CollectionAuthorized
 	if !allowed {
 		var nextInput, nextItem string
-		allowed, nextInput, nextItem, err = view.collectionAllowed(r.Context(), library, *candidate,
+		allowed, nextInput, nextItem, _, err = view.collectionAllowed(r.Context(), library, *candidate,
 			cursor.Pending.CollectionAfterInput, cursor.Pending.CollectionAfterItem)
 		if err != nil {
 			if errors.Is(err, errCatalogWorkPending) {
@@ -340,7 +367,7 @@ var mediaCatalogCollectionWorksHandler = catalogLibraryRead(func(w http.Response
 				page.PageState, page.HasMore = "deferred", true
 				break
 			}
-			card, visible, err := view.projectPersonWork(r.Context(), library, work)
+			card, visible, err := view.projectCollectionWork(r.Context(), library, *candidate, work)
 			if err != nil {
 				if errors.Is(err, errCatalogWorkPending) {
 					page.PageState, page.HasMore = "deferred", true

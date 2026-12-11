@@ -35,6 +35,7 @@ type catalogVisibilityCursor struct {
 	CollectionAfterItem     string `json:"cai2,omitempty"`
 	CollectionAuthorized    bool   `json:"ca,omitempty"`
 	CollectionAllowedInput  string `json:"cali,omitempty"`
+	CollectionAllowedName   string `json:"caln,omitempty"`
 	CollectionAllowedItem   string `json:"cait,omitempty"`
 	SourceAfter             string `json:"f,omitempty"`
 	Stage                   string `json:"t,omitempty"`

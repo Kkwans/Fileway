@@ -68,9 +68,10 @@ func TestCatalogCollectionSearchAndWorksUseProviderDeclarations(t *testing.T) {
 			if err := rows.Scan(&itemID, &revision); err != nil {
 				return err
 			}
+			collectionName := []string{"系列甲", "Alternate Collection"}[itemCount]
 			document, err := json.Marshal(map[string]any{"item": map[string]any{
 				"kind": "movie", "fields": map[string][]string{"title": {[]string{"电影甲", "电影乙"}[itemCount]}},
-				"collections": []map[string]any{{"tag": "set", "fields": map[string][]string{"name": {"系列甲"}},
+				"collections": []map[string]any{{"tag": "set", "fields": map[string][]string{"name": {collectionName}},
 					"externalIds": []map[string]string{{"provider": "tmdb", "value": "456"}}}},
 			}})
 			if err != nil {
@@ -90,7 +91,7 @@ func TestCatalogCollectionSearchAndWorksUseProviderDeclarations(t *testing.T) {
 	if itemCount != 2 {
 		t.Fatalf("provider collection items: %d", itemCount)
 	}
-	candidates, err := f.store.ListCollectionCandidates(t.Context(), f.owner.ID, medialibrary.CollectionCandidateOptions{Query: "系列", Limit: 10})
+	candidates, err := f.store.ListCollectionCandidates(t.Context(), f.owner.ID, medialibrary.CollectionCandidateOptions{Limit: 10})
 	if err != nil || len(candidates.Items) != 1 || !strings.HasPrefix(candidates.Items[0].ID, "tmdb_collection_") {
 		t.Fatalf("provider collection candidates: %+v err=%v", candidates, err)
 	}
@@ -120,6 +121,12 @@ func TestCatalogCollectionSearchAndWorksUseProviderDeclarations(t *testing.T) {
 		t.Fatalf("provider collection search: %d %s", response.Code, response.Body)
 	}
 	collection := page.Items[0]
+	alternate := f.call(t, f.owner.ID, http.MethodGet, base+"?q="+url.QueryEscape("Alternate"), nil)
+	var alternatePage catalogCollectionPage
+	if alternate.Code != http.StatusOK || json.Unmarshal(alternate.Body.Bytes(), &alternatePage) != nil || len(alternatePage.Items) != 1 ||
+		alternatePage.Items[0].Ref != collection.Ref || alternatePage.Items[0].Name != "Alternate Collection" || len(alternatePage.Items[0].Preview) != 2 {
+		t.Fatalf("localized provider collection split: %d %s", alternate.Code, alternate.Body)
+	}
 	works := f.call(t, f.owner.ID, http.MethodGet, base+"/"+collection.Ref.CollectionID+"/works?libraryId="+library.ID, nil)
 	var worksPage catalogCardPage
 	if works.Code != http.StatusOK || json.Unmarshal(works.Body.Bytes(), &worksPage) != nil || len(worksPage.Items) != 2 {
