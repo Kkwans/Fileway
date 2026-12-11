@@ -366,6 +366,12 @@ JOIN episode_order eo ON eo.library_id=sp.library_id AND eo.id=sp.order_id
 JOIN item_structure st ON st.library_id=sp.library_id AND st.item_id=sp.season_id AND st.superseded_by IS NULL
 WHERE sp.library_id=? AND eo.series_id=? AND eo.scheme='local' AND sp.season_number=? AND sp.season_id=?`,
 							r.LibraryID, seriesID, season, seasonID).Scan(&seasonID)
+						if errors.Is(err, sql.ErrNoRows) {
+							seasonID, err = repairLegacyLocalSeasonTx(ctx, tx, actor, r.Binding, current, seriesID, season, seen)
+							if err == nil && seasonID == "" {
+								err = sql.ErrNoRows
+							}
+						}
 					}
 					if errors.Is(err, sql.ErrNoRows) {
 						current.SeriesProblem = "conflict"
