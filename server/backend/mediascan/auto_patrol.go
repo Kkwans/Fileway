@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -18,8 +20,7 @@ import (
 
 const (
 	DefaultAutoPatrolInterval = 5 * time.Minute
-	maxPatrolDirsPerSource    = 512
-	maxPatrolDepth            = 32
+	patrolDirsPerBatch        = 128
 	patrolReadBatch           = 128
 )
 
@@ -118,36 +119,76 @@ func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary
 	if err != nil {
 		return fingerprint, false
 	}
-	hasher := sha256.New()
-	visited := 0
-	if err := walkPatrolDir(ctx, source, "", 0, hasher, &visited); err != nil {
-		return fingerprint, false
+	walk := patrolWalk{pending: []patrolDirectory{{}}, digest: sha256.New()}
+	for len(walk.pending) != 0 {
+		if err := walk.advance(ctx, source, patrolDirsPerBatch); err != nil {
+			return fingerprint, false
+		}
+		if len(walk.pending) != 0 {
+			// Leave capacity for interactive reads and scan workers between batches.
+			timer := time.NewTimer(20 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return fingerprint, false
+			case <-timer.C:
+			}
+		}
 	}
-	copy(fingerprint[:], hasher.Sum(nil))
+	copy(fingerprint[:], walk.digest.Sum(nil))
 	return fingerprint, true
 }
 
-func walkPatrolDir(ctx context.Context, source *mediasource.Local, locator string, depth int, hasher io.Writer, visited *int) error {
-	if err := ctx.Err(); err != nil {
-		return err
+type patrolDirectory struct {
+	locator string
+	depth   int
+}
+
+type patrolWalk struct {
+	pending []patrolDirectory
+	digest  hash.Hash
+}
+
+func (walk *patrolWalk) advance(ctx context.Context, source *mediasource.Local, limit int) error {
+	for visited := 0; visited < limit && len(walk.pending) > 0; visited++ {
+		last := len(walk.pending) - 1
+		entry := walk.pending[last]
+		walk.pending[last] = patrolDirectory{}
+		walk.pending = walk.pending[:last]
+		if entry.depth > defaultScanMaxDepth {
+			return ErrDepthLimit
+		}
+		children, err := readPatrolDirectory(ctx, source, entry.locator, walk.digest)
+		if err != nil {
+			return err
+		}
+		for i := len(children) - 1; i >= 0; i-- {
+			walk.pending = append(walk.pending, patrolDirectory{children[i], entry.depth + 1})
+		}
 	}
-	if depth > maxPatrolDepth || *visited >= maxPatrolDirsPerSource {
-		return nil
-	}
-	*visited++
+	return nil
+}
+
+func readPatrolDirectory(ctx context.Context, source *mediasource.Local, locator string, hasher io.Writer) ([]string, error) {
 	dir, err := source.Open(ctx, locator, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	info, _, err := dir.State()
-	if err != nil || info == nil || files.IsPrivateMediaFile(info) {
-		return err
+	info, stamp, err := dir.State()
+	if err != nil {
+		return nil, err
 	}
-	_, _ = fmt.Fprintf(hasher, "D:%s:%d\n", locator, info.ModTime().UnixNano())
+	if info == nil || files.IsPrivateMediaFile(info) {
+		return nil, fs.ErrPermission
+	}
+	_, _ = fmt.Fprintf(hasher, "D:%q:%d\n", locator, info.ModTime().UnixNano())
 	var subdirs []string
 	var fileRecords []string
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		entries, readErr := dir.ReadDir(patrolReadBatch)
 		for _, entry := range entries {
 			name := entry.Name()
@@ -160,29 +201,35 @@ func walkPatrolDir(ctx context.Context, source *mediasource.Local, locator strin
 				}
 				subdirs = append(subdirs, appendLocator(locator, name))
 			} else if entry.Type().IsRegular() && (videoName(name) || strings.EqualFold(strings.TrimPrefix(name, "."), "nfo") || strings.HasSuffix(strings.ToLower(name), ".nfo")) {
-				if fi, infoErr := entry.Info(); infoErr == nil && fi != nil {
-					fileRecords = append(fileRecords, fmt.Sprintf("F:%s:%d:%d", name, fi.Size(), fi.ModTime().UnixNano()))
-				} else {
-					fileRecords = append(fileRecords, "F:"+name)
+				fi, infoErr := entry.Info()
+				if infoErr != nil {
+					return nil, infoErr
 				}
+				if fi == nil {
+					return nil, fs.ErrInvalid
+				}
+				fileRecords = append(fileRecords, fmt.Sprintf("F:%q:%d:%d", name, fi.Size(), fi.ModTime().UnixNano()))
 			}
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
 				break
 			}
-			return readErr
+			return nil, readErr
 		}
+		if len(entries) == 0 {
+			return nil, io.ErrNoProgress
+		}
+	}
+	if _, latestStamp, err := dir.State(); err != nil {
+		return nil, err
+	} else if latestStamp != stamp {
+		return nil, ErrDirectoryChanged
 	}
 	slices.Sort(fileRecords)
 	for _, rec := range fileRecords {
 		_, _ = io.WriteString(hasher, rec+"\n")
 	}
 	slices.Sort(subdirs)
-	for _, child := range subdirs {
-		if err := walkPatrolDir(ctx, source, child, depth+1, hasher, visited); err != nil {
-			return err
-		}
-	}
-	return nil
+	return subdirs, nil
 }

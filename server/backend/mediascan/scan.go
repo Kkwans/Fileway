@@ -30,6 +30,8 @@ var (
 	ErrDepthLimit       = errors.New("media scan directory depth limit reached")
 )
 
+const defaultScanMaxDepth = 64
+
 // IdentityKind identifies the evidence behind ObjectKey. A path-only key can
 // discover a file but cannot prove continuity across scans, replacement at the
 // same path, moves, or permission changes. Consumers must not inherit watch
@@ -145,7 +147,7 @@ func normalizeOptions(options Options) (Options, error) {
 		options.ReadBatch = 128
 	}
 	if options.MaxDepth == 0 {
-		options.MaxDepth = 64
+		options.MaxDepth = defaultScanMaxDepth
 	}
 	if options.ReadBatch < 1 || options.ReadBatch > 256 || options.MaxDepth < 1 || options.MaxDepth > 128 {
 		return options, fs.ErrInvalid

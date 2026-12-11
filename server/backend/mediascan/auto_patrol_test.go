@@ -2,12 +2,47 @@ package mediascan
 
 import (
 	"context"
+	"crypto/sha256"
 	"path/filepath"
 	"testing"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
 	"github.com/Kkwans/nas-file-browser/backend/mediasource"
 )
+
+func TestPatrolFingerprintIncludesDescendantsBeyondOneBatch(t *testing.T) {
+	fixture := newScanFixture(t)
+	fixture.write(t, "a/season/file.mp4", "fixture")
+	fixture.write(t, "z/season/file.mp4", "fixture")
+	source, err := mediasource.NewLocal("/media", fixture.resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := func(expectContinuation bool) [sha256.Size]byte {
+		t.Helper()
+		walk := patrolWalk{pending: []patrolDirectory{{}}, digest: sha256.New()}
+		if err := walk.advance(t.Context(), source, 2); err != nil {
+			t.Fatal(err)
+		}
+		if expectContinuation && len(walk.pending) == 0 {
+			t.Fatal("expected a cursor after two directories")
+		}
+		for len(walk.pending) != 0 {
+			if err := walk.advance(t.Context(), source, 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return [sha256.Size]byte(walk.digest.Sum(nil))
+	}
+	before := fingerprint(true)
+	if again := fingerprint(false); again != before {
+		t.Fatal("unchanged tree produced a different fingerprint")
+	}
+	fixture.write(t, "z/season/file.mp4", "larger replacement bytes")
+	if after := fingerprint(false); after == before {
+		t.Fatal("patrol missed a change beyond its first directory batch")
+	}
+}
 
 func TestSchedulerAutoPatrolDetectsNewVideoAndEnqueuesIncrementalScan(t *testing.T) {
 	fixture := newScanFixture(t)
