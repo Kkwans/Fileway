@@ -24,6 +24,8 @@ const (
 	patrolReadBatch           = 128
 	patrolEventDebounce       = 2 * time.Second
 	patrolMaxEventDelay       = 8 * time.Second
+	patrolBusyRetryStart      = 4 * time.Second
+	patrolBusyRetryLimit      = time.Minute
 )
 
 type patrolEvents interface {
@@ -61,7 +63,28 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 			defer ticker.Stop()
 			eventTick = ticker.C
 		}
-		_, _ = s.patrolOnce(s.ctx, events)
+		retry := time.NewTimer(0)
+		retry.Stop()
+		defer retry.Stop()
+		var retryTick <-chan time.Time
+		retryDelay := patrolBusyRetryStart
+		runPatrol := func() {
+			_, busy, _ := s.patrolOnce(s.ctx, events)
+			if busy {
+				// A changed binding was not acknowledged by the catalog. Recheck
+				// its current tree without relying on a second filesystem event.
+				if retryTick == nil {
+					retry.Reset(retryDelay)
+					retryTick = retry.C
+					retryDelay = min(retryDelay*2, patrolBusyRetryLimit)
+				}
+			} else {
+				retry.Stop()
+				retryTick = nil
+				retryDelay = patrolBusyRetryStart
+			}
+		}
+		runPatrol()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		var firstChange, lastChange time.Time
@@ -80,12 +103,14 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 					continue
 				}
 			case <-ticker.C:
+			case <-retryTick:
+				retryTick = nil
 			}
 			firstChange, lastChange = time.Time{}, time.Time{}
 			if err := s.Ready(s.ctx); err != nil {
 				return
 			}
-			_, _ = s.patrolOnce(s.ctx, events)
+			runPatrol()
 		}
 	}()
 }
@@ -95,31 +120,33 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 // New sources and changed observations enqueue an incremental scan; the catalog
 // keeps the last accepted observation so downtime cannot hide new files.
 func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
-	return s.patrolOnce(ctx, nil)
+	enqueued, _, err := s.patrolOnce(ctx, nil)
+	return enqueued, err
 }
 
-func (s *Scheduler) patrolOnce(ctx context.Context, events patrolEvents) (int, error) {
+func (s *Scheduler) patrolOnce(ctx context.Context, events patrolEvents) (int, bool, error) {
 	if err := s.Ready(ctx); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if !s.patrolMu.TryLock() {
-		return 0, nil
+		return 0, true, nil
 	}
 	defer s.patrolMu.Unlock()
 	if events != nil {
 		events.begin()
 	}
 	enqueued := 0
+	busy := false
 	var firstErr error
 	after := ""
 	for ctx.Err() == nil {
 		page, err := s.coord.ListActiveLibrarySources(ctx, after, 50)
 		if err != nil {
-			return enqueued, err
+			return enqueued, busy, err
 		}
 		for _, binding := range page.Items {
 			if ctx.Err() != nil {
-				return enqueued, ctx.Err()
+				return enqueued, busy, ctx.Err()
 			}
 			b := binding
 			fp, ok := s.fingerprintSource(ctx, &b, events)
@@ -127,6 +154,10 @@ func (s *Scheduler) patrolOnce(ctx context.Context, events patrolEvents) (int, e
 				continue
 			}
 			queued, err := s.coord.EnqueuePatrolScan(ctx, b.Source.OwnerUserID, b.Ref(), LocalRulesRevision, fp)
+			if errors.Is(err, medialibrary.ErrScanActive) {
+				busy = true
+				continue
+			}
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -146,7 +177,7 @@ func (s *Scheduler) patrolOnce(ctx context.Context, events patrolEvents) (int, e
 		}
 		after = page.NextCursor
 	}
-	return enqueued, firstErr
+	return enqueued, busy, firstErr
 }
 
 func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary.LibrarySource, events patrolEvents) ([sha256.Size]byte, bool) {

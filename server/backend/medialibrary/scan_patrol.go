@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS scan_patrol_checkpoint (
 `
 
 // EnqueuePatrolScan records a tree observation and its incremental job in the
-// same transaction. An occupied binding leaves the observation unacknowledged;
-// the next patrol can retry it even if the service restarts in the meantime.
+// same transaction. ErrScanActive leaves the observation unacknowledged and
+// lets the scheduler retry before its next periodic reconciliation.
 func (c *ScanCoordinator) EnqueuePatrolScan(ctx context.Context, actor uint, binding SourceBindingRef, rulesRevision int64, fingerprint [32]byte) (bool, error) {
 	return coordinatedCall(ctx, c, func(ctx context.Context, store *Store) (bool, error) {
 		enqueued := false
@@ -51,9 +51,6 @@ WHERE p.binding_id=? AND p.binding_revision=? AND p.authorization_revision=? AND
 				return err
 			}
 			job, err := enqueueScanTx(ctx, tx, actor, binding, operationID, rulesRevision, ScanModeIncremental)
-			if errors.Is(err, ErrScanActive) {
-				return nil
-			}
 			if err != nil {
 				return err
 			}

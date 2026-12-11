@@ -2,6 +2,7 @@ package medialibrary
 
 import (
 	"crypto/sha256"
+	"errors"
 	"testing"
 )
 
@@ -19,17 +20,17 @@ func TestPatrolRetriesObservationAfterManualScanReleasesBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	fingerprint := sha256.Sum256([]byte("new file"))
-	patrol := func(expected bool) {
+	patrol := func(expected bool, wantErr error) {
 		t.Helper()
 		queued, err := coord.EnqueuePatrolScan(t.Context(), 7, binding.Ref(), 1, fingerprint)
-		if err != nil || queued != expected {
-			t.Fatalf("patrol queued=%t, want %t, err=%v", queued, expected, err)
+		if !errors.Is(err, wantErr) || queued != expected {
+			t.Fatalf("patrol queued=%t, want %t, err=%v, want %v", queued, expected, err, wantErr)
 		}
 	}
-	patrol(false)
+	patrol(false, ErrScanActive)
 	if _, err := coord.CancelScanWithOperation(t.Context(), 7, manual.ID, manual.Generation, "cancel-manual"); err != nil {
 		t.Fatal(err)
 	}
-	patrol(true)
-	patrol(false)
+	patrol(true, nil)
+	patrol(false, nil)
 }
