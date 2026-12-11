@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	SchemaVersion  = 27
+	SchemaVersion  = 28
 	applicationID  = 0x46574d43 // FWMC; do not migrate an unrelated SQLite database.
 	maxConnections = 4
 	busyTimeoutMS  = 5000
@@ -428,6 +428,11 @@ func (store *Store) migrate(ctx context.Context) error {
 		if version < 27 {
 			if err := migrateSeriesWatchResetColumns(ctx, tx); err != nil {
 				return fmt.Errorf("upgrade media catalog to schema 27: %w", err)
+			}
+		}
+		if version < 28 {
+			if _, err := tx.ExecContext(ctx, schemaV28); err != nil {
+				return fmt.Errorf("upgrade media catalog to schema 28: %w", err)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d", applicationID, SchemaVersion)); err != nil {

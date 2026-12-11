@@ -34,16 +34,32 @@ func TestSchedulerAutoPatrolDetectsNewVideoAndEnqueuesIncrementalScan(t *testing
 	}
 	defer func() { _ = scheduler.Close() }()
 
-	// First patrol seeds baseline fingerprint without enqueueing a scan.
-	if n, err := scheduler.PatrolOnce(t.Context()); err != nil || n != 0 {
+	// With no durable checkpoint, rescan once instead of treating downtime
+	// changes as already observed.
+	if n, err := scheduler.PatrolOnce(t.Context()); err != nil || n != 1 {
 		t.Fatalf("first patrol: enqueued=%d err=%v", n, err)
 	}
 	// Unchanged directory does not enqueue a scan.
 	if n, err := scheduler.PatrolOnce(t.Context()); err != nil || n != 0 {
 		t.Fatalf("unchanged patrol: enqueued=%d err=%v", n, err)
 	}
-	// Adding a new video triggers an incremental scan automatically.
+	page, err := store.ListLibraryScans(t.Context(), 7, lib.ID, "", 10)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("expected a single initial job: %+v %v", page, err)
+	}
+	if job := waitSchedulerJob(t, store, 7, page.Items[0].ID, "completed"); job.Checkpoint.Mode != medialibrary.ScanModeIncremental {
+		t.Fatalf("unexpected scan mode: %s", job.Checkpoint.Mode)
+	}
+	if err := scheduler.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Adding a video while stopped must still trigger the next patrol.
 	fixture.write(t, "Sakuran.2006.1080p.mkv", "new movie bytes")
+	scheduler, err = NewScheduler(t.Context(), store, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scheduler.Close()
 	if n, err := scheduler.PatrolOnce(t.Context()); err != nil || n != 1 {
 		t.Fatalf("expected 1 auto-enqueued incremental scan, got n=%d err=%v", n, err)
 	}

@@ -3,7 +3,6 @@ package mediascan
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -39,13 +38,11 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 		return
 	}
 	s.patrolStarted = true
+	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		// Seed initial fingerprints once shortly after startup so existing libraries
-		// do not trigger a redundant scan burst on server boot.
 		_, _ = s.PatrolOnce(s.ctx)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -65,13 +62,18 @@ func (s *Scheduler) StartAutoPatrol(interval time.Duration) {
 
 // PatrolOnce checks every active library source once using a lightweight
 // directory-tree fingerprint (never opening video files or invoking ffprobe).
-// When a source's fingerprint changes after its baseline was recorded, an
-// incremental scan is enqueued automatically.
+// New sources and changed observations enqueue an incremental scan; the catalog
+// keeps the last accepted observation so downtime cannot hide new files.
 func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 	if err := s.Ready(ctx); err != nil {
 		return 0, err
 	}
+	if !s.patrolMu.TryLock() {
+		return 0, nil
+	}
+	defer s.patrolMu.Unlock()
 	enqueued := 0
+	var firstErr error
 	after := ""
 	for ctx.Err() == nil {
 		page, err := s.coord.ListActiveLibrarySources(ctx, after, 50)
@@ -87,22 +89,16 @@ func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 			if !ok {
 				continue
 			}
-			s.mu.Lock()
-			prev, seen := s.patrolFingerprints[b.ID]
-			s.patrolFingerprints[b.ID] = fp
-			s.mu.Unlock()
-			if !seen || prev == fp {
+			queued, err := s.coord.EnqueuePatrolScan(ctx, b.Source.OwnerUserID, b.Ref(), LocalRulesRevision, fp)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
 				continue
 			}
-			opID := fmt.Sprintf("auto-patrol:%s:%d", b.ID, time.Now().UnixMilli())
-			if _, err := s.EnqueueScanByBindingID(ctx, b.Source.OwnerUserID, b.LibraryID, b.ID, b.Revision, opID, LocalRulesRevision, medialibrary.ScanModeIncremental); err == nil {
+			if queued {
 				enqueued++
 				s.Wake()
-			} else if !errors.Is(err, medialibrary.ErrScanActive) {
-				// Restore previous fingerprint so transient errors retry on the next tick.
-				s.mu.Lock()
-				s.patrolFingerprints[b.ID] = prev
-				s.mu.Unlock()
 			}
 		}
 		if page.NextCursor == "" {
@@ -110,23 +106,25 @@ func (s *Scheduler) PatrolOnce(ctx context.Context) (int, error) {
 		}
 		after = page.NextCursor
 	}
-	return enqueued, nil
+	return enqueued, firstErr
 }
 
-func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary.LibrarySource) (string, bool) {
+func (s *Scheduler) fingerprintSource(ctx context.Context, binding *medialibrary.LibrarySource) ([sha256.Size]byte, bool) {
+	var fingerprint [sha256.Size]byte
 	resolve := func(reqCtx context.Context) (mediasource.LocalAuthority, error) {
 		return s.resolve(reqCtx, binding)
 	}
 	source, err := mediasource.NewLocal(string(binding.RootLocator), resolve)
 	if err != nil {
-		return "", false
+		return fingerprint, false
 	}
 	hasher := sha256.New()
 	visited := 0
 	if err := walkPatrolDir(ctx, source, "", 0, hasher, &visited); err != nil {
-		return "", false
+		return fingerprint, false
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), true
+	copy(fingerprint[:], hasher.Sum(nil))
+	return fingerprint, true
 }
 
 func walkPatrolDir(ctx context.Context, source *mediasource.Local, locator string, depth int, hasher io.Writer, visited *int) error {
