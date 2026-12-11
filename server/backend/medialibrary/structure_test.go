@@ -11,6 +11,38 @@ import (
 	"github.com/Kkwans/nas-file-browser/backend/mediametadata"
 )
 
+func TestOpenDoesNotMergeSeriesWithTheSameTitlePrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	store, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := store.CreateLibrary(t.Context(), 7, "Series")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"信号 Signal", "信号 Another Signal"} {
+		if _, err := store.CreateCatalogItem(t.Context(), 7, library.ID, NewCatalogItem{Kind: "series", Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var active int
+	if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM item_structure WHERE library_id=? AND superseded_by IS NULL`, library.ID).Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if active != 2 {
+		t.Fatalf("opening the catalog merged independent series: %d active items", active)
+	}
+}
+
 func TestStructureMigrationPreservesVariantsAndOriginalAddedTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v8.db")
 	db, err := sql.Open("sqlite", databaseURL(path, "rwc"))

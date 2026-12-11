@@ -114,7 +114,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	keepIdentity = true
-	_, _ = store.ConsolidateDuplicateSeries(ctx)
 	return store, nil
 }
 
