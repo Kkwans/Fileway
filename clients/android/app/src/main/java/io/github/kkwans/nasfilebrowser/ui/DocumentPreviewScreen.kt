@@ -132,9 +132,9 @@ import kotlin.math.roundToInt
                                 description = if (state.text!!.text.length > 131_072) "全文较长，请在正文中选择需要的文字复制" else null))
                         }
                         add(FilewayMenuEntry("reload", "重新读取文档", R.drawable.ic_refresh, enabled = !state.loading))
-                        add(FilewayMenuEntry("download", "下载文档", R.drawable.ic_download, enabled = canDownload))
+                        if (canDownload || onOpenExternal == null) add(FilewayMenuEntry("download", "下载文档", R.drawable.ic_download, enabled = canDownload))
                         add(FilewayMenuEntry("info", "文档信息", R.drawable.ic_info))
-                        if (onOpenExternal != null) add(FilewayMenuEntry("external", "使用系统应用打开已下载文件", R.drawable.ic_arrow_forward))
+                        if (onOpenExternal != null) add(FilewayMenuEntry("external", "使用其他应用打开", R.drawable.ic_arrow_forward))
                     }) { action ->
                         menu = false
                         when (action.key) {
@@ -164,7 +164,11 @@ import kotlin.math.roundToInt
                     Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilewayTextButton(controller::retry, enabled = !state.loading) { Text("重试") }
-                        FilewayTextButton({ onDownload(file) }, enabled = canDownload) { Text("下载后打开") }
+                        if (onOpenExternal != null) {
+                            FilewayTextButton({ onOpenExternal(file) }) { Text("使用其他应用打开") }
+                        } else {
+                            FilewayTextButton({ onDownload(file) }, enabled = canDownload) { Text("下载后打开") }
+                        }
                     }
                 }
             }

@@ -49,6 +49,8 @@ internal interface DocumentPreviewReader {
     suspend fun pdf(context: Context, lease: PreviewLease, expected: Long): DocumentWorkingFile
     suspend fun text(context: Context, uri: Uri, expected: Long): ByteArray = NativeDocumentReader.text(context, uri, expected)
     suspend fun pdf(context: Context, uri: Uri, expected: Long): DocumentWorkingFile = NativeDocumentReader.pdf(context, uri, expected)
+    suspend fun text(file: File, expected: Long): ByteArray = NativeDocumentReader.text(file, expected)
+    suspend fun pdf(context: Context, file: File, expected: Long): DocumentWorkingFile = NativeDocumentReader.pdf(context, file, expected)
 }
 
 internal class LocalDocumentReadException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -117,11 +119,9 @@ internal object NativeDocumentReader : DocumentPreviewReader {
             return read(lease, expected, DOCUMENT_PDF_LIMIT, owned) { owned }
         } catch (error: Throwable) { working?.close(); throw error }
     }
-    /** Only a borrowed read descriptor touches the download. PDF ownership is
-     * always a separate, bounded working copy; closing it cannot delete a URI. */
-    private suspend fun <T> readLocal(context: Context, uri: Uri, expected: Long, limit: Long,
-        working: DocumentWorkingFile?, finish: (ByteArray?) -> T): T {
-        require(uri.scheme == "content" && !uri.authority.isNullOrEmpty()) { "本机文件来源无效，请从下载列表重新打开" }
+    /** The source is opened read-only. PDF ownership belongs to a separate cached copy. */
+    private suspend fun <T> readLocal(expected: Long, limit: Long, working: DocumentWorkingFile?,
+        open: (CancellationSignal) -> ParcelFileDescriptor?, finish: (ByteArray?) -> T): T {
         require(expected in 0..limit) { "本机文档超过内置查看上限，原文件未改变" }
         return suspendCancellableCoroutine { continuation ->
             val signal = CancellationSignal()
@@ -136,13 +136,13 @@ internal object NativeDocumentReader : DocumentPreviewReader {
                 var delivered = false
                 try {
                     if (!continuation.isActive) return@launch
-                    val inputDescriptor = context.contentResolver.openFileDescriptor(uri, "r", signal)
+                    val inputDescriptor = open(signal)
                         ?: throw FileNotFoundException("Local document descriptor unavailable")
                     opened = inputDescriptor
                     descriptor.set(inputDescriptor)
                     if (!continuation.isActive) return@launch
                     val size = inputDescriptor.statSize
-                    if (size >= 0 && size != expected) throw LocalDocumentReadException("本机文件长度已变化，原文件和下载记录保留")
+                    if (size >= 0 && size != expected) throw LocalDocumentReadException("本机文件长度已变化，请重新打开")
                     val memory = if (working == null) ByteArrayOutputStream() else null
                     val output = working?.file?.outputStream() ?: memory!!
                     var total = 0L
@@ -165,8 +165,8 @@ internal object NativeDocumentReader : DocumentPreviewReader {
                 } catch (error: Exception) {
                     if (continuation.isActive) continuation.resumeWithException(when (error) {
                         is LocalDocumentReadException -> error
-                        is SecurityException -> LocalDocumentReadException("原下载目录读取授权已失效，请返回下载列表重新授权后重试", error)
-                        is FileNotFoundException -> LocalDocumentReadException("本机文件已删除、移动或不可用，下载记录已保留", error)
+                        is SecurityException -> LocalDocumentReadException("读取授权已失效，请检查目录权限后重试", error)
+                        is FileNotFoundException -> LocalDocumentReadException("本机文件已删除、移动或暂时不可用", error)
                         else -> LocalDocumentReadException("本机文档读取失败，请检查原文件或目录授权后重试", error)
                     })
                 } catch (error: OutOfMemoryError) {
@@ -179,9 +179,21 @@ internal object NativeDocumentReader : DocumentPreviewReader {
             }
         }
     }
+    private fun contentDocumentOpener(context: Context, uri: Uri): (CancellationSignal) -> ParcelFileDescriptor? {
+        require(uri.scheme == "content" && !uri.authority.isNullOrEmpty()) { "本机文件来源无效，请从下载列表重新打开" }
+        return { signal -> context.contentResolver.openFileDescriptor(uri, "r", signal) }
+    }
+
     override suspend fun text(context: Context, uri: Uri, expected: Long): ByteArray =
-        readLocal(context, uri, expected, DOCUMENT_TEXT_LIMIT, null) { it!! }
-    override suspend fun pdf(context: Context, uri: Uri, expected: Long): DocumentWorkingFile {
+        readLocal(expected, DOCUMENT_TEXT_LIMIT, null, contentDocumentOpener(context, uri)) { requireNotNull(it) }
+    override suspend fun text(file: File, expected: Long): ByteArray =
+        readLocal(expected, DOCUMENT_TEXT_LIMIT, null, { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }) { requireNotNull(it) }
+    override suspend fun pdf(context: Context, uri: Uri, expected: Long): DocumentWorkingFile =
+        readLocalPdf(context, expected, contentDocumentOpener(context, uri))
+    override suspend fun pdf(context: Context, file: File, expected: Long): DocumentWorkingFile =
+        readLocalPdf(context, expected) { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }
+
+    private suspend fun readLocalPdf(context: Context, expected: Long, open: (CancellationSignal) -> ParcelFileDescriptor?): DocumentWorkingFile {
         var working: DocumentWorkingFile? = null
         try {
             withContext(Dispatchers.IO) {
@@ -192,7 +204,7 @@ internal object NativeDocumentReader : DocumentPreviewReader {
                     }
             }
             val owned = requireNotNull(working)
-            return readLocal(context, uri, expected, DOCUMENT_PDF_LIMIT, owned) { owned }
+            return readLocal(expected, DOCUMENT_PDF_LIMIT, owned, open) { owned }
         } catch (error: Throwable) { working?.close(); throw error }
     }
 }

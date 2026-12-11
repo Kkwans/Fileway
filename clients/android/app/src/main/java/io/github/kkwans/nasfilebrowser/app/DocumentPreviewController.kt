@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.File
 
 data class DocumentPreviewState(val scope: String = "", val file: ResourceRef? = null, val kind: DocumentPreviewKind = DocumentPreviewKind.OTHER,
     val loading: Boolean = false, val error: String? = null, val text: DocumentText? = null, val query: String = "",
@@ -103,7 +104,10 @@ class DocumentPreviewController internal constructor(private val context: Contex
     }
     private data class BorrowedAsset(val owner: SessionContext, val lease: PreviewLease)
     private var borrowedAsset: BorrowedAsset? = null
-    private data class LocalSource(val id: String, val uri: String, val generation: Long)
+    private sealed interface LocalSource {
+        data class Download(val id: String, val uri: String, val generation: Long) : LocalSource
+        data class Device(val root: File, val file: File) : LocalSource
+    }
     private var localSource: LocalSource? = null
     private val memoryClass = context.getSystemService(ActivityManager::class.java).memoryClass
     private fun current(owner: SessionContext, epoch: Long) = bound === owner && isCurrent(owner) && revision == epoch
@@ -138,9 +142,16 @@ class DocumentPreviewController internal constructor(private val context: Contex
      * whichever NAS account happens to be selected, including no account. */
     fun openLocal(record: DownloadRecord) {
         close()
-        localSource = LocalSource(record.id, record.localUri, record.generation)
+        localSource = LocalSource.Download(record.id, record.localUri, record.generation)
         val file = ResourceRef(record.path, record.wirePath, record.name, false, record.type, record.expectedSize, record.modified, record.id)
         mutable.value = DocumentPreviewState(scope = "local-downloads/${record.id}", file = file, kind = documentPreviewKind(file))
+        retry()
+    }
+
+    internal fun openDevice(root: File, localFile: File, file: ResourceRef) {
+        close()
+        localSource = LocalSource.Device(root, localFile)
+        mutable.value = DocumentPreviewState(scope = "local-device", file = file, kind = documentPreviewKind(file))
         retry()
     }
     /** Root owns/revokes this capability. This viewer owns only its existing
@@ -175,14 +186,27 @@ class DocumentPreviewController internal constructor(private val context: Contex
             var prepared: DocumentPdfSession? = null
             try {
                 var wire = ""
-                val actual = if (local != null) {
+                var localUri: Uri? = null
+                var deviceFile: File? = null
+                val actual = if (local is LocalSource.Download) {
                     val row = ClientDatabase.get(context).downloads().get(local.id) ?: error("下载记录已移除，本机文档未打开")
                     check(row.complete && row.downloaded == row.expectedSize && row.expectedSize >= 0) { "文档下载完成后即可内置查看" }
                     check(row.localUri == local.uri && row.generation == local.generation && row.localUri.isNotEmpty()) {
                         "本机下载来源已变化，请返回下载列表重新打开"
                     }
+                    localUri = Uri.parse(local.uri)
                     file.copy(path = row.path, wirePath = row.wirePath, name = row.name, type = row.type, size = row.expectedSize,
                         modified = row.modified, downloadId = row.id)
+                } else if (local is LocalSource.Device) {
+                    withContext(Dispatchers.IO) {
+                        val root = local.root.canonicalFile.toPath()
+                        val resolved = local.file.canonicalFile
+                        check(resolved.toPath().startsWith(root) && resolved.isFile && resolved.canRead()) {
+                            "本机文档已移动或无法读取，请从原目录重新选择"
+                        }
+                        deviceFile = resolved
+                        file.copy(size = resolved.length())
+                    }
                 } else if (asset == null) {
                     wire = documentWirePath(file)
                     val metadata = requireNotNull(owner).api.request("GET", "/api/resources$wire?metadata=1")
@@ -203,7 +227,7 @@ class DocumentPreviewController internal constructor(private val context: Contex
                 check(currentSource(owner, local, epoch)) { "文档来源已切换" }
                 mutable.value = mutable.value.copy(file = actual, kind = kind)
                 if (kind == DocumentPreviewKind.OTHER) {
-                    if (local != null) error("此下载类型暂不支持内置阅读，请从下载列表使用系统应用打开")
+                    if (local != null) error("此文件类型暂不支持内置阅读，请使用其他应用打开")
                     if (asset != null) check(requireNotNull(owner).api.permissions().download) { "当前账号没有读取文件内容的权限" }
                     mutable.value = mutable.value.copy(loading = false); return@launch
                 }
@@ -220,7 +244,11 @@ class DocumentPreviewController internal constructor(private val context: Contex
                     else PreviewLease(asset.lease.url, asset.lease.scope) { /* Borrowed: root retains revocation ownership. */ }
                 currentCoroutineContext().ensureActive()
                 if (kind == DocumentPreviewKind.TEXT) {
-                    val bytes = if (local != null) reader.text(context, Uri.parse(local.uri), actual.size) else reader.text(requireNotNull(lease), actual.size)
+                    val bytes = when (local) {
+                        is LocalSource.Device -> reader.text(requireNotNull(deviceFile), actual.size)
+                        is LocalSource.Download -> reader.text(context, requireNotNull(localUri), actual.size)
+                        null -> reader.text(requireNotNull(lease), actual.size)
+                    }
                     val text = withContext(Dispatchers.Default) {
                         try { decodeDocumentText(bytes) }
                         catch (error: Exception) {
@@ -234,7 +262,11 @@ class DocumentPreviewController internal constructor(private val context: Contex
                         if (local == null) acknowledge(requireNotNull(owner), actual)
                     }
                 } else {
-                    working = if (local != null) reader.pdf(context, Uri.parse(local.uri), actual.size) else reader.pdf(context, requireNotNull(lease), actual.size)
+                    working = when (local) {
+                        is LocalSource.Device -> reader.pdf(context, requireNotNull(deviceFile), actual.size)
+                        is LocalSource.Download -> reader.pdf(context, requireNotNull(localUri), actual.size)
+                        null -> reader.pdf(context, requireNotNull(lease), actual.size)
+                    }
                     withContext(Dispatchers.IO) {
                         prepared = try { DocumentPdfSession(working!!) }
                         catch (error: Exception) {

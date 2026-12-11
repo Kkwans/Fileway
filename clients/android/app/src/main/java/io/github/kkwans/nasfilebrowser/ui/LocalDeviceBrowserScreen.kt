@@ -33,11 +33,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,11 +48,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +63,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.app.DocumentPreviewController
 import io.github.kkwans.nasfilebrowser.app.FileLayout
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
@@ -116,7 +114,7 @@ private fun classifyLocalFile(file: File): LocalFileType {
         ext in LOCAL_VIDEO_EXTS -> LocalFileType.VIDEO
         ext in LOCAL_AUDIO_EXTS -> LocalFileType.AUDIO
         ext in LOCAL_IMAGE_EXTS -> LocalFileType.IMAGE
-        ext in LOCAL_TEXT_EXTS -> LocalFileType.TEXT
+        ext == "pdf" || ext in LOCAL_TEXT_EXTS -> LocalFileType.TEXT
         else -> LocalFileType.OTHER
     }
 }
@@ -135,7 +133,7 @@ private fun File.toLocalResourceRef(): ResourceRef {
         LocalFileType.VIDEO -> "video"
         LocalFileType.AUDIO -> "audio"
         LocalFileType.IMAGE -> "image"
-        LocalFileType.TEXT -> "text"
+        LocalFileType.TEXT -> if (extension.equals("pdf", ignoreCase = true)) "pdf" else "text"
         LocalFileType.OTHER -> ""
     }
     val modified = if (lastModified() > 0L) {
@@ -378,7 +376,23 @@ internal fun LocalDeviceBrowserScreen(
 
     var viewerImages by remember { mutableStateOf<List<File>?>(null) }
     var viewerImageIndex by remember { mutableIntStateOf(0) }
-    var viewerTextFile by remember { mutableStateOf<File?>(null) }
+    var viewerDocumentPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val documentScope = rememberCoroutineScope()
+    val browserState = rememberSaveableStateHolder()
+    val localDocuments = remember(context.applicationContext, documentScope) {
+        DocumentPreviewController(context.applicationContext, documentScope, isCurrent = { false })
+    }
+    DisposableEffect(localDocuments) { onDispose { localDocuments.close() } }
+    LaunchedEffect(viewerDocumentPath, currentRootPath, hasAccess) {
+        val path = viewerDocumentPath
+        if (path != null && hasAccess) {
+            val file = File(path)
+            localDocuments.openDevice(File(currentRootPath), file, file.toLocalResourceRef())
+        } else {
+            localDocuments.close()
+            if (!hasAccess) viewerDocumentPath = null
+        }
+    }
 
     val storageSummary = remember(currentRootPath, hasAccess) {
         runCatching {
@@ -482,7 +496,7 @@ internal fun LocalDeviceBrowserScreen(
     fun navigateBackInsideWorkspace() {
         when {
             viewerImages != null -> viewerImages = null
-            viewerTextFile != null -> viewerTextFile = null
+            viewerDocumentPath != null -> viewerDocumentPath = null
             newTagDialogOpen -> newTagDialogOpen = false
             actionFile != null -> actionFile = null
             layoutMenuOpen -> layoutMenuOpen = false
@@ -520,11 +534,10 @@ internal fun LocalDeviceBrowserScreen(
         return
     }
 
-    if (viewerTextFile != null) {
-        LocalTextFileViewer(
-            file = viewerTextFile!!,
-            onClose = { viewerTextFile = null },
-        )
+    viewerDocumentPath?.let { path ->
+        DocumentPreviewScreen(localDocuments, onClose = { viewerDocumentPath = null },
+            onDownload = {}, canDownload = false,
+            onOpenExternal = { openLocalFileWithSystem(context, File(path)) })
         return
     }
 
@@ -560,7 +573,7 @@ internal fun LocalDeviceBrowserScreen(
             }
             LocalFileType.TEXT -> {
                 LocalWorkspaceStore.recordRecent(context, file.absolutePath)
-                viewerTextFile = file
+                viewerDocumentPath = file.absolutePath
             }
             LocalFileType.OTHER -> {
                 LocalWorkspaceStore.recordRecent(context, file.absolutePath)
@@ -910,7 +923,7 @@ internal fun LocalDeviceBrowserScreen(
                 }
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-            bodyContent(Modifier.weight(1f).navigationBarsPadding())
+            browserState.SaveableStateProvider("browser") { bodyContent(Modifier.weight(1f).navigationBarsPadding()) }
         }
     } else {
         Scaffold(
@@ -928,7 +941,9 @@ internal fun LocalDeviceBrowserScreen(
                 }
             },
         ) { innerPadding ->
-            bodyContent(Modifier.padding(bottom = innerPadding.calculateBottomPadding()))
+            browserState.SaveableStateProvider("browser") {
+                bodyContent(Modifier.padding(bottom = innerPadding.calculateBottomPadding()))
+            }
         }
     }
 
@@ -1456,77 +1471,6 @@ private fun LocalImageGalleryViewer(images: List<File>, initialIndex: Int, onClo
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LocalTextFileViewer(file: File, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var content by remember(file.absolutePath) { mutableStateOf<String?>(null) }
-    var error by remember(file.absolutePath) { mutableStateOf<String?>(null) }
-    LaunchedEffect(file.absolutePath) {
-        val (text, err) = withContext(Dispatchers.IO) {
-            try {
-                if (file.length() > 2L * 1024 * 1024) {
-                    null to "文件超过 2 MB，请使用外部应用打开查看"
-                } else {
-                    file.readText(Charsets.UTF_8) to null
-                }
-            } catch (e: Exception) {
-                null to (e.message ?: "无法读取文本内容")
-            }
-        }
-        content = text
-        error = err
-    }
-    Scaffold(
-        topBar = {
-            Surface(color = MaterialTheme.colorScheme.background) {
-                Box(Modifier.statusBarsPadding()) {
-                    FilewayTopAppBar(
-                        file.name,
-                        readableSize(file.length()),
-                        R.drawable.ic_arrow_back,
-                        "返回",
-                        onClose,
-                    ) {
-                        if (content != null) {
-                            FilewayTextButton(onClick = {
-                                clipboard.setText(AnnotatedString(content!!))
-                                Toast.makeText(context, "已复制全部文本", Toast.LENGTH_SHORT).show()
-                            }) { Text("复制") }
-                        }
-                    }
-                }
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        when {
-            error != null -> Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(error!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    FilewayOutlinedButton(onClick = { openLocalFileWithSystem(context, file) }) { Text("使用其他应用打开") }
-                }
-            }
-            content == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-            }
-            else -> SelectionContainer {
-                Text(
-                    text = content!!,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
             }
         }
     }
