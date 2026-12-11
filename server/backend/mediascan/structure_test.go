@@ -77,6 +77,34 @@ func TestDirectoryEpisodeEvidenceCoversSeasonEncodedFiles(t *testing.T) {
 	}
 }
 
+func TestSingleNumberedEpisodeCreatesSeriesUnderBilingualNaming(t *testing.T) {
+	const directory = "旺达幻视 (2021)"
+	const episode = "WandaVision.S01E01.2021.1080p.WEB-DL.mkv"
+	for _, invalidDirectory := range []string{"剧集", "Other Show", "旺达幻视 S02"} {
+		if evidence := directoryEpisodeEvidence(invalidDirectory, []string{episode}); evidence != nil {
+			t.Fatalf("unexpected series evidence under %q: %+v", invalidDirectory, evidence)
+		}
+	}
+	f := newPersistentFixture(t)
+	f.write(t, directory+"/"+episode, "episode")
+	if _, err := Run(t.Context(), 7, f.store, f.coord, f.claimWithMode(t, medialibrary.ScanModeIncremental), f.ownerResolve, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var seriesID string
+	if err := f.store.WithTx(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT series.id FROM library_item series
+JOIN item_structure episode ON episode.library_id=series.library_id AND episode.series_id=series.id
+JOIN library_item item ON item.library_id=episode.library_id AND item.id=episode.item_id
+WHERE series.library_id=? AND series.kind='series' AND series.title='旺达幻视' AND item.kind='episode'`, f.binding.LibraryID).Scan(&seriesID)
+	}); err != nil {
+		t.Fatalf("missing series and episode linkage: %v", err)
+	}
+	aliases, err := f.store.GetSeriesFilenameAliases(t.Context(), 7, f.binding.LibraryID, seriesID)
+	if err != nil || len(aliases) != 1 || aliases[0] != "WandaVision" {
+		t.Fatalf("English alias unavailable to provider matching: %v, %v", aliases, err)
+	}
+}
+
 func TestPersistentScanBuildsLocalSeriesFromAbsoluteEpisodesWithoutDeclaredCount(t *testing.T) {
 	f := newPersistentFixture(t)
 	directory := "韩剧【信号】(2016) 1080P韩语中字"

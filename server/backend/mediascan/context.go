@@ -10,9 +10,11 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Kkwans/nas-file-browser/backend/files"
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
@@ -129,8 +131,11 @@ var localSeriesSeasonSuffixPattern = regexp.MustCompile(`(?i)(?:[ ._\-]*(?:s[0-9
 
 func directoryEpisodeEvidence(directory string, names []string) *medialibrary.DirectoryEpisodeEvidence {
 	title := localSeriesDirectoryTitle(directory)
-	if title == "" || len(names) < 2 {
+	if title == "" || len(names) == 0 {
 		return nil
+	}
+	if len(names) == 1 {
+		return singleDirectoryEpisode(directory, title, names[0])
 	}
 	type episodeRecord struct {
 		title           string
@@ -220,6 +225,38 @@ func directoryEpisodeEvidence(directory string, names []string) *medialibrary.Di
 	}
 	sort.Ints(ordered)
 	return &medialibrary.DirectoryEpisodeEvidence{Title: title, Year: year, Season: season, Numbers: ordered}
+}
+
+func singleDirectoryEpisode(directory, title, filename string) *medialibrary.DirectoryEpisodeEvidence {
+	parsed := mediametadata.ParseName(filename)
+	if len(parsed.SeasonEpisodes) != 1 || parsed.Title == "" || len(parsed.Ambiguities) != 0 ||
+		localSeriesGenericDirectory(title) || localSeriesGenericDirectory(parsed.Title) {
+		return nil
+	}
+	position := parsed.SeasonEpisodes[0]
+	if position.Season < 1 || position.Season > 999 || position.Episode < 1 || position.Episode > 9999 {
+		return nil
+	}
+	if declared := localSeriesDirectorySeason(directory); declared != 0 && declared != position.Season {
+		return nil
+	}
+	// A Chinese folder and a Latin title are retained as separate evidence:
+	// this creates local structure only, without claiming a provider match.
+	hasHan := func(r rune) bool { return unicode.Is(unicode.Han, r) }
+	hasLatin := func(r rune) bool { return unicode.Is(unicode.Latin, r) }
+	aliasMatches := slices.ContainsFunc(mediametadata.TitleAliases(directory), func(alias string) bool { return strings.EqualFold(alias, parsed.Title) })
+	bilingual := strings.ContainsFunc(title, hasHan) && !strings.ContainsFunc(title, hasLatin) &&
+		strings.ContainsFunc(parsed.Title, hasLatin) && !strings.ContainsFunc(parsed.Title, hasHan)
+	if !strings.EqualFold(title, parsed.Title) && !aliasMatches && !bilingual {
+		return nil
+	}
+	year := mediametadata.ParseDirectoryName(directory).Year
+	if year == nil {
+		year = parsed.Year
+	} else if parsed.Year != nil && *year != *parsed.Year {
+		return nil
+	}
+	return &medialibrary.DirectoryEpisodeEvidence{Title: title, Year: year, Season: position.Season, Numbers: []int{position.Episode}}
 }
 
 func localSeriesGenericDirectory(directory string) bool {

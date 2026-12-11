@@ -327,7 +327,7 @@ func (store *Store) CommitScanContext(ctx context.Context, actor uint, lease Sca
 				current.SeriesProblem = "conflict"
 			}
 		}
-		if current.SeriesID == "" && input.TVShow.NFO == nil && input.TVShow.Status == "missing" && input.Episodes != nil && len(input.Episodes.Numbers) >= 2 {
+		if current.SeriesID == "" && input.TVShow.NFO == nil && input.TVShow.Status == "missing" && input.Episodes != nil && len(input.Episodes.Numbers) > 0 {
 			directory := path.Base(strings.TrimRight(string(input.Locator), "/"))
 			evidence := mediametadata.ParseDirectoryName(directory)
 			if input.Episodes.Title != "" {
@@ -352,7 +352,7 @@ func (store *Store) CommitScanContext(ctx context.Context, actor uint, lease Sca
 				seen[number] = struct{}{}
 			}
 			if valid {
-				seriesID, err := resolveLocalDirectorySeriesTx(ctx, tx, actor, r.Binding, current, evidence)
+				seriesID, err := resolveLocalDirectorySeriesTx(ctx, tx, actor, r.Binding, current, evidence, len(input.Episodes.Numbers) == 1)
 				if err != nil {
 					return err
 				}
@@ -482,7 +482,7 @@ func resolveDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, bindi
 	return current.LocalSeriesID, nil
 }
 
-func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, binding SourceBindingRef, current *directoryContext, evidence mediametadata.DirectoryNameEvidence) (string, error) {
+func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, binding SourceBindingRef, current *directoryContext, evidence mediametadata.DirectoryNameEvidence, singleEpisode bool) (string, error) {
 	title, err := catalogTitle(evidence.Title)
 	if err != nil {
 		current.SeriesProblem = "conflict"
@@ -493,7 +493,17 @@ func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, 
 	if baseTitle == "" {
 		baseTitle = title
 	}
-	if current.LocalSeriesID == "" {
+	if singleEpisode {
+		// One explicitly numbered episode is enough to create a local series,
+		// but not to adopt or supersede a work from another directory by title.
+		if current.LocalSeriesID == "" {
+			created, err := createCatalogItemTx(ctx, tx, actor, binding.LibraryID, NewCatalogItem{Kind: "series", Title: title, initialSource: "filename", initialBinding: &binding})
+			if err != nil {
+				return "", err
+			}
+			current.LocalSeriesID = created.ID
+		}
+	} else if current.LocalSeriesID == "" {
 		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.revision
 FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
 WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state IN ('local_confirmed','provider_confirmed') AND st.superseded_by IS NULL
