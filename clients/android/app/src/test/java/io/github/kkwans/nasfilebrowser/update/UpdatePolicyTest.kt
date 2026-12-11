@@ -24,6 +24,15 @@ class UpdatePolicyTest {
         assertNotNull(UpdatePolicy.latest(listOf(stable), "0.7.0-preview", listOf("arm64-v8a")))
         assertNull(UpdatePolicy.latest(listOf(preview), "0.7.0", listOf("arm64-v8a")))
     }
+    @Test fun returnsToPatchReleasesWithoutOfferingTheMisnumberedBuildAgain() {
+        val misplaced = release("1.10.0", preview = false)
+        val firstPatch = release("1.9.10", preview = false)
+        val secondPatch = release("1.9.11", preview = false)
+        val abis = listOf("arm64-v8a")
+        assertEquals(firstPatch, UpdatePolicy.latest(listOf(misplaced, firstPatch), "1.9.9", abis)?.release)
+        assertEquals(secondPatch, UpdatePolicy.latest(listOf(misplaced, secondPatch), "1.9.10", abis)?.release)
+        assertNull(UpdatePolicy.latest(listOf(misplaced), "1.9.10", abis))
+    }
     @Test fun eachChannelKeepsItsLatestAndOffersBothWithoutDowngradeChoices() {
         val stable = release("0.7.2", preview = false)
         val preview = release("0.8.0")

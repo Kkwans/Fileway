@@ -46,6 +46,7 @@ internal object UpdatePolicy {
     const val REPOSITORY = "https://github.com/Kkwans/Fileway"
     const val RELEASES = "https://api.github.com/repos/Kkwans/Fileway/releases?per_page=100"
     const val MAX_APK_BYTES = 512L * 1024 * 1024
+    private const val MISNUMBERED_VERSION = "1.10.0"
     private data class ReleaseTag(val version: String, val revision: Int?)
     private val tagPattern = Regex("^android-(preview-)?(\\d+\\.\\d+(?:\\.\\d+)?)(?:-r([1-9][0-9]*))?(?:-[0-9a-f]{7,40})?$")
     private fun releaseTag(tag: String): ReleaseTag? {
@@ -120,8 +121,13 @@ internal object UpdatePolicy {
     /** One newest installable version per channel, in recommendation order. */
     fun updates(releases: List<AppRelease>, installed: String, abis: List<String>): List<AppUpdate> {
         val current = AppVersion.parse(installed) ?: error("当前版本信息无法识别，请反馈此问题")
-        return releases.mapNotNull { release -> compatible(release, abis)?.let { AppUpdate(release, it) } }
-            .filter { releaseVersion(it.release)!! > current }
+        return releases.mapNotNull { release ->
+            val candidate = releaseVersion(release) ?: return@mapNotNull null
+            // December's misnumbered release stays in history. A signed APK
+            // with a greater versionCode returns those devices to 1.9.x.
+            if (candidate.coreVersion == MISNUMBERED_VERSION || candidate <= current) return@mapNotNull null
+            compatible(release, abis)?.let { AppUpdate(release, it) }
+        }
             .groupBy { it.release.preview }.values.map { channel -> channel.maxWith(compareBy<AppUpdate> {
                 releaseVersion(it.release)!! }.thenBy { it.asset.id }) }
             .sortedWith(compareByDescending<AppUpdate> { releaseVersion(it.release)!! }.thenBy { it.release.preview })
