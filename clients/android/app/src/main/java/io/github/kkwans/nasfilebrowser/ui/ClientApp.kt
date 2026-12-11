@@ -102,8 +102,8 @@ import java.util.Locale
         }
     }
     val pageState = key(state.previewScope) { rememberSaveableStateHolder() }
-    // Local queue filters/scroll survive connecting or changing the server.
-    val localTaskState = rememberSaveableStateHolder()
+    // Device pages have no server scope. Keep their state while a viewer is open.
+    val localPageState = rememberSaveableStateHolder()
     val activity = LocalActivity.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -198,12 +198,17 @@ import java.util.Locale
     if (state.tab == "updates") { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { AppUpdatesScreen(model) } }; return }
     if (state.tab == "cache-images") { CacheGalleryScreen(model); return }
     if (state.tab == "local-files") {
-        LibraryTheme {
-            LocalDeviceBrowserScreen(
-                connected = state.connected,
-                onBack = model::closeLocalDeviceBrowser,
-                onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
-            )
+        localPageState.SaveableStateProvider("local-files") {
+            LibraryTheme {
+                LocalDeviceBrowserScreen(
+                    connected = state.connected,
+                    onBack = {
+                        localPageState.removeState("local-files")
+                        model.closeLocalDeviceBrowser()
+                    },
+                    onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
+                )
+            }
         }
         return
     }
@@ -221,7 +226,7 @@ import java.util.Locale
     if (taskGroup != null && state.connected) {
         LibraryTheme {
             TaskCenterScaffold(model, taskGroup) { pageGroup ->
-                val holder = if (pageGroup == TaskCenterSection.DOWNLOADS || pageGroup == TaskCenterSection.UPLOADS) localTaskState else pageState
+                val holder = if (pageGroup == TaskCenterSection.DOWNLOADS || pageGroup == TaskCenterSection.UPLOADS) localPageState else pageState
                 holder.SaveableStateProvider("taskcenter/${pageGroup.route}") {
                     when (pageGroup) {
                         TaskCenterSection.DOWNLOADS -> DownloadsScreen(model)
