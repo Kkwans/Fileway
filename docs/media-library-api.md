@@ -172,6 +172,14 @@ object keys are never returned. States are `queued`, `running`, `completed`,
 `failed`, `canceled`, and `interrupted`; phase is `enumerate`, `reconcile`, or
 `ready`. Poll the job for its current generation and state.
 
+The scan detail may include `pipeline` with `stage` (`scan` or `metadata`),
+`status` for that stage, an opaque `resultRevision`, and `updatedAt`. When a
+metadata job exists for the current scan generation, its status and actual
+outcome counts are also returned as `pipeline.metadata`. A completed top-level
+scan can still have queued or running metadata work. Refresh visible result
+pages when `resultRevision` changes. Older servers can be polled through the
+separate scan and metadata endpoints.
+
 `POST /libraries/{id}/scans/{scanId}/cancel` takes `operationId` and
 `expectedGeneration`. It commits a cancellation fence before signaling the
 worker. `POST .../{scanId}/retry` takes a new `operationId` and the previous

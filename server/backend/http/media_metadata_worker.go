@@ -116,6 +116,24 @@ func newMetadataWorker(store *storage.Storage, server *settings.Server, slots ch
 	}
 }
 
+type mediaMetadataJobSummary struct {
+	Status      string `json:"status"`
+	FailureCode string `json:"failureCode,omitempty"`
+	Generation  int64  `json:"generation"`
+	Matched     int64  `json:"matched"`
+	Review      int64  `json:"review"`
+	Skipped     int64  `json:"skipped"`
+	Failed      int64  `json:"failed"`
+	Pending     int64  `json:"pending"`
+}
+
+func summarizeMetadataJob(job medialibrary.MetadataJob) mediaMetadataJobSummary {
+	return mediaMetadataJobSummary{
+		Status: job.Status, FailureCode: job.FailureCode, Generation: job.Generation,
+		Matched: job.Matched, Review: job.Review, Skipped: job.Skipped, Failed: job.Failed, Pending: job.Pending,
+	}
+}
+
 func mediaMetadataJobHandler(scheduler *mediascan.Scheduler) handleFunc {
 	return func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		library, err := itemLibrary(r, d)
@@ -155,16 +173,7 @@ func mediaMetadataJobHandler(scheduler *mediascan.Scheduler) handleFunc {
 			}
 			return http.StatusNoContent, nil
 		}
-		return renderJSON(w, r, struct {
-			Status      string `json:"status"`
-			FailureCode string `json:"failureCode,omitempty"`
-			Generation  int64  `json:"generation"`
-			Matched     int64  `json:"matched"`
-			Review      int64  `json:"review"`
-			Skipped     int64  `json:"skipped"`
-			Failed      int64  `json:"failed"`
-			Pending     int64  `json:"pending"`
-		}{job.Status, job.FailureCode, job.Generation, job.Matched, job.Review, job.Skipped, job.Failed, job.Pending})
+		return renderJSON(w, r, summarizeMetadataJob(job))
 	}
 }
 

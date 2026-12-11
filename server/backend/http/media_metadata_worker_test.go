@@ -68,6 +68,17 @@ func TestMetadataWorkerRunsAfterScanAndFencesCancellation(t *testing.T) {
 				}
 				return job
 			}
+			readPipeline := func() mediaScanPipeline {
+				t.Helper()
+				response := f.call(t, owner, http.MethodGet, strings.TrimSuffix(path, "/metadata"), nil)
+				var job mediaScanSummary
+				if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &job) != nil ||
+					job.Status != "completed" || job.Pipeline == nil || job.Pipeline.Stage != "metadata" ||
+					job.Pipeline.Metadata == nil || job.Pipeline.ResultRevision == "" || job.Pipeline.UpdatedAt < job.UpdatedAt {
+					t.Fatalf("scan pipeline: %d %s", response.Code, response.Body)
+				}
+				return *job.Pipeline
+			}
 			if cancel {
 				select {
 				case <-requestStarted:
@@ -75,6 +86,10 @@ func TestMetadataWorkerRunsAfterScanAndFencesCancellation(t *testing.T) {
 					t.Fatal("metadata request did not start")
 				}
 				job := readJob()
+				before := readPipeline()
+				if before.Status != "running" || before.Metadata.Pending == 0 {
+					t.Fatalf("running metadata pipeline: %+v", before)
+				}
 				if response := f.call(t, owner, http.MethodDelete, path+"?generation="+strconv.FormatInt(job.Generation, 10), nil); response.Code != http.StatusNoContent {
 					t.Fatal(response.Code, response.Body)
 				}
@@ -86,6 +101,9 @@ func TestMetadataWorkerRunsAfterScanAndFencesCancellation(t *testing.T) {
 				if job := readJob(); job.Status != "canceled" || job.Matched != 0 || job.Pending == 0 {
 					t.Fatalf("canceled job: %+v", job)
 				}
+				if after := readPipeline(); after.Status != "canceled" || after.ResultRevision == before.ResultRevision {
+					t.Fatalf("canceled metadata pipeline: %+v", after)
+				}
 			} else {
 				deadline := time.Now().Add(12 * time.Second)
 				job := readJob()
@@ -95,6 +113,10 @@ func TestMetadataWorkerRunsAfterScanAndFencesCancellation(t *testing.T) {
 				}
 				if job.Status != "completed" || job.Matched != 1 || job.Review != 1 || job.Pending != 0 {
 					t.Fatalf("completed job: %+v", job)
+				}
+				if pipeline := readPipeline(); pipeline.Status != "completed" || pipeline.Metadata.Matched != 1 ||
+					pipeline.Metadata.Review != 1 || pipeline.Metadata.Pending != 0 {
+					t.Fatalf("completed metadata pipeline: %+v", pipeline)
 				}
 				review := f.call(t, owner, http.MethodGet, path+"/review?limit=1", nil)
 				var rows struct {

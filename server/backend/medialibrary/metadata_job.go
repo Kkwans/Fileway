@@ -12,6 +12,7 @@ type MetadataJob struct {
 	OwnerUserID                                uint
 	Generation, ScanGeneration                 int64
 	Attempt                                    int64
+	UpdatedAt                                  int64
 	Authority                                  ProviderUseAuthority
 	Matched, Review, Skipped, Failed, Pending  int64
 }
@@ -158,13 +159,13 @@ AND (lib.content_kind='mixed' OR (lib.content_kind='movie' AND target.kind IN ('
 	return nil
 }
 
-const metadataJobSelection = `SELECT j.id,j.library_id,m.scan_id,j.status,m.failure_code,j.owner_user_id,j.generation,m.scan_generation,j.attempt,
+const metadataJobSelection = `SELECT j.id,j.library_id,m.scan_id,j.status,m.failure_code,j.owner_user_id,j.generation,m.scan_generation,j.attempt,j.updated_at,
 m.connection_id,m.connection_revision,m.policy_revision FROM job j JOIN metadata_job m ON m.job_id=j.id`
 
 func readMetadataJob(row rowScanner) (MetadataJob, error) {
 	var job MetadataJob
 	err := row.Scan(&job.ID, &job.LibraryID, &job.ScanID, &job.Status, &job.FailureCode, &job.OwnerUserID, &job.Generation,
-		&job.ScanGeneration, &job.Attempt, &job.Authority.ConnectionID, &job.Authority.ConnectionRevision, &job.Authority.PolicyRevision)
+		&job.ScanGeneration, &job.Attempt, &job.UpdatedAt, &job.Authority.ConnectionID, &job.Authority.ConnectionRevision, &job.Authority.PolicyRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return job, ErrNotFound
 	}

@@ -46,20 +46,29 @@ type mediaScanCancelBody struct {
 }
 
 type mediaScanSummary struct {
-	ID            string `json:"id"`
-	LibraryID     string `json:"libraryId"`
-	BindingID     string `json:"bindingId,omitempty"`
-	SourceLabel   string `json:"sourceLabel,omitempty"`
-	Status        string `json:"status"`
-	ErrorCode     string `json:"errorCode,omitempty"`
-	Generation    int64  `json:"generation"`
-	Attempt       int64  `json:"attempt"`
-	RulesRevision int64  `json:"rulesRevision"`
-	Mode          string `json:"mode"`
-	Phase         string `json:"phase"`
-	Processed     int64  `json:"processed"`
-	CreatedAt     int64  `json:"createdAt"`
-	UpdatedAt     int64  `json:"updatedAt"`
+	ID            string             `json:"id"`
+	LibraryID     string             `json:"libraryId"`
+	BindingID     string             `json:"bindingId,omitempty"`
+	SourceLabel   string             `json:"sourceLabel,omitempty"`
+	Status        string             `json:"status"`
+	ErrorCode     string             `json:"errorCode,omitempty"`
+	Generation    int64              `json:"generation"`
+	Attempt       int64              `json:"attempt"`
+	RulesRevision int64              `json:"rulesRevision"`
+	Mode          string             `json:"mode"`
+	Phase         string             `json:"phase"`
+	Processed     int64              `json:"processed"`
+	CreatedAt     int64              `json:"createdAt"`
+	UpdatedAt     int64              `json:"updatedAt"`
+	Pipeline      *mediaScanPipeline `json:"pipeline,omitempty"`
+}
+
+type mediaScanPipeline struct {
+	Stage          string                   `json:"stage"`
+	Status         string                   `json:"status"`
+	ResultRevision string                   `json:"resultRevision"`
+	UpdatedAt      int64                    `json:"updatedAt"`
+	Metadata       *mediaMetadataJobSummary `json:"metadata,omitempty"`
 }
 
 // This advertises only the local scan contract and coordinator state, never
@@ -233,7 +242,27 @@ func mediaScanGetHandler(w http.ResponseWriter, r *http.Request, d *data) (int, 
 	if err != nil {
 		return mediaScanError(err)
 	}
-	return renderJSON(w, r, scanSummary(job))
+	summary := scanSummary(job)
+	pipeline := mediaScanPipeline{
+		Stage: "scan", Status: job.Status, UpdatedAt: job.UpdatedAt,
+		ResultRevision: fmt.Sprintf("%d:%d:%s:%s", job.Generation, job.Checkpoint.Sequence, job.Status, job.Checkpoint.Phase),
+	}
+	if job.Status == "completed" {
+		match, err := d.store.MediaLibrary.MetadataJobForScan(r.Context(), d.user.ID, job.LibraryID, job.ID)
+		if err != nil && !errors.Is(err, medialibrary.ErrNotFound) {
+			return mediaScanError(err)
+		}
+		if err == nil && match.ScanGeneration == job.Generation {
+			metadata := summarizeMetadataJob(match)
+			pipeline.Stage, pipeline.Status, pipeline.Metadata = "metadata", match.Status, &metadata
+			pipeline.UpdatedAt = max(pipeline.UpdatedAt, match.UpdatedAt)
+			pipeline.ResultRevision += fmt.Sprintf(":%d:%s:%d:%d:%d:%d:%d", match.Generation, match.Status,
+				match.Matched, match.Review, match.Skipped, match.Failed, match.Pending)
+		}
+	}
+	summary.Pipeline = &pipeline
+	w.Header().Set("Cache-Control", "no-store")
+	return renderJSON(w, r, summary)
 }
 
 func mediaScanListHandler(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
