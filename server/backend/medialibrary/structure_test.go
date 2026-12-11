@@ -349,6 +349,43 @@ func TestDirectoryRescanPreservesManualYear(t *testing.T) {
 	}
 }
 
+func TestLocalSeriesKeepsUnrelatedDirectoriesSeparate(t *testing.T) {
+	store := openTestStore(t)
+	library := createLibrary(t, store, 7, "Fixture")
+	binding := createBoundSource(t, store, library)
+	_, lease := testScan(t, store, binding, "unrelated-series")
+	var sequence int64
+	commit := func(locator string, parent DirectoryContextRef, title string, season int) DirectoryContextRef {
+		t.Helper()
+		sequence++
+		input := DirectoryContextObservation{Locator: []byte(locator), Parent: parent,
+			TVShow: DirectorySidecar{Status: "missing"}, Season: DirectorySidecar{Status: "missing"}}
+		if title != "" {
+			input.Episodes = &DirectoryEpisodeEvidence{Title: title, Season: season, Numbers: []int{1, 2}}
+		}
+		ref, err := store.CommitScanContext(t.Context(), 7, *lease, input, ScanCheckpoint{Version: 1, Sequence: sequence, Phase: "enumerate"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *ref
+	}
+	root := commit("/videos/", DirectoryContextRef{}, "", 0)
+	left := commit("/videos/original", root, "", 0)
+	right := commit("/videos/remake", root, "", 0)
+	commit("/videos/original/信号 S01", left, "信号", 1)
+	commit("/videos/original/信号 Special S02", left, "信号 Special", 2)
+	commit("/videos/remake/信号 S02", right, "信号", 2)
+
+	var count int
+	if err := store.db.QueryRow(`SELECT count(*) FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
+WHERE i.library_id=? AND i.kind='series' AND st.superseded_by IS NULL`, library.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("unrelated folders shared a series: %d active series", count)
+	}
+}
+
 func TestSeriesFilenameAliasesComeFromMappedEpisodes(t *testing.T) {
 	store := openTestStore(t)
 	library := createLibrary(t, store, 7, "Fixture")

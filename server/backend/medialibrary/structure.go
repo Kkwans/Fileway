@@ -352,39 +352,27 @@ func (store *Store) CommitScanContext(ctx context.Context, actor uint, lease Sca
 				seen[number] = struct{}{}
 			}
 			if valid {
-				seriesID, err := resolveLocalDirectorySeriesTx(ctx, tx, actor, r.Binding, current, evidence, len(input.Episodes.Numbers) == 1)
+				seriesID, err := resolveLocalDirectorySeriesTx(ctx, tx, actor, r.Binding, current, evidence, season)
 				if err != nil {
 					return err
 				}
 				if seriesID != "" {
-					current.SeriesID = seriesID
-					seasonID, _, err := ensureSeasonTx(ctx, tx, actor, r.Binding, seriesID, season)
-					if err != nil {
-						return err
-					}
-					if current.LocalSeasonID != "" && current.LocalSeasonID != seasonID {
-						// When a previously split multi-season directory is consolidated into
-						// a canonical series, migrate its old local season instead of raising
-						// a false series_context_conflict.
-						var oldSeasonSeriesID string
-						_ = tx.QueryRowContext(ctx, `SELECT COALESCE(series_id,'') FROM item_structure WHERE library_id=? AND item_id=?`, r.LibraryID, current.LocalSeasonID).Scan(&oldSeasonSeriesID)
-						if oldSeasonSeriesID == "" || oldSeasonSeriesID != seriesID {
-							if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET season_id=?,series_id=?,structure_revision=structure_revision+1 WHERE library_id=? AND season_id=? AND superseded_by IS NULL`, seasonID, seriesID, r.LibraryID, current.LocalSeasonID); err != nil {
-								return err
-							}
-							if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET superseded_by=?,structure_revision=structure_revision+1 WHERE library_id=? AND item_id=? AND superseded_by IS NULL`, seasonID, r.LibraryID, current.LocalSeasonID); err != nil {
-								return err
-							}
-							current.LocalSeasonID = seasonID
-							current.SeasonID = seasonID
-							current.SeasonNumber = sql.NullInt64{Int64: int64(season), Valid: true}
-							current.SeriesProblem, current.SeasonProblem = "", ""
-						} else {
-							current.SeriesProblem = "conflict"
-							current.SeriesID, current.SeasonID = "", ""
-							current.SeasonNumber = sql.NullInt64{}
-						}
+					seasonID := current.LocalSeasonID
+					if seasonID == "" {
+						seasonID, _, err = ensureSeasonTx(ctx, tx, actor, r.Binding, seriesID, season)
 					} else {
+						err = tx.QueryRowContext(ctx, `SELECT sp.season_id FROM season_position sp
+JOIN episode_order eo ON eo.library_id=sp.library_id AND eo.id=sp.order_id
+JOIN item_structure st ON st.library_id=sp.library_id AND st.item_id=sp.season_id AND st.superseded_by IS NULL
+WHERE sp.library_id=? AND eo.series_id=? AND eo.scheme='local' AND sp.season_number=? AND sp.season_id=?`,
+							r.LibraryID, seriesID, season, seasonID).Scan(&seasonID)
+					}
+					if errors.Is(err, sql.ErrNoRows) {
+						current.SeriesProblem = "conflict"
+					} else if err != nil {
+						return err
+					} else {
+						current.SeriesID = seriesID
 						current.LocalSeasonID = seasonID
 						current.SeasonID = seasonID
 						current.SeasonNumber = sql.NullInt64{Int64: int64(season), Valid: true}
@@ -482,7 +470,37 @@ func resolveDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, bindi
 	return current.LocalSeriesID, nil
 }
 
-func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, binding SourceBindingRef, current *directoryContext, evidence mediametadata.DirectoryNameEvidence, singleEpisode bool) (string, error) {
+func findSiblingDirectorySeries(ctx context.Context, tx *sql.Tx, binding SourceBindingRef, parentID, title string, season int) (string, error) {
+	if parentID == "" {
+		return "", nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.local_series_id FROM directory_context d
+JOIN library_item i ON i.library_id=d.library_id AND i.id=d.local_series_id AND i.archived_at IS NULL
+JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id AND st.superseded_by IS NULL
+WHERE d.library_id=? AND d.binding_id=? AND d.binding_epoch=? AND d.parent_context_id=?
+AND d.local_series_id=d.series_id AND d.tv_status='missing' AND d.series_problem='' AND d.season_problem=''
+AND d.season_number BETWEEN 1 AND 999 AND d.season_number<>?
+AND i.kind='series' AND i.title=? COLLATE NOCASE AND st.match_state IN ('local_confirmed','provider_confirmed')
+AND NOT EXISTS (SELECT 1 FROM episode_order eo JOIN season_position sp ON sp.library_id=eo.library_id AND sp.order_id=eo.id
+ WHERE eo.library_id=i.library_id AND eo.series_id=i.id AND eo.scheme='local' AND sp.season_number=?) LIMIT 2`,
+		binding.LibraryID, binding.BindingID, binding.ProofEpoch, parentID, season, title, season)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var id string
+	if rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		if rows.Next() {
+			return "", nil
+		}
+	}
+	return id, rows.Err()
+}
+
+func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, binding SourceBindingRef, current *directoryContext, evidence mediametadata.DirectoryNameEvidence, season int) (string, error) {
 	title, err := catalogTitle(evidence.Title)
 	if err != nil {
 		current.SeriesProblem = "conflict"
@@ -493,72 +511,27 @@ func resolveLocalDirectorySeriesTx(ctx context.Context, tx *sql.Tx, actor uint, 
 	if baseTitle == "" {
 		baseTitle = title
 	}
-	if singleEpisode {
-		// One explicitly numbered episode is enough to create a local series,
-		// but not to adopt or supersede a work from another directory by title.
-		if current.LocalSeriesID == "" {
-			created, err := createCatalogItemTx(ctx, tx, actor, binding.LibraryID, NewCatalogItem{Kind: "series", Title: title, initialSource: "filename", initialBinding: &binding})
-			if err != nil {
-				return "", err
-			}
-			current.LocalSeriesID = created.ID
-		}
-	} else if current.LocalSeriesID == "" {
-		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.revision
-FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
-WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state IN ('local_confirmed','provider_confirmed') AND st.superseded_by IS NULL
-ORDER BY i.created_at ASC, i.id ASC`, binding.LibraryID, title, baseTitle, baseTitle)
+	if current.LocalSeriesID == "" {
+		// Use only a unique sibling under the same attested binding and parent.
+		// A series title elsewhere in the library is not identity evidence.
+		id, err := findSiblingDirectorySeries(ctx, tx, binding, current.ParentID, title, season)
 		if err != nil {
 			return "", err
 		}
-		var ids []string
-		for rows.Next() {
-			var id string
-			var itemRevision int64
-			if err := rows.Scan(&id, &itemRevision); err != nil {
-				_ = rows.Close()
-				return "", err
-			}
-			ids = append(ids, id)
-			revision = itemRevision
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return "", err
-		}
-		if err := rows.Close(); err != nil {
-			return "", err
-		}
-		if len(ids) == 0 {
+		if id == "" {
 			created, err := createCatalogItemTx(ctx, tx, actor, binding.LibraryID, NewCatalogItem{Kind: "series", Title: title, initialSource: "filename", initialBinding: &binding})
 			if err != nil {
 				return "", err
 			}
-			current.LocalSeriesID = created.ID
-			revision = created.Revision
-		} else {
-			current.LocalSeriesID = ids[0]
+			id = created.ID
 		}
-	} else {
-		// Consolidate previously split multi-season series folders that share the same canonical baseTitle.
-		var canonicalID string
-		err := tx.QueryRowContext(ctx, `SELECT i.id
-FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
-WHERE i.library_id=? AND i.kind='series' AND (LOWER(i.title)=LOWER(?) OR LOWER(i.title)=LOWER(?) OR LOWER(i.title) LIKE LOWER(?) || ' %') AND st.match_state IN ('local_confirmed','provider_confirmed') AND st.superseded_by IS NULL
-ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitle, baseTitle).Scan(&canonicalID)
-		if err == nil && canonicalID != "" && canonicalID != current.LocalSeriesID {
-			duplicateID := current.LocalSeriesID
-			if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET series_id=?,structure_revision=structure_revision+1 WHERE library_id=? AND series_id=? AND superseded_by IS NULL`, canonicalID, binding.LibraryID, duplicateID); err != nil {
-				return "", err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET superseded_by=?,structure_revision=structure_revision+1 WHERE library_id=? AND item_id=? AND superseded_by IS NULL`, canonicalID, binding.LibraryID, duplicateID); err != nil {
-				return "", err
-			}
-			current.LocalSeriesID = canonicalID
-		}
+		current.LocalSeriesID = id
 	}
 	var kind, existing string
-	if err := tx.QueryRowContext(ctx, `SELECT kind,title FROM library_item WHERE library_id=? AND id=?`, binding.LibraryID, current.LocalSeriesID).Scan(&kind, &existing); err != nil {
+	var supersededOrArchived bool
+	if err := tx.QueryRowContext(ctx, `SELECT i.kind,i.title,i.revision,(i.archived_at IS NOT NULL OR st.superseded_by IS NOT NULL)
+FROM library_item i JOIN item_structure st ON st.library_id=i.library_id AND st.item_id=i.id
+WHERE i.library_id=? AND i.id=?`, binding.LibraryID, current.LocalSeriesID).Scan(&kind, &existing, &revision, &supersededOrArchived); err != nil {
 		return "", err
 	}
 	dirParsed := strings.TrimSpace(mediametadata.ParseDirectoryName(evidence.OriginalName).Title)
@@ -570,12 +543,9 @@ ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitl
 		strings.EqualFold(existing, baseTitle) ||
 		strings.HasPrefix(strings.ToLower(existing), strings.ToLower(baseTitle)+" ") ||
 		(dirParsed != "" && (strings.EqualFold(existing, dirParsed) || strings.EqualFold(existing, dirBase) || strings.HasPrefix(strings.ToLower(existing), strings.ToLower(dirBase)+" ")))
-	if kind != "series" || !titleMatchesExisting {
+	if kind != "series" || supersededOrArchived || !titleMatchesExisting {
 		current.SeriesProblem = "conflict"
 		return "", nil
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM library_item WHERE library_id=? AND id=?`, binding.LibraryID, current.LocalSeriesID).Scan(&revision); err != nil {
-		return "", err
 	}
 	if evidence.Year != nil {
 		value := strconv.Itoa(*evidence.Year)
