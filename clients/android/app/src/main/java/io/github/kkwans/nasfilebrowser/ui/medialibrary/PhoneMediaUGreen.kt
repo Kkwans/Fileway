@@ -512,7 +512,7 @@ private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.
                     }
                 },
                 onBack = { onSwitchTab?.invoke("home") ?: onBack() },
-                onExit = onExit ?: onBack,
+                onExit = onExit,
                 navigationPreferences = display,
                 showSourceSwitcher = onSelectSource != null,
                 activeSource = PhoneMediaServiceSource.UGREEN,

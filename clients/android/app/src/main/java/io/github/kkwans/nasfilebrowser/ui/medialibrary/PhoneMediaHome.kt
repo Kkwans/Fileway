@@ -125,7 +125,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
     gridState: LazyGridState = rememberLazyGridState(), page: PhoneMediaPage = PhoneMediaPage.HOME,
     libraries: List<MediaLibrarySummary> = emptyList(),
     selectedLibrary: String? = null, onLibrary: (String?) -> Unit = {}, onBack: () -> Unit = {},
-    onExit: () -> Unit = {}, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
+    onExit: (() -> Unit)? = null, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     showSourceSwitcher: Boolean = false,
     activeSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
     onSelectSource: (PhoneMediaServiceSource) -> Unit = {}) {
@@ -277,9 +277,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         { sortOpen = true }, tint = headerForeground)
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                         { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
-                    MediaIconAction(R.drawable.media_ic_sign_out,
-                        "退出影视中心",
-                        onExit, tint = headerForeground)
+                    onExit?.let { MediaIconAction(R.drawable.media_ic_sign_out, "退出影视中心", it, tint = headerForeground) }
                 }
                 if (page != PhoneMediaPage.HOME) {
                     MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)

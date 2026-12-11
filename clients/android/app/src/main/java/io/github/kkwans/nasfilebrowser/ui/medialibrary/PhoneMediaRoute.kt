@@ -801,7 +801,10 @@ internal fun PhoneMediaRoute(
             val navRootModifier = Modifier.fillMaxSize().background(
                 if (mediaTab == "settings") settingsCanvas else MaterialTheme.colorScheme.background
             )
-            var ugreenSubrouteActive by remember(session.owner) { mutableStateOf(false) }
+            var ugreenSubrouteActive by remember(session.owner) {
+                mutableStateOf(activeServiceSource == PhoneMediaServiceSource.UGREEN && ugreenReturnVideo != null)
+            }
+            val showPageExit = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact
             PhoneMediaNavigationLayout(
                 selected = mediaTab,
                 onSelect = { target ->
@@ -824,7 +827,7 @@ internal fun PhoneMediaRoute(
                         canConfigureProvider = providerConfigAvailable, onPlaybackSettings = onPlaybackSettings, onDownloadSettings = { downloadDirectory = true },
                         onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
                         onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null,
-                        onExit = onExit,
+                        onExit = onExit.takeIf { showPageExit },
                         onFavorites = { action(PhoneMediaAction.ViewFavorites) },
                         onDownloads = { action(PhoneMediaAction.Downloads) },
                         continueCount = watching.items.size,
@@ -848,7 +851,7 @@ internal fun PhoneMediaRoute(
                         activeTab = mediaTab,
                         onSwitchTab = { mediaTab = it },
                         onSelectSource = selectServiceSource,
-                        onExit = onExit,
+                        onExit = onExit.takeIf { showPageExit },
                         onSubrouteChanged = { ugreenSubrouteActive = it },
                     )
                 }
@@ -907,7 +910,7 @@ internal fun PhoneMediaRoute(
                     else -> null
                 },
             ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
-                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit, navigationPreferences = display,
+                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
                 showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource)
                }
             }
