@@ -531,9 +531,14 @@ func (h *Host) challenge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, known := h.controllers[input.ControllerID]
-	if !known || len(h.challenges) >= 32 {
+	if !known {
 		h.mu.Unlock()
 		writeError(w, "NOT_PAIRED", http.StatusUnauthorized)
+		return
+	}
+	if len(h.challenges) >= 32 {
+		h.mu.Unlock()
+		writeError(w, "RATE_LIMITED", http.StatusTooManyRequests)
 		return
 	}
 	h.challenges[nonce] = challenge{input.ControllerID, now.Add(30 * time.Second)}

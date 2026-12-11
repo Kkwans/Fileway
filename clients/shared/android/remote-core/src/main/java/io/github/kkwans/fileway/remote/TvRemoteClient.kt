@@ -28,6 +28,7 @@ data class RemoteConnectionState(
     val retryable: Boolean = false,
     val pairingCode:String? = null,
     val pairingAwaitingConfirmation:Boolean=false,
+    val needsPairing: Boolean = false,
 )
 data class RemoteResult(val id: String, val status: String, val code: String = "", val payload: JSONObject? = null) {
     val completed get() = status == "COMPLETED"
@@ -194,6 +195,7 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                     .put("nonce", nonce).put("proof", proof).put("controller", controller))
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                if (error !is RemoteFailure || error.code != "UNREACHABLE") throw error
                 if (generation != expected) throw CancellationException("TV selection changed")
                 // A saved controller can authenticate even when its pairing ACK was lost.
                 post(transport, device, "/v1/challenge", JSONObject().put("controllerId", id))
@@ -276,7 +278,7 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                     } catch (_: Exception) { fail(expected, "电视控制协议无法识别，请重新连接") }
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.w("FilewayTvRemote", "WebSocket to ${device.address}:${device.port} failed (http=${response?.code}): ${t.javaClass.simpleName}: ${t.message}")
+                    Log.w("FilewayTvRemote", "Control socket failed (http=${response?.code}): ${t.javaClass.simpleName}")
                     val identityFailure = identityFailure(t)
                     val message = when {
                         identityFailure -> "电视身份验证失败，请重新配对"
@@ -285,7 +287,8 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                         else -> "电视连接中断，可重新连接"
                     }
                     val retryable = !identityFailure && (response == null || response.code == 429 || response.code >= 500)
-                    fail(expected, message, response?.code == 409, retryable)
+                    fail(expected, message, response?.code == 409, retryable,
+                        needsPairing = !identityFailure && response?.code in setOf(401, 403))
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     val retryable = code !in setOf(1002, 1003, 1008) && reason != "DEVICE_BUSY"
@@ -296,7 +299,8 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                         "INVALID_COMMAND", "PROTOCOL_UNSUPPORTED" -> "遥控协议不兼容，请更新客户端"
                         else -> if (code in setOf(1002, 1003)) "遥控协议不兼容，请更新客户端" else "电视已断开连接"
                     }
-                    fail(expected, message, reason == "DEVICE_BUSY", retryable)
+                    fail(expected, message, reason == "DEVICE_BUSY", retryable,
+                        needsPairing = reason == "AUTHORIZATION_REVOKED" || reason == "UNAUTHORIZED")
                 }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     // An empty peer close frame is reported as 1005. OkHttp
@@ -313,13 +317,13 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                 throw error
             }
             val message = error.message ?: "无法连接电视"
-            val retryable = error is RemoteFailure && error.code == "UNREACHABLE"
+            val retryable = error is RemoteFailure && error.code in setOf("UNREACHABLE", "RATE_LIMITED")
             if (predecessor != null) {
                 val pairedMessage = "TV 已配对，但当前连接未完成：$message"
                 fail(expected, pairedMessage, retryable = retryable)
                 throw RemoteFailure((error as? RemoteFailure)?.code ?: "CONNECT_FAILED", pairedMessage).apply { initCause(error) }
             }
-            fail(expected, message, retryable = retryable)
+            fail(expected, message, retryable = retryable, needsPairing = (error as? RemoteFailure)?.code == "NOT_PAIRED")
             throw error
         }
     }
@@ -350,8 +354,11 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
         // Deliberately no stop/logout command: TV playback/session is independent.
     }
 
-    private fun fail(expected: Long, message: String, busy: Boolean = false, retryable: Boolean = false) {
-        retire(expected) { it.copy(phase = if (busy) RemotePhase.BUSY else RemotePhase.FAILED, error = message, snapshot = null, retryable = retryable,pairingCode=null,pairingAwaitingConfirmation=false) }
+    private fun fail(expected: Long, message: String, busy: Boolean = false, retryable: Boolean = false, needsPairing: Boolean = false) {
+        retire(expected) {
+            it.copy(phase = if (busy) RemotePhase.BUSY else RemotePhase.FAILED, error = message, snapshot = null,
+                retryable = retryable && !needsPairing, pairingCode = null, pairingAwaitingConfirmation = false, needsPairing = needsPairing)
+        }
     }
 
     private fun failPairing(expected:Long, failure:Exception) {
@@ -360,7 +367,12 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
             is CancellationException -> "连接已取消，可重新连接"
             else -> failure.message?:"配对未完成，请重试"
         }
-        fail(expected,message)
+        val needsPairing = when ((failure as? RemoteFailure)?.code) {
+            "NOT_PAIRED", "INVITATION_EXPIRED", "PAIR_REQUEST_NOT_FOUND",
+            "PAIR_DENIED", "PAIR_CANCELLED", "PAIR_EXPIRED" -> true
+            else -> false
+        }
+        fail(expected, message, needsPairing = needsPairing)
     }
 
     private suspend fun rememberDevice(expected: Long, device: TvDescriptor, trusted: Boolean) {
@@ -448,7 +460,7 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    Log.w("FilewayTvRemote", "HTTP $path to ${device.address}:${device.port} failed: ${e.javaClass.simpleName}: ${e.message}")
+                    Log.w("FilewayTvRemote", "HTTP $path failed: ${e.javaClass.simpleName}")
                     if (continuation.isActive) continuation.resumeWithException(if (identityFailure(e))
                         RemoteFailure("IDENTITY_CHANGED", "电视身份验证失败，请重新配对") else
                         RemoteFailure("UNREACHABLE", "无法连接电视，请确认局域网与配对状态"))
@@ -462,7 +474,7 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
                             source.request(8193)
                             if (source.buffer.size > 8192) throw IOException("Response too large")
                             val value = JSONObject(body.string())
-                            if (!it.isSuccessful) throw RemoteFailure(value.optString("code", "PAIR_FAILED"), when(it.code) { 401 -> "电视配对已失效或邀请已过期"; 409 -> "电视正在处理其他连接"; else -> "电视尚未确认配对，请重新连接" })
+                            if (!it.isSuccessful) throw pairingHttpFailure(it.code, value.optString("code", "PAIR_FAILED"))
                             if (continuation.isActive) continuation.resume(value)
                         } catch (error: Exception) { if (continuation.isActive) continuation.resumeWithException(error) }
                     }
@@ -471,3 +483,19 @@ class TvRemoteClient(context: Context, private val scope: CoroutineScope, val st
         }
     }
 }
+
+private fun pairingHttpFailure(status: Int, code: String): RemoteFailure = RemoteFailure(code, when (code) {
+    "INVITATION_EXPIRED" -> "二维码已过期或已使用，请在电视上刷新；也可重新申请电视授权"
+    "NOT_PAIRED" -> "电视未保留这部手机的授权，请重新申请，并在电视上确认"
+    "PAIR_REQUEST_NOT_FOUND" -> "电视已找不到此授权申请，请重新发起"
+    "PAIRING_VERSION_UNSUPPORTED" -> "手机与电视的配对版本不兼容，请更新电视端"
+    "PAIRING_BUSY", "PAIR_REQUEST_CHANGED" -> "电视正在处理另一项授权，请先在电视上确认或关闭它"
+    "RATE_LIMITED" -> "请求过于频繁，请稍后重试"
+    "PAIRING_UNAVAILABLE" -> "电视当前无法接受配对，请检查电视上的已授权设备和待处理请求"
+    else -> when (status) {
+        401, 403 -> "电视未接受本次连接验证，请检查电视端授权"
+        409 -> "电视正在处理其他连接"
+        429 -> "请求过于频繁，请稍后重试"
+        else -> "电视尚未确认配对，请重新连接"
+    }
+})

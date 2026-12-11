@@ -101,6 +101,17 @@ func (f approvalFixture) request(t *testing.T) ApprovalStart {
 	return ApprovalStart{Controller: f.controller, Nonce: nonce, Signature: base64.RawURLEncoding.EncodeToString(signature)}
 }
 
+func qrApprovalProof(t *testing.T, invite Invitation, request ApprovalStart) string {
+	t.Helper()
+	secret, err := base64.RawURLEncoding.DecodeString(invite.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write(ProofMessage("pair", invite.Descriptor.DeviceID, request.Controller.ID, request.Nonce))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
 func TestVersionThreeDiscoveryAndQRRequireTVApproval(t *testing.T) {
 	for _, path := range []string{"discovery", "qr"} {
 		t.Run(path, func(t *testing.T) {
@@ -115,17 +126,11 @@ func TestVersionThreeDiscoveryAndQRRequireTVApproval(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				secret, err := base64.RawURLEncoding.DecodeString(invite.Secret)
-				if err != nil {
-					t.Fatal(err)
-				}
-				mac := hmac.New(sha256.New, secret)
-				_, _ = mac.Write(ProofMessage("pair", invite.Descriptor.DeviceID, f.controller.ID, request.Nonce))
 				request.InvitationID = invite.ID
 				if status, result := f.post("/v1/pairing/start", request); status != 401 || result["code"] != "INVITATION_EXPIRED" {
 					t.Fatal("incomplete QR proof was accepted", status, result)
 				}
-				request.InvitationProof = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+				request.InvitationProof = qrApprovalProof(t, invite, request)
 				if status, _ := f.post("/v1/pair", map[string]any{"invitationId": invite.ID, "nonce": request.Nonce,
 					"proof": request.InvitationProof, "controller": f.controller}); status != 409 {
 					t.Fatal("version 3 host accepted the old QR endpoint", status)
@@ -141,7 +146,8 @@ func TestVersionThreeDiscoveryAndQRRequireTVApproval(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			event, err := f.host.Wait(ctx)
-			if err != nil || event.Type != "pair.approval" || event.PairRequestID != result["id"] || event.Approval.VerificationCode != "" {
+			if err != nil || event.Type != "pair.approval" || event.PairRequestID != result["id"] || event.Approval.VerificationCode != "" ||
+				event.ConsumedInvitationID != request.InvitationID {
 				t.Fatal("missing local consent event", event, err)
 			}
 			controller := map[string]string{"controllerId": f.controller.ID}
@@ -158,7 +164,52 @@ func TestVersionThreeDiscoveryAndQRRequireTVApproval(t *testing.T) {
 			if status, _ := f.post("/v1/challenge", controller); status != 200 {
 				t.Fatal("the saved controller cannot connect", status)
 			}
+			f.host.mu.Lock()
+			for i := range 32 {
+				f.host.challenges[strconv.Itoa(i)] = challenge{controller: f.controller.ID, expires: time.Now().Add(time.Minute)}
+			}
+			f.host.mu.Unlock()
+			if status, result := f.post("/v1/challenge", controller); status != http.StatusTooManyRequests || result["code"] != "RATE_LIMITED" {
+				t.Fatal("a busy challenge queue must not report revoked trust", status, result)
+			}
 		})
+	}
+}
+
+func TestVersionThreeCancelledQRCanBeRefreshed(t *testing.T) {
+	f := newPairingFixture(t, Config{ApprovalPairing: true, QRApproval: true})
+	invite, err := f.host.Invite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(invite Invitation) (ApprovalStart, int, map[string]any) {
+		request := f.request(t)
+		request.Version, request.InvitationID = 3, invite.ID
+		request.InvitationProof = qrApprovalProof(t, invite, request)
+		status, result := f.post("/v1/pairing/start", request)
+		return request, status, result
+	}
+	request, status, result := start(invite)
+	if status != http.StatusOK || result["status"] != "PENDING" {
+		t.Fatal("initial QR authorization was not pending", status, result)
+	}
+	auth := ApprovalAuth{result["id"].(string), f.controller.ID, request.Nonce, request.Signature}
+	if status, result = f.post("/v1/pairing/cancel", auth); status != http.StatusOK || result["status"] != "CANCELLED" {
+		t.Fatal("phone cancellation did not close authorization", status, result)
+	}
+	// Simulate the cooldown elapsing without waiting in real time.
+	f.host.mu.Lock()
+	f.host.lastApproval = time.Now().Add(-time.Minute)
+	f.host.mu.Unlock()
+	if _, status, result = start(invite); status != http.StatusUnauthorized || result["code"] != "INVITATION_EXPIRED" {
+		t.Fatal("cancelled QR authorized another attempt", status, result)
+	}
+	fresh, err := f.host.Invite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, status, result = start(fresh); status != http.StatusOK || result["status"] != "PENDING" {
+		t.Fatal("fresh QR could not request local authorization", status, result)
 	}
 }
 

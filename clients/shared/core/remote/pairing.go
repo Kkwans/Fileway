@@ -144,7 +144,7 @@ func (h *Host) startApproval(w http.ResponseWriter, r *http.Request) {
 		status: "PENDING", until: now.Add(approvalLifetime), version: input.Version, invitation: input.InvitationID}
 	state := h.approvalStateLocked(id, pending)
 	select {
-	case h.events <- Event{Type: "pair.approval", PairRequestID: id, Controller: &input.Controller, Approval: &state}:
+	case h.events <- Event{Type: "pair.approval", PairRequestID: id, Controller: &input.Controller, Approval: &state, ConsumedInvitationID: input.InvitationID}:
 		h.approvals[id] = pending
 		if fromQR {
 			h.inviteUsed = true

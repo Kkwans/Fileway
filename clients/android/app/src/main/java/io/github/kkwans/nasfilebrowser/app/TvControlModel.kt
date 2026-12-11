@@ -165,7 +165,8 @@ class TvControlModel(application:Application):AndroidViewModel(application){
                 }
                 if (expected != revision) return@runAction
                 val saved=client.store.dao.device(device.id)
-                if(saved?.trusted==true&&saved.fingerprint==device.fingerprint)connect(device,true,expected)
+                val wantsNewApproval = connection.value.let { it.device?.id == device.id && it.needsPairing }
+                if(saved?.trusted==true&&saved.fingerprint==device.fingerprint&&!wantsNewApproval)connect(device,true,expected)
                 else select(device,predecessor=expected){client.requestTvConsent(latest(device))}
             }
         }
@@ -199,8 +200,22 @@ class TvControlModel(application:Application):AndroidViewModel(application){
         val invitation=try{TvInvitation.parse(text)}catch(error:Exception){noticeMutable.value=error.message?:"TV 二维码无法识别";return}
         select(invitation.device) {
             val saved = client.store.dao.device(invitation.device.id)
-            if (saved?.trusted == true && saved.fingerprint == invitation.device.fingerprint) client.connect(invitation.device)
-            else client.requestTvConsent(invitation.device, invitation)
+            if (saved?.trusted == true && saved.fingerprint == invitation.device.fingerprint) {
+                try {
+                    client.connect(invitation.device)
+                    return@select
+                } catch (failure: RemoteFailure) {
+                    if (failure.code != "NOT_PAIRED") throw failure
+                }
+            }
+            try {
+                client.requestTvConsent(invitation.device, invitation)
+            } catch (failure: RemoteFailure) {
+                // requestTvConsent resolves the live pinned descriptor before
+                // making this decision. QR expiry never downgrades the protocol.
+                if (failure.code != "PAIRING_UNSUPPORTED") throw failure
+                client.pair(invitation)
+            }
         }
     }
     fun requestPairing(device:TvDescriptor){select(device){client.requestTvConsent(latest(device))}}

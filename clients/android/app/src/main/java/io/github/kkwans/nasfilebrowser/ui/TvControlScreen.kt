@@ -612,7 +612,7 @@ private fun TvPhoneInlineConnection(connection: RemoteConnectionState, model: Tv
                 else FilewayIcon(Art.drawable.fileway_ic_cast, null, Modifier.size(20.dp))
                 Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 if (phase == RemotePhase.FAILED || phase == RemotePhase.BUSY) {
-                    FilewayTextButton(onClick = model::reconnectNow) { Text("重试") }
+                    FilewayTextButton(onClick = model::reconnectNow) { Text(if (connection.needsPairing) "重新申请授权" else "重试") }
                 } else {
                     FilewayTextButton(onClick = model::disconnect) { Text(if (pending) "取消" else "断开") }
                 }
@@ -702,7 +702,7 @@ private fun tvFileIcon(file:JSONObject):Int = if(file.optBoolean("directory"))R.
             }
             RemotePhase.FAILED,RemotePhase.BUSY->{
                 Text(connection.error?:"连接暂不可用",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.error)
-                FilewayButton(onClick=model::reconnectNow,modifier=Modifier.fillMaxWidth()){Text("重新连接")}
+                FilewayButton(onClick=model::reconnectNow,modifier=Modifier.fillMaxWidth()){Text(if (connection.needsPairing) "重新申请授权" else "重新连接")}
             }
             RemotePhase.OFFLINE->Text("未连接",style=MaterialTheme.typography.bodyMedium)
         }

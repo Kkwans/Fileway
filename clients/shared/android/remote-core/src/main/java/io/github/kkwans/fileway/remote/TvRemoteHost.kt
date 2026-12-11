@@ -123,6 +123,11 @@ class TvRemoteHost(context: Context, private val scope: CoroutineScope,
                                 "pairing.requested" -> requestPairing()
                                 "pair.approval" -> {
                                     val owner=requireNotNull(localHandle)
+                                    val consumed = event.optString("consumedInvitationId")
+                                    if (consumed.isNotEmpty() && mutable.value.invitation?.id == consumed) {
+                                        invitationJob?.cancel()
+                                        mutable.update { it.copy(invitation = null, pairingError = "此二维码已发出授权申请。如需再次扫描，请先刷新二维码。") }
+                                    }
                                     approvalWatch?.cancel()
                                     approvalWatch=launch { observeApproval(event,owner) }
                                 }
@@ -292,7 +297,8 @@ class TvRemoteHost(context: Context, private val scope: CoroutineScope,
     }
     private suspend fun showPairing() {
         val request = ++pairingRevision
-        mutable.update { it.copy(pairingOpen=true,pairingBusy=true,pairingError=null) }
+        invitationJob?.cancel()
+        mutable.update { it.copy(pairingOpen=true,pairingBusy=true,pairingError=null,invitation=null) }
         try {
             // The entry is usable during startup and after a failed LAN bind.
             // Await the real host, rather than silently losing the first tap.
