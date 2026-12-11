@@ -873,6 +873,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var catalogPlayback: CatalogMediaBinding? = null
     private var catalogSelection: CatalogSelection? = null
     private var catalogEpisodeQueueMap: Map<String, Pair<MediaCatalogRef, String>> = emptyMap()
+    private var catalogQueueSwitch: Job? = null
 
     fun isDeviceVideo(file: ResourceRef): Boolean = deviceVideo?.file?.mediaKey == file.mediaKey
 
@@ -1317,11 +1318,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val seasonDetail = (repository.catalogDetail(seasonRef) as? MediaReadResult.Success)?.value as? MediaCatalogDetail.Complete ?: return
         val seriesId = seasonDetail.detail.item.parentId?.takeIf(String::isNotBlank) ?: return
         val seriesRef = selected.ref.withItemId(seriesId)
-        val page = (repository.episodesById(seriesRef, seasonId, limit = 100) as? MediaReadResult.Success)?.value ?: return
-        if (page.items.size < 2) return
+        val episodes = mutableListOf<MediaCatalogEpisode>()
+        var cursor: MediaCatalogCursor? = null
+        var pages = 0
+        do {
+            if (!sessionCurrent(bound) || mediaRequest != request) return
+            val page = (repository.episodesById(seriesRef, seasonId, limit = 100, cursor = cursor) as? MediaReadResult.Success)?.value ?: return
+            episodes += page.items
+            cursor = page.nextCursor
+            if (cursor != null && ++pages >= 64) return
+        } while (cursor != null)
         if (!sessionCurrent(bound) || mediaRequest != request) return
-        val refs = LinkedHashMap<String, Pair<MediaCatalogRef, String>>(page.items.size)
-        val queueItems = page.items.map { ep ->
+        val refs = LinkedHashMap<String, Pair<MediaCatalogRef, String>>(episodes.size)
+        val queueItems = episodes.map { ep ->
             val keyPath = "catalog-ep:${ep.ref.libraryId}/${ep.ref.itemId}"
             val label = if (ep.episodeNumber > 0) {
                 "第 ${ep.episodeNumber} 集" + ep.card.title.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
@@ -1355,15 +1364,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             val bound = context ?: return
             val repo = catalogRepository?.takeIf { it.first === bound }?.second ?: return
             val (epRef, epTitle) = catalogEpisodeQueueMap[queue.current.path] ?: return
-            operation?.cancel()
-            mutable.value = mutable.value.copy(busy = true, stage = "正在切换剧集", mediaQueue = queue, error = null)
-            operation = viewModelScope.launch {
-                val variants = (repo.playbackVariants(epRef) as? MediaReadResult.Success)?.value?.items.orEmpty()
-                val chosen = defaultAvailableCatalogVariant(variants)
+            val request = mediaRequest
+            catalogQueueSwitch?.cancel()
+            catalogQueueSwitch = viewModelScope.launch {
+                val variants = (repo.playbackVariants(epRef) as? MediaReadResult.Success)?.value?.items
+                if (!sessionCurrent(bound) || mediaRequest != request || mutable.value.mediaQueue?.snapshotId != current.snapshotId) return@launch
+                val chosen = defaultAvailableCatalogVariant(variants.orEmpty())
                 if (chosen != null) {
                     openCatalogVideo(repo, chosen, fromStart = false, workTitle = epTitle, existingQueue = queue)
                 } else {
-                    mutable.value = mutable.value.copy(busy = false, stage = "", error = "该集暂无可用片源")
+                    mutable.value = mutable.value.copy(notice = if (variants == null) "无法读取此集片源，请重试" else "该集暂无可用片源")
                 }
             }
             return
@@ -1379,7 +1389,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     fun previousMedia() { mutable.value.mediaQueue?.let { navigateMedia(it.index - 1) } }
     fun nextMedia() { mutable.value.mediaQueue?.let { navigateMedia(it.index + 1) } }
     fun retryPlayback() {
-        catalogSelection?.let { openCatalogVideo(it.repository, it.variant, it.fromStart, it.checkpoint); return }
+        catalogSelection?.let { selection ->
+            openCatalogVideo(selection.repository, selection.variant, selection.fromStart, selection.checkpoint, selection.displayTitle,
+                existingQueue = mutable.value.mediaQueue?.takeIf { it.owner == "catalog-episodes" })
+            return
+        }
         deviceVideo?.let { openDeviceVideo(it, autoplay = true); return }
         val file = mutable.value.selected ?: return
         openQueued(file, mutable.value.mediaQueue)
@@ -2772,6 +2786,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         binding.writer.submit(value)
     }
     private fun endPlayback() {
+        catalogQueueSwitch?.cancel(); catalogQueueSwitch = null
         automaticSubtitleRestore?.cancel(); automaticSubtitleRestore = null; automaticSubtitleEpoch = null
         pictureReopenJob?.cancel(); pictureReopenJob = null; picturePendingRestore = null
         val catalog = catalogPlayback

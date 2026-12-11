@@ -44,4 +44,14 @@ class MediaQueueTest {
         assertEquals(MediaKind.AUDIO, queue.kind)
         assertEquals(listOf(audio, next), queue.items)
     }
+
+    @Test fun catalogEpisodeLabelsWithoutFileExtensionsStillEnableTheQueueAndNext() {
+        val first = file("/catalog-ep/one", "第 1 集 · 归来").copy(type = "video/mp4")
+        val second = file("/catalog-ep/two", "第 2 集 · 远行").copy(type = "video/x-matroska")
+        val queue = requireNotNull(MediaQueue.snapshot(6, "catalog-episodes", first, listOf(first, second), MediaQueueSource.DIRECTORY))
+        assertEquals(MediaKind.VIDEO, queue.kind)
+        assertEquals(listOf(first, second), queue.items)
+        assertTrue(queue.hasNext)
+        assertEquals(second, queue.select(queue.index + 1)?.current)
+    }
 }

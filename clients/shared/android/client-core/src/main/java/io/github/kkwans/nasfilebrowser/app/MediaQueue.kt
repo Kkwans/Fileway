@@ -10,10 +10,13 @@ fun ResourceRef.mediaKind(): MediaKind? = mediaKind(name, directory, type)
 /** Classification also serves display-only records that carry no resource identity. */
 fun mediaKind(name: String, directory: Boolean = false, type: String = ""): MediaKind? {
     if (directory) return null
+    val resourceType = type.substringBefore(';').trim().lowercase(Locale.ROOT)
+    val family = resourceType.substringBefore('/')
+    val extension = name.substringAfterLast('.').lowercase(Locale.ROOT)
     return when {
-        type == "video" || name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "m2ts", "ts") -> MediaKind.VIDEO
-        type == "image" || name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif") -> MediaKind.IMAGE
-        type == "audio" || name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "aiff", "aif", "wma", "ape", "alac") -> MediaKind.AUDIO
+        family == "video" || extension in setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "m2ts", "ts") -> MediaKind.VIDEO
+        family == "image" || extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif") -> MediaKind.IMAGE
+        family == "audio" || extension in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "aiff", "aif", "wma", "ape", "alac") -> MediaKind.AUDIO
         else -> null
     }
 }
