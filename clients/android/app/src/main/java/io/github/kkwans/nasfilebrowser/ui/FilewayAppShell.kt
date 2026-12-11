@@ -304,7 +304,7 @@ internal fun FilewayPageHeader(title: String, subtitle: String? = null, actions:
         if (hasSideRail) {
             FilewayTopAppBar(title, subtitle, leadingIcon = null, actions = actions)
         } else {
-            FilewayTopAppBar(title, subtitle, R.drawable.ic_menu, "打开导航菜单", openDrawer, actions)
+            FilewayTopAppBar(title, subtitle, R.drawable.ic_menu, "打开导航菜单", openDrawer, actions = actions)
         }
         model?.let { FilewaySessionNotice(it) }
     }

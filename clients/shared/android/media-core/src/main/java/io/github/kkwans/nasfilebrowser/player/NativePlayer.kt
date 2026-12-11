@@ -623,6 +623,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                     viewport?.videoSize(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
                 }
             }
+            override fun onSurfaceSizeChanged(width: Int, height: Int) {
+                if (current() && !currentUsesTexture && width > 0 && height > 0) viewport?.synchronizeVideoSurface()
+            }
             override fun onCues(cueGroup: CueGroup) {
                 if (current() && !subtitleDisabled && !textIsAss && !textIsCollected && selectedExternal == null) viewport?.showCues(cueGroup.cues)
             }

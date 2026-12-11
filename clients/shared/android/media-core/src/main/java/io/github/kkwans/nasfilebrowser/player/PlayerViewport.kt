@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.player
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.text.SpannableString
@@ -8,12 +9,16 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
+import android.os.Build
 import android.view.Gravity
 import android.view.SurfaceView
+import android.view.SurfaceControl
 import android.view.TextureView
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.window.SurfaceSyncGroup
+import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.text.Cue
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -32,12 +37,14 @@ import kotlin.math.max
 
 /** Stable native video Surface plus independent text/ASS layers; HUD changes cannot resize them. */
 @androidx.annotation.OptIn(UnstableApi::class)
-class PlayerViewport(context: Context) : FrameLayout(context) {
+class PlayerViewport(context: Context, synchronizeComposeSurface: Boolean = false) : FrameLayout(context) {
     var onPictureBoundsChanged: ((Rect) -> Unit)? = null
     private var lastPictureBounds = Rect()
     private val content = AspectRatioFrameLayout(context).apply { setAspectRatio(16f / 9f) }
     private val pictureSubtitles = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
-    val video = SurfaceView(context)
+    val video: SurfaceView = if (synchronizeComposeSurface && Build.VERSION.SDK_INT == 34) {
+        ComposeSurfaceViewV34(context)
+    } else SurfaceView(context)
     val sdrTexture = TextureView(context).apply { visibility = View.GONE }
     val text = SubtitleView(context)
     val stageText = SubtitleView(context)
@@ -172,6 +179,10 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
         video.visibility = if (useTexture) View.GONE else View.VISIBLE
         sdrTexture.visibility = if (useTexture) View.VISIBLE else View.GONE
     }
+
+    internal fun synchronizeVideoSurface() {
+        if (Build.VERSION.SDK_INT == 34) (video as? ComposeSurfaceViewV34)?.synchronizeNextDraw()
+    }
     fun resizeMode(mode: Int) {
         require(mode in listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_FILL, AspectRatioFrameLayout.RESIZE_MODE_ZOOM))
         content.resizeMode = mode
@@ -179,5 +190,50 @@ class PlayerViewport(context: Context) : FrameLayout(context) {
     fun videoSize(width: Int, height: Int, pixelRatio: Float) {
         if (width > 0 && height > 0) content.setAspectRatio(width * pixelRatio / height)
         subtitles?.let { it.storageWidth = width; it.storageHeight = height }
+    }
+}
+
+/** Android 14 can commit a resized video buffer separately from its Compose view.
+ * Keep the SurfaceView for HDR and finish the sync when the native view draws. */
+@RequiresApi(34)
+private class ComposeSurfaceViewV34(context: Context) : SurfaceView(context) {
+    private var pending: SurfaceSyncGroup? = null
+    private val sync = Runnable {
+        if (!isAttachedToWindow || visibility != View.VISIBLE) return@Runnable
+        val control = rootSurfaceControl ?: return@Runnable
+        finishSync()
+        val group = SurfaceSyncGroup("fileway-player-layout")
+        if (!group.add(control) {}) {
+            group.markSyncReady()
+            return@Runnable
+        }
+        pending = group
+        invalidate()
+        val transaction = SurfaceControl.Transaction()
+        if (!control.applyTransactionOnDraw(transaction)) {
+            transaction.close()
+            finishSync()
+        }
+    }
+
+    fun synchronizeNextDraw() {
+        removeCallbacks(sync)
+        post(sync)
+    }
+
+    private fun finishSync() {
+        pending?.markSyncReady()
+        pending = null
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        finishSync()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(sync)
+        finishSync()
+        super.onDetachedFromWindow()
     }
 }

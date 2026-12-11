@@ -217,7 +217,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         pipMode || landscapeOrientation || displayMode != PlayerDisplayMode.AUTOMATIC
     }
     val useTabletTheater = !fullscreen && (embedded || isTabletWindow)
-    val useHostChrome = useTabletTheater && embedded
+    val useHostChrome = useTabletTheater && embedded && !isTabletWindow
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
     val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
@@ -534,7 +534,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     Box(stageModifier.background(Color.Black)) {
                         AndroidView(
                             factory = {
-                                PlayerViewport(it).apply {
+                                PlayerViewport(it, synchronizeComposeSurface = true).apply {
                                     onPictureBoundsChanged = { bounds -> pictureBounds = bounds }
                                 }.also(model.player::attach)
                             },
@@ -763,13 +763,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                 val downloadItem = latestDownload
                 val iconAlphaEnabled = latestControlsEnabled
                 val docThemeScheme = when {
-                    isFullscreenNow -> MaterialTheme.colorScheme
-                    dockedInTabletCard -> hostColors
+                    isFullscreenNow || dockedInTabletCard -> MaterialTheme.colorScheme
                     else -> pageColors
                 }
                 val docContentColor = when {
                     isFullscreenNow -> FilewayTheme.status.mediaContent
-                    dockedInTabletCard -> hostColors.onSurface
+                    dockedInTabletCard -> docThemeScheme.onSurface
                     else -> pageColors.onBackground
                 }
                 val dockPaddingHorizontal = if (dockedInTabletCard) 4.dp else if (latestLandscapeOrientation) 20.dp else 12.dp
@@ -997,7 +996,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     if (useTabletTheater) {
                         val theaterAvailableWidth = this.maxWidth
                         val theaterAvailableHeight = this.maxHeight
-                        val maxVideoHeight = (theaterAvailableHeight * 0.48f).coerceIn(200.dp, 460.dp)
+                        val maxVideoHeight = (theaterAvailableHeight * if (landscape) 0.62f else 0.46f).coerceIn(200.dp, 560.dp)
                         val videoAspect = if (state.width > 0 && state.height > 0) {
                             (state.width.toFloat() / state.height.toFloat()).coerceIn(0.75f, 2.35f)
                         } else {
@@ -1008,7 +1007,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (useHostChrome) hostColors.surface else pageColors.surface.copy(alpha = 0.42f),
+                                color = if (useHostChrome) hostColors.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                                 border = BorderStroke(
                                     1.dp,
                                     if (useHostChrome) hostColors.outlineVariant.copy(alpha = 0.6f)
@@ -1058,6 +1057,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     leadingIcon = if (onExpandLeftPane != null) R.drawable.ic_menu else if (embedded) R.drawable.ic_close else R.drawable.ic_arrow_back,
                                     leadingDescription = if (onExpandLeftPane != null) "展开文件列表" else if (embedded) "关闭视频播放" else "返回文件",
                                     onLeadingClick = if (onExpandLeftPane != null) onExpandLeftPane else model::leavePlayer,
+                                    containerColor = if (useHostChrome) hostColors.background else Color.Transparent,
                                     actions = {
                                         if (onExpandLeftPane != null) {
                                             PlayerIcon(R.drawable.ic_close, "关闭视频播放", model::leavePlayer)

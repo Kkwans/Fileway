@@ -41,6 +41,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -67,11 +68,12 @@ fun FilewayTopAppBar(
     leadingIcon: Int?,
     leadingDescription: String = "",
     onLeadingClick: (() -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.background,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).heightIn(min = FilewaySpace.appBar)
-            .background(MaterialTheme.colorScheme.background)
+            .background(containerColor)
             .padding(horizontal = FilewaySpace.tiny),
         verticalAlignment = Alignment.CenterVertically,
     ) {
