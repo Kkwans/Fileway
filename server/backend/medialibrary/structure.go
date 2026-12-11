@@ -579,9 +579,12 @@ ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitl
 	}
 	if evidence.Year != nil {
 		value := strconv.Itoa(*evidence.Year)
-		var encoded string
-		err := tx.QueryRowContext(ctx, `SELECT value_json FROM item_field WHERE library_id=? AND item_id=? AND field='year'`, binding.LibraryID, current.LocalSeriesID).Scan(&encoded)
-		if err == nil {
+		var encoded, origin string
+		var locked, cleared bool
+		err := tx.QueryRowContext(ctx, `SELECT value_json,source,locked,explicit_clear FROM item_field WHERE library_id=? AND item_id=? AND field='year'`,
+			binding.LibraryID, current.LocalSeriesID).Scan(&encoded, &origin, &locked, &cleared)
+		fillYear := errors.Is(err, sql.ErrNoRows)
+		if err == nil && origin == "filename" && !locked && !cleared {
 			var values []string
 			if json.Unmarshal([]byte(encoded), &values) != nil || len(values) != 1 {
 				current.SeriesProblem = "conflict"
@@ -592,18 +595,11 @@ ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitl
 				current.SeriesProblem = "conflict"
 				return "", nil
 			}
-			if existingYear > *evidence.Year {
-				if err := putMetadataField(ctx, tx, binding.LibraryID, current.LocalSeriesID, metadataFieldState{
-					Name: "year", Values: []string{value}, Source: "filename", SourceKey: []byte(evidence.OriginalName),
-					BindingID: binding.BindingID, BindingEpoch: binding.ProofEpoch, Revision: revision + 1,
-				}); err != nil {
-					return "", err
-				}
-				if err := updateMetadataItem(ctx, tx, binding.LibraryID, current.LocalSeriesID, revision); err != nil {
-					return "", err
-				}
-			}
-		} else if errors.Is(err, sql.ErrNoRows) {
+			fillYear = existingYear > *evidence.Year
+		} else if err != nil && !fillYear {
+			return "", err
+		}
+		if fillYear {
 			if err := putMetadataField(ctx, tx, binding.LibraryID, current.LocalSeriesID, metadataFieldState{
 				Name: "year", Values: []string{value}, Source: "filename", SourceKey: []byte(evidence.OriginalName),
 				BindingID: binding.BindingID, BindingEpoch: binding.ProofEpoch, Revision: revision + 1,
@@ -613,11 +609,10 @@ ORDER BY i.created_at ASC, i.id ASC LIMIT 1`, binding.LibraryID, title, baseTitl
 			if err := updateMetadataItem(ctx, tx, binding.LibraryID, current.LocalSeriesID, revision); err != nil {
 				return "", err
 			}
-		} else {
-			return "", err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET series_id=item_id,match_state='local_confirmed',issue_code='' WHERE library_id=? AND item_id=?`, binding.LibraryID, current.LocalSeriesID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE item_structure SET series_id=item_id,match_state='local_confirmed',issue_code=''
+WHERE library_id=? AND item_id=? AND match_state!='provider_confirmed'`, binding.LibraryID, current.LocalSeriesID); err != nil {
 		return "", err
 	}
 	return current.LocalSeriesID, nil

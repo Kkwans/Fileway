@@ -307,6 +307,48 @@ func TestLocalDirectorySeasonsShareOneSeries(t *testing.T) {
 	}
 }
 
+func TestDirectoryRescanPreservesManualYear(t *testing.T) {
+	store := openTestStore(t)
+	library := createLibrary(t, store, 7, "Fixture")
+	binding := createBoundSource(t, store, library)
+	_, lease := testScan(t, store, binding, "local-year-rescan")
+	year := 2021
+	input := DirectoryContextObservation{
+		Locator:  []byte("/videos/"),
+		TVShow:   DirectorySidecar{Status: "missing"},
+		Season:   DirectorySidecar{Status: "missing"},
+		Episodes: &DirectoryEpisodeEvidence{Title: "A Series", Year: &year, Season: 1, Numbers: []int{1, 2}},
+	}
+	ref, err := store.CommitScanContext(t.Context(), 7, *lease, input, ScanCheckpoint{Version: 1, Sequence: 1, Phase: "enumerate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := readDirectoryContext(store.db.QueryRowContext(t.Context(), `SELECT `+directoryContextColumns+` FROM directory_context WHERE id=?`, ref.ID))
+	if err != nil || current.SeriesID == "" {
+		t.Fatalf("series context unavailable: %+v, %v", current, err)
+	}
+	detail, err := store.GetItemDetail(t.Context(), 7, library.ID, current.SeriesID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.ApplyMetadata(t.Context(), 7, library.ID, current.SeriesID, detail.Item.Revision, "correct-year",
+		MetadataPatch{Fields: map[string]MetadataFieldPatch{"year": {Values: []string{"2023"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CommitScanContext(t.Context(), 7, *lease, input, ScanCheckpoint{Version: 1, Sequence: 2, Phase: "enumerate"}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = store.GetItemDetail(t.Context(), 7, library.ID, current.SeriesID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := detail.Fields["year"]
+	if len(field.Values) != 1 || field.Values[0] != "2023" || !field.Locked || field.Source != "manual" {
+		t.Fatalf("rescan replaced the manual year: %+v", field)
+	}
+}
+
 func TestSeriesFilenameAliasesComeFromMappedEpisodes(t *testing.T) {
 	store := openTestStore(t)
 	library := createLibrary(t, store, 7, "Fixture")
