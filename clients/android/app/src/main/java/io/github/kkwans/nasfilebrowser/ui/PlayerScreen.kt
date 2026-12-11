@@ -41,8 +41,6 @@ import io.github.kkwans.nasfilebrowser.data.VideoPicturePhase
 import io.github.kkwans.nasfilebrowser.data.isExternalSubtitle
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -142,8 +140,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val pageColors = artwork.scheme
     val state by model.player.state.collectAsStateWithLifecycle()
     val streamCache by model.videoStreamCache.state.collectAsStateWithLifecycle()
-    val playbackBudgetMB by remember(model) { model.cache.state.map { it.settings.playbackMB }.distinctUntilChanged() }
-        .collectAsStateWithLifecycle(initialValue = model.cache.state.value.settings.playbackMB)
+    val cacheState = model.cache.state.collectAsStateWithLifecycle()
+    val playbackBudgetMB by remember(cacheState) { derivedStateOf { cacheState.value.settings.playbackMB } }
     val client by model.state.collectAsStateWithLifecycle()
     val downloads by model.downloads.state.collectAsStateWithLifecycle()
     val queue = client.mediaQueue

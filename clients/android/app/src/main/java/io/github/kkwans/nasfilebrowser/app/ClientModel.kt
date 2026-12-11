@@ -2112,6 +2112,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private suspend fun importServerSubtitle(source: DecoderSubtitleSource.Server, selectOnReady: Boolean,
         current: () -> Boolean, expectedVersion: String? = null, selectionRevision: Long? = null): Boolean {
         check(current() && sessionCurrent(source.bound)) { "字幕来源已切换" }

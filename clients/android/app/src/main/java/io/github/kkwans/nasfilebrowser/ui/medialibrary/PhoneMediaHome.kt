@@ -3,7 +3,7 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -30,10 +30,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -301,6 +303,15 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     PhoneMediaPage.CATEGORIES -> "cat:${state.selectedCategory ?: "all"}"
                     else -> "home"
                 }
+                var displayedTabKey by remember { mutableStateOf(activeTabKey) }
+                val tabOffset = remember { Animatable(0f) }
+                LaunchedEffect(activeTabKey) {
+                    if (displayedTabKey != activeTabKey) {
+                        displayedTabKey = activeTabKey
+                        tabOffset.snapTo(0.06f * tabSlideDirection)
+                        tabOffset.animateTo(0f, tween(200))
+                    }
+                }
                 val swipeTabsModifier = if (page == PhoneMediaPage.LIBRARIES || page == PhoneMediaPage.CATEGORIES) {
                     Modifier.pointerInput(page, libraries, selectedLibrary, state.categories, state.selectedCategory) {
                         var totalDragX = 0f
@@ -328,22 +339,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         )
                     }
                 } else Modifier
-                androidx.compose.animation.AnimatedContent(
-                    targetState = activeTabKey,
-                    modifier = Modifier.weight(1f).fillMaxWidth().then(swipeTabsModifier),
-                    transitionSpec = {
-                        val dir = tabSlideDirection
-                        (androidx.compose.animation.slideInHorizontally(tween(220)) { width -> dir * (width / 4) } +
-                            androidx.compose.animation.fadeIn(tween(200)))
-                            .togetherWith(
-                                androidx.compose.animation.slideOutHorizontally(tween(180)) { width -> -dir * (width / 4) } +
-                                    androidx.compose.animation.fadeOut(tween(150)),
-                            )
-                    },
-                    label = "browseTabSlide",
-                ) { _ ->
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(swipeTabsModifier)) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * tabOffset.value },
                     contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
                         top = if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
