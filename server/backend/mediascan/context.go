@@ -97,8 +97,15 @@ func (w *walker) readDirectoryContext(ctx context.Context, locator string, paren
 				} else {
 					seasonOverflow = true
 				}
-			case videoName(name):
-				if len(episodeNames) < mediametadata.MaxEpisodeHints {
+			case entry.Type().IsRegular() && videoName(name) && len(episodeNames) < mediametadata.MaxEpisodeHints:
+				videoInfo, err := entry.Info()
+				if errors.Is(err, fs.ErrNotExist) {
+					return observation, nil, ErrDirectoryChanged
+				}
+				if err != nil {
+					return observation, nil, err
+				}
+				if videoInfo != nil && videoInfo.Size() > 0 && !files.IsPrivateMediaFile(videoInfo) {
 					episodeNames = append(episodeNames, name)
 				}
 			}

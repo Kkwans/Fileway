@@ -328,6 +328,10 @@ func (w *walker) videoInContext(ctx context.Context, locator, name string, direc
 	if files.IsPrivateMediaFile(initial) {
 		return fs.ErrPermission
 	}
+	// Some downloaders create the final path before writing its first chunk.
+	if initial.Size() == 0 {
+		return nil
+	}
 	if strings.EqualFold(path.Ext(name), ".ts") {
 		transport, err := isMPEGTransportStream(file.File, initial.Size())
 		if err != nil {

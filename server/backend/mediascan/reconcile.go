@@ -40,6 +40,9 @@ func (w *walker) missingCandidate(ctx context.Context, absolute []byte) (bool, s
 			_ = resource.Close()
 			return false, "", ErrCandidateUncertain
 		}
+		if info.Size() == 0 {
+			return false, "", resource.Close()
+		}
 		name := path.Base(relative)
 		ignored := !videoName(name)
 		if !ignored {

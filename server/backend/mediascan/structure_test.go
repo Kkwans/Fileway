@@ -105,6 +105,52 @@ WHERE series.library_id=? AND series.kind='series' AND series.title='旺达幻�
 	}
 }
 
+func TestPersistentScanWaitsForEmptyEpisodeToHaveContent(t *testing.T) {
+	f := newPersistentFixture(t)
+	const first = "WandaVision/WandaVision.S01E01.mkv"
+	const second = "WandaVision/WandaVision.S01E02.mkv"
+	f.write(t, first, "first episode")
+	f.write(t, second, "")
+	if _, err := Run(t.Context(), 7, f.store, f.coord, f.claimWithMode(t, medialibrary.ScanModeIncremental), f.ownerResolve, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	episodes := func() map[int]string {
+		t.Helper()
+		result := make(map[int]string)
+		if err := f.store.WithTx(t.Context(), func(tx *sql.Tx) error {
+			rows, err := tx.QueryContext(t.Context(), `SELECT episode_number, episode_id FROM episode_position WHERE library_id=?`, f.binding.LibraryID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var number int
+				var id string
+				if err := rows.Scan(&number, &id); err != nil {
+					return err
+				}
+				result[number] = id
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	before := episodes()
+	if len(before) != 1 || before[1] == "" {
+		t.Fatalf("an empty placeholder must not be indexed: %v", before)
+	}
+	f.write(t, second, "second episode")
+	if _, err := Run(t.Context(), 7, f.store, f.coord, f.claimWithMode(t, medialibrary.ScanModeIncremental), f.ownerResolve, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	after := episodes()
+	if len(after) != 2 || after[1] != before[1] || after[2] == "" {
+		t.Fatalf("writing the file should add it to the same series: before=%v after=%v", before, after)
+	}
+}
+
 func TestPersistentScanBuildsLocalSeriesFromAbsoluteEpisodesWithoutDeclaredCount(t *testing.T) {
 	f := newPersistentFixture(t)
 	directory := "韩剧【信号】(2016) 1080P韩语中字"

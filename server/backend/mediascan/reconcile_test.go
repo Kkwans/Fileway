@@ -30,6 +30,7 @@ func TestMissingCandidateTreatsCurrentlyIgnoredFilesAsAbsent(t *testing.T) {
 func TestMissingCandidateRequiresVerifiedAbsenceAndLiveAuthority(t *testing.T) {
 	f := newScanFixture(t)
 	f.write(t, "folder/present.mp4", "video")
+	f.write(t, "folder/replacing.ts", "")
 	if err := os.Mkdir(filepath.Join(f.root, "media", "folder", "directory.mp4"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,9 @@ func TestMissingCandidateRequiresVerifiedAbsenceAndLiveAuthority(t *testing.T) {
 		if missing {
 			t.Fatalf("existing path %q marked missing", name)
 		}
+	}
+	if missing, reason, err := w.missingCandidate(t.Context(), []byte("/media/folder/replacing.ts")); missing || reason != "" || err != nil {
+		t.Fatalf("empty file during replacement must retain its catalog entry: missing=%t reason=%q err=%v", missing, reason, err)
 	}
 	if _, _, err := w.missingCandidate(t.Context(), []byte("/media2/not-there.mp4")); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("locator outside binding: %v", err)
