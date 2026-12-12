@@ -92,8 +92,12 @@ data class MediaScan(
     val createdAt: Long, val updatedAt: Long, val errorCode: String?, val bindingId: String? = null,
     val sourceLabel: String? = null,
     val mode: MediaScanMode = MediaScanMode.FULL_COVER,
+    val pipeline: MediaScanPipeline? = null,
 )
 data class MediaScanBatch(val libraryId: String, val items: List<MediaScan>)
+
+/** A single status read on current servers, including any matching job for this scan generation. */
+data class MediaScanPipeline(val resultRevision: String, val metadata: MediaMetadataJob?)
 
 data class MediaMetadataJob(
     val status: MediaScanStatus, val generation: Long, val failureCode: String?,
@@ -213,10 +217,14 @@ internal fun parseMediaScan(row: JSONObject): MediaScan {
         null, "full_cover" -> MediaScanMode.FULL_COVER
         else -> error("扫描模式无效")
     }
+    val pipeline = if (row.has("pipeline")) row.getJSONObject("pipeline").let { value ->
+        val metadata = if (value.has("metadata")) parseMetadataJob(value.getJSONObject("metadata")) else null
+        MediaScanPipeline(value.mediaString("resultRevision"), metadata)
+    } else null
     return MediaScan(row.mediaId("id"), row.mediaId("libraryId"), status, row.mediaLong("generation", 1),
         row.mediaLong("attempt", 0), row.mediaLong("rulesRevision", 1), phase, row.mediaLong("processed", 0),
         row.mediaLong("createdAt", 1), row.mediaLong("updatedAt", 1), code,
-        row.optionalMediaString("bindingId")?.also(::requireMediaRouteId), row.optionalMediaString("sourceLabel"), mode)
+        row.optionalMediaString("bindingId")?.also(::requireMediaRouteId), row.optionalMediaString("sourceLabel"), mode, pipeline)
 }
 
 internal fun parseMetadataJob(row: JSONObject) = MediaMetadataJob(

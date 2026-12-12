@@ -288,8 +288,6 @@ private fun PhoneMediaScanProgress(
             }
         } finally { fileLoading = false }
     }
-    LaunchedEffect(repository, scanId, resultFilter, metadata != null) { if (metadata != null) loadResults() }
-    LaunchedEffect(repository, scanId, fileFilter, scan?.processed) { loadFiles() }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
         try {
@@ -303,21 +301,27 @@ private fun PhoneMediaScanProgress(
                         break
                     }
                 }
-                if (scan?.status == MediaScanStatus.COMPLETED) {
+                val entry = scan ?: break
+                if (entry.status == MediaScanStatus.COMPLETED) {
                     if (previous?.status != MediaScanStatus.COMPLETED) onCatalogChanged()
-                    when (val result = repository.metadataJob(libraryId, scanId)) {
-                        is MediaReadResult.Success -> {
-                            val old = metadata
-                            metadata = result.value
-                            if ((old?.matched ?: 0) < result.value.matched) onCatalogChanged()
-                        }
-                        is MediaReadResult.Failure -> {
-                            if (result.error.kind == MediaFailureKind.NOT_FOUND || result.error.invalidatesVisibleData()) {
-                                metadata = null; items = emptyList(); next = null
+                    val old = metadata
+                    val pipeline = entry.pipeline
+                    if (pipeline != null) {
+                        metadata = pipeline.metadata
+                    } else {
+                        when (val result = repository.metadataJob(libraryId, scanId)) {
+                            is MediaReadResult.Success -> metadata = result.value
+                            is MediaReadResult.Failure -> {
+                                if (result.error.kind == MediaFailureKind.NOT_FOUND || result.error.invalidatesVisibleData()) {
+                                    metadata = null; items = emptyList(); next = null
+                                }
+                                if (result.error.kind != MediaFailureKind.NOT_FOUND) problem = providerProblem(result.error)
                             }
-                            if (result.error.kind != MediaFailureKind.NOT_FOUND) problem = providerProblem(result.error)
                         }
                     }
+                    if ((metadata?.matched ?: 0) > (old?.matched ?: 0)) onCatalogChanged()
+                } else {
+                    metadata = null
                 }
                 busy = false
                 if (problem != null || (scan?.status !in activeScanStates && metadata?.status !in activeScanStates)) break
@@ -326,20 +330,20 @@ private fun PhoneMediaScanProgress(
         } finally { busy = false }
     }
     val reviewCount = metadata?.review ?: 0
-    val matchedCount = metadata?.matched ?: 0
-    val metadataStatusSnapshot = metadata?.status
-    LaunchedEffect(repository, scanId, activeSection, reviewCount, refresh) {
-        if (activeSection == "review" && metadata != null) loadReview()
+    val selectedSection = if (metadata == null) "files" else activeSection
+    LaunchedEffect(repository, scanId, selectedSection, reviewCount, refresh) {
+        if (selectedSection == "review") loadReview()
     }
-    LaunchedEffect(repository, scanId, activeSection, matchedCount, reviewCount, metadataStatusSnapshot, refresh) {
-        if (activeSection == "results" && metadata != null) loadResults()
+    LaunchedEffect(repository, scanId, selectedSection, resultFilter, scan?.pipeline?.resultRevision, metadata, refresh) {
+        if (selectedSection == "results") loadResults()
     }
-    LaunchedEffect(metadata != null) {
-        if (metadata != null && activeSection == "files" && !reviewInitiallyOpen) activeSection = "results"
-        else if (metadata == null && activeSection == "results") activeSection = "files"
+    LaunchedEffect(repository, scanId, selectedSection, fileFilter, scan?.status, scan?.generation, refresh) {
+        if (selectedSection == "files" && scan?.status == MediaScanStatus.COMPLETED) loadFiles()
     }
 
-    val resultTitle = if (scan?.status == MediaScanStatus.COMPLETED) "扫描结果" else "扫描进度"
+    val scanning = scan?.status in activeScanStates
+    val recognizing = metadata?.status in activeScanStates
+    val resultTitle = if (scan?.status == MediaScanStatus.COMPLETED && !recognizing) "扫描结果" else "扫描进度"
     val anyLoading = busy || changing || resultLoading || fileLoading || paging
     ScanHistoryPage(resultTitle, onBack, refresh = { refresh++ }, busy = anyLoading) {
         problem?.let { message ->
@@ -348,7 +352,11 @@ private fun PhoneMediaScanProgress(
         scan?.let { entry ->
             item(key = "overview") {
                 val colors = MaterialTheme.colorScheme
-                val (statusText, statusColor) = scanStatusBadge(entry.status)
+                val (statusText, statusColor) = when (metadata?.status) {
+                    MediaScanStatus.QUEUED -> "资料待补齐" to colors.primary
+                    MediaScanStatus.RUNNING -> "正在补齐资料" to colors.primary
+                    else -> scanStatusBadge(entry.status)
+                }
                 val timeText = when {
                     entry.createdAt > 0 -> serverTime(entry.createdAt)
                     entry.updatedAt > 0 -> serverTime(entry.updatedAt)
@@ -489,11 +497,10 @@ private fun PhoneMediaScanProgress(
             }
         }
 
-        if (scan?.status in activeScanStates) {
+        scan?.takeIf { scanning || recognizing }?.let { entry ->
             item(key = "live-progress") {
-                val entry = scan!!
                 val colors = MaterialTheme.colorScheme
-                val phaseLabel = when (entry.phase) {
+                val phaseLabel = if (recognizing) "已入库的影片可浏览，识别结果会持续更新。" else when (entry.phase) {
                     MediaScanPhase.ENUMERATE -> "正在遍历目录与识别媒体文件…"
                     MediaScanPhase.RECONCILE -> "正在核对文件变更记录…"
                     MediaScanPhase.READY -> "正在写入索引并准备资料补全…"
@@ -512,7 +519,7 @@ private fun PhoneMediaScanProgress(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("实时进度", style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
                             Text(
-                                "已处理 ${entry.processed} 项",
+                                if (recognizing) "待处理 ${metadata?.pending ?: 0} 项" else "已处理 ${entry.processed} 项",
                                 style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                                 color = colors.primary,
                             )
@@ -536,12 +543,12 @@ private fun PhoneMediaScanProgress(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     tabs.forEach { (id, label) ->
-                        MediaSettingsChip(label, activeSection == id, enabled = true) { activeSection = id }
+                        MediaSettingsChip(label, selectedSection == id, enabled = true) { activeSection = id }
                     }
                 }
             }
 
-            when (activeSection) {
+            when (selectedSection) {
                 "results" -> if (metadata != null) {
                     item(key = "result-filters") {
                         Row(
