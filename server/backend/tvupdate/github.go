@@ -26,12 +26,13 @@ const (
 var errResponseTooLarge = errors.New("response too large")
 
 type githubAsset struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	State     string `json:"state"`
-	Size      int64  `json:"size"`
-	Digest    string `json:"digest"`
-	UpdatedAt string `json:"updated_at"`
+	releaseTag string
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	Size       int64  `json:"size"`
+	Digest     string `json:"digest"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 type githubRelease struct {
@@ -69,7 +70,13 @@ func newGitHubSource() *githubSource {
 
 func githubRedirect(req *http.Request, via []*http.Request) error {
 	u := req.URL
-	if len(via) != 1 || !strings.HasPrefix(via[0].URL.Path, "/repos/Kkwans/Fileway/releases/assets/") ||
+	if len(via) != 1 {
+		return errors.New("unexpected GitHub redirect")
+	}
+	origin := via[0].URL
+	apiAsset := strings.HasPrefix(origin.Path, "/repos/Kkwans/Fileway/releases/assets/")
+	webAsset := origin.Host == "github.com" && strings.HasPrefix(origin.Path, "/Kkwans/Fileway/releases/download/android-tv-")
+	if (!apiAsset && !webAsset) ||
 		u.Scheme != "https" || u.Hostname() != assetHost || (u.Port() != "" && u.Port() != "443") ||
 		u.User != nil || u.Fragment != "" || u.Opaque != "" ||
 		!strings.HasPrefix(u.EscapedPath(), "/github-production-release-asset/") {
@@ -103,7 +110,7 @@ func publicGitHubIP(ip netip.Addr) bool {
 
 func githubDial(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
-	if err != nil || (host != "api.github.com" && host != assetHost) || port != "443" {
+	if err != nil || (host != "api.github.com" && host != "github.com" && host != assetHost) || port != "443" {
 		return nil, errors.New("unexpected GitHub host")
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
@@ -188,6 +195,11 @@ func (source *githubSource) list(ctx context.Context) ([]githubRelease, *Failure
 					_ = response.Body.Close()
 					return nil, metadataUnavailable
 				}
+				if tvTag.MatchString(release.Tag) {
+					for i := range release.Assets {
+						release.Assets[i].releaseTag = release.Tag
+					}
+				}
 			}
 			source.pages[index] = page
 		} else if page.etag == "" {
@@ -236,7 +248,21 @@ func (source *githubSource) readAsset(ctx context.Context, asset githubAsset, li
 	if payload, ok := source.metadata[asset]; ok {
 		return payload, nil
 	}
-	response, failure := source.openAsset(ctx, asset.ID)
+	// Fetch signed manifest pairs from public release links. A cold catalog
+	// previously consumed two REST requests for every historical TV version.
+	var response *http.Response
+	var failure *Failure
+	if source.api == githubAPI && tvTag.MatchString(asset.releaseTag) &&
+		(asset.Name == manifestName || asset.Name == signatureName) {
+		endpoint := "https://github.com/Kkwans/Fileway/releases/download/" + asset.releaseTag + "/" + asset.Name
+		response, failure = source.request(ctx, endpoint, "application/octet-stream", "")
+		if failure == nil && response.StatusCode != http.StatusOK {
+			_ = response.Body.Close()
+			return nil, metadataUnavailable
+		}
+	} else {
+		response, failure = source.openAsset(ctx, asset.ID)
+	}
 	if failure != nil {
 		return nil, failure
 	}
