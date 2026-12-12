@@ -143,7 +143,9 @@ data class MediaCatalogCard(
     val userState: MediaCatalogUserState? = null,
     val countries: List<String> = emptyList(),
     val effectiveWatchState: MediaCatalogEffectiveWatchState? = null,
+    val officialCollection: MediaOfficialCollection? = null,
 ) { override fun toString(): String = "MediaCatalogCard(redacted)" }
+data class MediaOfficialCollection(val ref: MediaCatalogCollectionRef, val name: String)
 data class MediaCatalogPersonRef(val libraryId: String, val personId: String) {
     init { requireMediaRouteId(libraryId); requireMediaRouteId(personId) }
 }
@@ -489,7 +491,10 @@ internal fun parseCatalogCard(row: JSONObject, scope: MediaSessionScope, deviceS
         row.textValue("title"), row.optionalTextValue("originalTitle"), row.optionalIntegerValue("year"), mode, artwork, rating, duration,
         counts, availability, metadata, row.integerValue("firstAddedAt"), row.optionalIntegerValue("seriesUpdatedAt"),
         row.optionalIntegerValue("size"), row.optionalTextValue("extension"), actions, backdrop, userState,
-        if (row.has("countries")) row.getJSONArray("countries").catalogStrings(32) else emptyList(), effectiveWatchState)
+        if (row.has("countries")) row.getJSONArray("countries").catalogStrings(32) else emptyList(), effectiveWatchState,
+        row.optJSONObject("officialCollection")?.let {
+            MediaOfficialCollection(MediaCatalogCollectionRef(ref.libraryId, it.textValue("id")), it.textValue("name"))
+        })
 }
 
 private fun rowQueryKey(id: MediaCatalogRowId): String = "/api/media-library/v1/home/rows/${id.wire}"

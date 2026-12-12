@@ -464,6 +464,9 @@ internal fun PhoneMediaRoute(
                 }
                 val first = route.home?.hero?.items.orEmpty()
                 val homeItems = route.home?.rows.orEmpty().flatMap { it.items }
+                route.catalog.firstNotNullOfOrNull { it.officialCollection?.takeIf { group -> collectionPosterKey(group.ref) == intent.id } }?.let { group ->
+                    navigation = navigation.push(PhoneMediaDestination.Collection(group.ref.libraryId, group.ref.collectionId, group.name))
+                }
                 val episode = route.episodes.firstOrNull { key(it.ref) == intent.id }
                 (route.catalog + route.searchResults + route.files.map { it.card } + route.collectionWorks + route.personWorks + first + homeItems + watching.items.map { it.card } + listOfNotNull(episode?.card)).firstOrNull { key(it.ref) == intent.id }?.let {
                     navigation = navigation.push(PhoneMediaDestination.Detail(it.ref.libraryId, it.ref.itemId))
@@ -876,7 +879,7 @@ internal fun PhoneMediaRoute(
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))
                 }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") }, watching.hasMore),
-                catalog = MediaSection(route.catalog.map(::poster), route.catalogLoading || route.checking, route.catalogProblem, route.catalogCursor != null),
+                catalog = MediaSection(catalogPosters(route.catalog), route.catalogLoading || route.checking, route.catalogProblem, route.catalogCursor != null),
                 categories = if (hasLibrary && route.supported) listOf(
                     MediaCategory("all", "全部"), MediaCategory("movie", "电影"),
                     MediaCategory("series", "剧集"), MediaCategory("video", "未分类"),
@@ -1120,6 +1123,20 @@ internal fun phoneMediaContinueTitle(displayTitle: String): Pair<String, String?
 private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
     val (title, subtitle) = phoneMediaContinueTitle(entry.displayTitle)
     return poster(entry.card.copy(title = title)).copy(subtitle = subtitle ?: summary(entry.card, null))
+}
+
+private fun collectionPosterKey(ref: MediaCatalogCollectionRef) = "collection/${ref.libraryId}/${ref.collectionId}"
+
+internal fun catalogPosters(cards: List<MediaCatalogCard>): List<MediaPoster> {
+    val groups = cards.groupingBy { it.officialCollection?.ref }.eachCount()
+    val shown = mutableSetOf<MediaCatalogCollectionRef>()
+    return cards.mapNotNull { card ->
+        val group = card.officialCollection
+        if (group == null || groups[group.ref] == 1) return@mapNotNull poster(card)
+        if (!shown.add(group.ref)) return@mapNotNull null
+        poster(card).copy(id = collectionPosterKey(group.ref), title = group.name, subtitle = "电影合集",
+            primaryRating = null, availability = null, cornerBadge = "合集")
+    }
 }
 
 internal fun poster(card: MediaCatalogCard): MediaPoster {
