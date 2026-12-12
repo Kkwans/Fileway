@@ -569,6 +569,8 @@ func deferCatalogCounts(counts *catalogEpisodeCounts) {
 }
 
 type catalogCard struct {
+	OfficialCollection *catalogOfficialCollection `json:"officialCollection,omitempty"`
+
 	Ref                      catalogRef              `json:"ref"`
 	Revision                 int64                   `json:"revision"`
 	StructureKind            string                  `json:"structureKind"`
@@ -684,6 +686,11 @@ func catalogFacetValues(field medialibrary.MetadataField) []string {
 	return values
 }
 
+type catalogOfficialCollection struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Library, c medialibrary.BrowseCandidate, access catalogAccess, fullCounts bool) (catalogCard, error) {
 	detail, err := v.d.store.MediaLibrary.GetItemDetail(ctx, v.d.user.ID, library.ID, c.ID)
 	if err != nil {
@@ -727,6 +734,21 @@ func (v *catalogView) projectCard(ctx context.Context, library *medialibrary.Lib
 		card.sortTitle = access.fallbackTitle
 	}
 	card.hasTMDB = filtered.providerMatch != nil
+	if filtered.providerMatch != nil && (c.Kind == "movie" || c.Kind == "video") {
+		collections := filtered.providerMatch.Document.Item.Collections
+		if len(collections) == 1 && len(collections[0].Fields["name"]) > 0 {
+			name := strings.TrimSpace(collections[0].Fields["name"][0])
+			for _, external := range collections[0].ExternalIDs {
+				if !strings.EqualFold(external.Provider, "tmdb") || name == "" {
+					continue
+				}
+				if id, err := strconv.ParseUint(external.Value, 10, 64); err == nil && id > 0 {
+					card.OfficialCollection = &catalogOfficialCollection{ID: "tmdb_collection_" + external.Value, Name: name}
+					break
+				}
+			}
+		}
+	}
 	if access.contextOnly && card.Availability == "available" {
 		card.Availability = "missing"
 	}

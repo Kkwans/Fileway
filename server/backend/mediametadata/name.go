@@ -831,7 +831,11 @@ func TitleAliases(value string) []string {
 			next = 2
 		}
 		if next != 0 && script != 0 && next != script {
-			flush()
+			// A single Latin initial attached to a CJK title is part of
+			// the name (X战警, V字仇杀队), not a separate English alias.
+			if !(next == 1 && len(current) == 1 && unicode.Is(unicode.Latin, current[0])) {
+				flush()
+			}
 		}
 		if next != 0 {
 			script = next

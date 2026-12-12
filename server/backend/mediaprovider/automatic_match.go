@@ -879,12 +879,31 @@ func splitBilingualTitle(value string) (string, string) {
 		return "", ""
 	}
 	var cjk, latin []string
+	var lastCJK bool
+	var leadingNumbers []string
 	for _, field := range fields {
 		if containsCJK(field) {
+			cjk = append(cjk, leadingNumbers...)
+			leadingNumbers = nil
 			cjk = append(cjk, field)
+			lastCJK = true
 		} else if latinTitleToken(field) {
+			latin = append(latin, leadingNumbers...)
+			leadingNumbers = nil
 			normalized := strings.ReplaceAll(field, "：", ": ")
 			latin = append(latin, strings.TrimSpace(normalized))
+			lastCJK = false
+		} else if strings.IndexFunc(field, func(r rune) bool { return !unicode.IsDigit(r) }) == -1 {
+			// A separated sequel number belongs to its title. Dropping it
+			// can turn both search aliases into an exact match for part one.
+			switch {
+			case lastCJK:
+				cjk = append(cjk, field)
+			case len(latin) > 0:
+				latin = append(latin, field)
+			default:
+				leadingNumbers = append(leadingNumbers, field)
+			}
 		}
 	}
 	if len(cjk) == 0 || len(latin) == 0 {
