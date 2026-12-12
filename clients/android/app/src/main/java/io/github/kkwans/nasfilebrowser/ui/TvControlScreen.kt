@@ -66,7 +66,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.drawMediaProgressTrack
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,10 +104,13 @@ import kotlinx.coroutines.launch
     }
     var devicesOpen by remember{mutableStateOf(false)}
     var connectionNotice by remember{mutableStateOf<String?>(null)}
-    var showConnecting by remember{mutableStateOf(false)}
-    LaunchedEffect(connection.phase){
-        if(connection.phase==RemotePhase.CONNECTING){delay(500);showConnecting=true}else showConnecting=false
+    var hadRemoteState by remember(connection.device?.id) { mutableStateOf(false) }
+    val snapshot = connection.snapshot.takeIf { connection.phase == RemotePhase.CONNECTED }
+    SideEffect {
+        if (snapshot != null) hadRemoteState = true
     }
+    val recovering = hadRemoteState && (connection.phase == RemotePhase.CONNECTING ||
+        (connection.phase == RemotePhase.FAILED && connection.retryable))
     LaunchedEffect(connection.phase,connection.error){
         if(connection.phase in setOf(RemotePhase.CONNECTED,RemotePhase.OFFLINE))connectionNotice=null
         else connection.error?.let{connectionNotice=it}
@@ -138,10 +140,11 @@ import kotlinx.coroutines.launch
             val landscape = maxWidth >= 560.dp && maxWidth > maxHeight * 1.35f
             val portraitPad = (maxHeight * .40f).coerceIn(192.dp, 328.dp)
                 .coerceAtMost((maxWidth - 36.dp).coerceAtLeast(144.dp))
-            val hasRail = landscape && !scanning && connection.phase == RemotePhase.CONNECTED && connection.snapshot != null
+            val keepRemoteLayout = connection.device != null && (hadRemoteState || snapshot != null)
+            val hasRail = landscape && !scanning && keepRemoteLayout
             Column(Modifier.fillMaxSize()) {
-                if (hasRail) TvPhoneLandscapeHeader(tvConnectionSubtitle(connection), ::closeControl, { devicesOpen = true })
-                else FilewayTopAppBar(if(scanning)"扫描 TV 二维码" else "TV 遥控",if(scanning)null else tvConnectionSubtitle(connection),R.drawable.ic_arrow_back,"返回",{if(scanning)scanning=false else closeControl()}){
+                if (hasRail) TvPhoneLandscapeHeader(tvConnectionSubtitle(connection, recovering), ::closeControl, { devicesOpen = true })
+                else FilewayTopAppBar(if(scanning)"扫描 TV 二维码" else "TV 遥控",if(scanning)null else tvConnectionSubtitle(connection, recovering),R.drawable.ic_arrow_back,"返回",{if(scanning)scanning=false else closeControl()}){
                     if(scanning)FilewayTextButton(onClick={image.launch("image/*")}){Text("从图片识别")}
                     else FilewayTextButton(onClick={devicesOpen=true}){Text("设备");FilewayIcon(R.drawable.ic_expand_more,null,Modifier.size(20.dp))}
                 }
@@ -149,14 +152,13 @@ import kotlinx.coroutines.launch
                     BackHandler{scanning=false}
                     TvQrScanner(Modifier.fillMaxWidth().weight(1f),onCode={scanning=false;model.pair(it)},onError={cameraError=it;scanning=false})
                 }else{
-                    val snapshot = connection.snapshot.takeIf { connection.phase == RemotePhase.CONNECTED }
-                    if (snapshot != null || (!landscape && connection.device != null)) {
+                    if (keepRemoteLayout || (!landscape && connection.device != null)) {
                         val pager=rememberFilewayPager(sections.indexOf(section).coerceAtLeast(0),sections.size){index->section=sections[index];selectedTab=true}
                         TvPhonePages(pager, sections, landscape, Modifier.weight(1f),
                             connected = snapshot != null, swipeTabs = snapshot?.scene != "IMAGE" || section != "播放") { page, compactHeight ->
                             val currentSection=sections[page]
                             if (!landscape && currentSection == "遥控") {
-                                TvPhonePortraitRemote(phone, model, connection, snapshot, busy, portraitPad,
+                                TvPhonePortraitRemote(phone, model, connection, snapshot, busy, portraitPad, recovering,
                                     onSearch = { target = "search"; inputOpen = true },
                                     onKeyboard = { inputOpen = true },
                                     onBrowse = {
@@ -171,12 +173,8 @@ import kotlinx.coroutines.launch
                                 return@TvPhonePages
                             }
                             if (snapshot == null) {
-                                if (connection.phase == RemotePhase.CONNECTING && !showConnecting) {
-                                    Box(Modifier.fillMaxSize())
-                                } else {
-                                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                                        item { TvPhoneTargetState(connection, model) }
-                                    }
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                                    item { TvPhoneTargetState(connection, model, recovering) }
                                 }
                                 return@TvPhonePages
                             }
@@ -261,7 +259,7 @@ import kotlinx.coroutines.launch
                     }else{
                         LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                             if(connection.device!=null) {
-                                item{TvPhoneTargetState(connection,model)}
+                                item{TvPhoneTargetState(connection,model,recovering)}
                             }
                             else {
                                 item{Text("选择 TV",style=MaterialTheme.typography.titleMedium)}
@@ -286,7 +284,7 @@ import kotlinx.coroutines.launch
     }
     if(devicesOpen)FileOperationSheet(if(connection.device!=null)"当前 TV"else"选择 TV",{devicesOpen=false}) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(connection.device!=null)item{TvPhoneTargetState(connection,model){model.disconnect();devicesOpen=false}}
+            if(connection.device!=null)item{TvPhoneTargetState(connection,model,recovering){model.disconnect();devicesOpen=false}}
             else tvDeviceChoices(paired,discovery,model,permitted,
                 onSearch={if(permitted)model.search()else lan.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)},
                 onScan={devicesOpen=false;scan()},onImage={devicesOpen=false;image.launch("image/*")},onSelected={devicesOpen=false})
@@ -326,6 +324,7 @@ private fun TvPhonePortraitRemote(
     snapshot: RemoteSnapshot?,
     busy: Boolean,
     diameter: Dp,
+    recovering: Boolean,
     onSearch: () -> Unit,
     onKeyboard: () -> Unit,
     onBrowse: () -> Unit,
@@ -338,7 +337,7 @@ private fun TvPhonePortraitRemote(
     }
     val summary: @Composable () -> Unit = {
         when {
-            snapshot == null -> TvPhoneInlineConnection(connection, model)
+            snapshot == null -> TvPhoneInlineConnection(connection, model, recovering)
             snapshot.scene == "LOGIN" -> TvPhoneLoginAction(phone, model, busy)
             else -> TvPhoneNavigationShortcuts(model, onSearch)
         }
@@ -595,10 +594,10 @@ internal fun TvPhoneVolumeKeys(model: TvControlModel, snapshot: RemoteSnapshot, 
 }
 
 @Composable
-private fun TvPhoneInlineConnection(connection: RemoteConnectionState, model: TvControlModel) {
+private fun TvPhoneInlineConnection(connection: RemoteConnectionState, model: TvControlModel, recovering: Boolean) {
     val phase = connection.phase
-    val pending = phase == RemotePhase.PAIRING || phase == RemotePhase.CONNECTING || phase == RemotePhase.CONNECTED
-    val message = when (phase) {
+    val pending = recovering || phase == RemotePhase.PAIRING || phase == RemotePhase.CONNECTING || phase == RemotePhase.CONNECTED
+    val message = if (recovering) "连接中断，正在恢复" else when (phase) {
         RemotePhase.PAIRING -> "等待 TV 允许连接"
         RemotePhase.CONNECTING -> "正在连接 TV"
         RemotePhase.CONNECTED -> "正在同步 TV 状态"
@@ -644,7 +643,7 @@ private fun TvPhonePages(
                         Box(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
                                 .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background)
-                                .selectable(selected, role = Role.Tab, onClick = { scope.launch { pager.animateScrollToPage(index) } })
+                                .selectable(selected, enabled = connected, role = Role.Tab, onClick = { scope.launch { pager.animateScrollToPage(index) } })
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -673,8 +672,8 @@ internal fun tvConnectionStatusLabel(phase: RemotePhase, snapshotAvailable: Bool
     RemotePhase.FAILED -> "连接失败"
 }
 
-private fun tvConnectionSubtitle(connection:RemoteConnectionState):String {
-    val status = tvConnectionStatusLabel(connection.phase, connection.snapshot != null)
+private fun tvConnectionSubtitle(connection: RemoteConnectionState, recovering: Boolean): String {
+    val status = if (recovering) "正在重连" else tvConnectionStatusLabel(connection.phase, connection.snapshot != null)
     return connection.device?.name?.takeIf { it.isNotBlank() }?.let { "$status · $it" } ?: status
 }
 
@@ -687,7 +686,7 @@ private fun tvFileIcon(file:JSONObject):Int = if(file.optBoolean("directory"))R.
 }
 
 /** Keep the current target visible until the user explicitly ends the attempt or connection. */
-@Composable private fun TvPhoneTargetState(connection:RemoteConnectionState,model:TvControlModel,onDisconnect:()->Unit=model::disconnect){
+@Composable private fun TvPhoneTargetState(connection:RemoteConnectionState,model:TvControlModel,recovering:Boolean,onDisconnect:()->Unit=model::disconnect){
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text(connection.device?.name.orEmpty(),style=MaterialTheme.typography.titleMedium)
         when(connection.phase){
@@ -695,13 +694,18 @@ private fun tvFileIcon(file:JSONObject):Int = if(file.optBoolean("directory"))R.
                 Text("等待 TV 允许连接", style = MaterialTheme.typography.bodyMedium)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            RemotePhase.CONNECTING->{Text("正在连接…",style=MaterialTheme.typography.bodyMedium);LinearProgressIndicator(Modifier.fillMaxWidth())}
+            RemotePhase.CONNECTING->{Text(if(recovering)"连接中断，正在恢复"else"正在连接…",style=MaterialTheme.typography.bodyMedium);LinearProgressIndicator(Modifier.fillMaxWidth())}
             RemotePhase.CONNECTED->{
                 Text(if(connection.snapshot==null)"正在同步 TV 状态…"else"已连接",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(connection.snapshot==null)LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             RemotePhase.FAILED,RemotePhase.BUSY->{
-                Text(connection.error?:"连接暂不可用",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.error)
+                if (recovering) {
+                    Text("连接中断，正在恢复", style = MaterialTheme.typography.bodyMedium)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text(connection.error?:"连接暂不可用",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.error)
+                }
                 FilewayButton(onClick=model::reconnectNow,modifier=Modifier.fillMaxWidth()){Text(if (connection.needsPairing) "重新申请授权" else "重新连接")}
             }
             RemotePhase.OFFLINE->Text("未连接",style=MaterialTheme.typography.bodyMedium)
