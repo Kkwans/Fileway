@@ -413,7 +413,9 @@ func automaticMatchInput(item mediaIdentificationResponse, allowTitleMatch bool)
 						fallbackTitle = strings.TrimSpace(embeddedTitleYearSuffix.ReplaceAllString(fallbackTitle, ""))
 					}
 				}
-				if fallbackTitle != "" && embedded.Year != nil && (input.Year == 0 || *embedded.Year == input.Year) {
+				if fallbackTitle != "" && embedded.Year == nil && input.Year > 0 && !genericMediaDirectoryTitle(fallbackTitle) {
+					input.FallbackTitle, input.FallbackYear = fallbackTitle, input.Year
+				} else if fallbackTitle != "" && embedded.Year != nil && (input.Year == 0 || *embedded.Year == input.Year) {
 					input.FallbackTitle, input.FallbackYear = fallbackTitle, *embedded.Year
 				}
 			}

@@ -100,13 +100,29 @@ func ProbeMedia(ctx context.Context, file *os.File) (MediaObservation, error) {
 	command.ExtraFiles = extraFiles
 	command.Stderr = io.Discard
 	output, err := command.Output()
-	if err != nil {
-		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			return MediaObservation{}, errors.New("媒体技术探测超时")
+	if err == nil {
+		if observation, parseErr := ParseProbeMedia(output); parseErr == nil {
+			return observation, nil
 		}
-		return MediaObservation{}, errors.New("媒体技术探测失败")
 	}
-	return ParseProbeMedia(output)
+	if probeCtx.Err() != nil {
+		return MediaObservation{}, probeCtx.Err()
+	}
+	// Malformed optional track tags must not discard a valid container
+	// duration. Retry with a small, independently validated projection.
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return MediaObservation{}, err
+	}
+	minimal := exec.CommandContext(probeCtx, ffprobePath,
+		"-v", "error", "-probesize", "1M", "-analyzeduration", "1M",
+		"-show_entries", "format=duration:format_tags=title", "-of", "json", input)
+	minimal.ExtraFiles = extraFiles
+	minimal.Stderr = io.Discard
+	fallback, err := minimal.Output()
+	if err != nil {
+		return MediaObservation{}, errors.New("媒体时长探测失败")
+	}
+	return ParseProbeMedia(fallback)
 }
 
 func ParseProbeMedia(output []byte) (MediaObservation, error) {
