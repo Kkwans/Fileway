@@ -1122,24 +1122,27 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                 harmoniousSurface = useHostChrome,
                                             )
                                         }
-                                        queue?.takeIf { it.hasNext }?.let { snapshot ->
-                                            val upcoming = snapshot.items.drop(snapshot.index + 1)
+                                        queue?.takeIf { if (landscape) it.items.size > 1 else it.hasNext }?.let { snapshot ->
+                                            val firstIndex = if (landscape) 0 else snapshot.index + 1
+                                            val rows = snapshot.items.subList(firstIndex, snapshot.items.size)
                                             item(key = "upcoming-header") {
                                                 Row(
                                                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                 ) {
-                                                    Text("接下来", style = MaterialTheme.typography.titleSmall)
-                                                    Text("${upcoming.size} 项", style = FilewayTheme.text.metadata, color = activeThemeScheme.onSurfaceVariant)
+                                                    Text(if (landscape) "播放列表" else "接下来", style = MaterialTheme.typography.titleSmall)
+                                                    Text(if (landscape) "${snapshot.index + 1} / ${snapshot.items.size}" else "${rows.size} 项", style = FilewayTheme.text.metadata, color = activeThemeScheme.onSurfaceVariant)
                                                 }
                                             }
-                                            itemsIndexed(upcoming, key = { _, next -> next.mediaKey }) { offset, next ->
+                                            itemsIndexed(rows, key = { _, next -> next.mediaKey }) { offset, next ->
+                                                val index = firstIndex + offset
+                                                val playing = index == snapshot.index
                                                 PlayerInformationCard(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(12.dp))
-                                                        .clickable(enabled = !client.busy && !touchLocked, role = Role.Button) {
-                                                            model.navigateMedia(snapshot.index + offset + 1); touch()
+                                                        .clickable(enabled = !playing && !client.busy && !touchLocked, role = Role.Button) {
+                                                            model.navigateMedia(index); touch()
                                                         },
                                                     contentPadding = 8.dp,
                                                     harmoniousSurface = useHostChrome,
@@ -1158,9 +1161,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                         PlayerFileName(
                                                             next.name,
                                                             style = FilewayTheme.text.fileName,
-                                                            color = activeThemeScheme.onSurface,
+                                                            color = if (playing) activeThemeScheme.primary else activeThemeScheme.onSurface,
                                                             modifier = Modifier.weight(1f),
                                                         )
+                                                        if (playing) Text("当前", style = MaterialTheme.typography.labelMedium, color = activeThemeScheme.primary)
                                                     }
                                                 }
                                             }
