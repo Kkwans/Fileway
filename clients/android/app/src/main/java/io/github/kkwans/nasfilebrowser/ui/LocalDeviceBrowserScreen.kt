@@ -100,6 +100,13 @@ private enum class LocalCategoryFilter(val label: String) {
 
 private enum class LocalFileType { DIRECTORY, VIDEO, AUDIO, IMAGE, TEXT, OTHER }
 
+private data class LocalOpenRequest(val file: File, val siblings: List<File>)
+
+private fun File.openPreferenceKey() = when (val ext = extension.lowercase(Locale.ROOT)) {
+    "md", "markdown" -> "markdown"
+    else -> ext
+}
+
 private data class LocalStorageRoot(val label: String, val path: String)
 
 private val LOCAL_VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "webm", "m4v", "ts", "m2ts", "flv", "wmv", "3gp", "rmvb")
@@ -367,6 +374,9 @@ internal fun LocalDeviceBrowserScreen(
     var newTagDialogOpen by remember { mutableStateOf(false) }
     var newTagName by remember { mutableStateOf("") }
     var actionFile by remember { mutableStateOf<File?>(null) }
+    var actionSiblings by remember { mutableStateOf(emptyList<File>()) }
+    var openRequest by remember { mutableStateOf<LocalOpenRequest?>(null) }
+    val openPreferences = remember(context) { context.getSharedPreferences("local-open-defaults", android.content.Context.MODE_PRIVATE) }
 
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -541,8 +551,23 @@ internal fun LocalDeviceBrowserScreen(
         return
     }
 
-    fun openEntry(file: File, contextList: List<File> = visibleEntries) {
-        when (val type = classifyLocalFile(file)) {
+    fun openEntry(file: File, contextList: List<File>, useDefault: Boolean = true) {
+        val type = classifyLocalFile(file)
+        if (useDefault && type != LocalFileType.DIRECTORY && type != LocalFileType.OTHER) {
+            when (openPreferences.getString(file.openPreferenceKey(), "internal")) {
+                "ask" -> {
+                    openRequest = LocalOpenRequest(file, contextList)
+                    return
+                }
+                "external" -> {
+                    if (openLocalFileWithSystem(context, file, choose = false)) {
+                        LocalWorkspaceStore.recordRecent(context, file.absolutePath)
+                    } else openRequest = LocalOpenRequest(file, contextList)
+                    return
+                }
+            }
+        }
+        when (type) {
             LocalFileType.DIRECTORY -> {
                 activeTab = LocalWorkspaceTab.FILES
                 searchQuery = ""
@@ -794,7 +819,7 @@ internal fun LocalDeviceBrowserScreen(
                                 { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
                             } else null,
                             onOpen = { openEntry(it, visibleEntries) },
-                            onMore = { actionFile = it },
+                            onMore = { actionSiblings = visibleEntries; actionFile = it },
                             onToggleSelect = { f ->
                                 selectedPaths = if (f.absolutePath in selectedPaths) selectedPaths - f.absolutePath else selectedPaths + f.absolutePath
                                 if (selectedPaths.isEmpty()) selecting = false
@@ -822,7 +847,7 @@ internal fun LocalDeviceBrowserScreen(
                             resetKey = listOf("local-recent", recentFiles.size),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onOpen = { openEntry(it, recentFiles) },
-                            onMore = { actionFile = it },
+                            onMore = { actionSiblings = recentFiles; actionFile = it },
                         )
                     }
                 }
@@ -843,7 +868,7 @@ internal fun LocalDeviceBrowserScreen(
                             resetKey = listOf("local-favorites", favFiles.size),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onOpen = { openEntry(it, favFiles) },
-                            onMore = { actionFile = it },
+                            onMore = { actionSiblings = favFiles; actionFile = it },
                         )
                     }
                 }
@@ -891,7 +916,7 @@ internal fun LocalDeviceBrowserScreen(
                                 resetKey = listOf("local-tags", selectedTag, taggedFiles.size),
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                                 onOpen = { openEntry(it, taggedFiles) },
-                                onMore = { actionFile = it },
+                                onMore = { actionSiblings = taggedFiles; actionFile = it },
                             )
                         }
                     }
@@ -947,6 +972,38 @@ internal fun LocalDeviceBrowserScreen(
         }
     }
 
+    openRequest?.let { request ->
+        val file = request.file
+        val key = file.openPreferenceKey()
+        val default = openPreferences.getString(key, "internal")
+        var external by rememberSaveable(file.absolutePath) { mutableStateOf(default == "external") }
+        fun launch(rememberChoice: Boolean) {
+            if (external && !openLocalFileWithSystem(context, file, choose = !rememberChoice)) return
+            if (rememberChoice) openPreferences.edit().putString(key, if (external) "external" else "internal").apply()
+            openRequest = null
+            if (external) LocalWorkspaceStore.recordRecent(context, file.absolutePath)
+            else openEntry(file, request.siblings, useDefault = false)
+        }
+        FileOperationSheet("打开方式", { openRequest = null }) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                FilewaySelectionRow("栖卷内置", selected = !external) { external = false }
+                FilewaySelectionRow("其他应用", "由系统选择可用的应用", selected = external) { external = true }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilewayOutlinedButton({ launch(false) }, Modifier.weight(1f)) { Text("仅此一次") }
+                    FilewayButton({ launch(true) }, Modifier.weight(1f)) { Text("始终用于 ${key.uppercase(Locale.ROOT)}") }
+                }
+                if (default != "ask") {
+                    FilewayTextButton({
+                        openPreferences.edit().putString(key, "ask").apply()
+                        openRequest = null
+                        Toast.makeText(context, "下次打开此类文件时询问", Toast.LENGTH_SHORT).show()
+                    }) { Text("以后每次询问") }
+                }
+            }
+        }
+    }
+
     actionFile?.let { file ->
         val isFav = file.absolutePath in workspace.favoritePaths
         val currentTags = workspace.fileTags[file.absolutePath].orEmpty()
@@ -985,7 +1042,7 @@ internal fun LocalDeviceBrowserScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FilewayButton(
-                    onClick = { actionFile = null; openEntry(file, visibleEntries) },
+                    onClick = { actionFile = null; openEntry(file, actionSiblings, useDefault = false) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text(when (classifyLocalFile(file)) {
@@ -1000,11 +1057,11 @@ internal fun LocalDeviceBrowserScreen(
                         onClick = { LocalWorkspaceStore.toggleFavorite(context, file.absolutePath) },
                         modifier = Modifier.weight(1f),
                     ) { Text(if (isFav) "取消收藏" else "收藏") }
-                    if (!file.isDirectory) {
+                    if (!file.isDirectory && classifyLocalFile(file) != LocalFileType.OTHER) {
                         FilewayOutlinedButton(
-                            onClick = { openLocalFileWithSystem(context, file); actionFile = null },
+                            onClick = { openRequest = LocalOpenRequest(file, actionSiblings); actionFile = null },
                             modifier = Modifier.weight(1f),
-                        ) { Text("其他应用打开") }
+                        ) { Text("打开方式") }
                     }
                 }
                 Text("本地标签", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1493,16 +1550,17 @@ private fun discoverLocalStorageRoots(context: android.content.Context): List<Lo
     return result
 }
 
-private fun openLocalFileWithSystem(context: android.content.Context, file: File) {
-    runCatching {
+private fun openLocalFileWithSystem(context: android.content.Context, file: File, choose: Boolean = true): Boolean {
+    return runCatching {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT)) ?: "*/*"
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
+            ?: if (classifyLocalFile(file) == LocalFileType.TEXT) "text/plain" else "*/*"
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "打开文件"))
+        context.startActivity(if (choose) Intent.createChooser(intent, "打开文件") else intent)
     }.onFailure {
         Toast.makeText(context, "没有可打开此文件的应用", Toast.LENGTH_SHORT).show()
-    }
+    }.isSuccess
 }
