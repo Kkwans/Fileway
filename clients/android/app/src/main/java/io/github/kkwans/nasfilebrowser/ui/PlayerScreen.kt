@@ -516,7 +516,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                 0
             }
 
-            val videoSurfaceStage = remember(file.mediaKey) {
+            // On Android 14 tablets a SurfaceView moved from the scrolling theater
+            // into fullscreen can retain the old compositor crop. Rebind the
+            // viewport at that boundary while keeping the same playback engine.
+            val rebindTabletSurface = android.os.Build.VERSION.SDK_INT == 34 && isTabletWindow && fullscreen
+            val videoSurfaceStage = remember(file.mediaKey, rebindTabletSurface) {
                 movableContentOf<Modifier> { stageModifier ->
                     val isFullscreen = latestFullscreen
                     val isTabletStage = latestUseTabletTheater
@@ -538,6 +542,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     onPictureBoundsChanged = { bounds -> pictureBounds = bounds }
                                 }.also(model.player::attach)
                             },
+                            onReset = null,
+                            onRelease = { viewport -> model.player.detach(viewport) },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .onGloballyPositioned { coordinates ->
