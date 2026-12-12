@@ -21,6 +21,7 @@ internal class TvMediaHandoff(private val model:TvModel) {
         val id:String,val owner:SessionContext,val fence:HandoffFence,val item:HandoffItem,
         val queue:HandoffQueueManifest,val receiver:HandoffQueueReceiver,val targetMs:Long,
         val wantsPlay:Boolean,val startedAt:Long,val kind:MediaKind,
+        val requiresReady:Boolean,
         var queueCommitted:Boolean=false,var ready:Boolean=false,var terminal:String?=null,var message:String?=null,
     )
     private var pending:Pending?=null
@@ -96,7 +97,7 @@ internal class TvMediaHandoff(private val model:TvModel) {
         if(catalog!=null) model.media.openCatalog(catalog.repository,catalog.variant,restore=restore,externalSubtitle=external)
         else model.openHandoff(selected,TvMediaStart(identity,restore,external))
         val bound=fence(command.getString("connectionId"))
-        pending=Pending(id,owner,bound,item,manifest,HandoffQueueReceiver(id,bound,manifest,item),restore.positionMs,restore.wantsPlay,SystemClock.elapsedRealtime(),item.kind)
+        pending=Pending(id,owner,bound,item,manifest,HandoffQueueReceiver(id,bound,manifest,item),restore.positionMs,restore.wantsPlay,SystemClock.elapsedRealtime(),item.kind,requiresReady=catalog!=null)
         return JSONObject().put("handoffId",id).put("status","PREPARING").put("mediaEpoch",bound.mediaEpoch)
     }
 
@@ -208,6 +209,7 @@ internal class TvMediaHandoff(private val model:TvModel) {
         }
         return JSONObject().put("id",value.id).put("status",value.terminal?:if(value.ready&&value.queueCommitted)"READY"else"PREPARING")
             .put("mediaEpoch",value.fence.mediaEpoch).put("queueCommitted",value.queueCommitted)
+            .put("requiresReady",value.requiresReady)
             .put("received",if(value.queueCommitted)value.queue.count else value.receiver.received).put("total",value.queue.count)
             .put("message",value.message?:JSONObject.NULL)
     }

@@ -129,6 +129,9 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
         if (scene == "VIDEO") content.put("subtitleStorageRevision", model.media.localSubtitles.remoteRevision())
         model.context?.let{content.put("session",JSONObject().put("origin",it.profile.address.take(512)).put("username",it.api.identity.username.take(120)))}
         media.file?.let{content.put("media",fileJson(it).put("name",it.name.take(1024)))}
+        if (scene == "VIDEO") model.media.currentCatalogItem()?.let { item ->
+            content.put("catalog", JSONObject().put("libraryId", item.libraryId).put("itemId", item.itemId))
+        }
         if(scene=="IMAGE")content.put("image",JSONObject(imageView.toString()))
         val appearance=model.media.playbackPreferences.textSubtitleAppearance.value
         val cache=model.media.cache.state.value
@@ -174,6 +177,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
         handoff.snapshot()?.let{content.put("handoff",it)}
         val capabilities = JSONObject().put("navigation",true).put("input",true).put("deviceAuth",true).put("media",true).put("nativeHandoff",1).put("mediaPanels",1).put("fileDetailsKey",1).put("recentAccessPage",1)
             .put("fileBrowse", 1).put("mediaPreview", 1).put("cacheControl", 1).put("settingsControl", 1)
+            .put("catalogEpisodeControl", 1)
             .put("volumeMax", model.media.player.maximumVolume)
         if (scene == "VIDEO" && subtitleBrowser.available) capabilities.put("subtitleBrowseServer", 1)
         if (scene == "VIDEO" && subtitleBrowser.available) capabilities.put("subtitleBrowseServerCursor", 1)
@@ -240,6 +244,11 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             }
             "playback.setHdrMode"->model.media.switchMode(TvHdrMode.valueOf(p.getString("mode")))
             "playback.setRatio"->model.media.setRatio(p.getInt("index"))
+            "playback.selectCatalogEpisode" -> model.media.selectCatalogEpisode(p.getString("episodeId")) {
+                val authorized = model.remote.authorized(command)
+                authorized && command.getLong("sessionEpoch") == model.sessionEpoch &&
+                    command.getLong("mediaEpoch") == model.media.controlEpoch
+            }
             "cache.clear"->{ require(p.getBoolean("confirmed")); model.media.cache.clear() }
             "cache.resume"->model.media.cache.resumePrefetch()
             "settings.deviceInfo"->return JSONObject().put("details", withContext(Dispatchers.IO) {

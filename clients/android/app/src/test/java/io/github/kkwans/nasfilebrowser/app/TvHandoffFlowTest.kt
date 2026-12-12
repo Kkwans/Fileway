@@ -5,6 +5,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvHandoffFlowTest {
+    @Test fun catalogHandoffWaitsForTvPlaybackRatherThanQueueReceipt() {
+        assertFalse(tvHandoffTakeoverConfirmed("PREPARING", queueCommitted = true, scene = "VIDEO", requiresReady = true))
+        assertTrue(tvHandoffTakeoverConfirmed("READY", queueCommitted = true, scene = "VIDEO", requiresReady = true))
+        assertFalse(tvHandoffTakeoverConfirmed("FAILED", queueCommitted = true, scene = "VIDEO", requiresReady = true))
+    }
+
     @Test
     fun activeTvPlaybackCompletesHandoffBeforeReadyReceipt() {
         assertTrue(tvHandoffTakeoverConfirmed("PREPARING", queueCommitted = true, scene = "VIDEO"))

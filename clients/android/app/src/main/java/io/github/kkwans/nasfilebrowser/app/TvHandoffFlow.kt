@@ -10,8 +10,8 @@ import org.json.JSONObject
 
 internal class TvCommandUnconfirmed(message:String="操作结果尚未确认，请先查看 TV 状态",cause:Throwable?=null):IllegalStateException(message,cause)
 internal enum class TvHandoffStage { DEVICE, PREPARING, AUTHORIZATION, TRANSFERRING, WAITING, FAILED, DONE }
-internal fun tvHandoffTakeoverConfirmed(status: String, queueCommitted: Boolean, scene: String): Boolean =
-    status == "READY" || status == "PREPARING" && queueCommitted && scene in setOf("VIDEO", "AUDIO")
+internal fun tvHandoffTakeoverConfirmed(status: String, queueCommitted: Boolean, scene: String, requiresReady: Boolean = false): Boolean =
+    status == "READY" || !requiresReady && status == "PREPARING" && queueCommitted && scene in setOf("VIDEO", "AUDIO")
 internal fun tvHandoffTerminalStatus(status: String): Boolean = status in setOf("FAILED", "CANCELLED")
 internal fun tvHandoffNeedsReconciliation(uncertain: Boolean, hasAttempt: Boolean): Boolean = uncertain && hasAttempt
 internal data class TvHandoffUi(
@@ -137,7 +137,7 @@ internal class TvHandoffFlow(private val scope:CoroutineScope,private val contro
                         snapshot.mediaEpoch!=opening.mediaEpoch||snapshot.sessionEpoch!=opening.sessionEpoch||snapshot.connectionId!=opening.connectionId||
                             snapshot.content.optJSONObject("handoff")?.let{
                                 it.optString("id")==request.id&&(it.optString("status") in setOf("READY","FAILED","CANCELLED")||
-                                    tvHandoffTakeoverConfirmed(it.optString("status"),it.optBoolean("queueCommitted"),snapshot.scene))
+                                    tvHandoffTakeoverConfirmed(it.optString("status"),it.optBoolean("queueCommitted"),snapshot.scene,it.optBoolean("requiresReady")))
                             }==true
                     }==true
                 } }
@@ -157,7 +157,7 @@ internal class TvHandoffFlow(private val scope:CoroutineScope,private val contro
         check(result.optString("id")==opening.request.id){"TV 接力请求已变化"}
         val expectedMedia=opening.mediaEpoch?:result.optLong("mediaEpoch",-1).takeIf{it>=0}
         check(snapshot.mediaEpoch==expectedMedia&&snapshot.sessionEpoch==opening.sessionEpoch&&snapshot.connectionId==opening.connectionId){"TV 播放或登录来源已变化；手机继续播放"}
-        check(tvHandoffTakeoverConfirmed(result.optString("status"),result.optBoolean("queueCommitted"),snapshot.scene)){result.optString("message").takeIf{it.isNotBlank()&&it!="null"}?:"TV 尚未完成接管，手机继续播放"}
+        check(tvHandoffTakeoverConfirmed(result.optString("status"),result.optBoolean("queueCommitted"),snapshot.scene,result.optBoolean("requiresReady"))){result.optString("message").takeIf{it.isNotBlank()&&it!="null"}?:"TV 尚未完成接管，手机继续播放"}
         opening.request.confirmReady()
         completedRequest=opening.request
         mutable.value=TvHandoffUi(opening.request.item.name,TvHandoffStage.DONE)

@@ -44,7 +44,7 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     AUDIO("音轨"), SUBTITLE("字幕"), SERVER_SUBTITLES("TV 当前服务器", TvSubtitleSource.SERVER),
     LOCAL_SUBTITLES("TV 本机字幕", TvSubtitleSource.LOCAL), SIDECARS("同目录外挂"),
     APPEARANCE("字幕调整"), FONT("字幕字体"),
-    SPEED("播放速度"), OPTIONS("播放设置"), QUEUE("队列"),
+    SPEED("播放速度"), OPTIONS("播放设置"), QUEUE("队列"), CATALOG_EPISODES("选集"),
 }
 
 /** The same phone components and source-fenced actions across video, music and images. */
@@ -55,6 +55,16 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     val cache = snapshot.content.optJSONObject("cache")
     val queue=snapshot.content.optJSONObject("queue")?:JSONObject()
     val index=queue.optInt("index",-1);val count=queue.optInt("count",0)
+    val mediaName=snapshot.content.optJSONObject("media")?.optString("name")?.takeIf{it.isNotBlank()&&it!="null"}?:"TV 媒体"
+    val catalog = snapshot.content.optJSONObject("catalog")
+    val catalogId = catalog?.optString("itemId")
+    val phoneSession = phone.tvAuthorizationContext()
+    var matchedMedia by remember(owner, mediaName, catalogId, phoneSession) { mutableStateOf<TvMatchedMediaInfo?>(null) }
+    LaunchedEffect(owner, mediaName, catalogId, phoneSession, snapshot.scene) {
+        matchedMedia = if (snapshot.scene == "VIDEO") resolveTvMatchedMedia(phone, snapshot, mediaName) else null
+    }
+    val canSelectEpisodes = matchedMedia?.episode != null && phone.previewImageLoader != null &&
+        snapshot.capabilities.optInt("catalogEpisodeControl") > 0
     fun send(operation:String,payload:JSONObject=JSONObject())=model.commandFor(snapshot,operation,payload)
     if(snapshot.scene !in setOf("VIDEO","AUDIO","IMAGE")) {
         Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment=Alignment.CenterHorizontally,
@@ -66,15 +76,10 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     val compactTransport = compact && snapshot.scene != "IMAGE"
     val transportWidth = if (compactTransport) 480.dp else Dp.Unspecified
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compactTransport) 4.dp else 12.dp)) {
-        val mediaName=snapshot.content.optJSONObject("media")?.optString("name")?.takeIf{it.isNotBlank()&&it!="null"}?:"TV 媒体"
         val mediaId = snapshot.content.optJSONObject("media")?.optString("id").orEmpty()
         val mediaLabel=when(snapshot.scene){"VIDEO"->"视频";"AUDIO"->"音乐";else->"图片"}
         val mediaIcon=when(snapshot.scene){"VIDEO"->Art.drawable.fileway_ic_video;"AUDIO"->Art.drawable.fileway_ic_audio;else->Art.drawable.fileway_ic_image}
         val hasPreview = mediaId.isNotEmpty() && snapshot.capabilities.optInt("mediaPreview") > 0
-        var matchedMedia by remember(owner, mediaName) { mutableStateOf<TvMatchedMediaInfo?>(null) }
-        LaunchedEffect(owner, mediaName, snapshot.scene) {
-            matchedMedia = if (snapshot.scene == "VIDEO") resolveTvMatchedMedia(phone, snapshot, mediaName) else null
-        }
         val details: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -156,7 +161,7 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilewayIcon(mediaIcon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(mediaName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    Text(matchedMedia?.episodeTitle ?: matchedMedia?.title ?: mediaName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Box(Modifier.widthIn(max = 176.dp)) { RemotePlaybackStatus(player, maxLines = 2) }
                 }
@@ -211,14 +216,14 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 RemoteMediaAction("设置",Art.drawable.fileway_ic_settings){panel=RemoteMediaPanel.OPTIONS}
             }
         }
-        if (count > 0) {
+        if (canSelectEpisodes || count > 0) {
             FilewayOutlinedButton(
-                onClick = { panel = RemoteMediaPanel.QUEUE },
+                onClick = { panel = if (canSelectEpisodes) RemoteMediaPanel.CATALOG_EPISODES else RemoteMediaPanel.QUEUE },
                 modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = transportWidth).fillMaxWidth(),
             ) {
                 FilewayIcon(Art.drawable.fileway_ic_playlist_play, null, Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (index >= 0) "队列 · ${index + 1} / $count" else "队列 · $count 项")
+                Text(if (canSelectEpisodes) "选集" else if (index >= 0) "队列 · ${index + 1} / $count" else "队列 · $count 项")
             }
         }
     }
@@ -234,6 +239,15 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
             RemoteMediaPanel.SERVER_SUBTITLES, RemoteMediaPanel.LOCAL_SUBTITLES -> if (canBrowseSubtitles && selectedSource != null) {
                 key(selectedSource, selectedSource.storageRevision(snapshot.content)) {
                     TvRemoteSubtitlePicker(model, snapshot, selectedSource, selected.title) { panel = RemoteMediaPanel.SUBTITLE }
+                }
+            }
+            RemoteMediaPanel.CATALOG_EPISODES -> matchedMedia?.let { info ->
+                val episode = info.episode
+                val loader = phone.previewImageLoader
+                if (episode != null && loader != null && canSelectEpisodes) {
+                    TvCatalogEpisodePicker(info, episode, loader,
+                        onSelect = { episodeId -> send("playback.selectCatalogEpisode", JSONObject().put("episodeId", episodeId)) },
+                        onDismiss = { panel = null })
                 }
             }
             else -> RemoteMediaSheet(model, snapshot, selected) { panel = null }

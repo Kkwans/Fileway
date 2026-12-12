@@ -209,6 +209,25 @@ class MediaLibraryRepository(
         return catalogRead(cursor) { parseCatalogDetail(context.api.request("GET", endpoint), ref, catalogDeviceSession, base, cursor) }
     }
 
+    /** Resolve both parents under this account's live catalog permissions. */
+    suspend fun episodeContext(ref: MediaCatalogRef): MediaReadResult<MediaCatalogEpisodeContext?> {
+        ref.requireBound(scope, catalogDeviceSession)
+        return catalogRead(null) {
+            suspend fun item(id: String): MediaItemSummary {
+                requireMediaRouteId(id)
+                return parseMediaItemDetail(context.api.request("GET", itemEndpoint(ref.libraryId, id))).item.also {
+                    require(it.id == id && it.libraryId == ref.libraryId)
+                }
+            }
+            val episode = item(ref.itemId)
+            val seasonId = episode.parentId?.takeIf { episode.kind == MediaItemKind.EPISODE } ?: return@catalogRead null
+            val season = item(seasonId)
+            val seriesId = season.parentId?.takeIf { season.kind == MediaItemKind.SEASON } ?: return@catalogRead null
+            if (item(seriesId).kind != MediaItemKind.SERIES) return@catalogRead null
+            MediaCatalogEpisodeContext(catalogRef(ref.libraryId, seriesId), catalogRef(ref.libraryId, seasonId))
+        }
+    }
+
     suspend fun seasons(series: MediaCatalogRef, limit: Int = 20, cursor: MediaCatalogCursor? = null): MediaReadResult<MediaCatalogPage<MediaCatalogSeason>> {
         series.requireBound(scope, catalogDeviceSession); require(limit in 1..100)
         val base = "${itemEndpoint(series.libraryId, series.itemId)}/seasons?limit=$limit"

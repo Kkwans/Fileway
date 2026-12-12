@@ -104,6 +104,44 @@ class TvMediaController(
     internal fun currentCatalogSourceId(): String? = catalogSelection?.variant?.let {
         "${it.editionId}/${it.variantId}/${it.bindingId}"
     }
+    internal fun currentCatalogItem(): MediaCatalogRef? = catalogSelection?.variant?.ref
+
+    internal suspend fun selectCatalogEpisode(episodeId: String, authorized: suspend () -> Boolean) {
+        val selection = catalogSelection ?: error("TV 当前未播放影视库剧集")
+        val owner = current() ?: error("TV 登录已变化")
+        val expected = epoch
+        suspend fun checkCurrent() {
+            check(authorized() && current() === owner && epoch == expected && catalogSelection === selection) {
+                "TV 播放来源或授权已变化，请重新选集"
+            }
+        }
+        val repository = selection.repository
+        val item = selection.variant.ref
+        checkCurrent()
+        val active = (repository.episodeContext(item) as? MediaReadResult.Success)?.value
+            ?: error("无法确认当前剧集所属季，请稍后重试")
+        checkCurrent()
+        val target = repository.catalogRef(item.libraryId, episodeId)
+        val targetContext = (repository.episodeContext(target) as? MediaReadResult.Success)?.value
+        checkCurrent()
+        check(targetContext?.series == active.series) { "所选分集不属于 TV 当前剧集" }
+        if (target == item) return
+
+        var cursor: MediaCatalogCursor? = null
+        do {
+            val result = repository.playbackVariants(target, cursor = cursor)
+            checkCurrent()
+            val page = (result as? MediaReadResult.Success)?.value ?: error("TV 无法读取所选分集的片源")
+            val variant = defaultAvailableCatalogVariant(page.items)
+            if (variant != null) {
+                openCatalog(repository, variant)
+                return
+            }
+            cursor = page.nextCursor
+        } while (cursor != null)
+        error("所选分集暂无 TV 可播放的片源")
+    }
+
     private var catalogLease: CatalogPlaybackLease? = null
     private var catalogProgress: CatalogWatchReporter? = null
     private var localDownload: DownloadRecord? = null
@@ -267,8 +305,12 @@ class TvMediaController(
                         player.state.collect { snapshot ->
                             if (!accepts(owner, expected)) return@collect
                             progress.capture(snapshot)
-                            if (snapshot.durationMs > 0 && mutable.value.sourceDurationMs != snapshot.durationMs)
-                                mutable.update { it.copy(sourceDurationMs = snapshot.durationMs) }
+                            val state = mutable.value
+                            val duration = snapshot.durationMs.takeIf { it > 0 } ?: state.sourceDurationMs
+                            val firstPosition = state.firstConfirmedPositionMs ?: snapshot.positionMs.takeIf { snapshot.canSavePosition }
+                            if (duration != state.sourceDurationMs || firstPosition != state.firstConfirmedPositionMs) {
+                                mutable.update { it.copy(sourceDurationMs = duration, firstConfirmedPositionMs = firstPosition) }
+                            }
                         }
                     }
                     if (subtitleIntent != SubtitleIntent.Auto) selectSubtitleIntent(subtitleIntent)
@@ -464,6 +506,10 @@ class TvMediaController(
         check(expected==epoch&&binding?.let{it.owner===current()}!=false) { "接力播放内容已变化" }
         val source=current()?:error("TV 登录已变化")
         check(items.getOrNull(index)?.mediaKey==mutable.value.file?.mediaKey) { "播放列表当前项已变化" }
+        if (catalogSelection != null) {
+            check(items.size == 1) { "影视选集必须由 TV 当前影视来源验证" }
+            return
+        }
         val queue=MediaQueue.snapshot(++sequence,source.owner,items[index],items,MediaQueueSource.DIRECTORY)
         check(queue?.items?.size==items.size&&queue.index==index) { "接力播放列表无法完整恢复" }
         mutable.update{it.copy(queue=queue)}

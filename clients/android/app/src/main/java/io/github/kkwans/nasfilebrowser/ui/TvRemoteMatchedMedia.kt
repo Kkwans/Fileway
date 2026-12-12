@@ -36,7 +36,11 @@ internal data class TvMatchedMediaInfo(
     val overview: String?,
     val backdrop: MediaArtwork?,
     val binding: MediaArtworkBinding,
+    val episode: TvCatalogEpisodeContext? = null,
+    val episodeTitle: String? = null,
 )
+
+internal data class TvCatalogEpisodeContext(val playing: MediaCatalogRef, val parents: MediaCatalogEpisodeContext)
 
 internal suspend fun resolveTvMatchedMedia(
     phone: ClientModel,
@@ -51,20 +55,24 @@ internal suspend fun resolveTvMatchedMedia(
     }
     return try {
         val repo = phone.mediaLibraryRepository(bound)
-        val handoff = snapshot.content.optJSONObject("handoff")
-        val handoffLib = handoff?.optString("libraryId")?.takeIf { it.isNotBlank() && it != "null" }
-        val handoffItem = handoff?.optString("itemId")?.takeIf { it.isNotBlank() && it != "null" }
-        val targetRef: MediaCatalogRef? = if (handoffLib != null && handoffItem != null) {
-            runCatching { repo.catalogRef(handoffLib, handoffItem) }.getOrNull()
+        val catalog = snapshot.content.optJSONObject("catalog")
+        val targetRef = if (catalog != null) {
+            if (tvOrigin.isBlank()) return null
+            repo.catalogRef(catalog.getString("libraryId"), catalog.getString("itemId"))
         } else {
             findMatchedRefByFileName(repo, mediaName)
-        }
-        if (targetRef == null) return null
+        } ?: return null
         val detailResult = repo.catalogDetail(targetRef)
         val complete = (detailResult as? MediaReadResult.Success)?.value as? MediaCatalogDetail.Complete ?: return null
-        val card = complete.card ?: return null
-        if (card.matchState == MediaCatalogMatchState.UNMATCHED) return null
-        val fields = complete.detail.fields
+        val episode = if (catalog != null && complete.detail.item.kind == MediaItemKind.EPISODE) {
+            (repo.episodeContext(targetRef) as? MediaReadResult.Success)?.value?.let { TvCatalogEpisodeContext(targetRef, it) }
+        } else null
+        val series = episode?.let {
+            (repo.catalogDetail(it.parents.series) as? MediaReadResult.Success)?.value as? MediaCatalogDetail.Complete
+        }
+        val card = series?.card ?: complete.card ?: return null
+        if (catalog == null && card.matchState == MediaCatalogMatchState.UNMATCHED) return null
+        val fields = series?.detail?.fields ?: complete.detail.fields
         val kindLabel = when (card.structureKind) {
             MediaItemKind.MOVIE -> "电影"
             MediaItemKind.SERIES -> "剧集"
@@ -88,6 +96,8 @@ internal suspend fun resolveTvMatchedMedia(
             overview = overview,
             backdrop = artwork,
             binding = MediaArtworkBinding(bound, repo),
+            episode = episode,
+            episodeTitle = complete.detail.item.title.takeIf { episode != null && it != card.title },
         )
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -110,10 +120,8 @@ private suspend fun findMatchedRefByFileName(repo: MediaLibraryRepository, media
         val items = (result as? MediaReadResult.Success)?.value?.items.orEmpty()
             .filter { it.card.matchState != MediaCatalogMatchState.UNMATCHED }
         if (items.isEmpty()) continue
-        val exact = items.firstOrNull { it.fileName.equals(mediaName, ignoreCase = true) }
-            ?: items.firstOrNull { it.fileName.substringBeforeLast('.').equals(mediaName.substringBeforeLast('.'), ignoreCase = true) }
-            ?: if (items.size == 1) items.first() else null
-        if (exact != null) return exact.card.ref
+        val exactWorks = items.filter { it.fileName.equals(mediaName, ignoreCase = true) }.map { it.card.ref }.distinct()
+        if (exactWorks.isNotEmpty()) return exactWorks.singleOrNull()
     }
     return null
 }
@@ -216,6 +224,10 @@ internal fun TvMatchedMediaInfoSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            info.episodeTitle?.let { title ->
+                Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val metaParts = buildList {
                 info.year?.let { add(it.toString()) }

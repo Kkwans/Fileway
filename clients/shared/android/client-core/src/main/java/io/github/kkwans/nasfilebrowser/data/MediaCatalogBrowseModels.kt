@@ -216,6 +216,8 @@ sealed interface MediaCatalogDetail {
 data class MediaCatalogSeason(val series: MediaCatalogRef, val ref: MediaCatalogRef, val number: Long, val label: String, val orderId: String, val card: MediaCatalogCard) {
     override fun toString(): String = "MediaCatalogSeason(redacted)"
 }
+data class MediaCatalogEpisodeContext(val series: MediaCatalogRef, val season: MediaCatalogRef)
+
 data class MediaCatalogEpisodePlayback(
     val mode: MediaCatalogPlaybackMode, val independentStart: Boolean, val coveredEpisodes: List<MediaCatalogRef>,
     val coverageState: MediaCatalogCoverageState, val label: String?,
