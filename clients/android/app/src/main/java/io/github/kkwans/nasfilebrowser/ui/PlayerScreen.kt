@@ -136,8 +136,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val windowLayout = LocalFilewayWindowLayout.current
     // Rotation must not turn a wide phone into a tablet and transfer orientation ownership.
     val isTabletWindow = minOf(windowLayout.widthDp, windowLayout.heightDp) >= 600
-    val artwork = rememberPlayerArtwork(model, file)
-    val pageColors = artwork.scheme
     val state by model.player.state.collectAsStateWithLifecycle()
     val streamCache by model.videoStreamCache.state.collectAsStateWithLifecycle()
     val cacheState = model.cache.state.collectAsStateWithLifecycle()
@@ -218,6 +216,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
     val useTabletTheater = !fullscreen && (embedded || isTabletWindow)
     val useHostChrome = useTabletTheater && embedded && !isTabletWindow
+    val artwork = rememberPlayerArtwork(model, file, state.firstFrameRendered, state.mediaGeneration,
+        active = gestureForeground && !fullscreen && !useHostChrome, playing = state.playing)
+    val pageColors = artwork.scheme
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
     val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
@@ -1102,14 +1103,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         verticalArrangement = Arrangement.spacedBy(14.dp),
                                     ) {
                                         theaterStageCard()
-                                        PlayerInformation(
-                                            model,
-                                            file,
-                                            client.previewScope,
-                                            state,
-                                            activeOutput,
-                                            harmoniousSurface = useHostChrome,
-                                        )
                                     }
                                     LazyColumn(
                                         Modifier
@@ -1119,6 +1112,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             .semantics { contentDescription = "播放详情与队列" },
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
+                                        item(key = "video-information") {
+                                            PlayerInformation(model, file, client.previewScope, state, activeOutput,
+                                                harmoniousSurface = useHostChrome)
+                                        }
                                         item(key = "track-information") {
                                             PlayerTrackInformation(
                                                 state,

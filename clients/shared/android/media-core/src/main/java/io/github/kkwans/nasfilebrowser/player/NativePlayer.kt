@@ -371,6 +371,23 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         engine?.let { target.videoSize(it.videoSize.width, it.videoSize.height, it.videoSize.pixelWidthHeightRatio); bindVideoOutput(it, target) }
         trace.record(PlaybackTraceAction.ATTACH)
     }
+    /** Small, in-memory sample of the video layer only. Never capture the activity or subtitles. */
+    suspend fun sampleVideoColors(generation: Long): android.graphics.Bitmap? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            val target = viewport ?: return@withContext null
+            if (mutable.value.mediaGeneration != generation || !mutable.value.firstFrameRendered) return@withContext null
+            if (currentUsesTexture) return@withContext target.sdrTexture.getBitmap(64, 36)
+            if (!target.video.holder.surface.isValid) return@withContext null
+            val sample = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888)
+            kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+                android.view.PixelCopy.request(target.video, sample, { result ->
+                    val valid = result == android.view.PixelCopy.SUCCESS && viewport === target &&
+                        mutable.value.mediaGeneration == generation
+                    continuation.resumeWith(Result.success(sample.takeIf { valid }))
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+            }
+        }
+
     fun detach(view: PlayerViewport) { if (viewport === view) detach() }
     fun detach() {
         viewport?.let {

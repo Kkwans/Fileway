@@ -28,19 +28,38 @@ import kotlinx.coroutines.withContext
 
 internal data class PlayerArtworkPalette(val scheme: ColorScheme, val atmosphere: List<Color>)
 private data class MediaAccent(val tertiary: Color, val tertiaryContainer: Color, val atmosphere: List<Color>)
-private val fallbackAtmosphere = listOf(Color(0xFF233D47), Color(0xFF47364E), Color(0xFF263B56), Color(0xFF181A24))
+private val fallbackAtmosphere = listOf(Color(0xFF353437), Color(0xFF29282A), Color(0xFF38383A), Color(0xFF19191A))
 
 /** Palette owns quantization and scoring; the page only consumes its accent roles. */
 private val mediaAccentCache = object : LruCache<String, MediaAccent>(96) {}
 
 @Composable
-internal fun rememberPlayerArtwork(model: ClientModel, file: ResourceRef): PlayerArtworkPalette {
+internal fun rememberPlayerArtwork(model: ClientModel, file: ResourceRef, rendered: Boolean, generation: Long,
+    active: Boolean, playing: Boolean): PlayerArtworkPalette {
     val context = LocalContext.current
     val cacheKey = model.thumbnailKey(file)
     var accent by remember(cacheKey) { mutableStateOf(mediaAccentCache.get(cacheKey)) }
 
-    LaunchedEffect(cacheKey) {
-        if (accent != null || model.isCatalogContent(file)) return@LaunchedEffect
+    LaunchedEffect(cacheKey, rendered, generation, active, playing) {
+        if (!active) return@LaunchedEffect
+        if (rendered) {
+            while (true) {
+                try {
+                    val bitmap = model.player.sampleVideoColors(generation)
+                    if (bitmap != null) {
+                        val sampled = withContext(Dispatchers.Default) { accentFrom(bitmap) }
+                        if (sampled != null) accent = sampled
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalArgumentException) {
+                    // A fullscreen transition may have released this surface.
+                }
+                if (!playing) break
+                kotlinx.coroutines.delay(4500)
+            }
+        }
+        if (accent != null || model.isTemporaryContent(file) || file.downloadId.isNotEmpty()) return@LaunchedEffect
         try {
             val loaded = loadMediaAccent(model, file, context, cacheKey)
             if (loaded != null) {
@@ -50,13 +69,14 @@ internal fun rememberPlayerArtwork(model: ClientModel, file: ResourceRef): Playe
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Keep the graphite player and blue fallback usable when a preview is unavailable.
+            // The first rendered frame can still supply the palette.
         }
     }
 
     val selected = accent ?: MediaAccent(FilewayPlayerColors.tertiary, FilewayPlayerColors.tertiaryContainer, fallbackAtmosphere)
     return remember(selected) {
-        PlayerArtworkPalette(FilewayPlayerColors.copy(tertiary = selected.tertiary, tertiaryContainer = selected.tertiaryContainer), selected.atmosphere)
+        PlayerArtworkPalette(FilewayPlayerColors.copy(primary = selected.tertiary, tertiary = selected.tertiary,
+            tertiaryContainer = selected.tertiaryContainer), selected.atmosphere)
     }
 }
 
@@ -82,15 +102,15 @@ private suspend fun loadMediaAccent(model: ClientModel, file: ResourceRef, conte
         }
     }
 
-private fun accentFrom(bitmap: Bitmap): MediaAccent {
-    val palette = Palette.from(bitmap).maximumColorCount(16).generate()
+private fun accentFrom(bitmap: Bitmap): MediaAccent? {
+    val palette = Palette.from(bitmap).clearFilters().maximumColorCount(16).generate()
     // Retain cinematic/desaturated and warm artwork instead of discarding it for blue.
     val swatches = listOfNotNull(palette.dominantSwatch, palette.mutedSwatch, palette.vibrantSwatch,
         palette.darkMutedSwatch, palette.lightMutedSwatch) + palette.swatches.sortedByDescending { it.population }
     val useful = swatches.filter { it.hsl[2] in .08f.. .94f }.distinctBy { it.rgb }
-    if (useful.isEmpty()) return MediaAccent(FilewayPlayerColors.tertiary, FilewayPlayerColors.tertiaryContainer, fallbackAtmosphere)
+    if (useful.isEmpty()) return null
     val distinct = mutableListOf<Palette.Swatch>()
-    useful.forEach { candidate ->
+    useful.sortedByDescending { it.population * (.15f + it.hsl[1]) }.forEach { candidate ->
         if (distinct.none { existing ->
             val hue = kotlin.math.abs(existing.hsl[0] - candidate.hsl[0])
             minOf(hue, 360f - hue) < 24f && kotlin.math.abs(existing.hsl[2] - candidate.hsl[2]) < .18f
@@ -98,11 +118,11 @@ private fun accentFrom(bitmap: Bitmap): MediaAccent {
     }
     val atmosphere = (0..2).map { index ->
         val hsl = distinct[index % distinct.size].hsl.copyOf()
-        hsl[1] = hsl[1].coerceIn(.16f, .48f)
+        hsl[1] = hsl[1].coerceAtMost(.62f)
         hsl[2] = listOf(.27f, .20f, .32f)[index]
         Color(ColorUtils.HSLToColor(hsl))
-    } + Color(0xFF171922)
-    val primary = useful.first().hsl.copyOf().also { it[1] = it[1].coerceIn(.18f,.55f); it[2] = .72f }
+    } + Color(0xFF171719)
+    val primary = distinct.first().hsl.copyOf().also { it[1] = it[1].coerceAtMost(.62f); it[2] = .72f }
     val accent = Color(ColorUtils.HSLToColor(primary))
     val container = Color(ColorUtils.blendARGB(FilewayPlayerColors.surfaceContainerHigh.toArgb(), accent.toArgb(), .34f))
     return MediaAccent(accent, container, atmosphere)
