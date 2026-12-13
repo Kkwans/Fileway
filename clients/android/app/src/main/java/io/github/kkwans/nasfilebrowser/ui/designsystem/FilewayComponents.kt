@@ -3,28 +3,41 @@ package io.github.kkwans.nasfilebrowser.ui.designsystem
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -38,10 +51,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -53,11 +73,14 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
+import kotlinx.coroutines.launch
 
 /** The route owns vertical insets; the shared bar also protects landscape cutouts.
  * Consumed insets from a parent are automatically excluded here. */
@@ -150,9 +173,16 @@ fun FilewaySelectionRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val emphasis = if (enabled) 1f else .38f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+        label = "selection_row_scale",
+    )
     Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight).graphicsLayer { scaleX = scale; scaleY = scale },
+        shape = RoundedCornerShape(FilewayRadius.medium),
         color = if (selected) colors.primary.copy(alpha = 0.09f) else colors.surfaceContainerLow,
         border = BorderStroke(
             if (selected) 1.dp else 0.5.dp,
@@ -161,7 +191,14 @@ fun FilewaySelectionRow(
     ) {
         Row(
             Modifier.fillMaxWidth()
-                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+                .selectable(
+                    selected = selected,
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                )
                 .padding(horizontal = FilewaySpace.page, vertical = FilewaySpace.small),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
@@ -298,6 +335,170 @@ fun FilewayStatusBanner(
                         .heightIn(min = FilewaySpace.target).widthIn(min = FilewaySpace.target),
                 ) {
                     Text(actionLabel, color = content, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact segmented capsule tab bar for tablet rail layouts, replacing full-width tab islands.
+ * Tracks [PagerState] swipe offset and snaps with a spring pill indicator.
+ */
+@Composable
+fun FilewayCompactPagerTabs(
+    pager: PagerState,
+    labels: List<String>,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val scope = rememberCoroutineScope()
+    FilewayCompactPagerTabsImpl(
+        selectedIndex = pager.currentPage,
+        positionFraction = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (labels.size - 1).coerceAtLeast(0).toFloat()),
+        isScrolling = pager.isScrollInProgress,
+        labels = labels,
+        onSelect = { index -> scope.launch { pager.animateScrollToPage(index) } },
+        modifier = modifier,
+        enabled = enabled,
+    )
+}
+
+/** Overload for non-pager segmented tab selections. */
+@Composable
+fun FilewayCompactPagerTabs(
+    selectedIndex: Int,
+    labels: List<String>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    FilewayCompactPagerTabsImpl(
+        selectedIndex = selectedIndex,
+        positionFraction = selectedIndex.toFloat(),
+        isScrolling = false,
+        labels = labels,
+        onSelect = onSelect,
+        modifier = modifier,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun FilewayCompactPagerTabsImpl(
+    selectedIndex: Int,
+    positionFraction: Float,
+    isScrolling: Boolean,
+    labels: List<String>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    if (labels.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > .5f
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val selectedStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+    val segmentWidth = remember(labels, selectedStyle, density) {
+        val maxTextPx = labels.maxOf { label ->
+            textMeasurer.measure(label, style = selectedStyle).size.width
+        }
+        val measuredDp = with(density) { maxTextPx.toDp() } + 32.dp
+        measuredDp.coerceIn(84.dp, 168.dp)
+    }
+    val outerShape = RoundedCornerShape(FilewayRadius.large)
+    val innerShape = RoundedCornerShape(FilewayRadius.medium)
+    val trackPadding = 4.dp
+    val trackColor = if (light) colors.surfaceContainerHigh.copy(alpha = 0.85f) else colors.surfaceContainerHigh
+    val pillColor = if (light) colors.surface else colors.surfaceBright
+    val clampedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+    val animatedOffset by animateDpAsState(
+        targetValue = segmentWidth * (if (isScrolling) positionFraction else clampedIndex.toFloat()),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+        label = "compact_tab_pill",
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .wrapContentWidth(Alignment.Start)
+            .clip(outerShape)
+            .background(trackColor, outerShape)
+            .border(0.5.dp, colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.35f), outerShape)
+            .padding(trackPadding)
+            .selectableGroup(),
+    ) {
+        val maxSegment = if (maxWidth.value.isFinite()) {
+            (maxWidth / labels.size).coerceAtMost(segmentWidth)
+        } else {
+            segmentWidth
+        }
+        val effectiveSegmentWidth = maxSegment.coerceAtLeast(64.dp)
+        val pillOffset = if (effectiveSegmentWidth == segmentWidth) {
+            animatedOffset
+        } else {
+            effectiveSegmentWidth * (if (isScrolling) positionFraction else clampedIndex.toFloat())
+        }
+
+        Box(Modifier.height(36.dp)) {
+            Box(
+                Modifier
+                    .offset(x = pillOffset)
+                    .width(effectiveSegmentWidth)
+                    .fillMaxHeight()
+                    .shadow(
+                        elevation = if (light) 2.dp else 4.dp,
+                        shape = innerShape,
+                        ambientColor = Color.Black.copy(alpha = 0.12f),
+                        spotColor = Color.Black.copy(alpha = 0.16f),
+                    )
+                    .background(pillColor, innerShape)
+                    .border(0.5.dp, colors.outlineVariant.copy(alpha = if (light) 0.30f else 0.45f), innerShape),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                labels.forEachIndexed { index, label ->
+                    val selected = index == clampedIndex
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pressed by interactionSource.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (pressed && enabled) 0.96f else 1f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+                        label = "compact_tab_scale",
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = when {
+                            !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
+                            selected -> colors.onSurface
+                            else -> colors.onSurfaceVariant
+                        },
+                        label = "compact_tab_color",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(effectiveSegmentWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                            .clip(innerShape)
+                            .selectable(
+                                selected = selected,
+                                interactionSource = interactionSource,
+                                indication = null,
+                                enabled = enabled,
+                                role = Role.Tab,
+                                onClick = { onSelect(index) },
+                            )
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = selectedStyle.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                            color = labelColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

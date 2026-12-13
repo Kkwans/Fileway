@@ -43,6 +43,10 @@ import androidx.core.view.WindowCompat
     // A tablet has fewer pixels per dp than a phone. Give its bounded
     // compositor surface enough blur to separate high-contrast video details.
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
-    return rememberFilewayWindowBlur(window, blurRadius = if (tablet) 52.dp else 24.dp,
-        bottomAttached = !landscape && !floating)
+    return rememberFilewayWindowBlur(
+        window = window,
+        blurRadius = if (tablet) 52.dp else 24.dp,
+        bottomAttached = !landscape && !floating,
+        dimAmount = if (floating) .36f else .16f,
+    )
 }

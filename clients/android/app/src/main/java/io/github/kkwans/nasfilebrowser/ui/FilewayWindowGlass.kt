@@ -30,20 +30,31 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
  * Includes SurfaceView; no frame capture or rendering-surface replacement.
  * https://source.android.com/docs/core/display/window-blurs
  */
-@Composable internal fun rememberFilewayWindowBlur(window: Window?, blurRadius: Dp = 24.dp, bottomAttached: Boolean = false): Boolean {
+@Composable internal fun rememberFilewayWindowBlur(
+    window: Window?,
+    blurRadius: Dp = 24.dp,
+    bottomAttached: Boolean = false,
+    dimAmount: Float = .36f,
+): Boolean {
     val manager = remember(window) { window?.context?.getSystemService(WindowManager::class.java) }
     var enabled by remember(window) {
         mutableStateOf(Build.VERSION.SDK_INT >= 31 && manager?.isCrossWindowBlurEnabled == true)
     }
     val radius = with(LocalDensity.current) { blurRadius.roundToPx().coerceAtMost(120) }
-    val corner = with(LocalDensity.current) { (if (bottomAttached) 12.dp else 16.dp).toPx() }
+    val corner = with(LocalDensity.current) { (if (bottomAttached) 16.dp else 20.dp).toPx() }
     val background = remember(window, corner, bottomAttached) {
         filewayWindowGlassBackground(corner, bottomAttached)
     }
     SideEffect {
         window?.let {
-            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND or WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            it.setDimAmount(0f)
+            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            if (dimAmount > 0f) {
+                it.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                it.setDimAmount(dimAmount)
+            } else {
+                it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                it.setDimAmount(0f)
+            }
         }
     }
     DisposableEffect(window, manager, radius, background) {
@@ -76,7 +87,11 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
 }
 
 /** Compose once inside a Dialog, including inside Material's button slot. */
-@Composable internal fun FilewayDialogGlass(bottomAttached: Boolean = false, onBlurEnabled: (Boolean) -> Unit) {
+@Composable internal fun FilewayDialogGlass(
+    bottomAttached: Boolean = false,
+    dimAmount: Float = .36f,
+    onBlurEnabled: (Boolean) -> Unit,
+) {
     val view = LocalView.current
     val light = FilewayTheme.colors.surface.luminance() > .5f
     val window = (view.parent as? DialogWindowProvider)?.window
@@ -90,7 +105,12 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
         (context as? android.app.Activity)?.window
     }
     val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
-    val enabled = rememberFilewayWindowBlur(window, if (tablet) 52.dp else if (light) 32.dp else 24.dp, bottomAttached)
+    val enabled = rememberFilewayWindowBlur(
+        window = window,
+        blurRadius = if (tablet) 52.dp else if (light) 32.dp else 24.dp,
+        bottomAttached = bottomAttached,
+        dimAmount = dimAmount,
+    )
     DisposableEffect(window, light, bottomAttached, hostWindow) {
         window?.let {
             @Suppress("DEPRECATION")
@@ -112,14 +132,13 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
 }
 
 @Composable internal fun filewayGlassColor(blurred: Boolean): ComposeColor {
-    val surface = FilewayTheme.colors.surface
-    if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600) {
-        val tint = androidx.compose.material3.MaterialTheme.colorScheme.surface
-        return tint.copy(alpha = if (!blurred) .99f else if (tint.luminance() > .5f) .91f else .87f)
+    val light = FilewayTheme.colors.surface.luminance() > .5f
+    val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val base = if (light) ComposeColor(0xFFFAFCFF) else ComposeColor(0xFF161A22)
+    val alpha = when {
+        !blurred -> if (light) .92f else .88f
+        tablet -> if (light) .86f else .82f
+        else -> if (light) .80f else .74f
     }
-    return if (surface.luminance() > .5f) {
-        surface.copy(alpha = if (blurred) .76f else .94f)
-    } else {
-        surface.copy(alpha = if (blurred) .64f else .92f)
-    }
+    return base.copy(alpha = alpha)
 }

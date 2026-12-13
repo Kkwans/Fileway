@@ -6,15 +6,22 @@ import android.os.Build
 import android.view.Gravity
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +35,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -35,6 +47,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,16 +60,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
 import androidx.compose.material3.Text
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.hazeBlur
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
@@ -83,7 +103,17 @@ private val MenuIconSlot = 24.dp
 private val MenuCheckSlot = 24.dp
 private val MenuSlotGap = 8.dp
 private val MenuWindowInset = 16.dp
-private val MenuShape = RoundedCornerShape(12.dp)
+private val MenuShape = RoundedCornerShape(16.dp)
+private val MenuRowHighlightShape = RoundedCornerShape(10.dp)
+
+private val MenuFullWindowPosition = object : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset = IntOffset.Zero
+}
 
 /**
  * Content-sized native window: public background blur also works over video.
@@ -143,12 +173,12 @@ internal fun FilewayMenu(
     }
     val hasIcons = items.any { it.icon != null }
     val hasChecks = alignment == FilewayMenuAlignment.Start && selection != FilewayMenuSelection.None
-    val requiredWidth = MenuHorizontalPadding * 2f + measuredLabelWidth +
+    val requiredWidth = MenuHorizontalPadding * 2f + 12.dp + measuredLabelWidth +
         (if (hasIcons) MenuIconSlot + MenuSlotGap else 0.dp) +
         (if (hasChecks) MenuSlotGap + MenuCheckSlot else 0.dp)
     val windowMaxWidth = (configuration.screenWidthDp - (MenuWindowInset.value * 2f).toInt())
         .coerceAtLeast(1).dp
-    val menuWidth = maxOf(requiredWidth, extraContentWidth).coerceAtLeast(1.dp)
+    val menuWidth = maxOf(requiredWidth, extraContentWidth, 184.dp).coerceAtLeast(1.dp)
         .coerceAtMost(windowMaxWidth)
 
     if (!expanded || anchor == IntRect.Zero) return
@@ -166,11 +196,107 @@ internal fun FilewayMenu(
     }
     val bounds = availableBounds()
     val widthPx = with(density) { menuWidth.roundToPx() }.coerceAtMost(bounds.width)
+    val hazeState = LocalFilewayHazeState.current
+    val inSeparateWindow = host.rootView !== root || (host.parent as? DialogWindowProvider) != null
+    if (hazeState != null && !inSeparateWindow) {
+        var entered by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { entered = true }
+        val progress by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
+            label = "fileway_menu_enter",
+        )
+        var menuSize by remember { mutableStateOf(IntSize.Zero) }
+        var popupOffset by remember { mutableStateOf(IntOffset.Zero) }
+        val glassStyle = filewayOverlayGlassStyle()
+        val scrimInteraction = remember { MutableInteractionSource() }
+        val menuInteraction = remember { MutableInteractionSource() }
+
+        Popup(
+            popupPositionProvider = MenuFullWindowPosition,
+            onDismissRequest = onDismissRequest,
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                clippingEnabled = false,
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            BackHandler { onDismissRequest() }
+            val popupView = LocalView.current
+            val position = remember(anchor, bounds, menuSize, direction) {
+                if (menuSize == IntSize.Zero) IntOffset(anchor.left, anchor.bottom)
+                else filewayMenuPosition(anchor, bounds, menuSize, direction)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned {
+                        val popupOrigin = IntArray(2)
+                        val rootOrigin = IntArray(2)
+                        popupView.getLocationOnScreen(popupOrigin)
+                        root.getLocationOnScreen(rootOrigin)
+                        popupOffset = IntOffset(rootOrigin[0] - popupOrigin[0], rootOrigin[1] - popupOrigin[1])
+                    }
+                    .clickable(interactionSource = scrimInteraction, indication = null) { onDismissRequest() },
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .offset { IntOffset(position.x + popupOffset.x, position.y + popupOffset.y) }
+                        .width(with(density) { widthPx.toDp() })
+                        .heightIn(max = with(density) { bounds.height.toDp() })
+                        .onSizeChanged { menuSize = it }
+                        .graphicsLayer {
+                            val scale = 0.92f + 0.08f * progress
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = if (menuSize == IntSize.Zero) 0f else progress.coerceIn(0f, 1f)
+                            transformOrigin = TransformOrigin(
+                                pivotFractionX = if (position.x + menuSize.width / 2 >= anchor.center.x) 0f else 1f,
+                                pivotFractionY = if (position.y >= anchor.center.y) 0f else 1f,
+                            )
+                        }
+                        .shadow(
+                            elevation = 18.dp,
+                            shape = MenuShape,
+                            ambientColor = Color.Black.copy(alpha = 0.20f),
+                            spotColor = Color.Black.copy(alpha = 0.24f),
+                        )
+                        .clip(MenuShape)
+                        .hazeBlur(HazeInput.Sources(hazeState), glassStyle)
+                        .filewayGlassFrame(MenuShape)
+                        .clickable(interactionSource = menuInteraction, indication = null) {},
+                    color = Color.Transparent,
+                    shape = MenuShape,
+                    tonalElevation = 0.dp,
+                ) {
+                    Column(Modifier.verticalScroll(scroll).padding(vertical = 8.dp)) {
+                        items.forEach { item ->
+                            FilewayMenuRow(
+                                item = item,
+                                selection = selection,
+                                alignment = alignment,
+                                hasIcons = hasIcons,
+                                hasChecks = hasChecks,
+                                normalStyle = normalStyle,
+                                selectedStyle = selectedStyle,
+                                onClick = { onItemClick(item) },
+                            )
+                            itemExtras?.invoke(item)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)) {
         val view = LocalView.current
         val window = (view.parent as? DialogWindowProvider)?.window
         var blurred by remember { mutableStateOf(false) }
-        FilewayDialogGlass { blurred = it }
+        FilewayDialogGlass(dimAmount = .12f) { blurred = it }
         val latestAnchor by rememberUpdatedState(anchor)
         val latestDirection by rememberUpdatedState(direction)
         SideEffect {
@@ -257,15 +383,26 @@ private fun FilewayMenuRow(
         FilewayMenuSelection.Multiple -> Role.Checkbox
         FilewayMenuSelection.None -> null
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && item.enabled) 0.98f else 1f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+        label = "menu_row_scale",
+    )
+    val indication = androidx.compose.foundation.LocalIndication.current
     val action = if (role == null) {
-        Modifier.clickable(enabled = item.enabled, onClick = onClick)
+        Modifier.clickable(interactionSource = interactionSource, indication = indication, enabled = item.enabled, onClick = onClick)
     } else {
-        Modifier.selectable(selected = item.selected, enabled = item.enabled, role = role, onClick = onClick)
+        Modifier.selectable(selected = item.selected, interactionSource = interactionSource, indication = indication, enabled = item.enabled, role = role, onClick = onClick)
     }
     Row(
         Modifier.fillMaxWidth()
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .heightIn(min = 48.dp)
-            .then(if (selectedSurface) Modifier.background(colors.primaryContainer.copy(alpha = enabledAlpha), MenuShape) else Modifier)
+            .padding(horizontal = 4.dp)
+            .clip(MenuRowHighlightShape)
+            .then(if (selectedSurface) Modifier.background(colors.primaryContainer.copy(alpha = enabledAlpha), MenuRowHighlightShape) else Modifier)
             .then(action)
             .semantics {
                 this.selected = item.selected

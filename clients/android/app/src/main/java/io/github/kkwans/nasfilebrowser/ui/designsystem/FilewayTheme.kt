@@ -65,12 +65,19 @@ private val BlueDarkColors = darkColorScheme(
     scrim = Color.Black,
 )
 
+object FilewayRadius {
+    val small = 8.dp
+    val medium = 12.dp
+    val large = 16.dp
+    val extraLarge = 20.dp
+}
+
 private val FilewayShapes = Shapes(
-    small = RoundedCornerShape(FilewayMediaShape.card),
-    medium = RoundedCornerShape(FilewayMediaShape.card),
-    large = RoundedCornerShape(FilewayMediaShape.card),
-    extraLarge = RoundedCornerShape(FilewayMediaShape.card),
-    extraSmall = RoundedCornerShape(FilewayMediaShape.card),
+    extraSmall = RoundedCornerShape(FilewayRadius.small),
+    small = RoundedCornerShape(FilewayRadius.medium),
+    medium = RoundedCornerShape(FilewayRadius.large),
+    large = RoundedCornerShape(FilewayRadius.extraLarge),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
 /** Stable neutral player roles; artwork is allowed to occupy tertiary accents only. */
@@ -113,8 +120,9 @@ private val FilewayTypography = Typography(
     val fileName: TextStyle = filewayTextStyle(15, 22, FontWeight.Medium),
     val compactName: TextStyle = filewayTextStyle(14, 20, FontWeight.Medium),
     val metadata: TextStyle = filewayTextStyle(12, 18),
-    val technical: TextStyle = filewayTextStyle(12, 18, mono = true),
-    val clock: TextStyle = filewayTextStyle(13, 18, mono = true),
+    val technical: TextStyle = filewayTextStyle(12, 18, mono = true).copy(fontFeatureSettings = "tnum"),
+    val clock: TextStyle = filewayTextStyle(13, 18, mono = true).copy(fontFeatureSettings = "tnum"),
+    val numeric: TextStyle = filewayTextStyle(13, 18, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
     val reading: TextStyle = filewayTextStyle(17, 28),
 )
 
