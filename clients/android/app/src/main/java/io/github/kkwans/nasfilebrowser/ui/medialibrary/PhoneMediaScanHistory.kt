@@ -16,12 +16,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
+import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import io.github.kkwans.nasfilebrowser.ui.serverTime
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
@@ -85,50 +90,60 @@ internal fun PhoneMediaScanHistory(
                     )
                 }
             }
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    modifier = Modifier.weight(0.32f).fillMaxHeight(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (problem != null) item(key = "problem") {
-                        MediaProblemCard(MediaProblem("无法读取扫描记录", providerProblem(problem!!), "刷新"), { scope.launch { load() } })
+            val splitState = rememberFilewaySplitWorkspaceState(
+                sceneKey = "media-scan-history",
+                spec = SplitPaneSpec(defaultRatio = 0.32f, minLeftDp = 280f, minRightDp = 380f),
+            )
+            FilewaySplitWorkspace(
+                state = splitState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                showDetailInSinglePane = true,
+                listPane = {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (problem != null) item(key = "problem") {
+                            MediaProblemCard(MediaProblem("无法读取扫描记录", providerProblem(problem!!), "刷新"), { scope.launch { load() } })
+                        }
+                        if (!busy && problem == null && scans.isEmpty()) item(key = "empty") {
+                            PhoneMediaEmptyState(R.drawable.ic_search, "暂无扫描记录", "在媒体库页面发起扫描后，这里会完整记录每次扫描的时间、耗时与匹配结果。")
+                        }
+                        items(scans, key = { it.id }) { scan ->
+                            ScanHistoryCard(scan = scan, selected = scan.id == reviewScanId, onClick = { onSelect(scan.id) })
+                        }
+                        if (next != null) item(key = "more") {
+                            TextButton(
+                                onClick = { val cursor = next; scope.launch { load(cursor) } },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            ) { Text("加载更多记录") }
+                        }
                     }
-                    if (!busy && problem == null && scans.isEmpty()) item(key = "empty") {
-                        PhoneMediaEmptyState(R.drawable.ic_search, "暂无扫描记录", "在媒体库页面发起扫描后，这里会完整记录每次扫描的时间、耗时与匹配结果。")
+                },
+                detailPane = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val activeScanId = reviewScanId ?: scans.firstOrNull()?.id
+                        if (activeScanId != null) {
+                            PhoneMediaScanProgress(
+                                repository = repository,
+                                libraryId = libraryId,
+                                scanId = activeScanId,
+                                onBack = onBack,
+                                onHistory = { onSelect(null) },
+                                onReviewItem = onReviewItem,
+                                onCatalogChanged = onCatalogChanged,
+                                reviewInitiallyOpen = reviewInitiallyOpen,
+                                onBrowse = onBrowse,
+                                embedded = true,
+                            )
+                        } else if (!busy) {
+                            PhoneMediaEmptyState(R.drawable.ic_search, "选择一次扫描记录", "在左侧选择任意扫描任务，查看识别结果、文件变化与待确认条目。")
+                        }
                     }
-                    items(scans, key = { it.id }) { scan ->
-                        ScanHistoryCard(scan = scan, selected = scan.id == reviewScanId, onClick = { onSelect(scan.id) })
-                    }
-                    if (next != null) item(key = "more") {
-                        TextButton(
-                            onClick = { val cursor = next; scope.launch { load(cursor) } },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                        ) { Text("加载更多记录") }
-                    }
-                }
-                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                Box(Modifier.weight(0.68f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    val activeScanId = reviewScanId ?: scans.firstOrNull()?.id
-                    if (activeScanId != null) {
-                        PhoneMediaScanProgress(
-                            repository = repository,
-                            libraryId = libraryId,
-                            scanId = activeScanId,
-                            onBack = onBack,
-                            onHistory = { onSelect(null) },
-                            onReviewItem = onReviewItem,
-                            onCatalogChanged = onCatalogChanged,
-                            reviewInitiallyOpen = reviewInitiallyOpen,
-                            onBrowse = onBrowse,
-                            embedded = true,
-                        )
-                    } else if (!busy) {
-                        PhoneMediaEmptyState(R.drawable.ic_search, "选择一次扫描记录", "在左侧选择任意扫描任务，查看识别结果、文件变化与待确认条目。")
-                    }
-                }
-            }
+                },
+            )
         }
     } else if (reviewScanId != null) {
         PhoneMediaScanProgress(
@@ -174,14 +189,14 @@ private fun ScanHistoryCard(scan: MediaScan, selected: Boolean = false, onClick:
         else -> "时间未知"
     }
     val durationText = mediaScanDurationLabel(scan)
+    val isLight = colors.background.luminance() > 0.5f
+    val unselectedColor = if (isLight) colors.surface else colors.surfaceContainerLow
+    val selection = filewaySelectionColors(selected = false, focused = selected, unselectedColor = unselectedColor)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) colors.primaryContainer.copy(alpha = 0.28f) else colors.surface,
-        border = BorderStroke(
-            if (selected) 1.dp else 0.5.dp,
-            if (selected) colors.primary.copy(alpha = 0.65f) else colors.outlineVariant.copy(alpha = 0.6f),
-        ),
+        color = selection.containerColor,
+        border = selection.border ?: if (selected) null else BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.7f else 0.5f)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),

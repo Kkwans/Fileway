@@ -30,6 +30,7 @@ import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as Fileway
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
@@ -70,10 +71,10 @@ internal fun mediaSettingsStatus(libraryCount: Int, state: MediaCatalogHomeState
             color = MaterialTheme.colorScheme.onBackground)
         if (!subtitle.isNullOrBlank()) Text(subtitle, Modifier.padding(start = 4.dp),
             style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(Modifier.fillMaxWidth().semantics { contentDescription = "${title}设置分组" },
-            shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(content = content)
-        }
+        FilewaySettingsCard(
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${title}设置分组" },
+            content = content,
+        )
     }
 }
 

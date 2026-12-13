@@ -1,92 +1,390 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection
-import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySpace
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import io.github.kkwans.fileway.design.R as Art
 
 @Composable
-internal fun PhoneMediaCollectionResult(collection: MediaCatalogCollection, imageLoader: ImageLoader, onOpen: () -> Unit) {
-    Card(onClick = onOpen, shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Row(Modifier.fillMaxWidth().padding(FilewaySpace.content), horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
-            verticalAlignment = Alignment.CenterVertically) {
-            MediaImage(collection.preview.firstOrNull()?.backdrop?.let { MediaArtwork(catalog = it) },
-                imageLoader, Modifier.width(96.dp).aspectRatio(16f / 9f))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(collection.name, style = PhoneMediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val preview = collection.preview.take(2).joinToString("、") { it.title.ifBlank { "未命名影视" } }
-                Text(preview.ifBlank { "暂无作品预览" }, style = PhoneMediaType.secondary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun PhoneMediaCollectionResult(
+    collection: MediaCatalogCollection,
+    imageLoader: ImageLoader,
+    onOpen: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
+    Card(
+        onClick = onOpen,
+        shape = RoundedCornerShape(PhoneMediaRadius.card),
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.75f else 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = if (isLight) colors.surface else colors.surfaceContainerLow),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CollectionPosterCollage(
+                collection = collection,
+                imageLoader = imageLoader,
+                modifier = Modifier.width(120.dp).height(76.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = collection.name,
+                        style = PhoneMediaType.itemTitle,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (collection.preview.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(PhoneMediaRadius.pill),
+                            color = colors.primary.copy(alpha = if (isLight) 0.10f else 0.16f),
+                        ) {
+                            Text(
+                                text = "${collection.preview.size} 部",
+                                style = phoneMediaTextStyle(11, 14, FontWeight.SemiBold, tabularNumerals = true),
+                                color = colors.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+                val preview = collection.preview.take(3).joinToString(" · ") { it.title.ifBlank { "未命名影视" } }
+                Text(
+                    text = preview.ifBlank { "暂无作品预览" },
+                    style = PhoneMediaType.secondary,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
 @Composable
-internal fun PhoneMediaCollectionWorks(name: String, entries: List<MediaPoster>, loading: Boolean,
-    problem: MediaProblem?, hasMore: Boolean, imageLoader: ImageLoader, onBack: () -> Unit,
-    onAction: (PhoneMediaAction) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val grid = phoneMediaGridSpec(maxWidth)
+private fun CollectionPosterCollage(
+    collection: MediaCatalogCollection,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val posters = collection.preview.take(3).map { card ->
+        card.artwork?.let { MediaArtwork(catalog = it) } ?: card.backdrop?.let { MediaArtwork(catalog = it) }
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceContainer),
+    ) {
+        if (posters.isEmpty()) {
+            FilewayIcon(
+                Art.drawable.fileway_ic_library,
+                null,
+                Modifier.align(Alignment.Center).size(26.dp),
+                tint = colors.onSurfaceVariant.copy(alpha = 0.6f),
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                for (index in 0 until 3) {
+                    val art = posters.getOrNull(index)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(colors.surfaceContainerHigh),
+                    ) {
+                        if (art != null) {
+                            MediaImage(art, imageLoader, Modifier.fillMaxSize(), framed = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PhoneMediaCollectionGrid(
+    collections: List<MediaCatalogCollection>,
+    loading: Boolean,
+    problem: MediaProblem?,
+    hasMore: Boolean,
+    imageLoader: ImageLoader,
+    onAction: (PhoneMediaAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val boxWidth = maxWidth
+        val grid = phoneMediaGridSpec(boxWidth)
         val gridState = rememberLazyGridState()
+        PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
+            onAction(PhoneMediaAction.LoadMore("collection-hub"))
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = if (boxWidth >= 600.dp) 320.dp else 280.dp),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = grid.pageInset,
+                end = grid.pageInset,
+                top = FilewaySpace.content,
+                bottom = FilewaySpace.section,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (loading && collections.isEmpty()) {
+                items(List(6) { it }, key = { "collection-hub-skeleton/$it" }) {
+                    Surface(
+                        shape = RoundedCornerShape(PhoneMediaRadius.card),
+                        color = colors.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().height(100.dp),
+                    ) {}
+                }
+            }
+            problem?.let { issue ->
+                item(key = "hub-problem", span = { GridItemSpan(maxLineSpan) }) {
+                    MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("collection-hub")) })
+                }
+            }
+            if (collections.isEmpty() && !loading && problem == null && !hasMore) {
+                item(key = "hub-empty", span = { GridItemSpan(maxLineSpan) }) {
+                    FilewayEmptyState(
+                        Art.drawable.fileway_ic_library,
+                        "暂无系列合集",
+                        "当媒体库中收录多部同系列电影时，会自动聚合成系列合集。",
+                    )
+                }
+            }
+            items(collections, key = { "hub/${it.ref.libraryId}/${it.ref.collectionId}" }) { item ->
+                PhoneMediaCollectionResult(item, imageLoader) {
+                    onAction(PhoneMediaAction.OpenCollection(item.ref.libraryId, item.ref.collectionId))
+                }
+            }
+            if (hasMore && !loading) {
+                item(key = "hub-more", span = { GridItemSpan(maxLineSpan) }) {
+                    MediaPaging("collection-hub", false, true, onAction)
+                }
+            } else if (loading && collections.isNotEmpty()) {
+                item(key = "hub-loading-more", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primary)
+                        Text("正在加载更多合集…", style = PhoneMediaType.secondary, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PhoneMediaCollectionWorks(
+    name: String,
+    entries: List<MediaPoster>,
+    loading: Boolean,
+    problem: MediaProblem?,
+    hasMore: Boolean,
+    imageLoader: ImageLoader,
+    onBack: () -> Unit,
+    onAction: (PhoneMediaAction) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
+        val boxWidth = maxWidth
+        val grid = phoneMediaGridSpec(boxWidth)
+        val gridState = rememberLazyGridState()
+        val heroArt = entries.firstOrNull { it.backdrop != null }?.backdrop ?: entries.firstOrNull()?.poster
+        val heroHeight = if (boxWidth >= 600.dp) 236.dp else 196.dp
         PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
             onAction(PhoneMediaAction.LoadMore("collection-works"))
         }
-        Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar(
-                title = name.ifBlank { "合集作品" },
-                subtitle = if (entries.isNotEmpty()) "共 ${entries.size} 部作品" else null,
-                leadingIcon = Art.drawable.fileway_ic_arrow_back,
-                leadingDescription = "返回",
-                onLeadingClick = onBack,
-            )
-            LazyVerticalGrid(columns = GridCells.Fixed(grid.columns), state = gridState, modifier = Modifier.weight(1f).fillMaxSize(),
-                contentPadding = PaddingValues(start = grid.pageInset, end = grid.pageInset, top = grid.pageInset, bottom = FilewaySpace.section),
-                horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content), verticalArrangement = Arrangement.spacedBy(FilewaySpace.page)) {
-                if (loading && entries.isEmpty()) {
-                    items(List(grid.columns * 2) { it }, key = { "collection-works-skeleton/$it" }) { PhonePosterSkeleton() }
-                } else if (loading) {
-                    item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) { PhoneDetailLoading("正在加载更多合集作品") }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(grid.columns),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+            contentPadding = PaddingValues(
+                start = grid.pageInset,
+                end = grid.pageInset,
+                top = 12.dp,
+                bottom = FilewaySpace.section,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
+            verticalArrangement = Arrangement.spacedBy(FilewaySpace.page),
+        ) {
+            item(key = "collection-hero", span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.65f else 0.35f)),
+                    modifier = Modifier.fillMaxWidth().height(heroHeight),
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        val heroGuard = if (isLight) Color(0xFF14181F) else colors.background
+                        if (heroArt != null) {
+                            MediaImage(heroArt, imageLoader, Modifier.fillMaxSize(), framed = false)
+                        } else {
+                            Box(Modifier.fillMaxSize().background(PhoneMediaInk.defaultHeroTone))
+                        }
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.38f),
+                                    0.45f to heroGuard.copy(alpha = 0.48f),
+                                    0.85f to heroGuard.copy(alpha = 0.88f),
+                                    1.00f to heroGuard.copy(alpha = 0.96f),
+                                ),
+                            ),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                onClick = onBack,
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.36f),
+                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(20.dp), tint = Color.White)
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier.align(Alignment.BottomStart)
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(PhoneMediaRadius.pill),
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)),
+                            ) {
+                                Text(
+                                    text = "系列合集",
+                                    style = phoneMediaTextStyle(11, 14, FontWeight.SemiBold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            if (entries.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(PhoneMediaRadius.pill),
+                                    color = Color.Black.copy(alpha = 0.40f),
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)),
+                                ) {
+                                    Text(
+                                        text = "共 ${entries.size} 部作品",
+                                        style = phoneMediaTextStyle(11, 14, FontWeight.Medium, tabularNumerals = true),
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = name.ifBlank { "合集作品" },
+                            style = phoneMediaTextStyle(if (boxWidth >= 600.dp) 30 else 24, if (boxWidth >= 600.dp) 36 else 30, FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        }
+                    }
                 }
-                problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
+            }
+            if (loading && entries.isEmpty()) {
+                items(List(grid.columns * 2) { it }, key = { "collection-works-skeleton/$it" }) {
+                    PhonePosterSkeleton()
+                }
+            } else if (loading) {
+                item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) {
+                    PhoneDetailLoading("正在加载更多合集作品")
+                }
+            }
+            problem?.let { issue ->
+                item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                     MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("collection-works")) })
-                } }
-                if (entries.isEmpty() && !loading && problem == null && !hasMore) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                }
+            }
+            if (entries.isEmpty() && !loading && problem == null && !hasMore) {
+                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                     FilewayEmptyState(Art.drawable.fileway_ic_library, "暂无合集作品", "这个合集暂时没有可浏览的影视。")
                 }
-                items(entries, key = { "collection-works/${it.id}" }) { entry ->
-                    MediaPosterCard(entry, imageLoader) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
-                }
-                if (hasMore && !loading) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+            }
+            items(entries, key = { "collection-works/${it.id}" }) { entry ->
+                MediaPosterCard(entry, imageLoader) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
+            }
+            if (hasMore && !loading) {
+                item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
                     MediaPaging("collection-works", false, true, onAction)
                 }
             }

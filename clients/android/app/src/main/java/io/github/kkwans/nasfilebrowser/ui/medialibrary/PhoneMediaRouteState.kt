@@ -51,6 +51,10 @@ internal class PhoneMediaRouteState(
     var collectionsLoading by mutableStateOf(false); private set
     var collectionsProblem by mutableStateOf<MediaProblem?>(null); private set
     var collectionsCursor by mutableStateOf<MediaCatalogCursor?>(null); private set
+    var collectionHub by mutableStateOf<List<MediaCatalogCollection>>(emptyList()); private set
+    var collectionHubLoading by mutableStateOf(false); private set
+    var collectionHubProblem by mutableStateOf<MediaProblem?>(null); private set
+    var collectionHubCursor by mutableStateOf<MediaCatalogCursor?>(null); private set
     var collection by mutableStateOf<MediaCatalogCollectionRef?>(null); private set
     var collectionName by mutableStateOf(""); private set
     var collectionWorks by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
@@ -113,6 +117,7 @@ internal class PhoneMediaRouteState(
     private var peopleJob: Job? = null
     private var filesJob: Job? = null
     private var collectionsJob: Job? = null
+    private var collectionHubJob: Job? = null
     private var collectionWorksJob: Job? = null
     private var personWorksJob: Job? = null
     private var creditsJob: Job? = null
@@ -127,7 +132,7 @@ internal class PhoneMediaRouteState(
     private var variantsRef: MediaCatalogRef? = null
 
     fun close() {
-        listOf(homeJob, catalogJob, facetsJob, searchJob, peopleJob, filesJob, collectionsJob, collectionWorksJob, personWorksJob, creditsJob, detailJob, technicalJob, seasonsJob, episodesJob, sourcesJob, sourceRecoveryJob, userStateJob).forEach { it?.cancel() }
+        listOf(homeJob, catalogJob, facetsJob, searchJob, peopleJob, filesJob, collectionsJob, collectionHubJob, collectionWorksJob, personWorksJob, creditsJob, detailJob, technicalJob, seasonsJob, episodesJob, sourcesJob, sourceRecoveryJob, userStateJob).forEach { it?.cancel() }
     }
 
     fun start(initialFilter: String, initialFacets: MediaCatalogFacetFilter = MediaCatalogFacetFilter()) {
@@ -382,6 +387,94 @@ internal class PhoneMediaRouteState(
                 }
             }
             coroutineContext.ensureActive(); collectionsLoading = false
+        }
+    }
+
+    fun loadCollectionHub(reset: Boolean) {
+        if (!supported || (!reset && (collectionHubLoading || collectionHubCursor == null))) return
+        collectionHubJob?.cancel()
+        val initialCursor = if (reset) null else collectionHubCursor
+        val accumulated = linkedMapOf<MediaCatalogCollectionRef, Pair<String, MutableList<MediaCatalogCard>>>()
+        if (reset) {
+            (catalog + home?.rows.orEmpty().flatMap { it.items }).forEach { card ->
+                val group = card.officialCollection ?: return@forEach
+                val bucket = accumulated.getOrPut(group.ref) { group.name to mutableListOf() }
+                if (bucket.second.none { key(it.ref) == key(card.ref) }) {
+                    bucket.second.add(card)
+                }
+            }
+            if (accumulated.isNotEmpty()) {
+                collectionHub = accumulated.entries.map { (ref, pair) ->
+                    MediaCatalogCollection(ref, pair.first, pair.second)
+                }.sortedByDescending { it.preview.size }
+            }
+            collectionHubCursor = null
+        } else {
+            collectionHub.forEach { existing ->
+                accumulated[existing.ref] = existing.name to existing.preview.toMutableList()
+            }
+        }
+        collectionHubLoading = true
+        collectionHubProblem = null
+        val expectedLibrary = libraryFilter
+        val baseQuery = selection.query().copy(
+            libraryId = expectedLibrary,
+            structureKind = null,
+            matchState = null,
+            genre = null,
+            country = null,
+            yearFrom = null,
+            yearTo = null,
+            watchState = null,
+            identificationSource = null,
+            favorite = false,
+            limit = 40,
+        )
+        collectionHubJob = scope.launch {
+            var nextCursor = initialCursor
+            var pagesRead = 0
+            val maxPages = if (reset) 3 else 1
+            var lastProblem: MediaProblem? = null
+            do {
+                when (val result = repository.catalog(baseQuery, cursor = nextCursor)) {
+                    is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                        val page = result.value
+                        page.items.forEach { card ->
+                            val group = card.officialCollection ?: return@forEach
+                            val bucket = accumulated.getOrPut(group.ref) { group.name to mutableListOf() }
+                            if (bucket.second.none { key(it.ref) == key(card.ref) }) {
+                                bucket.second.add(card)
+                            }
+                        }
+                        nextCursor = page.nextCursor
+                        lastProblem = pageProblem(page.state, page.nextCursor != null)
+                    } else {
+                        nextCursor = null
+                    }
+                    is MediaReadResult.Failure -> if (result.scope == repository.scope) {
+                        if (result.error.invalidatesVisibleData()) {
+                            accumulated.clear()
+                            collectionHub = emptyList()
+                            collectionHubCursor = null
+                        }
+                        if (accumulated.isEmpty()) {
+                            lastProblem = problem(result.error, "无法加载系列合集")
+                        }
+                        nextCursor = null
+                    } else {
+                        nextCursor = null
+                    }
+                }
+                coroutineContext.ensureActive()
+                pagesRead++
+            } while (nextCursor != null && pagesRead < maxPages && accumulated.size < 12)
+            if (libraryFilter != expectedLibrary) return@launch
+            collectionHub = accumulated.entries.map { (ref, pair) ->
+                MediaCatalogCollection(ref, pair.first, pair.second)
+            }.sortedByDescending { it.preview.size }
+            collectionHubCursor = nextCursor
+            collectionHubProblem = lastProblem
+            collectionHubLoading = false
         }
     }
 

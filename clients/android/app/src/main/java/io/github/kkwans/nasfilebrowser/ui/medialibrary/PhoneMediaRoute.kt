@@ -94,6 +94,7 @@ internal fun PhoneMediaRoute(
     LaunchedEffect(lifecycle) {
         if (phoneMediaRefreshOnResume(previousLifecycle, lifecycle)) {
             route.refreshHome()
+            watch.load(reset = true)
             if (route.detail != null) {
                 route.loadDetail()
                 if (route.selectedSeason != null) route.loadEpisodes(reset = true)
@@ -104,6 +105,8 @@ internal fun PhoneMediaRoute(
     val binding = remember(session, repository) { MediaArtworkBinding(session, repository) }
     var filter by rememberSaveable(session.owner) { mutableStateOf("all") }
     var selectedLibrary by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
+    var libraryCollectionsActive by rememberSaveable(session.owner) { mutableStateOf(false) }
+    var categoryCollectionsActive by rememberSaveable(session.owner) { mutableStateOf(false) }
     val navigationScope = repository.scope.account.let { "${it.profileId}/${it.sourceRevision}/${it.accountKey}/${it.userId}" }
     val context = LocalContext.current
     val preferences = remember(repository.scope.account, context) { PhoneMediaPreferences(context, repository.scope.account) }
@@ -377,8 +380,11 @@ internal fun PhoneMediaRoute(
                 if (playDirect) {
                     val directId = phoneMediaResolvedSource(route.sourcesFor(id), preferredSource, currentSourceId(),
                         route.hasMoreSourcesFor(id))?.let(::variantKey)
-                    directId?.let(route::variant)?.let {
-                        onPlayback(it, fromStart, null, playbackTitle(id))
+                    directId?.let(route::variant)?.let { chosen ->
+                        val savedCheckpoint = if (fromStart) null else watching.items.firstOrNull {
+                            it.variant.ref == ref && it.variant.variantId == chosen.variantId
+                        }
+                        onPlayback(chosen, fromStart, savedCheckpoint, playbackTitle(id))
                         return
                     }
                     if (route.loadingSourcesFor(id) || route.sourcesFor(id).isEmpty() && route.sourceProblem(id) == null) {
@@ -408,8 +414,11 @@ internal fun PhoneMediaRoute(
             }
             PhoneMediaAction.Search -> navigation = navigation.push(PhoneMediaDestination.Search())
             PhoneMediaAction.Collections -> {
-                route.editSearch(""); route.chooseSearchMode(MediaSearchMode.COLLECTIONS)
-                navigation = navigation.push(PhoneMediaDestination.Search(mode = MediaSearchMode.COLLECTIONS))
+                if (mediaTab == "libraries") libraryCollectionsActive = true
+                else if (mediaTab == "categories") categoryCollectionsActive = true
+                if (route.collectionHub.isEmpty() && !route.collectionHubLoading) {
+                    route.loadCollectionHub(reset = true)
+                }
             }
             PhoneMediaAction.CloseSearch -> navigation = navigation.closeSearch()
             is PhoneMediaAction.UpdateSearchQuery -> {
@@ -444,9 +453,42 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.AllCredits -> navigation = navigation.push(PhoneMediaDestination.Credits)
             PhoneMediaAction.LoadMorePersonWorks -> route.loadPersonWorks(reset = false)
             is PhoneMediaAction.OpenCollection -> {
-                val collection = route.collections.firstOrNull { it.ref.libraryId == intent.libraryId && it.ref.collectionId == intent.collectionId }
-                if (collection != null) {
-                    navigation = navigation.push(PhoneMediaDestination.Collection(collection.ref.libraryId, collection.ref.collectionId, collection.name))
+                val collection = (route.collections + route.collectionHub).firstOrNull {
+                    it.ref.libraryId == intent.libraryId && it.ref.collectionId == intent.collectionId
+                }
+                val name = collection?.name ?: "系列合集"
+                navigation = navigation.push(PhoneMediaDestination.Collection(intent.libraryId, intent.collectionId, name))
+            }
+            is PhoneMediaAction.OpenCollectionByName -> {
+                val targetName = intent.name.trim()
+                if (targetName.isNotEmpty()) {
+                    val direct = route.detail?.card?.officialCollection?.takeIf {
+                        it.name.equals(targetName, ignoreCase = true) ||
+                            it.name.contains(targetName, ignoreCase = true) ||
+                            targetName.contains(it.name, ignoreCase = true)
+                    }?.let { it.ref to it.name } ?: (route.collections + route.collectionHub).firstOrNull {
+                        it.name.equals(targetName, ignoreCase = true) ||
+                            it.name.contains(targetName, ignoreCase = true) ||
+                            targetName.contains(it.name, ignoreCase = true)
+                    }?.let { it.ref to it.name }
+                    if (direct != null) {
+                        navigation = navigation.push(PhoneMediaDestination.Collection(direct.first.libraryId, direct.first.collectionId, direct.second))
+                    } else {
+                        scope.launch {
+                            val result = when (val scoped = repository.searchCollections(targetName, libraryId = libraryId, limit = 10)) {
+                                is MediaReadResult.Success if scoped.value.items.isNotEmpty() -> scoped
+                                else -> repository.searchCollections(targetName, libraryId = null, limit = 10)
+                            }
+                            val matched = (result as? MediaReadResult.Success)?.value?.items?.let { list ->
+                                list.firstOrNull { it.name.equals(targetName, ignoreCase = true) } ?: list.firstOrNull()
+                            }
+                            if (matched != null) {
+                                navigation = navigation.push(PhoneMediaDestination.Collection(matched.ref.libraryId, matched.ref.collectionId, matched.name))
+                            } else {
+                                feedback.showSnackbar("未找到合集「$targetName」")
+                            }
+                        }
+                    }
                 }
             }
             PhoneMediaAction.LoadMoreCollectionWorks -> route.loadCollectionWorks(reset = false)
@@ -491,14 +533,17 @@ internal fun PhoneMediaRoute(
                 }
             }
             is PhoneMediaAction.Category -> {
+                categoryCollectionsActive = false
                 filter = intent.id; selectedLibrary = null; mediaTab = "categories"
                 route.chooseQuery(null, intent.id)
             }
             PhoneMediaAction.ViewAllCatalog -> {
+                libraryCollectionsActive = false
                 filter = "all"; selectedLibrary = null; mediaTab = "libraries"
                 route.chooseQuery(null, "all")
             }
             PhoneMediaAction.ViewAllSeries -> {
+                categoryCollectionsActive = false
                 filter = "series"; selectedLibrary = null; mediaTab = "categories"
                 route.chooseQuery(null, "series")
             }
@@ -567,11 +612,17 @@ internal fun PhoneMediaRoute(
             } else if (intent.kind == MediaTargetKind.ITEM && route.detail?.detail?.item?.kind == MediaItemKind.SERIES) {
                 val selectedEpisode = preferredSource?.let(route::variant)?.ref?.takeIf { selected -> route.episodes.any { it.ref == selected } }
                 val continuing = watching.items.firstOrNull { checkpoint -> checkpoint.card.ref == detailRef &&
-                    route.episodes.any { it.ref == checkpoint.variant.ref } }
+                    (route.episodes.isEmpty() || route.episodes.any { it.ref == checkpoint.variant.ref }) }
                 if (selectedEpisode != null) source(key(selectedEpisode), intent.fromStart, playDirect = true)
-                else if (continuing != null) onPlayback(continuing.variant, intent.fromStart, continuing, continuing.displayTitle)
-                else route.episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.let {
-                    source(key(it.ref), intent.fromStart, playDirect = true)
+                else {
+                    val target = resolveSeriesPlayTarget(route.episodes, continuing)
+                    if (target.resumeCheckpoint != null) {
+                        onPlayback(target.resumeCheckpoint.variant, intent.fromStart, target.resumeCheckpoint, target.resumeCheckpoint.displayTitle)
+                    } else if (target.episode != null) {
+                        source(key(target.episode.ref), intent.fromStart, playDirect = true)
+                    } else if (continuing != null) {
+                        onPlayback(continuing.variant, intent.fromStart, continuing, continuing.displayTitle)
+                    }
                 }
             } else source(intent.id, intent.fromStart, playDirect = true)
             is PhoneMediaAction.RemoveContinue -> watching.items.firstOrNull { it.id == intent.id }?.let(watch::remove)
@@ -640,6 +691,7 @@ internal fun PhoneMediaRoute(
                 "search" -> route.retrySearch()
                 "person-works" -> route.loadPersonWorks(reset = true)
                 "collection-works" -> route.loadCollectionWorks(reset = true)
+                "collection-hub" -> route.loadCollectionHub(reset = true)
                 "user-state" -> route.retryUserState()
                 "credits" -> route.loadCredits(reset = true)
                 else -> Unit
@@ -659,6 +711,7 @@ internal fun PhoneMediaRoute(
                 "person-works" -> route.loadPersonWorks(reset = false)
                 "credits" -> route.loadCredits(reset = false)
                 "collection-works" -> route.loadCollectionWorks(reset = false)
+                "collection-hub" -> route.loadCollectionHub(reset = false)
                 else -> Unit
             }
             else -> Unit
@@ -763,8 +816,12 @@ internal fun PhoneMediaRoute(
         } else if (navigation.current is PhoneMediaDestination.Detail && detailId != null) {
             pages.SaveableStateProvider("media-detail/$libraryId/$detailId") {
                 val visibleRef = libraryId?.let { repository.catalogRef(it, detailId) }
-                val details = route.detailState(session.owner, "$libraryId/$detailId", preferredSource,
-                    watching.items.firstOrNull { checkpoint -> checkpoint.card.ref == visibleRef && route.episodes.any { it.ref == checkpoint.variant.ref } })
+                val isSeriesDetail = route.detail?.detail?.item?.kind == MediaItemKind.SERIES
+                val matchingCheckpoint = watching.items.firstOrNull { checkpoint ->
+                    checkpoint.card.ref == visibleRef &&
+                        (!isSeriesDetail || route.episodes.isEmpty() || route.episodes.any { it.ref == checkpoint.variant.ref })
+                }
+                val details = route.detailState(session.owner, "$libraryId/$detailId", preferredSource, matchingCheckpoint)
                 LaunchedEffect(details.sourceItemId) {
                     val id = details.sourceItemId ?: return@LaunchedEffect
                     val sourceRef = if (visibleRef != null && id == key(visibleRef)) visibleRef else route.episode(id)?.ref
@@ -943,8 +1000,10 @@ internal fun PhoneMediaRoute(
                     MediaCatalogHomeState.SERVICE_UNAVAILABLE -> MediaProblem("影视目录暂不可用", "服务器暂时无法提供目录。", "重试")
                     else -> null
                 },
+                collectionsSelected = (mediaTab == "libraries" && libraryCollectionsActive) || (mediaTab == "categories" && categoryCollectionsActive),
+                collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading, route.collectionHubProblem, route.collectionHubCursor != null),
             ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
-                onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
+                onLibrary = { libraryCollectionsActive = false; selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
                 showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource)
                }
                }
@@ -1001,15 +1060,37 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
     // Reuse the same admitted checkpoint and source priority as the existing
     // Play action. A percentage from another edition must not choose a source.
     val checkpoint = continuing?.takeIf { selectedEpisode == null || variantKey(it.variant) == selectedSource }
-    val playEpisode = episodes.firstOrNull { it.ref == selectedEpisode }
-        ?: checkpoint?.let { saved -> episodes.firstOrNull { it.ref == saved.variant.ref } }
-        ?: episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
+    val seriesTarget = if (isSeries) resolveSeriesPlayTarget(episodes, checkpoint, selectedEpisode) else SeriesPlayTarget()
+    val playEpisode = seriesTarget.episode
     val sourceItem = if (isSeries) playEpisode?.ref?.let(::key) else if (playable) id else null
     val loadedSources = sourceItem?.let(::sourcesFor).orEmpty()
-    val checkpointSource = checkpoint?.variant?.takeIf { sourceItem == key(it.ref) }
+    val checkpointSource = seriesTarget.resumeCheckpoint?.variant?.takeIf { sourceItem == key(it.ref) }
+        ?: checkpoint?.variant?.takeIf { !isSeries && sourceItem == key(it.ref) }
     val detailSources = (loadedSources + listOfNotNull(checkpointSource)).distinctBy(::variantKey)
     val preferred = if (isSeries && selectedEpisode == null) checkpointSource?.let(::variantKey) else selectedSource
     val effectiveSource = phoneMediaResolvedSource(detailSources, preferred, hasMore = sourceItem?.let(::hasMoreSourcesFor) == true)
+    val movieResumeCheckpoint = if (!isSeries && playable) checkpoint?.takeIf {
+        it.positionMs > 0L && (it.progress == null || it.progress!! < 0.95f)
+    } else null
+    val resolvedResumeProgress = when {
+        seriesPlayable -> seriesTarget.progress?.takeIf { it > 0f && it < 1f }
+        movieResumeCheckpoint != null -> movieResumeCheckpoint.progress?.takeIf { it > 0f && it < 1f }
+        else -> null
+    }
+    val resolvedPlayLabel = when {
+        seriesPlayable && playEpisode != null -> {
+            val timeSuffix = seriesTarget.positionMs?.takeIf { it > 0L }?.let { " · ${formatPlaybackTime(it)}" }.orEmpty()
+            if (seriesTarget.isResume) "继续第 ${playEpisode.episodeNumber} 集$timeSuffix"
+            else "播放第 ${playEpisode.episodeNumber} 集"
+        }
+        movieResumeCheckpoint != null -> "继续播放 · ${formatPlaybackTime(movieResumeCheckpoint.positionMs)}"
+        else -> "播放"
+    }
+    val resolvedResumeLabel = when {
+        seriesPlayable && seriesTarget.isResume && playEpisode != null -> "第${playEpisode.episodeNumber}集"
+        movieResumeCheckpoint != null -> formatPlaybackTime(movieResumeCheckpoint.positionMs)
+        else -> null
+    }
     return PhoneMediaDetailState(scope, id, item?.item?.revision?.toString().orEmpty(),
         title = card?.let { phoneMediaPosterTitle(it.title, it.structureKind, it.matchState == MediaCatalogMatchState.UNMATCHED) }
             ?: item?.item?.title.orEmpty(),
@@ -1029,12 +1110,9 @@ private fun PhoneMediaRouteState.detailState(scope: String, id: String, selected
         overview = item?.fields?.get("plot")?.values?.firstOrNull(), canPlay = canStart, canSelectSources = canStart,
         selectedSourceId = effectiveSource?.let(::variantKey), sourceItemId = sourceItem, isSeries = item?.item?.kind == MediaItemKind.SERIES,
         canDownload = playable || seriesPlayable,
-        playLabel = if (seriesPlayable) playEpisode?.let {
-            if (checkpoint != null && checkpoint.progress?.let { p -> p > 0f && p < 1f } == true)
-                "继续第 ${it.episodeNumber} 集" else "播放第 ${it.episodeNumber} 集"
-        } ?: "播放" else "播放",
-        resumeProgress = if (seriesPlayable) checkpoint?.progress?.takeIf { it > 0f && it < 1f } else null,
-        resumeLabel = if (seriesPlayable && checkpoint != null) playEpisode?.let { "第${it.episodeNumber}集" } else null,
+        playLabel = resolvedPlayLabel,
+        resumeProgress = resolvedResumeProgress,
+        resumeLabel = resolvedResumeLabel,
         sourceCount = if (canStart && loadedSources.isNotEmpty() && sourceItem?.let(::hasMoreSourcesFor) != true) loadedSources.size else null,
         sourceSummary = phoneSourceSummary(detailSources) ?: if (sourceItem?.let(::loadingSourcesFor) == true) "正在读取文件源…" else null,
         playProblem = sourceProblem(id),
@@ -1266,4 +1344,86 @@ internal fun phoneMediaRatingCountLabel(source: String, count: Long?, countPreci
     }
     val lowerBound = if (countPrecision == "lower_bound") "+" else ""
     return "${String.format(Locale.ROOT, "%,d", count)}$lowerBound $unit"
+}
+
+private data class SeriesPlayTarget(
+    val episode: MediaCatalogEpisode? = null,
+    val isResume: Boolean = false,
+    val progress: Float? = null,
+    val positionMs: Long? = null,
+    val resumeCheckpoint: MediaCatalogContinue? = null,
+)
+
+private fun resolveSeriesPlayTarget(
+    episodes: List<MediaCatalogEpisode>,
+    checkpoint: MediaCatalogContinue?,
+    selectedEpisode: MediaCatalogRef? = null,
+): SeriesPlayTarget {
+    if (selectedEpisode != null) {
+        val chosen = episodes.firstOrNull { it.ref == selectedEpisode }
+        val chosenResume = checkpoint?.takeIf { it.variant.ref == selectedEpisode && it.positionMs > 0L && (it.progress == null || it.progress!! < 0.95f) }
+        return SeriesPlayTarget(
+            episode = chosen,
+            isResume = chosenResume != null || (chosen?.progress?.let { it > 0.01f && it < 0.95f } == true),
+            progress = chosenResume?.progress ?: chosen?.progress,
+            positionMs = chosenResume?.positionMs,
+            resumeCheckpoint = chosenResume,
+        )
+    }
+    if (checkpoint != null) {
+        val cpEpisode = episodes.firstOrNull { it.ref == checkpoint.variant.ref }
+        val finished = (checkpoint.progress != null && checkpoint.progress!! >= 0.95f) ||
+            cpEpisode?.card?.effectiveWatchState == MediaCatalogEffectiveWatchState.WATCHED
+        if (finished && cpEpisode != null) {
+            val next = episodes.dropWhile { it.ref != cpEpisode.ref }.drop(1)
+                .firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
+            if (next != null) {
+                return SeriesPlayTarget(episode = next, isResume = false)
+            }
+        } else if (cpEpisode != null) {
+            val hasResume = checkpoint.positionMs > 0L || (checkpoint.progress?.let { it > 0f && it < 0.95f } == true)
+            return SeriesPlayTarget(
+                episode = cpEpisode,
+                isResume = hasResume,
+                progress = checkpoint.progress,
+                positionMs = checkpoint.positionMs.takeIf { it > 0L },
+                resumeCheckpoint = checkpoint.takeIf { hasResume },
+            )
+        }
+    }
+    val inProgressEp = episodes
+        .filter { ep ->
+            ep.card.actions.can(MediaCatalogAction.PLAY) &&
+                ep.card.effectiveWatchState != MediaCatalogEffectiveWatchState.WATCHED &&
+                (ep.progress ?: 0f).let { it > 0.01f && it < 0.95f }
+        }
+        .maxByOrNull { it.progressUpdatedAt ?: 0L }
+    if (inProgressEp != null) {
+        return SeriesPlayTarget(
+            episode = inProgressEp,
+            isResume = true,
+            progress = inProgressEp.progress,
+        )
+    }
+    val lastWatched = episodes.lastOrNull {
+        it.card.effectiveWatchState == MediaCatalogEffectiveWatchState.WATCHED || (it.progress ?: 0f) >= 0.95f
+    }
+    if (lastWatched != null) {
+        val next = episodes.dropWhile { it.ref != lastWatched.ref }.drop(1)
+            .firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
+        if (next != null) {
+            return SeriesPlayTarget(episode = next, isResume = false)
+        }
+    }
+    val first = episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
+    return SeriesPlayTarget(episode = first, isResume = false)
+}
+
+private fun formatPlaybackTime(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+    else String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
 }

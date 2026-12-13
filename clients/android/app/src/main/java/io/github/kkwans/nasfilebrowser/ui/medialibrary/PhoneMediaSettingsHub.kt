@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -26,9 +27,16 @@ import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRole
 import io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
+import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayOrderStepButtons
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySwitch
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import kotlinx.coroutines.launch
 
 private enum class SettingsPage(val title: String) {
@@ -98,51 +106,65 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
             )
         }
         if (wide) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.width(288.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isLight) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                        modifier = Modifier.fillMaxWidth(),
+            val splitState = rememberFilewaySplitWorkspaceState(
+                sceneKey = "media-settings-hub",
+                spec = SplitPaneSpec(defaultRatio = 0.28f, minLeftDp = 260f, minRightDp = 380f),
+            )
+            FilewaySplitWorkspace(
+                state = splitState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                showDetailInSinglePane = true,
+                listPane = {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ProfileStatTile("媒体库", "${libraries.size}", Modifier.weight(1f)) { onLibraries() }
-                                ProfileStatTile("在看", "$continueCount", Modifier.weight(1f)) { onBack() }
-                                ProfileStatTile("下载", "$downloadCount", Modifier.weight(1f)) { onDownloads?.invoke() }
-                            }
-                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (onFavorites != null) {
-                                    ProfileShortcutButton("我的收藏", R.drawable.ic_bookmark, Modifier.weight(1f), onFavorites)
+                        FilewaySettingsCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ProfileStatTile("媒体库", "${libraries.size}", Modifier.weight(1f)) { onLibraries() }
+                                    ProfileStatTile("在看", "$continueCount", Modifier.weight(1f)) { onBack() }
+                                    ProfileStatTile("下载", "$downloadCount", Modifier.weight(1f)) { onDownloads?.invoke() }
                                 }
-                                if (onDownloads != null) {
-                                    ProfileShortcutButton("我的下载", R.drawable.media_ic_download_simple, Modifier.weight(1f), onDownloads)
+                                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (onFavorites != null) {
+                                        ProfileShortcutButton("我的收藏", R.drawable.ic_bookmark, Modifier.weight(1f), onFavorites)
+                                    }
+                                    if (onDownloads != null) {
+                                        ProfileShortcutButton("我的下载", R.drawable.media_ic_download_simple, Modifier.weight(1f), onDownloads)
+                                    }
+                                }
+                            }
+                        }
+                        groups.forEach { (title, entries) ->
+                            SettingsSection(title) {
+                                entries.forEach { entry ->
+                                    SettingsTextRow(entry.title, selected = entry.page != null && entry.page == active) {
+                                        if (entry.page != null) selectedName = entry.page.name else entry.action?.invoke()
+                                    }
                                 }
                             }
                         }
                     }
-                    groups.forEach { (title, entries) ->
-                        SettingsSection(title) {
-                            entries.forEach { entry -> SettingsTextRow(entry.title, selected = entry.page != null && entry.page == active) {
-                                if (entry.page != null) selectedName = entry.page.name else entry.action?.invoke()
-                            } }
+                },
+                detailPane = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        active?.let { page ->
+                            savedStates.SaveableStateProvider(page.name) {
+                                Column(
+                                    Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    SettingsPageContent(page, preferences, libraries, managed, onMembers, onScanHistory, showTitle = true)
+                                }
+                            }
                         }
                     }
-                }
-                VerticalDivider(Modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    active?.let { page -> savedStates.SaveableStateProvider(page.name) {
-                        Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Text(page.title, style = PhoneMediaType.pageTitle, modifier = Modifier.semantics { heading() })
-                            SettingsPageContent(page, preferences, libraries, managed, onMembers, onScanHistory)
-                        }
-                    } }
-                }
-            }
+                },
+            )
         } else {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 if (selected == null) {
@@ -182,8 +204,8 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                     }
                 } else savedStates.SaveableStateProvider(selected.name) {
                     Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        SettingsPageContent(selected, preferences, libraries, managed, onMembers, onScanHistory)
+                        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SettingsPageContent(selected, preferences, libraries, managed, onMembers, onScanHistory, showTitle = false)
                     }
                 }
             }
@@ -193,35 +215,48 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
 
 @Composable
 private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val cardColor = if (isLight) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.padding(start = 4.dp).semantics { heading() },
             style = phoneMediaTextStyle(13, 18, FontWeight.Medium), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(shape = RoundedCornerShape(PhoneMediaRadius.hero), color = cardColor) {
-            Column(Modifier.fillMaxWidth(), content = content)
-        }
+        FilewaySettingsCard(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
 @Composable
 private fun SettingsTextRow(title: String, description: String? = null, selected: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp)
-        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val selection = filewaySelectionColors(selected = false, focused = selected, unselectedColor = Color.Transparent)
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .background(selection.containerColor, RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = PhoneMediaType.body, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            Text(
+                title,
+                style = PhoneMediaType.body.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
             if (description != null) Text(description, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        PhoneMediaIcon(R.drawable.media_ic_caret_right, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        PhoneMediaIcon(R.drawable.media_ic_caret_right, null, Modifier.size(18.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPreferences?,
     libraries: List<MediaLibrarySummary>, managed: List<MediaLibrarySummary>,
-    onMembers: ((String) -> Unit)?, onScanHistory: ((String) -> Unit)?) {
+    onMembers: ((String) -> Unit)?, onScanHistory: ((String) -> Unit)?,
+    showTitle: Boolean = false) {
     if (page == SettingsPage.MEMBERS || page == SettingsPage.TASKS) {
+        if (showTitle) {
+            Text(page.title, style = PhoneMediaType.pageTitle, modifier = Modifier.semantics { heading() })
+        }
         val action = if (page == SettingsPage.MEMBERS) onMembers else onScanHistory
         Text(if (page == SettingsPage.MEMBERS) "选择要管理成员权限的媒体库。" else "选择媒体库，查看扫描和资料任务。",
             style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -237,6 +272,18 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     fun change(transform: (PhoneMediaDisplayPreferences) -> PhoneMediaDisplayPreferences) {
         scope.launch { preferences.update(transform) }
+    }
+    if (showTitle) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(page.title, style = PhoneMediaType.pageTitle, modifier = Modifier.semantics { heading() })
+            TextButton(onClick = { confirmReset = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                Text("恢复默认", style = PhoneMediaType.action)
+            }
+        }
     }
     if (failed) FilewayStatusBanner("无法保存显示设置，已恢复之前的显示。", FilewayStatusKind.ERROR,
         onAction = { scope.launch { preferences.retry() } }, actionLabel = "重试", onDismiss = preferences::dismissFailure)
@@ -308,8 +355,12 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
         }
         SettingsPage.MEMBERS, SettingsPage.TASKS -> Unit
     }
-    TextButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("恢复个人显示默认设置", style = PhoneMediaType.action)
+    if (!showTitle) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { confirmReset = true }) {
+                Text("恢复个人显示默认设置", style = PhoneMediaType.action)
+            }
+        }
     }
     if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false },
         title = { Text("恢复个人显示默认设置？") },
@@ -328,7 +379,7 @@ private fun SettingsSwitch(title: String, checked: Boolean, description: String?
             Text(title, style = PhoneMediaType.body, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f))
             if (description != null) Text(description, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked, onCheckedChange = null, enabled = enabled)
+        FilewaySwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -344,19 +395,22 @@ private fun SettingsChoice(title: String, selected: Boolean, onClick: () -> Unit
 @Composable
 private fun SettingsSortableRow(title: String, checked: Boolean, canMoveUp: Boolean, canMoveDown: Boolean,
     enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit, onMove: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.weight(1f).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-            .heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            .heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, Modifier.weight(1f), style = PhoneMediaType.body, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f))
-            Switch(checked, onCheckedChange = null, enabled = enabled)
+            FilewaySwitch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
-        IconButton(onClick = { onMove(-1) }, enabled = enabled && canMoveUp, modifier = Modifier.size(48.dp)) {
-            PhoneMediaIcon(R.drawable.media_ic_arrow_up, "上移$title", Modifier.size(20.dp))
-        }
-        IconButton(onClick = { onMove(1) }, enabled = enabled && canMoveDown, modifier = Modifier.size(48.dp)) {
-            PhoneMediaIcon(R.drawable.media_ic_arrow_down, "下移$title", Modifier.size(20.dp))
-        }
+        FilewayOrderStepButtons(
+            canMoveUp = enabled && canMoveUp,
+            canMoveDown = enabled && canMoveDown,
+            onMoveUp = { onMove(-1) },
+            onMoveDown = { onMove(1) },
+            itemTitle = title,
+        )
     }
 }
 

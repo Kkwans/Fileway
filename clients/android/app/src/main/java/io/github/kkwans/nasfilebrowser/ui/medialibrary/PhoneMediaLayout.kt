@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -40,14 +41,10 @@ import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.fileway.design.R as Art
 
-/** The media canvas is content-first; floating surfaces keep Fileway's existing glass. */
+/** The media canvas follows the app/system light or dark theme; floating surfaces keep Fileway's glass. */
 @Composable
 internal fun PhoneMediaTheme(content: @Composable () -> Unit) {
-    val window = LocalFilewayWindowLayout.current
-    val cinema = window.widthDp >= 840 && window.widthDp > window.heightDp && !window.isCompact
-    if (cinema) {
-        io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme(darkTheme = true) { MediaCanvasTheme(content) }
-    } else MediaCanvasTheme(content)
+    MediaCanvasTheme(content)
 }
 
 @Composable
@@ -55,10 +52,10 @@ private fun MediaCanvasTheme(content: @Composable () -> Unit) {
     val inherited = MaterialTheme.colorScheme
     val font = rememberPhoneMediaFont()
     val targetColors = if (inherited.background.luminance() > .5f) inherited.copy(
-        background = Color.White, onBackground = Color(0xFF151515), surface = Color.White, onSurface = Color(0xFF151515),
-        onSurfaceVariant = Color(0xFF767676), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F7F7),
-        surfaceContainer = Color(0xFFF3F3F3), surfaceContainerHigh = Color(0xFFEFEFEF), surfaceContainerHighest = Color(0xFFE8E8E8),
-        secondaryContainer = Color(0xFFF3F3F3), onSecondaryContainer = Color(0xFF767676), outlineVariant = Color(0xFFE7E7E7),
+        background = Color(0xFFF9FAFC), onBackground = Color(0xFF14181F), surface = Color.White, onSurface = Color(0xFF14181F),
+        onSurfaceVariant = Color(0xFF6B7280), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF3F5F8),
+        surfaceContainer = Color(0xFFEDF0F5), surfaceContainerHigh = Color(0xFFE6E9EF), surfaceContainerHighest = Color(0xFFDDE1E9),
+        secondaryContainer = Color(0xFFEEF1F6), onSecondaryContainer = Color(0xFF4B5563), outlineVariant = Color(0xFFE2E6ED),
     ) else inherited.copy(
         background = Color(0xFF101115), onBackground = Color(0xFFF2F3F7),
         surface = Color(0xFF191A20), onSurface = Color(0xFFF2F3F7),
@@ -102,19 +99,27 @@ internal val LocalMediaLandscapeNavigation = androidx.compose.runtime.staticComp
 internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, collapse: Float = 0f,
     hazeState: HazeState? = LocalFilewayHazeState.current,
     actions: @Composable RowScope.(Color) -> Unit = {}) {
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val overDarkBackdrop = isDarkTheme || (overlay && collapse < 0.52f)
     val statusIcons = LocalFilewayLightStatusIconsOwner.current
     val owner = remember { Any() }
-    SideEffect { statusIcons(owner, true) }
+    SideEffect { statusIcons(owner, overDarkBackdrop) }
     DisposableEffect(owner) { onDispose { statusIcons(owner, null) } }
-    val foreground = Color.White
-    val base = Color(0xFF101218)
+    val lightInk = Color(0xFF14181F)
+    val foreground = when {
+        isDarkTheme -> Color.White
+        overlay -> lerp(Color.White, lightInk, collapse.coerceIn(0f, 1f))
+        else -> lightInk
+    }
+    val base = if (isDarkTheme) Color(0xFF101218) else Color(0xFFF9FAFC)
     val useGlass = overlay && collapse > 0.08f && hazeState != null
-    val barStyle = remember(collapse) {
-        val tint = base.copy(alpha = (0.76f * collapse).coerceIn(0f, 0.80f))
-        val fallback = base.copy(alpha = (0.92f * collapse).coerceIn(0f, 0.94f))
+    val barStyle = remember(collapse, isDarkTheme) {
+        val targetAlpha = if (isDarkTheme) 0.76f else 0.84f
+        val tint = base.copy(alpha = (targetAlpha * collapse).coerceIn(0f, if (isDarkTheme) 0.80f else 0.84f))
+        val fallback = base.copy(alpha = (0.94f * collapse).coerceIn(0f, 0.96f))
         HazeBlurStyle {
             blurRadius(28.dp)
-            noiseFactor(0.03f)
+            noiseFactor(if (isDarkTheme) 0.03f else 0.02f)
             backgroundColor(fallback)
             colorEffects(listOf(HazeColorEffect.tint(tint)))
             fallbackColorEffect(HazeColorEffect.tint(fallback))
@@ -134,6 +139,11 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
             ))
         ).background(scrim)
     }
+    val dividerColor = if (isDarkTheme) {
+        Color.White.copy(alpha = if (overlay) 0.14f * collapse else 0.10f)
+    } else {
+        Color(0xFF14181F).copy(alpha = if (overlay) 0.10f * collapse else 0.08f)
+    }
     Column(Modifier.fillMaxWidth().then(barModifier)) {
         Row(
             Modifier.fillMaxWidth()
@@ -142,7 +152,7 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (nav.showSourceSwitcher) {
-                PhoneMediaServiceSourceCapsule(nav.activeSource, nav.onSelectSource, onDarkBackdrop = true, compact = true)
+                PhoneMediaServiceSourceCapsule(nav.activeSource, nav.onSelectSource, onDarkBackdrop = overDarkBackdrop, compact = true)
                 Spacer(Modifier.width(24.dp))
             }
             Row(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,7 +178,7 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
         if (!overlay || collapse > 0.08f) {
             HorizontalDivider(
                 thickness = 0.5.dp,
-                color = Color.White.copy(alpha = if (overlay) 0.14f * collapse else 0.10f),
+                color = dividerColor,
             )
         }
     }

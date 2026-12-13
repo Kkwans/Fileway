@@ -53,7 +53,9 @@ internal data class PhoneMediaHomeState(val scopeKey: String, val featured: Medi
     val facetsProblem: MediaProblem? = null,
     val display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     val capabilitiesLoading: Boolean = false,
-    val problem: MediaProblem? = null)
+    val problem: MediaProblem? = null,
+    val collectionsSelected: Boolean = false,
+    val collectionsSection: MediaSection<io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection> = MediaSection())
 
 internal data class MediaCredit(val id: String, val name: String, val role: String,
     val portrait: MediaArtwork? = null, val personId: String = id)
@@ -146,6 +148,7 @@ internal sealed interface PhoneMediaAction {
     data class OpenCatalogPerson(val libraryId: String, val personId: String) : PhoneMediaAction
     data object LoadMorePersonWorks : PhoneMediaAction
     data class OpenCollection(val libraryId: String, val collectionId: String) : PhoneMediaAction
+    data class OpenCollectionByName(val name: String) : PhoneMediaAction
     data object LoadMoreCollectionWorks : PhoneMediaAction
     data object Settings : PhoneMediaAction
     data object ManageLibraries : PhoneMediaAction

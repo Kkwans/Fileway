@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -187,9 +188,12 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 }
             }
             val overDarkHero = hasHeroSection && scrollCollapse < 0.52f
+            val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
-            SideEffect { statusIcons(statusOwner, true.takeIf { overDarkHero }) }
+            SideEffect {
+                statusIcons(statusOwner, if (overDarkHero || !isLightTheme) true else false)
+            }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
 
             val canvas = MaterialTheme.colorScheme.background
@@ -304,7 +308,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 }
                 if (page != PhoneMediaPage.HOME) {
                     MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
-                    androidx.compose.animation.AnimatedVisibility(state.filtersExpanded) {
+                    androidx.compose.animation.AnimatedVisibility(state.filtersExpanded && !state.collectionsSelected) {
                         PhoneMediaInlineFilters(state.selection, state.queryCapabilities, state.facets,
                             state.facetsLoading, state.facetsProblem,
                             onRetry = { onAction(PhoneMediaAction.Retry("facets")) },
@@ -361,6 +365,17 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     }
                 } else Modifier
                 val homeHazeState = rememberHazeState()
+                if (page != PhoneMediaPage.HOME && state.collectionsSelected) {
+                    PhoneMediaCollectionGrid(
+                        collections = state.collectionsSection.entries,
+                        loading = state.collectionsSection.loading,
+                        problem = state.collectionsSection.problem,
+                        hasMore = state.collectionsSection.hasMore,
+                        imageLoader = imageLoader,
+                        onAction = onAction,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                } else {
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(swipeTabsModifier)) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                     modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
@@ -505,6 +520,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 }
                 if (immersive && navigation != null) LandscapeMediaBar(navigation, true, scrollCollapse, homeHazeState, actions)
                 }
+                }
             }
             if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)
         }
@@ -526,33 +542,46 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (page == PhoneMediaPage.LIBRARIES) {
-                item { MediaBrowseTab("全部", selectedLibrary == null) { onLibrary(null) } }
+                item { MediaBrowseTab("全部", !state.collectionsSelected && selectedLibrary == null) { onLibrary(null) } }
                 if (selectedLibrary != null && shortcuts.none { it.id == selectedLibrary }) item(key = "selected-library") {
-                    MediaBrowseTab("${byId[selectedLibrary]?.name ?: "当前媒体库"} · 清除", true) { onLibrary(null) }
+                    MediaBrowseTab("${byId[selectedLibrary]?.name ?: "当前媒体库"} · 清除", !state.collectionsSelected) { onLibrary(null) }
                 }
                 items(shortcuts, key = { it.id }) { library ->
-                    MediaBrowseTab(library.name, selectedLibrary == library.id) { onLibrary(library.id) }
+                    MediaBrowseTab(library.name, !state.collectionsSelected && selectedLibrary == library.id) { onLibrary(library.id) }
                 }
                 if (state.canSearchCollections) {
                     item(key = "collections-shortcut") {
-                        MediaBrowseTab("系列合集", false) { onAction(PhoneMediaAction.Collections) }
+                        MediaBrowseTab("系列合集", state.collectionsSelected) { onAction(PhoneMediaAction.Collections) }
                     }
                 }
             } else {
                 items(state.categories, key = { it.id }) { category ->
-                    MediaBrowseTab(category.label, state.selectedCategory == category.id) { onAction(PhoneMediaAction.Category(category.id)) }
+                    MediaBrowseTab(category.label, !state.collectionsSelected && state.selectedCategory == category.id) {
+                        onAction(PhoneMediaAction.Category(category.id))
+                    }
                 }
                 if (state.canSearchCollections) {
                     item(key = "collections-shortcut-cat") {
-                        MediaBrowseTab("系列合集", false) { onAction(PhoneMediaAction.Collections) }
+                        MediaBrowseTab("系列合集", state.collectionsSelected) { onAction(PhoneMediaAction.Collections) }
                     }
                 }
             }
         }
-        IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },
-            modifier = Modifier.size(48.dp).semantics { contentDescription = if (state.filtersExpanded) "收起影片筛选" else "展开影片筛选" }) {
-            FilewayIcon(Art.drawable.fileway_ic_filter, null, Modifier.size(24.dp),
-                tint = if (state.filtersExpanded || state.selection.filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.collectionsSelected) {
+            if (state.collectionsSection.entries.isNotEmpty()) {
+                Text(
+                    text = "共 ${state.collectionsSection.entries.size} 个合集",
+                    style = PhoneMediaType.secondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+            }
+        } else {
+            IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },
+                modifier = Modifier.size(48.dp).semantics { contentDescription = if (state.filtersExpanded) "收起影片筛选" else "展开影片筛选" }) {
+                FilewayIcon(Art.drawable.fileway_ic_filter, null, Modifier.size(24.dp),
+                    tint = if (state.filtersExpanded || state.selection.filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -729,13 +758,17 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         )
                         if (immersive) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
                             0f to tone, .20f to tone, .56f to Color.Transparent)))
-                        val bottomBlend = if (immersive) MaterialTheme.colorScheme.background else Color.Black
+                        val darkGuard = if (immersive) tone else Color.Black
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0.00f to Color.Transparent,
-                            0.44f to bottomBlend.copy(alpha = 0.35f),
-                            0.76f to bottomBlend.copy(alpha = 0.85f),
-                            1.00f to bottomBlend,
+                            0.44f to darkGuard.copy(alpha = 0.38f),
+                            0.74f to darkGuard.copy(alpha = 0.80f),
+                            1.00f to darkGuard.copy(alpha = 0.94f),
                         )))
+                        if (immersive) Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
+                                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to MaterialTheme.colorScheme.background))
+                        )
                     } else if (entry.poster != null) {
                         Box(Modifier.fillMaxSize().background(tone))
                         MediaImage(
@@ -747,12 +780,16 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         )
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
                             tone, tone.copy(alpha = 0.88f), Color.Transparent))))
-                        val bottomBlend = if (immersive) MaterialTheme.colorScheme.background else Color.Black
+                        val darkGuard = if (immersive) tone else Color.Black
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0.45f to Color.Transparent,
-                            0.80f to bottomBlend.copy(alpha = 0.72f),
-                            1.00f to bottomBlend,
+                            0.78f to darkGuard.copy(alpha = 0.76f),
+                            1.00f to darkGuard.copy(alpha = 0.94f),
                         )))
+                        if (immersive) Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
+                                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to MaterialTheme.colorScheme.background))
+                        )
                     } else {
                         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
                             PhoneMediaInk.defaultHeroTone, Color(0xFF1D2430)))))

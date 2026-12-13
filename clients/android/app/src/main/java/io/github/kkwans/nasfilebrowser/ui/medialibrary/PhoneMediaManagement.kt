@@ -39,7 +39,10 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaMetadataRefreshPreview
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
+import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
@@ -258,21 +261,37 @@ import io.github.kkwans.fileway.design.R as Art
         FilewayTopAppBar(if (refreshOnly) "刷新资料" else if (state.suggestionOnly) "提交识别建议" else "手动识别",
             leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = { onAction(PhoneMediaAction.Back) })
         if (wide) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    MatchSearchBar()
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    MatchContextSection()
-                    MatchKindAndSeriesSection()
-                }
-                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState,
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    candidateItems()
-                }
-            }
+            val splitState = rememberFilewaySplitWorkspaceState(
+                sceneKey = "media-management",
+                spec = SplitPaneSpec(defaultRatio = 0.32f, minLeftDp = 280f, minRightDp = 380f),
+            )
+            FilewaySplitWorkspace(
+                state = splitState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                showDetailInSinglePane = true,
+                listPane = {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        MatchSearchBar()
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        MatchContextSection()
+                        MatchKindAndSeriesSection()
+                    }
+                },
+                detailPane = {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        candidateItems()
+                    }
+                },
+            )
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState,
                 contentPadding = PaddingValues(horizontal = PhoneMediaSpace.gutterPhone, vertical = 12.dp),

@@ -87,7 +87,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val isTabletCinematic = maxWidth >= 600.dp && maxHeight >= 480.dp
             val isLightCanvas = MaterialTheme.colorScheme.background.luminance() > 0.5f
-            val canvas = if (isTabletCinematic && detailHeroTone != null) {
+            val canvas = if (!isLightCanvas && isTabletCinematic && detailHeroTone != null) {
                 lerp(Color(0xFF0E1015), animatedDetailTone, 0.36f)
             } else {
                 MaterialTheme.colorScheme.background
@@ -122,7 +122,10 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             } }
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
-            SideEffect { statusIcons(statusOwner, true.takeIf { !collapsed && (state.backdrop != null || (isTabletCinematic && state.poster != null)) }) }
+            SideEffect {
+                val overHero = !collapsed && (state.backdrop != null || (isTabletCinematic && state.poster != null))
+                statusIcons(statusOwner, if (overHero || !isLightCanvas) true else false)
+            }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val inset = if (isTabletCinematic) 32.dp else PhoneMediaSpace.gutterPhone
@@ -237,7 +240,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                         PhoneDetailHeading("所属系列")
                         state.collections.forEach { collectionName ->
                             Surface(
-                                onClick = { onAction(PhoneMediaAction.Collections) },
+                                onClick = { onAction(PhoneMediaAction.OpenCollectionByName(collectionName.substringBefore(" · 编号").trim())) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
@@ -637,6 +640,7 @@ private fun TabletCinematicDetailHero(
 ) {
     val heroArt = state.backdrop ?: state.poster
     Box(Modifier.fillMaxWidth().height(heroHeight)) {
+        val heroGuard = if (canvas.luminance() > 0.5f) Color(0xFF0E1117) else canvas
         if (heroArt != null) {
             MediaImage(
                 heroArt,
@@ -647,31 +651,37 @@ private fun TabletCinematicDetailHero(
                 onBitmapLoaded = onArtworkBitmap,
             )
         } else {
-            Box(Modifier.fillMaxSize().background(canvas))
+            Box(Modifier.fillMaxSize().background(heroGuard))
         }
         // Left-to-right atmospheric readability scrim (NetEase Filmly / Apple TV style)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    0.00f to canvas.copy(alpha = 0.86f),
-                    0.36f to canvas.copy(alpha = 0.52f),
-                    0.72f to canvas.copy(alpha = 0.14f),
+                    0.00f to heroGuard.copy(alpha = 0.86f),
+                    0.36f to heroGuard.copy(alpha = 0.52f),
+                    0.72f to heroGuard.copy(alpha = 0.14f),
                     1.00f to Color.Transparent,
                 ),
             ),
         )
-        // Top status bar + multi-stop eased bottom melt into full-page canvas
+        // Top status bar + dark cinema guard behind white title & primary button
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     0.00f to Color.Black.copy(alpha = 0.36f),
                     0.20f to Color.Transparent,
                     0.50f to Color.Transparent,
-                    0.76f to canvas.copy(alpha = 0.56f),
-                    0.92f to canvas.copy(alpha = 0.88f),
-                    1.00f to canvas,
+                    0.76f to heroGuard.copy(alpha = 0.56f),
+                    0.92f to heroGuard.copy(alpha = 0.86f),
+                    1.00f to heroGuard.copy(alpha = 0.94f),
                 ),
             ),
+        )
+        // Gentle bottom edge melt into page canvas (no white fog over hero artwork)
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp).background(
+                Brush.verticalGradient(0.00f to Color.Transparent, 1.00f to canvas)
+            )
         )
         Column(
             modifier = Modifier
@@ -1116,7 +1126,7 @@ private fun DetailPlayback(state: PhoneMediaDetailState, onAction: (PhoneMediaAc
                 if (state.canPlay) play(Modifier.weight(1f))
             }
         }
-        if (state.canSelectSources && (state.playLabel == "继续播放" || state.resumeProgress != null)) PhoneDetailAction("从头播放", Art.drawable.fileway_ic_restore,
+        if (state.canSelectSources && (state.playLabel.startsWith("继续") || state.resumeProgress != null)) PhoneDetailAction("从头播放", Art.drawable.fileway_ic_restore,
             { onAction(PhoneMediaAction.Play(state.id, fromStart = true)) }, enabled = state.canPlay && !state.busy)
         if (showProblem) state.playProblem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("playback")) }) }
         if (!state.canPlay && state.playProblem == null && !state.loading) Text("暂无可播放片源",
