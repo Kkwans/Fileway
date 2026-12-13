@@ -122,6 +122,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var scanActionError by remember { mutableStateOf<String?>(null) }
+        var retryingScans by remember(repository, scanLibrary, scanId, batchIds) { mutableStateOf(emptySet<String>()) }
         var notice by remember { mutableStateOf<String?>(null) }
         var syncWarning by remember { mutableStateOf<String?>(null) }
         var browseStack by rememberSaveable(stateSaver = mediaFolderSaver) {
@@ -399,13 +400,27 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
             val libraryId = scanLibrary ?: return@LaunchedEffect
             val primary = scanId
             val jobs = (listOfNotNull(primary) + batchIds).toMutableSet()
+            val failures = mutableMapOf<String, Int>()
+            val retryAt = mutableMapOf<String, Long>()
+            retryingScans = emptySet()
+            fun deferRefresh(id: String, failure: MediaFailure): Boolean {
+                val attempts = failures[id] ?: 0
+                val delayMs = scanRefreshDelay(failure.kind, attempts) ?: return false
+                failures[id] = attempts + 1
+                retryAt[id] = android.os.SystemClock.elapsedRealtime() + delayMs
+                retryingScans = retryingScans + id
+                return true
+            }
             while (jobs.isNotEmpty()) {
                 var changed = false
                 for (id in jobs.toList()) {
+                    if ((retryAt[id] ?: 0L) > android.os.SystemClock.elapsedRealtime()) continue
                     val result = repository.getScan(libraryId, id)
                     coroutineContext.ensureActive()
                     if (result.scope != repository.scope || scanLibrary != libraryId) return@LaunchedEffect
                     if (result is MediaReadResult.Failure) {
+                        if (deferRefresh(id, result.error)) continue
+                        retryingScans = retryingScans - id
                         if (result.error.invalidatesVisibleData()) {
                             if (id == primary) scan = null else batchScans = batchScans.filterNot { it.id == id }
                             scanMetadata = scanMetadata - id
@@ -423,6 +438,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                         else -> when (val legacy = repository.metadataJob(libraryId, id)) {
                             is MediaReadResult.Success -> legacy.value
                             is MediaReadResult.Failure -> {
+                                if (deferRefresh(id, legacy.error)) continue
                                 if (legacy.error.kind != MediaFailureKind.NOT_FOUND && selectedId == libraryId)
                                     error = "资料补齐状态暂时无法读取，请刷新后重试。"
                                 null
@@ -430,6 +446,9 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                         }
                     }
                     coroutineContext.ensureActive()
+                    failures.remove(id)
+                    retryAt.remove(id)
+                    retryingScans = retryingScans - id
                     if (id == primary) scan = value else batchScans = batchScans.map { if (it.id == id) value else it }
                     scanMetadata = if (metadata == null) scanMetadata - id else scanMetadata + (id to metadata)
                     if (value.status == MediaScanStatus.COMPLETED && previous?.status != value.status ||
@@ -980,6 +999,10 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                                         style = PhoneMediaType.secondary,
                                                         color = colors.primary,
                                                     )
+                                                }
+                                                if (retryingScans.isNotEmpty()) {
+                                                    Text("有 ${retryingScans.size} 个任务正在重新获取进度", style = PhoneMediaType.secondary,
+                                                        color = colors.onSurfaceVariant)
                                                 }
                                                 scanActionError?.let {
                                                     Text(it, style = PhoneMediaType.secondary, color = colors.error)
@@ -1561,6 +1584,15 @@ private fun sourceAccessLabel(access: MediaSourceAccess): String = when (access)
 }
 
 private val monitoredScanStates = setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.INTERRUPTED)
+
+internal fun scanRefreshDelay(kind: MediaFailureKind, attempts: Int): Long? {
+    if (attempts !in 0..3) return null
+    return when (kind) {
+        MediaFailureKind.NETWORK, MediaFailureKind.SERVER, MediaFailureKind.UNAVAILABLE -> 2_000L shl attempts
+        MediaFailureKind.RATE_LIMITED -> 15_000L shl attempts
+        else -> null
+    }
+}
 
 private fun scanStatusLabel(status: MediaScanStatus): String = when (status) {
     MediaScanStatus.QUEUED -> "等待扫描"

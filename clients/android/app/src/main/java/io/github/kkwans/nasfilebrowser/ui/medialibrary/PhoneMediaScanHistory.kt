@@ -225,6 +225,7 @@ private fun PhoneMediaScanProgress(
     var scan by remember(repository, scanId) { mutableStateOf<MediaScan?>(null) }
     var metadata by remember(repository, scanId) { mutableStateOf<MediaMetadataJob?>(null) }
     var problem by remember(repository, scanId) { mutableStateOf<String?>(null) }
+    var retrying by remember(repository, scanId) { mutableStateOf(false) }
     var reviewProblem by remember(repository, scanId) { mutableStateOf<String?>(null) }
     var items by remember(repository, scanId, metadata?.generation) { mutableStateOf(emptyList<MediaMetadataReviewItem>()) }
     var next by remember(repository, scanId, metadata?.generation) { mutableStateOf<String?>(null) }
@@ -320,12 +321,22 @@ private fun PhoneMediaScanProgress(
     }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
+        var attempts = 0
+        suspend fun retry(failure: MediaFailure): Boolean {
+            val wait = scanRefreshDelay(failure.kind, attempts) ?: return false
+            attempts++
+            busy = false
+            retrying = true
+            delay(wait)
+            return true
+        }
         try {
             do {
                 val previous = scan
                 when (val result = repository.getScan(libraryId, scanId)) {
                     is MediaReadResult.Success -> scan = result.value
                     is MediaReadResult.Failure -> {
+                        if (retry(result.error)) continue
                         if (result.error.invalidatesVisibleData()) { scan = null; metadata = null; items = emptyList(); next = null }
                         problem = providerProblem(result.error)
                         break
@@ -342,6 +353,7 @@ private fun PhoneMediaScanProgress(
                         when (val result = repository.metadataJob(libraryId, scanId)) {
                             is MediaReadResult.Success -> metadata = result.value
                             is MediaReadResult.Failure -> {
+                                if (retry(result.error)) continue
                                 if (result.error.kind == MediaFailureKind.NOT_FOUND || result.error.invalidatesVisibleData()) {
                                     metadata = null; items = emptyList(); next = null
                                 }
@@ -353,11 +365,13 @@ private fun PhoneMediaScanProgress(
                 } else {
                     metadata = null
                 }
+                attempts = 0
+                retrying = false
                 busy = false
                 if (problem != null || (scan?.status !in activeScanStates && metadata?.status !in activeScanStates)) break
                 delay(2_500)
             } while (true)
-        } finally { busy = false }
+        } finally { busy = false; retrying = false }
     }
     val reviewCount = metadata?.review ?: 0
     val selectedSection = if (metadata == null) "files" else activeSection
@@ -376,6 +390,9 @@ private fun PhoneMediaScanProgress(
     val resultTitle = if (scan?.status == MediaScanStatus.COMPLETED && !recognizing) "扫描结果" else "扫描进度"
     val anyLoading = busy || changing || resultLoading || fileLoading || paging
     ScanHistoryPage(resultTitle, onBack, refresh = { refresh++ }, busy = anyLoading) {
+        if (retrying) item(key = "reconnecting") {
+            Text("正在重新获取扫描进度", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         problem?.let { message ->
             item(key = "problem") { MediaProblemCard(MediaProblem("无法更新状态", message, "刷新"), { refresh++ }) }
         }

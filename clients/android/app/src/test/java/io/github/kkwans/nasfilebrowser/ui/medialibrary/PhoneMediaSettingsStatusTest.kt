@@ -11,6 +11,16 @@ import org.junit.Test
 
 class PhoneMediaSettingsStatusTest {
     @Test
+    fun transientScanFailuresBackOffWithoutRetryingLostAccess() {
+        assertEquals(2_000L, scanRefreshDelay(MediaFailureKind.NETWORK, 0))
+        assertEquals(16_000L, scanRefreshDelay(MediaFailureKind.SERVER, 3))
+        assertEquals(15_000L, scanRefreshDelay(MediaFailureKind.RATE_LIMITED, 0))
+        assertEquals(null, scanRefreshDelay(MediaFailureKind.UNAVAILABLE, 4))
+        assertEquals(null, scanRefreshDelay(MediaFailureKind.FORBIDDEN, 0))
+        assertEquals(null, scanRefreshDelay(MediaFailureKind.AUTHENTICATION, 0))
+    }
+
+    @Test
     fun noLibrariesShowsEmptyState() {
         val status = mediaSettingsStatus(0, MediaCatalogHomeState.NO_LIBRARIES)
         assertEquals(MediaSettingsStatusKind.EMPTY, status.kind)
