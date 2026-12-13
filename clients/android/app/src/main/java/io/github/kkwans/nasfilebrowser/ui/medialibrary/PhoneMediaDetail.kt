@@ -99,7 +99,8 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val split = false
             val workWidth = maxWidth
             val heroHeight = if (isTabletCinematic) {
-                (maxHeight * 0.56f).coerceIn(360.dp, 500.dp)
+                if (maxWidth >= 840.dp && maxWidth > maxHeight) (maxHeight * .65f).coerceIn(380.dp, 620.dp)
+                else (maxHeight * 0.56f).coerceIn(360.dp, 500.dp)
             } else if (state.backdrop != null) {
                 (workWidth * 1.12f).coerceAtMost(maxHeight * .72f).coerceAtLeast(240.dp)
             } else if (state.poster != null) 252.dp else 180.dp
@@ -647,8 +648,8 @@ private fun TabletCinematicDetailHero(
                 Brush.verticalGradient(
                     0.00f to Color.Black.copy(alpha = 0.36f),
                     0.22f to Color.Transparent,
-                    0.62f to Color.Transparent,
-                    0.86f to canvas.copy(alpha = 0.72f),
+                    0.57f to Color.Transparent,
+                    0.85f to canvas.copy(alpha = 0.58f),
                     1.00f to canvas,
                 ),
             ),
@@ -747,6 +748,7 @@ private fun TabletCinematicDetailHero(
                 Button(
                     onClick = { onAction(PhoneMediaAction.Play(state.id)) },
                     enabled = state.canPlay && !state.busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF141519)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(48.dp).widthIn(min = 184.dp),
                     contentPadding = PaddingValues(horizontal = 22.dp),
@@ -754,6 +756,17 @@ private fun TabletCinematicDetailHero(
                     FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(state.playLabel, style = phoneMediaTextStyle(15, 20, FontWeight.SemiBold))
+                }
+                if (state.canHandoff) {
+                    FilledTonalButton(
+                        onClick = { onAction(PhoneMediaAction.Handoff(state.id)) },
+                        enabled = !state.busy, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = .18f), contentColor = Color.White),
+                    ) {
+                        FilewayIcon(Art.drawable.fileway_ic_cast, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("在 TV 播放")
+                    }
                 }
                 if (state.canChangeUserState) {
                     Surface(

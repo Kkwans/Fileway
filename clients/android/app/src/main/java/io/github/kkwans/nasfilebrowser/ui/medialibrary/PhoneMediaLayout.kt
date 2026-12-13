@@ -37,6 +37,15 @@ import io.github.kkwans.fileway.design.R as Art
 /** The media canvas is content-first; floating surfaces keep Fileway's existing glass. */
 @Composable
 internal fun PhoneMediaTheme(content: @Composable () -> Unit) {
+    val window = LocalFilewayWindowLayout.current
+    val cinema = window.widthDp >= 840 && window.widthDp > window.heightDp && !window.isCompact
+    if (cinema) {
+        io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme(darkTheme = true) { MediaCanvasTheme(content) }
+    } else MediaCanvasTheme(content)
+}
+
+@Composable
+private fun MediaCanvasTheme(content: @Composable () -> Unit) {
     val inherited = MaterialTheme.colorScheme
     val font = rememberPhoneMediaFont()
     CompositionLocalProvider(LocalPhoneMediaFont provides font, LocalFileOperationWindowMotion provides FileOperationWindowMotion(
@@ -47,7 +56,7 @@ internal fun PhoneMediaTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = Color(0xFF767676), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F7F7),
             surfaceContainer = Color(0xFFF3F3F3), surfaceContainerHigh = Color(0xFFEFEFEF), surfaceContainerHighest = Color(0xFFE8E8E8),
             secondaryContainer = Color(0xFFF3F3F3), onSecondaryContainer = Color(0xFF767676), outlineVariant = Color(0xFFE7E7E7),
-        ) else inherited.copy(background = Color(0xFF101112), surface = Color(0xFF171819), onSurfaceVariant = Color(0xFFADB0B3)),
+        ) else inherited.copy(background = Color(0xFF101115), surface = Color(0xFF191A20), onSurfaceVariant = Color(0xFFB8BAC4)),
         typography = PhoneMediaTypography,
         shapes = MaterialTheme.shapes,
         content = content,
@@ -62,6 +71,57 @@ private val mediaDestinations = listOf(
     MediaDestination("categories", "分类", Art.drawable.fileway_ic_layout_cover),
     MediaDestination("settings", "我的", R.drawable.ic_person),
 )
+
+internal data class MediaLandscapeNavigation(
+    val selected: String,
+    val onSelect: (String) -> Unit,
+    val onExit: () -> Unit,
+    val showSourceSwitcher: Boolean,
+    val activeSource: PhoneMediaServiceSource,
+    val onSelectSource: (PhoneMediaServiceSource) -> Unit,
+)
+
+internal val LocalMediaLandscapeNavigation = androidx.compose.runtime.staticCompositionLocalOf<MediaLandscapeNavigation?> { null }
+
+@Composable
+internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, collapse: Float = 0f,
+    actions: @Composable RowScope.(Color) -> Unit = {}) {
+    val statusIcons = LocalFilewayLightStatusIconsOwner.current
+    val owner = remember { Any() }
+    SideEffect { statusIcons(owner, true) }
+    DisposableEffect(owner) { onDispose { statusIcons(owner, null) } }
+    val foreground = Color.White
+    val base = Color(0xFF101115)
+    val shade = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+        base.copy(alpha = .75f + .25f * collapse), base.copy(alpha = .02f + .98f * collapse)))
+    Row(Modifier.fillMaxWidth().then(if (overlay) Modifier.background(shade) else Modifier.background(base))
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        .padding(horizontal = 20.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (nav.showSourceSwitcher) {
+            PhoneMediaServiceSourceCapsule(nav.activeSource, nav.onSelectSource, onDarkBackdrop = true, compact = true)
+            Spacer(Modifier.width(24.dp))
+        }
+        Row(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            mediaDestinations.forEach { destination ->
+                val selected = nav.selected == destination.id
+                val tint = androidx.compose.animation.animateColorAsState(
+                    if (selected) foreground else foreground.copy(alpha = .72f), label = "mediaTab").value
+                Column(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .selectable(selected, role = Role.Tab, onClick = { nav.onSelect(destination.id) })
+                    .padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Text(destination.label, style = phoneMediaTextStyle(16, 22, if (selected) FontWeight.Bold else FontWeight.Medium),
+                        color = tint, maxLines = 1)
+                    Spacer(Modifier.height(5.dp))
+                    Box(Modifier.width(18.dp).height(3.dp).background(if (selected) foreground else Color.Transparent,
+                        RoundedCornerShape(2.dp)))
+                }
+            }
+        }
+        actions(foreground)
+        IconButton(nav.onExit) { FilewayIcon(Art.drawable.fileway_ic_close, "退出影视中心", Modifier.size(20.dp), foreground) }
+    }
+}
 
 @Composable
 private fun PhoneMediaTopNavigation(
@@ -141,11 +201,17 @@ internal fun PhoneMediaNavigationLayout(
     val colors = MaterialTheme.colorScheme
     val windowStatusIcons = LocalFilewayLightStatusIconsOwner.current
     val topNavigation = showChrome && !window.isCompact
+    val landscape = topNavigation && window.widthDp >= 840 && window.widthDp > window.heightDp
+    val navigation = if (landscape) MediaLandscapeNavigation(selected, onSelect, onExit, showSourceSwitcher, activeSource, onSelectSource) else null
+    val integrated = navigation != null && activeSource == PhoneMediaServiceSource.FILEWAY && selected != "settings"
     Column(modifier.fillMaxSize().background(colors.background)) {
-        if (topNavigation) {
+        if (navigation != null && !integrated) {
+            LandscapeMediaBar(navigation, overlay = false)
+        } else if (topNavigation && !integrated) {
             PhoneMediaTopNavigation(selected, onSelect, onExit, showSourceSwitcher, activeSource, onSelectSource)
         }
         val bodyInsets = when {
+            integrated -> Modifier.navigationBarsPadding()
             topNavigation -> Modifier.consumeWindowInsets(WindowInsets.statusBars).navigationBarsPadding()
             !showChrome -> Modifier.navigationBarsPadding()
             else -> Modifier
@@ -153,8 +219,9 @@ internal fun PhoneMediaNavigationLayout(
         // Keep one composition slot when opening an embedded detail or rotating.
         // GreenLink owns its selection and scroll state below this slot.
         Box(Modifier.weight(1f).fillMaxWidth().then(bodyInsets)) {
-            val bodyStatusIcons: (Any, Boolean?) -> Unit = if (topNavigation) suppressBodyStatusIcons else windowStatusIcons
-            CompositionLocalProvider(LocalFilewayLightStatusIconsOwner provides bodyStatusIcons) {
+            val bodyStatusIcons: (Any, Boolean?) -> Unit = if (topNavigation && !integrated) suppressBodyStatusIcons else windowStatusIcons
+            CompositionLocalProvider(LocalFilewayLightStatusIconsOwner provides bodyStatusIcons,
+                LocalMediaLandscapeNavigation provides navigation.takeIf { integrated }) {
                 content(Modifier.fillMaxSize())
             }
         }

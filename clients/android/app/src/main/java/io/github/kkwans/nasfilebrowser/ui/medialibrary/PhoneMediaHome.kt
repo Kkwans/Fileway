@@ -187,8 +187,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 else MaterialTheme.colorScheme.onBackground
             val headerBarBg = if (hasHeroSection) canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f)) else Color.Transparent
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navigation = LocalMediaLandscapeNavigation.current
+            val immersive = navigation != null && hasHeroSection && state.problem == null &&
+                state.display.homeSectionOrder.firstOrNull(state.display::isHomeSectionVisible) == PhoneMediaHomeSection.FEATURED
+            val canvasWidth = maxWidth
             val shortLandscape = maxHeight < 480.dp
             val heroHeight = when {
+                immersive -> (maxHeight * .59f).coerceIn(306.dp, 540.dp)
                 shortLandscape -> 168.dp
                 maxWidth >= 840.dp -> (maxHeight * 0.40f).coerceIn(220.dp, 330.dp)
                 maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(200.dp, 290.dp)
@@ -196,7 +201,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             }
             val heroBackdropHeight = statusTop + 48.dp + heroHeight + 32.dp
 
-            if (hasHeroSection) {
+            if (hasHeroSection && navigation == null) {
                 val backdropAlpha = (1f - scrollCollapse * 0.92f).coerceIn(0f, 1f)
                 Box(
                     Modifier.fillMaxWidth().height(heroBackdropHeight).background(
@@ -212,9 +217,17 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             }
 
             Column(Modifier.fillMaxSize()) {
+                val actions: @Composable RowScope.(Color) -> Unit = { tint ->
+                    if (state.canSearch) MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
+                        { onAction(PhoneMediaAction.Search) }, tint = tint)
+                    if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
+                        { onAction(PhoneMediaAction.Downloads) }, tint = tint)
+                    else MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序", { sortOpen = true }, tint = tint)
+                }
+                if (navigation != null && !immersive) LandscapeMediaBar(navigation, false, actions = actions)
                 val isPhone = !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail
                 val showTopSourceCapsule = showSourceSwitcher && isPhone && (page == PhoneMediaPage.HOME || page == PhoneMediaPage.LIBRARIES)
-                Row(
+                if (navigation == null) Row(
                     Modifier.fillMaxWidth()
                         .background(headerBarBg)
                         .statusBarsPadding()
@@ -341,7 +354,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                     modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * tabOffset.value },
                     contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
-                        top = if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
+                        top = if (immersive) 0.dp else if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
@@ -357,12 +370,15 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
                                     (state.featured.entries.isNotEmpty() || state.featured.loading || state.catalog.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column(if (immersive) Modifier.requiredWidth(canvasWidth) else Modifier,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (state.featured.entries.isEmpty() && (state.featured.loading || state.catalog.loading)) PhoneFeaturedSkeleton(heroHeight)
                                             else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
                                                 state = state,
                                                 loader = imageLoader,
                                                 heroHeight = heroHeight,
+                                                immersive = immersive,
+                                                tone = animatedHeroTone,
                                                 parentScrolling = gridState.isScrollInProgress || continueMenuOpen,
                                                 onActiveId = { activeHeroId = it },
                                                 onArtworkBitmap = { id, bitmap ->
@@ -476,6 +492,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         }
                     }
                 }
+                if (immersive && navigation != null) LandscapeMediaBar(navigation, true, scrollCollapse, actions)
                 }
             }
             if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)
@@ -634,6 +651,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     state: PhoneMediaHomeState,
     loader: ImageLoader,
     heroHeight: androidx.compose.ui.unit.Dp,
+    immersive: Boolean,
+    tone: Color,
     parentScrolling: Boolean,
     onActiveId: (String?) -> Unit,
     onArtworkBitmap: (String, android.graphics.Bitmap) -> Unit,
@@ -669,7 +688,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             pager.animateScrollToPage((pager.currentPage + 1) % entries.size)
         }
     }
-    val heroShape = RoundedCornerShape(PhoneMediaRadius.hero)
+    val heroShape = RoundedCornerShape(if (immersive) 0.dp else PhoneMediaRadius.hero)
     Box(Modifier.fillMaxWidth().clip(heroShape)) {
         HorizontalPager(pager, key = { entries[it].id }, pageSpacing = 12.dp, modifier = Modifier.fillMaxWidth()
             .onFocusChanged { focused = it.hasFocus }.focusGroup().pointerInput(Unit) {
@@ -682,12 +701,16 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             }) { index ->
             val entry = entries[index]
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                border = if (immersive) null else BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
                 colors = CardDefaults.cardColors(containerColor = PhoneMediaInk.defaultHeroTone)) {
                 Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (entry.backdrop != null) {
-                        MediaImage(entry.backdrop, loader, Modifier.fillMaxSize(), framed = false,
+                        if (immersive) Box(Modifier.fillMaxSize().background(tone))
+                        MediaImage(entry.backdrop, loader, Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                            .fillMaxWidth(if (immersive) .79f else 1f), framed = false,
                             onBitmapLoaded = { onArtworkBitmap(entry.id, it) })
+                        if (immersive) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                            0f to tone, .22f to tone, .54f to Color.Transparent)))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0.35f to Color.Transparent,
                             0.68f to Color.Black.copy(alpha = 0.36f),
@@ -709,9 +732,10 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                             .padding(24.dp).size(56.dp), tint = Color.White.copy(alpha = 0.24f))
                     }
                     Column(Modifier.align(Alignment.BottomStart)
-                        .padding(start = 16.dp, end = if (entries.size > 1) 96.dp else 16.dp, bottom = 14.dp),
+                        .padding(start = if (immersive) 32.dp else 16.dp, end = if (entries.size > 1) 96.dp else 16.dp,
+                            bottom = if (immersive) 32.dp else 14.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(entry.title, color = Color.White, style = PhoneMediaType.heroTitle,
+                        Text(entry.title, color = Color.White, style = if (immersive) phoneMediaTextStyle(36, 44, androidx.compose.ui.text.font.FontWeight.Bold) else PhoneMediaType.heroTitle,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (entry.subtitle.isNotBlank() && entry.subtitle != entry.title) {
                             Text(entry.subtitle, color = Color.White.copy(alpha = 0.82f), style = PhoneMediaType.secondary,

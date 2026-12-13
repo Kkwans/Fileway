@@ -1092,22 +1092,30 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                                        .padding(horizontal = 20.dp, vertical = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                                 ) {
                                     Column(
                                         Modifier
-                                            .weight(1.75f)
-                                            .fillMaxHeight()
-                                            .verticalScroll(rememberScrollState()),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                                     ) {
-                                        theaterStageCard()
+                                        if (landscape) {
+                                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                                val pictureWidth = minOf(maxWidth, maxHeight * videoAspect)
+                                                videoSurfaceStage(Modifier.width(pictureWidth).height(pictureWidth / videoAspect)
+                                                    .clip(RoundedCornerShape(14.dp)))
+                                            }
+                                            transportDock(true)
+                                        } else {
+                                            Column(Modifier.verticalScroll(rememberScrollState())) { theaterStageCard() }
+                                        }
                                     }
                                     LazyColumn(
                                         Modifier
-                                            .weight(1f)
-                                            .widthIn(min = 280.dp)
+                                            .width(if (landscape) (theaterAvailableWidth * .27f).coerceIn(266.dp, 358.dp)
+                                                else (theaterAvailableWidth - 60.dp) / 2.75f)
                                             .fillMaxHeight()
                                             .semantics { contentDescription = "播放详情与队列" },
                                         verticalArrangement = Arrangement.spacedBy(12.dp),

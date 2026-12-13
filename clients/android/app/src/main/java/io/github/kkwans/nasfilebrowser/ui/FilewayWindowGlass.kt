@@ -89,7 +89,8 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
         }
         (context as? android.app.Activity)?.window
     }
-    val enabled = rememberFilewayWindowBlur(window, if (light) 32.dp else 24.dp, bottomAttached)
+    val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val enabled = rememberFilewayWindowBlur(window, if (tablet) 52.dp else if (light) 32.dp else 24.dp, bottomAttached)
     DisposableEffect(window, light, bottomAttached, hostWindow) {
         window?.let {
             @Suppress("DEPRECATION")
@@ -112,6 +113,10 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
 
 @Composable internal fun filewayGlassColor(blurred: Boolean): ComposeColor {
     val surface = FilewayTheme.colors.surface
+    if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600) {
+        val tint = androidx.compose.material3.MaterialTheme.colorScheme.surface
+        return tint.copy(alpha = if (!blurred) .99f else if (tint.luminance() > .5f) .91f else .87f)
+    }
     return if (surface.luminance() > .5f) {
         surface.copy(alpha = if (blurred) .76f else .94f)
     } else {
