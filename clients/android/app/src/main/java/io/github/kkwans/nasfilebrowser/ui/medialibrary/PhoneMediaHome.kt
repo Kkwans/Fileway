@@ -427,7 +427,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                         if (state.catalog.loading && catalog.isEmpty()) gridItems(List(columns * 2) { it }, key = { "skeleton/$it" }) {
                                             PhonePosterSkeleton()
                                         }
-                                        gridItems(catalog, key = { "poster/${it.id}" }) { entry ->
+                                        gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }) { entry ->
                                             MediaPosterCard(entry, imageLoader, state.display.showCardRatings) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
                                         }
                                     }
@@ -457,7 +457,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         if (state.catalog.loading && catalog.isEmpty()) gridItems(List(columns * 2) { it }, key = { "skeleton/$it" }) {
                             PhonePosterSkeleton()
                         }
-                        gridItems(catalog, key = { "poster/${it.id}" }) { entry ->
+                        gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }) { entry ->
                             if (state.view == PhoneMediaView.DETAILS) MediaPosterListRow(entry, imageLoader, state.display.showCardRatings) {
                                 onAction(PhoneMediaAction.OpenItem(entry.id))
                             } else MediaPosterCard(entry, imageLoader, state.display.showCardRatings) { onAction(PhoneMediaAction.OpenItem(entry.id)) }

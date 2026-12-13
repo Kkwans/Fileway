@@ -184,11 +184,12 @@ internal fun PhoneMediaRoute(
             route.refreshInvalidatedCatalog()
         }
     }
-    LaunchedEffect(mediaTab, navigation.current, route.catalog, route.catalogLoading, route.catalogProblem, route.catalogCursor) {
+    val visiblePosters = remember(route.catalog) { catalogPosters(route.catalog) }
+    LaunchedEffect(mediaTab, navigation.current, visiblePosters, route.catalogLoading, route.catalogProblem, route.catalogCursor) {
         if (navigation.current != null) return@LaunchedEffect
         val anchor = when (mediaTab) { "libraries" -> restoringLibraryAnchor; "categories" -> restoringCategoryAnchor; else -> null } ?: return@LaunchedEffect
         val grid = if (mediaTab == "libraries") libraryGrid else categoryGrid
-        val index = route.catalog.indexOfFirst { key(it.ref) == anchor }
+        val index = catalogAnchorIndex(anchor, route.catalog, visiblePosters)
         if (index >= 0) {
             grid.scrollToItem(index + if (route.catalogProblem != null) 1 else 0,
                 if (mediaTab == "libraries") libraryAnchorOffset else categoryAnchorOffset)
@@ -879,7 +880,7 @@ internal fun PhoneMediaRoute(
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))
                 }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") }, watching.hasMore),
-                catalog = MediaSection(catalogPosters(route.catalog), route.catalogLoading || route.checking, route.catalogProblem, route.catalogCursor != null),
+                catalog = MediaSection(visiblePosters, route.catalogLoading || route.checking, route.catalogProblem, route.catalogCursor != null),
                 categories = if (hasLibrary && route.supported) listOf(
                     MediaCategory("all", "全部"), MediaCategory("movie", "电影"),
                     MediaCategory("series", "剧集"), MediaCategory("video", "未分类"),
@@ -1127,6 +1128,14 @@ private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
 
 private fun collectionPosterKey(ref: MediaCatalogCollectionRef) = "collection/${ref.libraryId}/${ref.collectionId}"
 
+internal fun catalogAnchorIndex(anchor: String, cards: List<MediaCatalogCard>, posters: List<MediaPoster>): Int {
+    val exact = posters.indexOfFirst { it.id == anchor || it.gridAnchor == anchor }
+    if (exact >= 0) return exact
+    // A second member arriving on a later page can turn the saved movie into a collection.
+    val collection = cards.firstOrNull { key(it.ref) == anchor }?.officialCollection ?: return -1
+    return posters.indexOfFirst { it.id == collectionPosterKey(collection.ref) }
+}
+
 internal fun catalogPosters(cards: List<MediaCatalogCard>): List<MediaPoster> {
     val groups = cards.groupingBy { it.officialCollection?.ref }.eachCount()
     val shown = mutableSetOf<MediaCatalogCollectionRef>()
@@ -1135,7 +1144,7 @@ internal fun catalogPosters(cards: List<MediaCatalogCard>): List<MediaPoster> {
         if (group == null || groups[group.ref] == 1) return@mapNotNull poster(card)
         if (!shown.add(group.ref)) return@mapNotNull null
         poster(card).copy(id = collectionPosterKey(group.ref), title = group.name, subtitle = "电影合集",
-            primaryRating = null, availability = null, cornerBadge = "合集")
+            primaryRating = null, availability = null, cornerBadge = "合集", gridAnchor = key(card.ref))
     }
 }
 
