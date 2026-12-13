@@ -454,8 +454,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         state.catalog.problem?.let { issue -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
                             MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
                         } }
-                        if (state.catalog.loading && catalog.isEmpty()) gridItems(List(columns * 2) { it }, key = { "skeleton/$it" }) {
-                            PhonePosterSkeleton()
+                        val details = state.view == PhoneMediaView.DETAILS
+                        if (state.catalog.loading && catalog.isEmpty()) gridItems(List(if (details) 6 else columns * 2) { it }, key = { "skeleton/$it" }) {
+                            if (details) PhonePosterRowSkeleton() else PhonePosterSkeleton()
                         }
                         gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }) { entry ->
                             if (state.view == PhoneMediaView.DETAILS) MediaPosterListRow(entry, imageLoader, state.display.showCardRatings) {
@@ -559,12 +560,35 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     )
 }
 
+@Composable private fun PhonePosterRowSkeleton() {
+    val shimmer = rememberMediaShimmerBrush()
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(82.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).background(shimmer))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.fillMaxWidth(.64f).height(16.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+            Box(Modifier.fillMaxWidth(.42f).height(12.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
+        }
+    }
+}
+
+@Composable private fun PosterCaptionSkeleton(shimmer: Brush, titlePadding: androidx.compose.ui.unit.Dp, gap: androidx.compose.ui.unit.Dp) {
+    val density = LocalDensity.current
+    val titleHeight = with(density) { PhoneMediaType.action.lineHeight.toDp() }
+    val subtitleHeight = with(density) { PhoneMediaType.badge.lineHeight.toDp() }
+    Column(Modifier.fillMaxWidth().padding(top = titlePadding), verticalArrangement = Arrangement.spacedBy(gap)) {
+        Box(Modifier.fillMaxWidth(.82f).height(titleHeight).padding(vertical = titleHeight * .16f)
+            .clip(RoundedCornerShape(6.dp)).background(shimmer))
+        Box(Modifier.fillMaxWidth(.46f).height(subtitleHeight).padding(vertical = subtitleHeight * .16f)
+            .clip(RoundedCornerShape(5.dp)).background(shimmer))
+    }
+}
+
 @Composable internal fun PhonePosterSkeleton() {
     val shimmer = rememberMediaShimmerBrush()
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(PhoneMediaRadius.poster)).background(shimmer))
-        Box(Modifier.fillMaxWidth(.82f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
-        Box(Modifier.fillMaxWidth(.46f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
+        PosterCaptionSkeleton(shimmer, 7.dp, 1.dp)
     }
 }
 
@@ -573,10 +597,9 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
         repeat(3) {
             item {
-                Column(Modifier.width(216.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.width(216.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(PhoneMediaRadius.card)).background(shimmer))
-                    Box(Modifier.fillMaxWidth(.74f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
-                    Box(Modifier.fillMaxWidth(.48f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
+                    PosterCaptionSkeleton(shimmer, 6.dp, 2.dp)
                 }
             }
         }
@@ -588,7 +611,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
         repeat(3) {
             item {
-                Box(Modifier.width(248.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(PhoneMediaRadius.card)).background(shimmer))
+                Box(Modifier.width(264.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).background(shimmer))
             }
         }
     }
