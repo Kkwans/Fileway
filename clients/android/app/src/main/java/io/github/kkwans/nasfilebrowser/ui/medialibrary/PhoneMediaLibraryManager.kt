@@ -287,7 +287,8 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                 if (latest != null && (scan?.libraryId != id || scan?.status !in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING))) {
                                     scan = latest; scanLibrary = id; scanId = latest.id
                                 }
-                                batchScans = recent.filter { it.bindingId != null && it.id != scan?.id }.take(3)
+                                batchScans = recent.filter { it.bindingId != null && it.bindingId != scan?.bindingId }
+                                    .distinctBy { it.bindingId }
                                 batchIds = ArrayList(batchScans.map { it.id })
                             }
                             is MediaReadResult.Failure -> Unit
@@ -394,71 +395,49 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
             catch (_: Exception) { browseError = "无法读取此目录，可能已离线或没有访问权限。" }
         }
 
-        LaunchedEffect(repository, scanLibrary, scanId, scanRefresh) {
+        LaunchedEffect(repository, scanLibrary, scanId, batchIds, scanRefresh) {
             val libraryId = scanLibrary ?: return@LaunchedEffect
-            val id = scanId ?: return@LaunchedEffect
-            while (true) {
-                when (val result = repository.getScan(libraryId, id)) {
-                    is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                        scan = result.value
-                        if (result.value.status !in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING)) {
-                            if (result.value.status == MediaScanStatus.COMPLETED) onChanged()
-                            return@LaunchedEffect
+            val primary = scanId
+            val jobs = (listOfNotNull(primary) + batchIds).toMutableSet()
+            while (jobs.isNotEmpty()) {
+                var changed = false
+                for (id in jobs.toList()) {
+                    val result = repository.getScan(libraryId, id)
+                    coroutineContext.ensureActive()
+                    if (result.scope != repository.scope || scanLibrary != libraryId) return@LaunchedEffect
+                    if (result is MediaReadResult.Failure) {
+                        if (result.error.invalidatesVisibleData()) {
+                            if (id == primary) scan = null else batchScans = batchScans.filterNot { it.id == id }
+                            scanMetadata = scanMetadata - id
+                        }
+                        if (screen == "library" && selectedId == libraryId) error = "有扫描任务暂时无法读取，可刷新后重试。"
+                        jobs.remove(id)
+                        continue
+                    }
+                    val value = (result as MediaReadResult.Success).value
+                    val previous = if (id == primary) scan else batchScans.firstOrNull { it.id == id }
+                    val oldMetadata = scanMetadata[id]
+                    val metadata = when {
+                        value.status != MediaScanStatus.COMPLETED -> null
+                        value.pipeline != null -> value.pipeline?.metadata
+                        else -> when (val legacy = repository.metadataJob(libraryId, id)) {
+                            is MediaReadResult.Success -> legacy.value
+                            is MediaReadResult.Failure -> {
+                                if (legacy.error.kind != MediaFailureKind.NOT_FOUND && selectedId == libraryId)
+                                    error = "资料补齐状态暂时无法读取，请刷新后重试。"
+                                null
+                            }
                         }
                     }
-                    is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                        scan = null
-                        if (screen == "library" && selectedId == libraryId) error = "无法刷新扫描状态，请稍后重试。"
-                        return@LaunchedEffect
-                    }
+                    coroutineContext.ensureActive()
+                    if (id == primary) scan = value else batchScans = batchScans.map { if (it.id == id) value else it }
+                    scanMetadata = if (metadata == null) scanMetadata - id else scanMetadata + (id to metadata)
+                    if (value.status == MediaScanStatus.COMPLETED && previous?.status != value.status ||
+                        (metadata?.matched ?: 0) > (oldMetadata?.matched ?: 0)) changed = true
+                    if (value.status !in monitoredScanStates && metadata?.status !in monitoredScanStates) jobs.remove(id)
                 }
-                delay(2_000)
-            }
-        }
-
-        LaunchedEffect(repository, scanLibrary, scanId, scan?.status, scanRefresh) {
-            val libraryId = scanLibrary ?: return@LaunchedEffect
-            val id = scanId ?: return@LaunchedEffect
-            while (true) {
-                when (val result = repository.metadataJob(libraryId, id)) {
-                    is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                        scanMetadata = scanMetadata + (id to result.value)
-                        if (result.value.status !in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING)) return@LaunchedEffect
-                    }
-                    is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                        if (result.error.kind != MediaFailureKind.NOT_FOUND ||
-                            scan?.status !in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING)) return@LaunchedEffect
-                    }
-                }
-                delay(2_500)
-            }
-        }
-
-        LaunchedEffect(repository, scanLibrary, batchIds, scanRefresh) {
-            val id = scanLibrary ?: return@LaunchedEffect
-            if (batchIds.isEmpty()) return@LaunchedEffect
-            while (true) {
-                val current = batchIds.mapNotNull { job ->
-                    (repository.getScan(id, job) as? MediaReadResult.Success)?.value
-                }
-                batchScans = current
-                current.filter { it.status == MediaScanStatus.COMPLETED }.forEach { value ->
-                    when (val result = repository.metadataJob(id, value.id)) {
-                        is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                            scanMetadata = scanMetadata + (value.id to result.value)
-                        }
-                        is MediaReadResult.Failure -> Unit
-                    }
-                }
-                if (current.size != batchIds.size) {
-                    if (screen == "library" && selectedId == id) error = "有扫描任务暂时无法读取，可刷新后重试。"
-                    return@LaunchedEffect
-                }
-                if (current.none { it.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING) }) {
-                    if (current.any { it.status == MediaScanStatus.COMPLETED }) onChanged()
-                    return@LaunchedEffect
-                }
-                delay(2_000)
+                if (changed) onChanged()
+                if (jobs.isNotEmpty()) delay(2_000)
             }
         }
 
@@ -846,7 +825,9 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                             if (library.role == MediaLibraryRole.OWNER) {
                                 val availableSources = sources.filter { it.access == MediaSourceAccess.AVAILABLE }
                                 val canRunScan = draftLibraryId == null && support?.available == true && availableSources.isNotEmpty()
-                                val scanRunning = scan?.libraryId == library.id && scan?.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING)
+                                val summaries = (listOfNotNull(scan) + batchScans).filter { it.libraryId == library.id }.distinctBy { it.id }
+                                val running = summaries.filter { it.status in monitoredScanStates }
+                                val scanRunning = running.isNotEmpty()
                                 val reconciling = pendingId != null && mediaLibraryScanOperation(pendingKind)
 
                                 if (draftLibraryId == library.id) item(key = "setup-progress") {
@@ -995,7 +976,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                                 }
                                                 if (scanRunning) {
                                                     Text(
-                                                        "扫描进行中 · 已处理 ${scan?.processed ?: 0} 项",
+                                                        "${running.size} 个目录扫描中 · 已处理 ${running.sumOf { it.processed }} 项",
                                                         style = PhoneMediaType.secondary,
                                                         color = colors.primary,
                                                     )
@@ -1008,15 +989,14 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                     }
                                 }
 
-                                // 2. Latest/Active Scan Summary Card (when present)
-                                scan?.takeIf { it.libraryId == library.id }?.let { value -> item(key = "scan-summary") {
+                                items(summaries, key = { "scan-summary/${it.id}" }) { value ->
                                     MediaScanSummaryCard(value, scanMetadata[value.id],
                                         onOpen = { historyScanId = value.id; historyReviewOpen = false; screen = "history" },
                                         onReview = { historyScanId = value.id; historyReviewOpen = true; screen = "history" },
                                         onCancel = { submit("cancel") { repository.cancelScan(it, library.id, value.id, value.generation) } },
                                         onRetry = { submit("retry") { repository.retryScan(it, library.id, value.id, value.generation) } },
                                         enabled = !busy && pendingId == null)
-                                } }
+                                }
 
                                 // 3. Unified Media Folders Card (all attached folders + add button inside one card)
                                 item(key = "media-folders-card") {
@@ -1377,13 +1357,21 @@ private fun MediaScanSummaryCard(scan: MediaScan, metadata: MediaMetadataJob?, o
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(scan.sourceLabel ?: "最近扫描", style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${scanStatusLabel(scan.status)} · 已处理 ${scan.processed} 项", style = PhoneMediaType.secondary,
+                    val stage = when (metadata?.status) {
+                        MediaScanStatus.QUEUED -> "等待补齐资料"
+                        MediaScanStatus.RUNNING -> "正在补齐资料"
+                        MediaScanStatus.INTERRUPTED -> "等待恢复补齐"
+                        MediaScanStatus.FAILED -> "资料补齐失败"
+                        MediaScanStatus.CANCELED -> "资料补齐已取消"
+                        else -> scanStatusLabel(scan.status)
+                    }
+                    Text("$stage · 已处理 ${scan.processed} 项", style = PhoneMediaType.secondary,
                         color = colors.onSurfaceVariant)
                 }
                 Text("查看详情", style = PhoneMediaType.badge, color = colors.primary)
                 FilewayIcon(R.drawable.media_ic_caret_right, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
             }
-            if (scan.status == MediaScanStatus.RUNNING || scan.status == MediaScanStatus.QUEUED) {
+            if (scan.status in monitoredScanStates || metadata?.status in monitoredScanStates) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             metadata?.let { job ->
@@ -1571,6 +1559,8 @@ private fun sourceAccessLabel(access: MediaSourceAccess): String = when (access)
     MediaSourceAccess.REBIND_REQUIRED -> "来源已变化，需要重新确认"
     MediaSourceAccess.UNAVAILABLE, MediaSourceAccess.UNKNOWN -> "来源暂不可用"
 }
+
+private val monitoredScanStates = setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.INTERRUPTED)
 
 private fun scanStatusLabel(status: MediaScanStatus): String = when (status) {
     MediaScanStatus.QUEUED -> "等待扫描"
