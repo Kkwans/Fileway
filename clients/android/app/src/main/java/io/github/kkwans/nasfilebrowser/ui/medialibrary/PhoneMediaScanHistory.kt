@@ -226,8 +226,8 @@ private fun PhoneMediaScanProgress(
     var metadata by remember(repository, scanId) { mutableStateOf<MediaMetadataJob?>(null) }
     var problem by remember(repository, scanId) { mutableStateOf<String?>(null) }
     var reviewProblem by remember(repository, scanId) { mutableStateOf<String?>(null) }
-    var items by remember(repository, scanId) { mutableStateOf(emptyList<MediaMetadataReviewItem>()) }
-    var next by remember(repository, scanId) { mutableStateOf<String?>(null) }
+    var items by remember(repository, scanId, metadata?.generation) { mutableStateOf(emptyList<MediaMetadataReviewItem>()) }
+    var next by remember(repository, scanId, metadata?.generation) { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(true) }
     var changing by remember { mutableStateOf(false) }
@@ -235,23 +235,30 @@ private fun PhoneMediaScanProgress(
     var activeSection by rememberSaveable(scanId) {
         mutableStateOf(if (reviewInitiallyOpen) "review" else "results")
     }
-    var resultFilter by remember { mutableStateOf("all") }
-    var resultItems by remember { mutableStateOf(emptyList<MediaMetadataResultItem>()) }
-    var resultNext by remember { mutableStateOf<String?>(null) }
+    var resultFilter by remember(repository, scanId) { mutableStateOf("all") }
+    var resultItems by remember(repository, scanId, resultFilter, metadata?.generation) { mutableStateOf(emptyList<MediaMetadataResultItem>()) }
+    var resultNext by remember(repository, scanId, resultFilter, metadata?.generation) { mutableStateOf<String?>(null) }
     var resultLoading by remember { mutableStateOf(false) }
     var resultProblem by remember { mutableStateOf<String?>(null) }
     var fileFilter by remember(repository, scanId) { mutableStateOf("all") }
-    var fileItems by remember(repository, scanId) { mutableStateOf(emptyList<MediaScanFileResult>()) }
-    var fileCounts by remember(repository, scanId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var fileNext by remember(repository, scanId) { mutableStateOf<String?>(null) }
+    var fileItems by remember(repository, scanId, fileFilter, scan?.generation) { mutableStateOf(emptyList<MediaScanFileResult>()) }
+    var fileCounts by remember(repository, scanId, scan?.generation) { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var fileNext by remember(repository, scanId, fileFilter, scan?.generation) { mutableStateOf<String?>(null) }
     var fileLoading by remember { mutableStateOf(false) }
     var fileProblem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var reviewRequest by remember(repository, scanId) { mutableLongStateOf(0) }
+    var resultRequest by remember(repository, scanId) { mutableLongStateOf(0) }
+    var fileRequest by remember(repository, scanId) { mutableLongStateOf(0) }
 
     suspend fun loadReview(cursor: String? = null) {
+        val request = ++reviewRequest
+        val generation = metadata?.generation
         paging = true; reviewProblem = null
         try {
-            when (val result = repository.metadataReview(libraryId, scanId, cursor = cursor)) {
+            val result = repository.metadataReview(libraryId, scanId, cursor = cursor)
+            if (request != reviewRequest || generation != metadata?.generation) return
+            when (result) {
                 is MediaReadResult.Success -> {
                     items = (if (cursor == null) result.value.items else items + result.value.items).distinctBy { it.ref }
                     next = result.value.nextCursor
@@ -261,32 +268,55 @@ private fun PhoneMediaScanProgress(
                     reviewProblem = providerProblem(result.error)
                 }
             }
-        } finally { paging = false }
+        } finally { if (request == reviewRequest) paging = false }
     }
     suspend fun loadResults(cursor: String? = null) {
+        val request = ++resultRequest
+        val generation = metadata?.generation
+        val filter = resultFilter
         resultLoading = true; resultProblem = null
         try {
-            when (val result = repository.metadataResults(libraryId, scanId, resultFilter, cursor = cursor)) {
+            val result = repository.metadataResults(libraryId, scanId, filter, cursor = cursor)
+            if (request != resultRequest || filter != resultFilter || generation != metadata?.generation) return
+            when (result) {
                 is MediaReadResult.Success -> {
                     resultItems = (if (cursor == null) result.value.items else resultItems + result.value.items).distinctBy { it.ref }
                     resultNext = result.value.nextCursor
                 }
-                is MediaReadResult.Failure -> resultProblem = providerProblem(result.error)
+                is MediaReadResult.Failure -> {
+                    if (result.error.invalidatesVisibleData()) { resultItems = emptyList(); resultNext = null }
+                    resultProblem = providerProblem(result.error)
+                }
             }
-        } finally { resultLoading = false }
+        } finally { if (request == resultRequest) resultLoading = false }
     }
     suspend fun loadFiles(cursor: String? = null) {
+        val request = ++fileRequest
+        val generation = scan?.generation
+        val filter = fileFilter
         fileLoading = true; fileProblem = null
         try {
-            when (val result = repository.scanFileResults(libraryId, scanId, fileFilter, cursor = cursor)) {
+            val result = repository.scanFileResults(libraryId, scanId, filter, cursor = cursor)
+            if (request != fileRequest || filter != fileFilter || generation != scan?.generation) return
+            when (result) {
                 is MediaReadResult.Success -> {
-                    fileItems = (if (cursor == null) result.value.items else fileItems + result.value.items).distinctBy { it.sourceFileId }
+                    val preservePages = cursor == null && scan?.status == MediaScanStatus.RUNNING && fileItems.size > 20
+                    fileItems = when {
+                        cursor != null -> (fileItems + result.value.items).distinctBy { it.sourceFileId }
+                        preservePages -> (result.value.items + fileItems).distinctBy { it.sourceFileId }
+                        else -> result.value.items
+                    }
                     fileCounts = result.value.counts
-                    fileNext = result.value.nextCursor
+                    if (!preservePages) fileNext = result.value.nextCursor
                 }
-                is MediaReadResult.Failure -> fileProblem = providerProblem(result.error)
+                is MediaReadResult.Failure -> {
+                    if (result.error.invalidatesVisibleData()) {
+                        fileItems = emptyList(); fileNext = null; fileCounts = emptyMap()
+                    }
+                    fileProblem = providerProblem(result.error)
+                }
             }
-        } finally { fileLoading = false }
+        } finally { if (request == fileRequest) fileLoading = false }
     }
     LaunchedEffect(repository, scanId, refresh) {
         busy = true; problem = null
@@ -331,14 +361,14 @@ private fun PhoneMediaScanProgress(
     }
     val reviewCount = metadata?.review ?: 0
     val selectedSection = if (metadata == null) "files" else activeSection
-    LaunchedEffect(repository, scanId, selectedSection, reviewCount, refresh) {
+    LaunchedEffect(repository, scanId, selectedSection, reviewCount, metadata?.generation, refresh) {
         if (selectedSection == "review") loadReview()
     }
     LaunchedEffect(repository, scanId, selectedSection, resultFilter, scan?.pipeline?.resultRevision, metadata, refresh) {
         if (selectedSection == "results") loadResults()
     }
-    LaunchedEffect(repository, scanId, selectedSection, fileFilter, scan?.status, scan?.generation, refresh) {
-        if (selectedSection == "files" && scan?.status == MediaScanStatus.COMPLETED) loadFiles()
+    LaunchedEffect(repository, scanId, selectedSection, fileFilter, scan?.status, scan?.generation, scan?.processed, refresh) {
+        if (selectedSection == "files" && scan != null && scan?.status != MediaScanStatus.QUEUED) loadFiles()
     }
 
     val scanning = scan?.status in activeScanStates
@@ -531,7 +561,7 @@ private fun PhoneMediaScanProgress(
             }
         }
 
-        if (scan?.status == MediaScanStatus.COMPLETED) {
+        if (scan != null && scan?.status != MediaScanStatus.QUEUED) {
             item(key = "section-tabs") {
                 val tabs = buildList {
                     if (metadata != null) add("results" to "识别结果")
@@ -601,7 +631,7 @@ private fun PhoneMediaScanProgress(
                     fileProblem?.let { error ->
                         item(key = "file-problem") { MediaProblemCard(MediaProblem("无法读取目录文件", error, "重试"), { scope.launch { loadFiles() } }) }
                     }
-                    if (fileItems.isEmpty() && !fileLoading && fileProblem == null) {
+                    if (fileItems.isEmpty() && !fileLoading && fileProblem == null && !scanning) {
                         item(key = "file-empty") {
                             Text("该分类暂无文件", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
                         }
