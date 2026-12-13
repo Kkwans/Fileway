@@ -32,7 +32,7 @@ import kotlinx.coroutines.CancellationException
 /** Paper Design / Mirage fluid mesh; never samples or replaces the native video surface. */
 @Composable internal fun PlayerAmbient(colors: List<Color>, moving: Boolean, modifier: Modifier = Modifier) {
     val palette = colors.mapIndexed { index, color ->
-        animateColorAsState(color, tween(1400), label = "artworkMesh$index").value
+        animateColorAsState(color, tween(750), label = "artworkMesh$index").value
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         MeshGradient(modifier = modifier, colors = palette, distortion = .8f, swirl = .24f,
@@ -86,9 +86,11 @@ import kotlinx.coroutines.CancellationException
     subtitles: () -> Unit,
     modifier: Modifier = Modifier,
     harmoniousSurface: Boolean = false,
+    picture: (() -> Unit)? = null,
+    pictureLabel: String? = null,
 ) {
     PlayerInformationCard(modifier = modifier, harmoniousSurface = harmoniousSurface) {
-        Text("音轨与字幕", style = MaterialTheme.typography.titleSmall)
+        Text(if (picture != null) "音轨、字幕与画质" else "音轨与字幕", style = MaterialTheme.typography.titleSmall)
         PlayerTrackInformationRow(R.drawable.ic_audio, "音轨",
             state.audio.firstOrNull { it.id == state.selectedAudio }?.let { it.title.ifBlank { it.language } }
                 ?: if (state.audio.isEmpty()) "无音轨" else "默认音轨",
@@ -96,6 +98,16 @@ import kotlinx.coroutines.CancellationException
         PlayerTrackInformationRow(R.drawable.ic_subtitles, "字幕",
             if (state.subtitleLoading) "正在加载" else state.subtitles.firstOrNull { it.id == state.selectedSubtitle }?.title ?: "关闭字幕",
             enabled, subtitles, harmoniousSurface = harmoniousSurface)
+        if (picture != null) {
+            PlayerTrackInformationRow(
+                R.drawable.ic_settings,
+                "画质与画面",
+                pictureLabel ?: state.sourceDynamicRange.ifBlank { "自动" },
+                enabled,
+                picture,
+                harmoniousSurface = harmoniousSurface,
+            )
+        }
     }
 }
 
@@ -159,7 +171,7 @@ import kotlinx.coroutines.CancellationException
 @Composable private fun PlayerInformationField(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
     }
 }
 

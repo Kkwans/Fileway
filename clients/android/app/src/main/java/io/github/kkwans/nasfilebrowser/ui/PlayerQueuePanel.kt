@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,9 +75,17 @@ internal fun PlayerQueuePanel(
                         if (playing) "正在播放" else "当前视频"
                     } else ""
                     val duration = if (current && currentDurationMs > 0) clock(currentDurationMs) else null
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (current) FilewayTheme.colors.primary.copy(alpha = .10f) else Color.Transparent)
+                    val rowShape = RoundedCornerShape(12.dp)
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 3.dp).fillMaxWidth()
+                        .clip(rowShape)
+                        .background(if (current) FilewayTheme.colors.primary.copy(alpha = .15f) else Color.White.copy(alpha = .035f))
+                        .border(
+                            BorderStroke(
+                                if (current) 1.dp else 0.5.dp,
+                                if (current) FilewayTheme.colors.primary.copy(alpha = .50f) else Color.White.copy(alpha = .08f),
+                            ),
+                            rowShape,
+                        )
                         .combinedClickable(role = Role.RadioButton, onClick = { choose(index) },
                             onLongClickLabel = if (expandedName) "收起完整名称" else "展开完整名称",
                             onLongClick = { expandedName = !expandedName })
@@ -121,9 +131,10 @@ internal fun PlayerQueuePanel(
                             }
                             if (duration != null) Text(duration,
                                 Modifier.align(Alignment.BottomEnd).padding(3.dp)
-                                    .clip(RoundedCornerShape(3.dp)).background(FilewayTheme.status.mediaCanvas.copy(alpha = .88f))
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    .clip(RoundedCornerShape(4.dp)).background(FilewayTheme.status.mediaCanvas.copy(alpha = .88f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
                                 color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                                 maxLines = 1, overflow = TextOverflow.Clip)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -134,7 +145,9 @@ internal fun PlayerQueuePanel(
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("${index + 1}", color = FilewayTheme.status.mediaSecondary, fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace, maxLines = 1)
+                                    fontFamily = FontFamily.Monospace,
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                    maxLines = 1)
                                 if (current) {
                                     FilewayIcon(if (playing) R.drawable.art_play else R.drawable.art_check,
                                         null, Modifier.size(14.dp), tint = FilewayTheme.colors.primary)

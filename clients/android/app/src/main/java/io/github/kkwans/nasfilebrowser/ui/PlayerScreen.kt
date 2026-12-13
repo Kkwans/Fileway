@@ -18,15 +18,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -50,12 +57,14 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +87,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -760,6 +770,19 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 )
                             }
                         }
+                        if (!isFullscreen && isTabletStage) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .border(
+                                        width = 0.8.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.04f)),
+                                        ),
+                                        shape = RoundedCornerShape(14.dp),
+                                    ),
+                            )
+                        }
                     }
                 }
             }
@@ -810,9 +833,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 Text(
                                     clock((seek ?: pictureSeek?.toFloat() ?: state.positionMs.toFloat()).toLong()),
                                     color = LocalContentColor.current.copy(alpha = .72f),
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     maxLines = 1,
                                     modifier = Modifier.offset(y = if (isFullscreenNow) 4.dp else 0.dp),
                                 )
@@ -843,9 +869,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 Text(
                                     if (state.durationMs > 0) clock(state.durationMs) else "--:--",
                                     color = LocalContentColor.current.copy(alpha = .72f),
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     maxLines = 1,
                                     modifier = Modifier.offset(y = if (isFullscreenNow) 4.dp else 0.dp),
                                 )
@@ -1003,7 +1032,13 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     if (useTabletTheater) {
                         val theaterAvailableWidth = this.maxWidth
                         val theaterAvailableHeight = this.maxHeight
-                        val maxVideoHeight = (theaterAvailableHeight * if (landscape) 0.62f else 0.46f).coerceIn(200.dp, 560.dp)
+                        val standaloneCinema = !embedded && theaterAvailableWidth >= 800.dp
+                        val hasQueue = queue != null && queue.items.size > 1
+                        var rightPaneExpanded by rememberSaveable(file.mediaKey) { mutableStateOf(true) }
+                        var userRightRatio by rememberSaveable { mutableStateOf<Float?>(null) }
+                        val defaultRightRatio = if (hasQueue) 0.30f else 0.24f
+                        val activeRightRatio = (userRightRatio ?: defaultRightRatio).coerceIn(0.20f, 0.42f)
+                        val maxVideoHeight = (theaterAvailableHeight * if (landscape) 0.64f else 0.46f).coerceIn(200.dp, 580.dp)
                         val videoAspect = if (state.width > 0 && state.height > 0) {
                             (state.width.toFloat() / state.height.toFloat()).coerceIn(0.75f, 2.35f)
                         } else {
@@ -1011,40 +1046,34 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         }
 
                         val theaterStageCard: @Composable () -> Unit = {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (useHostChrome) hostColors.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (useHostChrome) hostColors.outlineVariant.copy(alpha = 0.6f)
-                                    else Color.White.copy(alpha = 0.14f),
-                                ),
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                BoxWithConstraints(
+                                    Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    BoxWithConstraints(
+                                    val innerMaxW = this.maxWidth
+                                    val idealW = minOf(innerMaxW, maxVideoHeight * videoAspect)
+                                    val stageH = (idealW / videoAspect).coerceIn(160.dp, maxVideoHeight)
+                                    val stageW = (stageH * videoAspect).coerceAtMost(innerMaxW)
+                                    val stageShape = RoundedCornerShape(14.dp)
+                                    videoSurfaceStage(
                                         Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF0A0D12)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        val innerMaxW = this.maxWidth
-                                        val idealW = minOf(innerMaxW, maxVideoHeight * videoAspect)
-                                        val stageH = (idealW / videoAspect).coerceIn(160.dp, maxVideoHeight)
-                                        val stageW = (stageH * videoAspect).coerceAtMost(innerMaxW)
-                                        videoSurfaceStage(
-                                            Modifier
-                                                .width(stageW)
-                                                .height(stageH)
-                                                .clip(RoundedCornerShape(12.dp)),
-                                        )
-                                    }
-                                    transportDock(true)
+                                            .width(stageW)
+                                            .height(stageH)
+                                            .shadow(
+                                                elevation = 16.dp,
+                                                shape = stageShape,
+                                                ambientColor = Color.Black.copy(alpha = 0.50f),
+                                                spotColor = Color.Black.copy(alpha = 0.55f),
+                                            )
+                                            .clip(stageShape),
+                                    )
                                 }
+                                transportDock(true)
                             }
                         }
 
@@ -1069,6 +1098,16 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         if (onExpandLeftPane != null) {
                                             PlayerIcon(R.drawable.ic_close, "关闭视频播放", model::leavePlayer)
                                         }
+                                        if (standaloneCinema && landscape) {
+                                            PlayerLabel(
+                                                text = if (rightPaneExpanded) "收起侧栏" else "展开侧栏",
+                                                label = if (rightPaneExpanded) "收起右侧信息栏" else "展开右侧信息栏",
+                                                enabled = !touchLocked,
+                                            ) {
+                                                rightPaneExpanded = !rightPaneExpanded
+                                                touch()
+                                            }
+                                        }
                                         PlayerIcon(
                                             R.drawable.art_fullscreen_on,
                                             "全屏播放",
@@ -1086,96 +1125,317 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 FilewaySessionNotice(model)
                             }
 
-                            val standaloneCinema = !embedded && theaterAvailableWidth >= 800.dp
                             if (standaloneCinema) {
+                                val usableWidth = (theaterAvailableWidth - 40.dp).coerceAtLeast(320.dp)
+                                val targetRightWidth = if (landscape) {
+                                    if (rightPaneExpanded) (usableWidth * activeRightRatio).coerceIn(236.dp, 420.dp) else 0.dp
+                                } else {
+                                    (theaterAvailableWidth - 60.dp) / 2.75f
+                                }
+                                val animatedRightWidth by animateDpAsState(
+                                    targetValue = targetRightWidth,
+                                    animationSpec = spring(
+                                        stiffness = Spring.StiffnessMediumLow,
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                    ),
+                                    label = "theaterRightPaneWidth",
+                                )
+                                val showRightPane = animatedRightWidth > 8.dp
+                                val rightListState = rememberLazyListState(
+                                    initialFirstVisibleItemIndex = if (hasQueue) (queue?.index ?: 0).coerceAtLeast(0) else 0,
+                                )
+
                                 Row(
                                     Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(if (landscape && showRightPane) 4.dp else 0.dp),
                                 ) {
                                     Column(
                                         Modifier
                                             .weight(1f)
                                             .fillMaxHeight(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                                     ) {
                                         if (landscape) {
                                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                                 val pictureWidth = minOf(maxWidth, maxHeight * videoAspect)
-                                                videoSurfaceStage(Modifier.width(pictureWidth).height(pictureWidth / videoAspect)
-                                                    .clip(RoundedCornerShape(14.dp)))
+                                                val pictureHeight = pictureWidth / videoAspect
+                                                val stageShape = RoundedCornerShape(14.dp)
+                                                videoSurfaceStage(
+                                                    Modifier
+                                                        .width(pictureWidth)
+                                                        .height(pictureHeight)
+                                                        .shadow(
+                                                            elevation = 18.dp,
+                                                            shape = stageShape,
+                                                            ambientColor = Color.Black.copy(alpha = 0.55f),
+                                                            spotColor = Color.Black.copy(alpha = 0.60f),
+                                                        )
+                                                        .clip(stageShape),
+                                                )
                                             }
                                             transportDock(true)
                                         } else {
                                             Column(Modifier.verticalScroll(rememberScrollState())) { theaterStageCard() }
                                         }
                                     }
-                                    LazyColumn(
-                                        Modifier
-                                            .width(if (landscape) (theaterAvailableWidth * .27f).coerceIn(266.dp, 358.dp)
-                                                else (theaterAvailableWidth - 60.dp) / 2.75f)
-                                            .fillMaxHeight()
-                                            .semantics { contentDescription = "播放详情与队列" },
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        item(key = "video-information") {
-                                            PlayerInformation(model, file, client.previewScope, state, activeOutput,
-                                                harmoniousSurface = useHostChrome)
-                                        }
-                                        item(key = "track-information") {
-                                            PlayerTrackInformation(
-                                                state,
-                                                controlsEnabled,
-                                                audio = { touch(); sheet = PlayerSheet.AUDIO },
-                                                subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
-                                                harmoniousSurface = useHostChrome,
+                                    if (landscape && rightPaneExpanded) {
+                                        val dragDensity = LocalDensity.current
+                                        Box(
+                                            Modifier
+                                                .fillMaxHeight()
+                                                .width(16.dp)
+                                                .draggable(
+                                                    orientation = Orientation.Horizontal,
+                                                    state = rememberDraggableState { deltaPx ->
+                                                        val totalPx = with(dragDensity) { usableWidth.toPx() }.coerceAtLeast(1f)
+                                                        val current = userRightRatio ?: defaultRightRatio
+                                                        userRightRatio = (current - deltaPx / totalPx).coerceIn(0.20f, 0.42f)
+                                                    },
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .width(3.dp)
+                                                    .height(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.22f)),
                                             )
                                         }
-                                        queue?.takeIf { if (landscape) it.items.size > 1 else it.hasNext }?.let { snapshot ->
-                                            val firstIndex = if (landscape) 0 else snapshot.index + 1
-                                            val rows = snapshot.items.subList(firstIndex, snapshot.items.size)
-                                            item(key = "upcoming-header") {
-                                                Row(
-                                                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                ) {
-                                                    Text(if (landscape) "播放列表" else "接下来", style = MaterialTheme.typography.titleSmall)
-                                                    Text(if (landscape) "${snapshot.index + 1} / ${snapshot.items.size}" else "${rows.size} 项", style = FilewayTheme.text.metadata, color = activeThemeScheme.onSurfaceVariant)
+                                    }
+                                    if (showRightPane) {
+                                        LazyColumn(
+                                            state = rightListState,
+                                            modifier = Modifier
+                                                .width(animatedRightWidth)
+                                                .fillMaxHeight()
+                                                .semantics { contentDescription = "播放详情与队列" },
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            if (hasQueue && landscape) {
+                                                queue?.let { snapshot ->
+                                                    item(key = "upcoming-header") {
+                                                        Row(
+                                                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Text("选集 / 播放列表", style = MaterialTheme.typography.titleSmall)
+                                                            Text(
+                                                                "${snapshot.index + 1} / ${snapshot.items.size}",
+                                                                style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"),
+                                                                color = activeThemeScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                    itemsIndexed(snapshot.items, key = { _, next -> next.mediaKey }) { index, next ->
+                                                        val playing = index == snapshot.index
+                                                        val itemShape = RoundedCornerShape(12.dp)
+                                                        val progress = if (playing && state.durationMs > 0) {
+                                                            (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+                                                        } else 0f
+                                                        Surface(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(itemShape)
+                                                                .clickable(enabled = !playing && !client.busy && !touchLocked, role = Role.Button) {
+                                                                    model.navigateMedia(index); touch()
+                                                                },
+                                                            shape = itemShape,
+                                                            color = if (playing) activeThemeScheme.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.055f),
+                                                            border = BorderStroke(
+                                                                if (playing) 1.dp else 0.75.dp,
+                                                                if (playing) activeThemeScheme.primary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
+                                                            ),
+                                                        ) {
+                                                            Column(Modifier.fillMaxWidth()) {
+                                                                Row(
+                                                                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(8.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                ) {
+                                                                    Box(
+                                                                        Modifier
+                                                                            .width(84.dp)
+                                                                            .aspectRatio(16f / 9f)
+                                                                            .clip(RoundedCornerShape(8.dp)),
+                                                                    ) {
+                                                                        if (next.path.startsWith("catalog-ep:")) {
+                                                                            Box(
+                                                                                Modifier
+                                                                                    .matchParentSize()
+                                                                                    .background(
+                                                                                        if (playing) activeThemeScheme.primary.copy(alpha = 0.24f)
+                                                                                        else Color.White.copy(alpha = 0.08f),
+                                                                                    ),
+                                                                                contentAlignment = Alignment.Center,
+                                                                            ) {
+                                                                                Text(
+                                                                                    "E${(index + 1).toString().padStart(2, '0')}",
+                                                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                                                        fontFamily = FontFamily.Monospace,
+                                                                                        fontFeatureSettings = "tnum",
+                                                                                        fontWeight = FontWeight.SemiBold,
+                                                                                    ),
+                                                                                    color = if (playing) activeThemeScheme.primary else Color.White.copy(alpha = 0.85f),
+                                                                                )
+                                                                            }
+                                                                        } else if (next.path.startsWith("device-file:")) {
+                                                                            val localFile = remember(next.path) { java.io.File(next.path.removePrefix("device-file:")) }
+                                                                            LocalVideoThumbnail(localFile, Modifier.matchParentSize(), ContentScale.Crop)
+                                                                        } else {
+                                                                            MediaThumbnail(model, next, Modifier.matchParentSize(), showStatusText = false)
+                                                                        }
+                                                                        Box(
+                                                                            Modifier
+                                                                                .align(Alignment.TopStart)
+                                                                                .padding(4.dp)
+                                                                                .clip(RoundedCornerShape(4.dp))
+                                                                                .background(Color.Black.copy(alpha = 0.62f))
+                                                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                                        ) {
+                                                                            Text(
+                                                                                "${index + 1}",
+                                                                                style = TextStyle(
+                                                                                    fontSize = 10.sp,
+                                                                                    fontFamily = FontFamily.Monospace,
+                                                                                    fontFeatureSettings = "tnum",
+                                                                                ),
+                                                                                color = Color.White,
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                                        PlayerFileName(
+                                                                            next.name,
+                                                                            style = FilewayTheme.text.compactName,
+                                                                            color = if (playing) activeThemeScheme.primary else activeThemeScheme.onSurface,
+                                                                            maxLines = 2,
+                                                                        )
+                                                                        if (playing) {
+                                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                                                FilewayIcon(
+                                                                                    if (state.playing) R.drawable.art_play else R.drawable.art_pause,
+                                                                                    null,
+                                                                                    Modifier.size(12.dp),
+                                                                                    tint = activeThemeScheme.primary,
+                                                                                )
+                                                                                Text(
+                                                                                    if (state.playing) "正在播放" else "当前",
+                                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                                    color = activeThemeScheme.primary,
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                if (progress > 0f) {
+                                                                    Box(
+                                                                        Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(2.5.dp)
+                                                                            .background(Color.White.copy(alpha = 0.08f)),
+                                                                    ) {
+                                                                        Box(
+                                                                            Modifier
+                                                                                .fillMaxWidth(progress)
+                                                                                .fillMaxHeight()
+                                                                                .background(activeThemeScheme.primary),
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
-                                            itemsIndexed(rows, key = { _, next -> next.mediaKey }) { offset, next ->
-                                                val index = firstIndex + offset
-                                                val playing = index == snapshot.index
-                                                PlayerInformationCard(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .clickable(enabled = !playing && !client.busy && !touchLocked, role = Role.Button) {
-                                                            model.navigateMedia(index); touch()
-                                                        },
-                                                    contentPadding = 8.dp,
-                                                    harmoniousSurface = useHostChrome,
-                                                ) {
-                                                    Row(
-                                                        Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                    ) {
-                                                        MediaThumbnail(
-                                                            model,
-                                                            next,
-                                                            Modifier.width(84.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
-                                                            showStatusText = false,
-                                                        )
-                                                        PlayerFileName(
-                                                            next.name,
-                                                            style = FilewayTheme.text.fileName,
-                                                            color = if (playing) activeThemeScheme.primary else activeThemeScheme.onSurface,
-                                                            modifier = Modifier.weight(1f),
-                                                        )
-                                                        if (playing) Text("当前", style = MaterialTheme.typography.labelMedium, color = activeThemeScheme.primary)
+                                            if (!hasQueue) {
+                                                item(key = "video-information") {
+                                                    PlayerInformation(
+                                                        model, file, client.previewScope, state, activeOutput,
+                                                        harmoniousSurface = useHostChrome,
+                                                    )
+                                                }
+                                                item(key = "track-information") {
+                                                    PlayerTrackInformation(
+                                                        state,
+                                                        controlsEnabled,
+                                                        audio = { touch(); sheet = PlayerSheet.AUDIO },
+                                                        subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
+                                                        harmoniousSurface = useHostChrome,
+                                                        picture = { touch(); sheet = PlayerSheet.PICTURE },
+                                                        pictureLabel = activeOutput.label,
+                                                    )
+                                                }
+                                            } else {
+                                                item(key = "track-information") {
+                                                    PlayerTrackInformation(
+                                                        state,
+                                                        controlsEnabled,
+                                                        audio = { touch(); sheet = PlayerSheet.AUDIO },
+                                                        subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
+                                                        harmoniousSurface = useHostChrome,
+                                                        picture = { touch(); sheet = PlayerSheet.PICTURE },
+                                                        pictureLabel = activeOutput.label,
+                                                    )
+                                                }
+                                                item(key = "video-information") {
+                                                    PlayerInformation(
+                                                        model, file, client.previewScope, state, activeOutput,
+                                                        harmoniousSurface = useHostChrome,
+                                                    )
+                                                }
+                                                if (!landscape) {
+                                                    queue?.takeIf { it.hasNext }?.let { snapshot ->
+                                                        val firstIndex = snapshot.index + 1
+                                                        val rows = snapshot.items.subList(firstIndex, snapshot.items.size)
+                                                        item(key = "upcoming-header") {
+                                                            Row(
+                                                                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                            ) {
+                                                                Text("接下来", style = MaterialTheme.typography.titleSmall)
+                                                                Text(
+                                                                    "${rows.size} 项",
+                                                                    style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"),
+                                                                    color = activeThemeScheme.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                        }
+                                                        itemsIndexed(rows, key = { _, next -> next.mediaKey }) { offset, next ->
+                                                            val index = firstIndex + offset
+                                                            PlayerInformationCard(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(12.dp))
+                                                                    .clickable(enabled = !client.busy && !touchLocked, role = Role.Button) {
+                                                                        model.navigateMedia(index); touch()
+                                                                    },
+                                                                contentPadding = 8.dp,
+                                                                harmoniousSurface = useHostChrome,
+                                                            ) {
+                                                                Row(
+                                                                    Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                                ) {
+                                                                    MediaThumbnail(
+                                                                        model, next,
+                                                                        Modifier.width(84.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                                                                        showStatusText = false,
+                                                                    )
+                                                                    PlayerFileName(
+                                                                        next.name,
+                                                                        style = FilewayTheme.text.fileName,
+                                                                        color = activeThemeScheme.onSurface,
+                                                                        modifier = Modifier.weight(1f),
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1703,7 +1963,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 )
                             }
                             Surface(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color.White.copy(alpha = 0.06f),
                                 border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
@@ -1929,7 +2189,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 }
 @Composable private fun PlayerNetworkStatus(value: String) {
     Text(value, Modifier.padding(horizontal = 8.dp).semantics { contentDescription = "实际网络读取速度 $value" },
-        style = FilewayTheme.text.metadata, fontFamily = FontFamily.Monospace,
+        style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace,
         color = FilewayTheme.status.mediaSecondary, maxLines = 1)
 }
 @OptIn(ExperimentalLayoutApi::class)
@@ -2000,18 +2260,18 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             .heightIn(max = with(density) { panelHeight.toDp() })
             .semantics { contentDescription = "播放设置" }) {
             val panel = Modifier.fillMaxWidth().then(if (landscape && !floating) Modifier.fillMaxHeight() else Modifier)
-            val panelShape = if (landscape || floating) RoundedCornerShape(12.dp) else RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+            val panelShape = if (landscape || floating) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
             io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPlayerPanelTheme(panelBlurred, light = lightPanel,
                 sheltered = configuration.smallestScreenWidthDp >= 600) {
             CompositionLocalProvider(LocalContentColor provides FilewayTheme.status.mediaContent) {
             Column(panel.clip(panelShape).background(FilewayTheme.status.mediaSurface)
-                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .18f), Color.White.copy(alpha = .04f))), panelShape)
+                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .22f), Color.White.copy(alpha = .04f))), panelShape)
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() }), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = if (back != null) 4.dp else 16.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = if (back != null) 4.dp else 20.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (back != null) PlayerIcon(R.drawable.ic_arrow_back, backLabel, back)
                     Text(title, style = FilewayTheme.text.appBar, modifier = Modifier.weight(1f))
-                    headerDetail?.let { Text(it, Modifier.padding(horizontal = 8.dp), style = FilewayTheme.text.metadata,
+                    headerDetail?.let { Text(it, Modifier.padding(horizontal = 8.dp), style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"),
                         fontFamily = FontFamily.Monospace, color = FilewayTheme.status.mediaSecondary, maxLines = 1) }
                     PlayerIcon(R.drawable.art_close, "关闭播放设置", dismiss)
                 }

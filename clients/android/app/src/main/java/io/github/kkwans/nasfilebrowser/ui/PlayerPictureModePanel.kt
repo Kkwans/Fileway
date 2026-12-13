@@ -20,10 +20,10 @@ import io.github.kkwans.nasfilebrowser.player.SdrToneMappingState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
 internal object PlayerGlassInk {
-    val cardBg = Color.White.copy(alpha = 0.08f)
-    val cardBgSubtle = Color.White.copy(alpha = 0.055f)
-    val chipBg = Color.White.copy(alpha = 0.11f)
-    val border = Color.White.copy(alpha = 0.12f)
+    val cardBg = Color.White.copy(alpha = 0.075f)
+    val cardBgSubtle = Color.White.copy(alpha = 0.045f)
+    val chipBg = Color.White.copy(alpha = 0.10f)
+    val border = Color.White.copy(alpha = 0.13f)
     val divider = Color.White.copy(alpha = 0.10f)
     val textPrimary = Color.White
     val textSecondary = Color.White.copy(alpha = 0.68f)

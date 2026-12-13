@@ -59,7 +59,7 @@ internal fun PlayerPictureSettings(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         shape = RoundedCornerShape(14.dp),
         color = PlayerGlassInk.cardBg,
         border = BorderStroke(0.8.dp, PlayerGlassInk.border),
@@ -218,7 +218,7 @@ internal fun PlayerHdrAdvancedSettings(
     var headroomDraft by remember(settings.headroom) { mutableFloatStateOf(settings.headroom.coerceIn(1.2f, 6.0f)) }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         shape = RoundedCornerShape(14.dp),
         color = PlayerGlassInk.cardBg,
         border = BorderStroke(0.8.dp, PlayerGlassInk.border),

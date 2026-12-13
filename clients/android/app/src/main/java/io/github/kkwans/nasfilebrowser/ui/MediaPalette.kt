@@ -28,7 +28,8 @@ import kotlinx.coroutines.withContext
 
 internal data class PlayerArtworkPalette(val scheme: ColorScheme, val atmosphere: List<Color>)
 private data class MediaAccent(val tertiary: Color, val tertiaryContainer: Color, val atmosphere: List<Color>)
-private val fallbackAtmosphere = listOf(Color(0xFF353437), Color(0xFF29282A), Color(0xFF38383A), Color(0xFF19191A))
+private val fallbackAtmosphere = listOf(Color(0xFF2B292D), Color(0xFF1F1D21), Color(0xFF332F35), Color(0xFF161518))
+private val fallbackAccent = Color(0xFFD6C7B2)
 
 /** Palette owns quantization and scoring; the page only consumes its accent roles. */
 private val mediaAccentCache = object : LruCache<String, MediaAccent>(96) {}
@@ -73,7 +74,11 @@ internal fun rememberPlayerArtwork(model: ClientModel, file: ResourceRef, render
         }
     }
 
-    val selected = accent ?: MediaAccent(FilewayPlayerColors.tertiary, FilewayPlayerColors.tertiaryContainer, fallbackAtmosphere)
+    val selected = accent ?: MediaAccent(
+        fallbackAccent,
+        Color(ColorUtils.blendARGB(FilewayPlayerColors.surfaceContainerHigh.toArgb(), fallbackAccent.toArgb(), .28f)),
+        fallbackAtmosphere,
+    )
     return remember(selected) {
         PlayerArtworkPalette(FilewayPlayerColors.copy(primary = selected.tertiary, tertiary = selected.tertiary,
             tertiaryContainer = selected.tertiaryContainer), selected.atmosphere)
@@ -103,26 +108,153 @@ private suspend fun loadMediaAccent(model: ClientModel, file: ResourceRef, conte
     }
 
 private fun accentFrom(bitmap: Bitmap): MediaAccent? {
+    val maxDim = maxOf(bitmap.width, bitmap.height)
+    val scaled = if (maxDim > 80) {
+        val ratio = 80f / maxDim
+        Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true,
+        )
+    } else {
+        bitmap
+    }
+    return try {
+        extractHueBucketAccent(scaled) ?: paletteFallbackAccent(scaled)
+    } finally {
+        if (scaled !== bitmap) scaled.recycle()
+    }
+}
+
+private class HueBucket {
+    var weightSum = 0f
+    var sinSum = 0.0
+    var cosSum = 0.0
+    var satSum = 0f
+    var count = 0
+}
+
+private fun extractHueBucketAccent(bitmap: Bitmap): MediaAccent? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return null
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    // Skip outer 8% edges to ignore letterbox/pillarbox black bars.
+    val xStart = if (w >= 24) (w * 0.08f).toInt() else 0
+    val xEnd = if (w >= 24) (w * 0.92f).toInt() else w
+    val yStart = if (h >= 24) (h * 0.08f).toInt() else 0
+    val yEnd = if (h >= 24) (h * 0.92f).toInt() else h
+
+    val buckets = Array(24) { HueBucket() }
+    val hsl = FloatArray(3)
+    var validSamples = 0
+
+    for (y in yStart until yEnd) {
+        val rowOffset = y * w
+        for (x in xStart until xEnd) {
+            val rgb = pixels[rowOffset + x]
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            // Skip black bars, deep shadows, and blown-out highlights.
+            if (maxC < 24 || minC > 238) continue
+            ColorUtils.RGBToHSL(r, g, b, hsl)
+            val hue = hsl[0]
+            val sat = hsl[1]
+            val light = hsl[2]
+            if (light < 0.09f || light > 0.90f) continue
+            validSamples++
+            // Ignore near-gray / neutral pixels so they never drown out real color.
+            if (sat < 0.15f) continue
+
+            val bin = ((hue / 15f).toInt()).coerceIn(0, 23)
+            val midtoneBias = (1f - kotlin.math.abs(light - 0.48f) * 0.75f).coerceIn(0.35f, 1f)
+            val chromaWeight = sat * kotlin.math.sqrt(sat) * midtoneBias
+            val rad = Math.toRadians(hue.toDouble())
+            val bucket = buckets[bin]
+            bucket.weightSum += chromaWeight
+            bucket.sinSum += kotlin.math.sin(rad) * chromaWeight
+            bucket.cosSum += kotlin.math.cos(rad) * chromaWeight
+            bucket.satSum += sat * chromaWeight
+            bucket.count++
+        }
+    }
+
+    if (validSamples == 0) return null
+
+    val ranked = buckets.filter { it.count > 0 && it.weightSum > 0f }
+        .sortedByDescending { it.weightSum }
+    if (ranked.isEmpty()) {
+        // Truly monochrome / grayscale frame: return neutral charcoal instead of blue.
+        return MediaAccent(
+            fallbackAccent,
+            Color(ColorUtils.blendARGB(FilewayPlayerColors.surfaceContainerHigh.toArgb(), fallbackAccent.toArgb(), .28f)),
+            fallbackAtmosphere,
+        )
+    }
+
+    data class Tone(val hue: Float, val sat: Float)
+    fun HueBucket.toTone(): Tone {
+        val avgHue = ((Math.toDegrees(kotlin.math.atan2(sinSum, cosSum)) + 360.0) % 360.0).toFloat()
+        val avgSat = (satSum / weightSum).coerceIn(0.15f, 0.95f)
+        return Tone(avgHue, avgSat)
+    }
+
+    val distinct = mutableListOf<Tone>()
+    for (bucket in ranked) {
+        val tone = bucket.toTone()
+        if (distinct.none { existing ->
+                val diff = kotlin.math.abs(existing.hue - tone.hue)
+                minOf(diff, 360f - diff) < 26f
+            }) {
+            distinct.add(tone)
+            if (distinct.size == 3) break
+        }
+    }
+
+    val primary = distinct.first()
+    val secondary = distinct.getOrElse(1) { Tone((primary.hue + 24f) % 360f, (primary.sat * 0.85f).coerceAtLeast(0.24f)) }
+    val tertiary = distinct.getOrElse(2) { Tone((primary.hue + 338f) % 360f, (primary.sat * 0.90f).coerceAtLeast(0.26f)) }
+
+    val atmosphereTones = listOf(primary, secondary, tertiary, primary)
+    val atmosphereLights = listOf(0.25f, 0.17f, 0.30f, 0.11f)
+    val atmosphere = atmosphereTones.mapIndexed { index, tone ->
+        val sat = if (index == 3) (tone.sat * 0.65f).coerceIn(0.14f, 0.38f) else tone.sat.coerceIn(0.26f, 0.62f)
+        Color(ColorUtils.HSLToColor(floatArrayOf(tone.hue, sat, atmosphereLights[index])))
+    }
+
+    val accent = Color(ColorUtils.HSLToColor(floatArrayOf(primary.hue, primary.sat.coerceIn(0.34f, 0.72f), 0.70f)))
+    val container = Color(ColorUtils.blendARGB(FilewayPlayerColors.surfaceContainerHigh.toArgb(), accent.toArgb(), .34f))
+    return MediaAccent(accent, container, atmosphere)
+}
+
+private fun paletteFallbackAccent(bitmap: Bitmap): MediaAccent? {
     val palette = Palette.from(bitmap).clearFilters().maximumColorCount(16).generate()
-    // Retain cinematic/desaturated and warm artwork instead of discarding it for blue.
-    val swatches = listOfNotNull(palette.dominantSwatch, palette.mutedSwatch, palette.vibrantSwatch,
-        palette.darkMutedSwatch, palette.lightMutedSwatch) + palette.swatches.sortedByDescending { it.population }
-    val useful = swatches.filter { it.hsl[2] in .08f.. .94f }.distinctBy { it.rgb }
+    val swatches = listOfNotNull(
+        palette.vibrantSwatch, palette.mutedSwatch, palette.dominantSwatch,
+        palette.darkMutedSwatch, palette.lightMutedSwatch,
+    ) + palette.swatches.sortedByDescending { it.population }
+    val useful = swatches.filter { it.hsl[2] in .09f.. .90f && it.hsl[1] >= .14f }.distinctBy { it.rgb }
     if (useful.isEmpty()) return null
     val distinct = mutableListOf<Palette.Swatch>()
-    useful.sortedByDescending { it.population * (.15f + it.hsl[1]) }.forEach { candidate ->
+    useful.sortedByDescending { it.population * it.hsl[1] * it.hsl[1] }.forEach { candidate ->
         if (distinct.none { existing ->
-            val hue = kotlin.math.abs(existing.hsl[0] - candidate.hsl[0])
-            minOf(hue, 360f - hue) < 24f && kotlin.math.abs(existing.hsl[2] - candidate.hsl[2]) < .18f
-        }) distinct.add(candidate)
+                val hue = kotlin.math.abs(existing.hsl[0] - candidate.hsl[0])
+                minOf(hue, 360f - hue) < 26f
+            }) distinct.add(candidate)
     }
     val atmosphere = (0..2).map { index ->
         val hsl = distinct[index % distinct.size].hsl.copyOf()
-        hsl[1] = hsl[1].coerceAtMost(.62f)
-        hsl[2] = listOf(.27f, .20f, .32f)[index]
+        hsl[1] = hsl[1].coerceIn(.26f, .62f)
+        hsl[2] = listOf(.25f, .17f, .30f)[index]
         Color(ColorUtils.HSLToColor(hsl))
-    } + Color(0xFF171719)
-    val primary = distinct.first().hsl.copyOf().also { it[1] = it[1].coerceAtMost(.62f); it[2] = .72f }
+    } + Color(0xFF161518)
+    val primary = distinct.first().hsl.copyOf().also { it[1] = it[1].coerceIn(.34f, .72f); it[2] = .70f }
     val accent = Color(ColorUtils.HSLToColor(primary))
     val container = Color(ColorUtils.blendARGB(FilewayPlayerColors.surfaceContainerHigh.toArgb(), accent.toArgb(), .34f))
     return MediaAccent(accent, container, atmosphere)

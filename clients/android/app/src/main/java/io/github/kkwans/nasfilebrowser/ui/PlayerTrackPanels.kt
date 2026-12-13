@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,9 +142,25 @@ internal fun PlayerTrackRow(
     val rowRole = if (selected == null) Role.Button else Role.RadioButton
     val interaction = if (selected == null) Modifier.clickable(enabled = enabled, role = rowRole, onClick = choose)
         else Modifier.selectable(selected, enabled = enabled, role = rowRole, onClick = choose)
-    Row(Modifier.padding(horizontal = if (mediaSurface) 12.dp else 0.dp, vertical = 2.dp).fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
-        .background(if (checked) FilewayTheme.colors.primary.copy(alpha = .10f) else Color.Transparent)
+    val rowShape = RoundedCornerShape(12.dp)
+    Row(Modifier.padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 3.dp).fillMaxWidth()
+        .clip(rowShape)
+        .background(
+            when {
+                checked -> FilewayTheme.colors.primary.copy(alpha = .15f)
+                mediaSurface -> Color.White.copy(alpha = .035f)
+                else -> Color.Transparent
+            },
+        )
+        .then(
+            if (checked || mediaSurface) Modifier.border(
+                BorderStroke(
+                    if (checked) 1.dp else 0.5.dp,
+                    if (checked) FilewayTheme.colors.primary.copy(alpha = .50f) else Color.White.copy(alpha = .08f),
+                ),
+                rowShape,
+            ) else Modifier,
+        )
         .then(interaction)
         .clearAndSetSemantics {
             text = AnnotatedString(title)
@@ -467,7 +485,7 @@ internal fun SubtitleAdjustmentContent(
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = content)
-            Text(valueText, style = FilewayTheme.text.metadata, color = secondary)
+            Text(valueText, style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"), color = secondary)
         }
         PlayerSlider(value, maximum, "字幕$title", true, change, finish = finish, minimum = minimum,
             description = valueText, mediaSurface = mediaSurface)

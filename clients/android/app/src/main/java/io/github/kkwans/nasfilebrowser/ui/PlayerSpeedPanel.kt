@@ -1,9 +1,11 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -12,8 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -31,38 +35,56 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
     onEditPresets: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (rate !in presets) Text("当前 ${rate}×", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+        if (rate !in presets) {
+            Text(
+                "当前 ${rate}×",
+                style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"),
+                color = FilewayTheme.status.mediaSecondary,
+            )
+        }
         presets.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { value ->
-                    val colors = if (rate == value) ButtonDefaults.filledTonalButtonColors(
-                        containerColor = FilewayTheme.colors.primaryContainer, contentColor = FilewayTheme.colors.primary)
-                        else ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = FilewayTheme.status.mediaContent)
-                    FilewayTonalButton(
-                        onClick = { onPreset(value) }, colors = colors,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = rate == value },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                    ) { Text("${value}×") }
+                    val chosen = rate == value
+                    Surface(
+                        onClick = { onPreset(value) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (chosen) FilewayTheme.colors.primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f),
+                        border = BorderStroke(
+                            if (chosen) 1.dp else 0.75.dp,
+                            if (chosen) FilewayTheme.colors.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f),
+                        ),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = chosen },
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+                            Text(
+                                "${value}×",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (chosen) FilewayTheme.colors.primary else FilewayTheme.status.mediaContent,
+                            )
+                        }
+                    }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilewayOutlinedButton(onClick = { onEdit(false) }, shape = MaterialTheme.shapes.medium,
+            FilewayOutlinedButton(onClick = { onEdit(false) }, shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("自定义播放速度") }
             FilewayIconButton(onClick = onEditPresets, modifier = Modifier.size(48.dp)) {
                 FilewayIcon(R.drawable.ic_edit, "编辑倍速预设", Modifier.size(22.dp))
             }
         }
-        HorizontalDivider()
-        Text("长按倍速 · ${holdRate}×", style = MaterialTheme.typography.titleMedium)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        Text("长按倍速 · ${holdRate}×", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         Text("松手立即恢复长按前的速度", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
-        FilewayOutlinedButton(onClick = { onEdit(true) }, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        FilewayOutlinedButton(onClick = { onEdit(true) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("调整长按倍速")
         }
     }
