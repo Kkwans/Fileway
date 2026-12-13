@@ -7,15 +7,21 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -47,6 +54,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.ImageLoader
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogSort
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogQueryCapabilities
@@ -135,7 +144,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
         val heroTones = remember(state.scopeKey) { mutableStateMapOf<String, Color>() }
         var activeHeroId by remember(state.scopeKey) { mutableStateOf<String?>(null) }
         val toneScope = rememberCoroutineScope()
-        var userScrolledHome by remember(state.scopeKey, page) { mutableStateOf(false) }
+        var userScrolledHome by androidx.compose.runtime.saveable.rememberSaveable(state.scopeKey, page) { mutableStateOf(false) }
         LaunchedEffect(gridState, page) {
             if (page == PhoneMediaPage.HOME) {
                 snapshotFlow { gridState.isScrollInProgress }.collect { scrolling ->
@@ -145,6 +154,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
         }
         LaunchedEffect(state.featured.entries.firstOrNull()?.id, state.continuing.entries.firstOrNull()?.id, page) {
             if (page == PhoneMediaPage.HOME && !userScrolledHome &&
+                gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 &&
                 (state.featured.entries.isNotEmpty() || state.continuing.entries.isNotEmpty())) {
                 gridState.scrollToItem(0)
             }
@@ -156,7 +166,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val fontScale = density.fontScale
             val spec = phoneMediaGridSpec(maxWidth, fontScale)
             val columns = if (state.view == PhoneMediaView.DETAILS && page != PhoneMediaPage.HOME) 1
-                else phoneMediaCatalogColumns(spec.columns, state.density).coerceAtMost(if (maxWidth < 360.dp || fontScale > 1.2f) spec.columns else 6)
+                else phoneMediaCatalogColumns(spec.columns, state.density).coerceAtMost(if (maxWidth < 360.dp || fontScale > 1.2f) spec.columns else 7)
             val catalog = phoneMediaCatalogForPage(state.catalog.entries, page, columns)
             val hasHeroSection = page == PhoneMediaPage.HOME && state.showFeatured &&
                 state.display.isHomeSectionVisible(PhoneMediaHomeSection.FEATURED) &&
@@ -165,7 +175,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val targetTone = resolvedHeroId?.let { heroTones[it] } ?: PhoneMediaInk.defaultHeroTone
             val animatedHeroTone by animateColorAsState(
                 targetValue = targetTone,
-                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
                 label = "heroTone",
             )
             val heroFadePx = with(density) { 180.dp.toPx() }.coerceAtLeast(1f)
@@ -193,7 +203,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val canvasWidth = maxWidth
             val shortLandscape = maxHeight < 480.dp
             val heroHeight = when {
-                immersive -> (maxHeight * .59f).coerceIn(306.dp, 540.dp)
+                immersive -> (maxHeight * .58f).coerceIn(306.dp, 520.dp)
                 shortLandscape -> 168.dp
                 maxWidth >= 840.dp -> (maxHeight * 0.40f).coerceIn(220.dp, 330.dp)
                 maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(200.dp, 290.dp)
@@ -350,9 +360,10 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         )
                     }
                 } else Modifier
+                val homeHazeState = rememberHazeState()
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(swipeTabsModifier)) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * tabOffset.value },
+                    modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
                     contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
                         top = if (immersive) 0.dp else if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -492,7 +503,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         }
                     }
                 }
-                if (immersive && navigation != null) LandscapeMediaBar(navigation, true, scrollCollapse, actions)
+                if (immersive && navigation != null) LandscapeMediaBar(navigation, true, scrollCollapse, homeHazeState, actions)
                 }
             }
             if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)
@@ -595,6 +606,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val subtitleHeight = with(density) { PhoneMediaType.badge.lineHeight.toDp() }
     Column(Modifier.fillMaxWidth().padding(top = titlePadding), verticalArrangement = Arrangement.spacedBy(gap)) {
         Box(Modifier.fillMaxWidth(.82f).height(titleHeight).padding(vertical = titleHeight * .16f)
+            .clip(RoundedCornerShape(6.dp)).background(shimmer))
+        Box(Modifier.fillMaxWidth(.56f).height(titleHeight).padding(vertical = titleHeight * .16f)
             .clip(RoundedCornerShape(6.dp)).background(shimmer))
         Box(Modifier.fillMaxWidth(.46f).height(subtitleHeight).padding(vertical = subtitleHeight * .16f)
             .clip(RoundedCornerShape(5.dp)).background(shimmer))
@@ -706,25 +719,40 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                 Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (entry.backdrop != null) {
                         if (immersive) Box(Modifier.fillMaxSize().background(tone))
-                        MediaImage(entry.backdrop, loader, Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                            .fillMaxWidth(if (immersive) .79f else 1f), framed = false,
-                            onBitmapLoaded = { onArtworkBitmap(entry.id, it) })
+                        MediaImage(
+                            entry.backdrop,
+                            loader,
+                            Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(if (immersive) .79f else 1f),
+                            framed = false,
+                            alignment = BiasAlignment(0f, -0.22f),
+                            onBitmapLoaded = { onArtworkBitmap(entry.id, it) },
+                        )
                         if (immersive) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-                            0f to tone, .22f to tone, .54f to Color.Transparent)))
+                            0f to tone, .20f to tone, .56f to Color.Transparent)))
+                        val bottomBlend = if (immersive) MaterialTheme.colorScheme.background else Color.Black
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0.35f to Color.Transparent,
-                            0.68f to Color.Black.copy(alpha = 0.36f),
-                            1.00f to Color.Black.copy(alpha = 0.84f),
+                            0.00f to Color.Transparent,
+                            0.44f to bottomBlend.copy(alpha = 0.35f),
+                            0.76f to bottomBlend.copy(alpha = 0.85f),
+                            1.00f to bottomBlend,
                         )))
                     } else if (entry.poster != null) {
-                        Box(Modifier.fillMaxSize().background(PhoneMediaInk.defaultHeroTone))
-                        MediaImage(entry.poster, loader, Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                            .aspectRatio(2f / 3f).padding(12.dp),
-                            onBitmapLoaded = { onArtworkBitmap(entry.id, it) })
+                        Box(Modifier.fillMaxSize().background(tone))
+                        MediaImage(
+                            entry.poster,
+                            loader,
+                            Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp),
+                            alignment = BiasAlignment(0f, -0.22f),
+                            onBitmapLoaded = { onArtworkBitmap(entry.id, it) },
+                        )
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
-                            PhoneMediaInk.defaultHeroTone, PhoneMediaInk.defaultHeroTone.copy(alpha = 0.88f), Color.Transparent))))
+                            tone, tone.copy(alpha = 0.88f), Color.Transparent))))
+                        val bottomBlend = if (immersive) MaterialTheme.colorScheme.background else Color.Black
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0.45f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.65f))))
+                            0.45f to Color.Transparent,
+                            0.80f to bottomBlend.copy(alpha = 0.72f),
+                            1.00f to bottomBlend,
+                        )))
                     } else {
                         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
                             PhoneMediaInk.defaultHeroTone, Color(0xFF1D2430)))))
@@ -746,16 +774,23 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             }
         }
         if (entries.size > 1) {
-            Row(
-                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                Modifier.align(Alignment.BottomEnd).padding(end = if (immersive) 28.dp else 14.dp, bottom = if (immersive) 24.dp else 14.dp),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.36f),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
             ) {
-                repeat(entries.size) { index ->
-                    val active = index == pager.currentPage
-                    val dotWidth by animateDpAsState(if (active) 16.dp else 5.dp, tween(220), label = "heroDot")
-                    Box(Modifier.width(dotWidth).height(5.dp).clip(CircleShape)
-                        .background(if (active) Color.White else Color.White.copy(alpha = 0.42f)))
+                Row(
+                    Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(entries.size) { index ->
+                        val active = index == pager.currentPage
+                        val dotWidth by animateDpAsState(if (active) 16.dp else 5.dp, tween(220), label = "heroDot")
+                        Box(Modifier.width(dotWidth).height(5.dp).clip(CircleShape)
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.42f)))
+                    }
                 }
             }
         }
@@ -769,25 +804,51 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     DisposableEffect(entry.id) { onDispose { if (menu) updateMenu(false) } }
     val setMenu: (Boolean) -> Unit = { menu = it; updateMenu(it) }
     val cardShape = RoundedCornerShape(PhoneMediaRadius.card)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "continuePress",
+    )
     Column(Modifier.width(216.dp)) {
         Card(
             onClick = { onAction(if (entry.playable) PhoneMediaAction.Play(entry.id, kind = MediaTargetKind.CONTINUE) else PhoneMediaAction.OpenItem(entry.item.id)) },
             enabled = !entry.removing,
-            modifier = Modifier.semantics { contentDescription = "继续观看 ${entry.item.title}，${entry.progressLabel}" },
+            interactionSource = interaction,
+            modifier = Modifier
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .semantics { contentDescription = "继续观看 ${entry.item.title}，${entry.progressLabel}" },
             shape = cardShape,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(cardShape)) {
                 val art = entry.item.backdrop ?: entry.item.poster
-                MediaImage(art, loader, Modifier.fillMaxSize(), framed = false)
+                MediaImage(art, loader, Modifier.fillMaxSize(), framed = false, alignment = BiasAlignment(0f, -0.15f))
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0.50f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.68f))))
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .size(42.dp)
+                        .background(Color.Black.copy(alpha = 0.44f), CircleShape)
+                        .border(0.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilewayIcon(
+                        R.drawable.media_ic_play_fill,
+                        null,
+                        Modifier.size(18.dp).offset(x = 1.5.dp),
+                        tint = Color.White,
+                    )
+                }
                 val remaining = if (entry.removing) "正在移出…" else entry.progressLabel.takeIf(String::isNotBlank)
                 if (remaining != null) {
                     Surface(
                         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 9.dp),
                         shape = RoundedCornerShape(6.dp),
                         color = Color.Black.copy(alpha = 0.64f),
+                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
                     ) {
                         Text(
                             remaining,

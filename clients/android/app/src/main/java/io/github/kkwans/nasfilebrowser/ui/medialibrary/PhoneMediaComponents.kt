@@ -1,7 +1,13 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,8 +82,12 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
     val columns = if (width < 600.dp) {
         if (width < 360.dp || fontScale > 1.2f) 2 else 3
     } else {
-        val minimumPoster = (if (width >= 840.dp) 144.dp else 136.dp) * fontScale.coerceIn(1f, 1.65f)
-        val maximumColumns = if (width >= 840.dp) 6 else 4
+        val minimumPoster = (if (width >= 840.dp) 136.dp else 132.dp) * fontScale.coerceIn(1f, 1.65f)
+        val maximumColumns = when {
+            width >= 1040.dp -> 7
+            width >= 840.dp -> 6
+            else -> 4
+        }
         ((width - pageInset * 2 + 12.dp) / (minimumPoster + 12.dp)).toInt().coerceIn(2, maximumColumns)
     }
     return PhoneMediaGridSpec(columns, pageInset)
@@ -85,7 +97,8 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
  * loader are supplied by the authorized image pipeline, never built from provider URLs here. */
 @Composable internal fun MediaImage(artwork: MediaArtwork?, loader: ImageLoader, modifier: Modifier,
     description: String? = null, person: Boolean = false, framed: Boolean = true,
-    scale: ContentScale = ContentScale.Crop, fallback: (@Composable () -> Unit)? = null,
+    scale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center,
+    fallback: (@Composable () -> Unit)? = null,
     onBitmapLoaded: ((android.graphics.Bitmap) -> Unit)? = null) {
     val binding = LocalMediaArtworkBinding.current
     val context = LocalContext.current
@@ -176,7 +189,7 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
         }
         request?.let {
             AsyncImage(model = request, imageLoader = loader, contentDescription = description,
-                modifier = Modifier.fillMaxSize(), contentScale = scale,
+                modifier = Modifier.fillMaxSize(), contentScale = scale, alignment = alignment,
                 onSuccess = { state ->
                     loaded = true; failed = false
                     currentOnBitmap?.let { callback ->
@@ -216,10 +229,52 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
 }
 
 @Composable internal fun MediaProblemCard(problem: MediaProblem, onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(problem.title, style = PhoneMediaType.itemTitle)
-        Text(problem.message, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        problem.recoveryLabel?.let { label -> TextButton(onRetry, Modifier.heightIn(min = 48.dp)) { Text(label) } }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(PhoneMediaRadius.hero),
+            color = colors.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier.size(44.dp).background(colors.errorContainer.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilewayIcon(R.drawable.media_ic_info, null, Modifier.size(22.dp), tint = colors.error)
+                }
+                Text(
+                    problem.title,
+                    style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Text(
+                    problem.message,
+                    style = PhoneMediaType.secondary,
+                    color = colors.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                problem.recoveryLabel?.let { label ->
+                    Spacer(Modifier.height(2.dp))
+                    FilledTonalButton(
+                        onClick = onRetry,
+                        modifier = Modifier.heightIn(min = 42.dp),
+                        shape = RoundedCornerShape(PhoneMediaRadius.card),
+                    ) {
+                        Text(label, style = PhoneMediaType.action)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -316,53 +371,134 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
 
 @Composable internal fun MediaPosterCard(item: MediaPoster, loader: ImageLoader, showRating: Boolean = true, onClick: () -> Unit) {
     val posterShape = RoundedCornerShape(PhoneMediaRadius.poster)
-    Card(onClick = onClick, shape = posterShape,
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(posterShape)) {
-            MediaImage(item.poster, loader, Modifier.fillMaxSize(), framed = false)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "posterPress",
+    )
+    Card(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+        shape = posterShape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(posterShape)
+                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), posterShape),
+        ) {
+            MediaImage(
+                item.poster,
+                loader,
+                Modifier.fillMaxSize(),
+                framed = false,
+                fallback = { UnidentifiedPosterArt(item.title, item.subtitle) },
+            )
             item.primaryRating?.takeIf { showRating }?.let { rating ->
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent))),
+                        .height(42.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.44f), Color.Transparent))),
                 )
-                Text(
-                    mediaPosterRatingLabel(rating),
+                Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 7.dp)
+                        .padding(top = 6.dp, end = 6.dp)
                         .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
-                    color = PhoneMediaInk.ratingAmber,
-                    style = PhoneMediaType.rating.copy(
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            offset = androidx.compose.ui.geometry.Offset(0f, 1.5f),
-                            blurRadius = 4f,
-                        ),
-                    ),
-                    maxLines = 1,
-                )
+                    shape = RoundedCornerShape(PhoneMediaRadius.chip),
+                    color = Color.Black.copy(alpha = 0.56f),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
+                ) {
+                    Text(
+                        mediaPosterRatingLabel(rating),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = PhoneMediaInk.ratingAmber,
+                        style = PhoneMediaType.badge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
             }
             item.cornerBadge?.takeIf(String::isNotBlank)?.let { badge ->
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0.70f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.58f))))
+                    0.70f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.62f))))
                 Text(
                     badge,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 5.dp),
-                    color = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp),
+                    color = Color.White.copy(alpha = 0.94f),
                     style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                 )
             }
         }
-        Text(item.title, Modifier.padding(top = 7.dp).fillMaxWidth(), style = PhoneMediaType.action,
-            color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (item.subtitle.isNotBlank()) Text(item.subtitle, Modifier.padding(top = 1.dp), style = PhoneMediaType.badge.copy(fontWeight = FontWeight.Normal),
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        item.availability?.takeIf(String::isNotBlank)?.let { Text(it, style = PhoneMediaType.badge,
-            color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text(
+            item.title,
+            Modifier.padding(top = 7.dp).fillMaxWidth(),
+            style = PhoneMediaType.action,
+            color = MaterialTheme.colorScheme.onBackground,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (item.subtitle.isNotBlank()) Text(
+            item.subtitle,
+            Modifier.padding(top = 2.dp),
+            style = PhoneMediaType.badge.copy(fontWeight = FontWeight.Normal),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        item.availability?.takeIf(String::isNotBlank)?.let {
+            Text(it, style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun UnidentifiedPosterArt(title: String, subtitle: String) {
+    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val gradient = if (light) {
+        listOf(Color(0xFFECEFF4), Color(0xFFDCE2EC), Color(0xFFCDD6E4))
+    } else {
+        listOf(Color(0xFF232834), Color(0xFF1A1E28), Color(0xFF13161E))
+    }
+    val ink = if (light) Color(0xFF2B3240) else Color.White.copy(alpha = 0.88f)
+    val subInk = if (light) Color(0xFF5A6475) else Color.White.copy(alpha = 0.56f)
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(gradient)).padding(10.dp),
+    ) {
+        Box(
+            Modifier.align(Alignment.Center).size(44.dp)
+                .background(ink.copy(alpha = 0.08f), CircleShape)
+                .border(0.75.dp, ink.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            FilewayIcon(R.drawable.ic_video, null, Modifier.size(20.dp), tint = ink.copy(alpha = 0.72f))
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                title.ifBlank { "未识别影片" },
+                style = phoneMediaTextStyle(12, 16, FontWeight.SemiBold),
+                color = ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = phoneMediaTextStyle(10, 14),
+                    color = subInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

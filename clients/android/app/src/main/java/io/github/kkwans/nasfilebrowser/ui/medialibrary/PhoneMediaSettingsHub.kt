@@ -80,20 +80,23 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     BackHandler(enabled = !wide && selected != null) { selectedName = "" }
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val hubCanvas = if (isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
+    val useRail = LocalFilewayWindowLayout.current.useNavigationRail
     Column(Modifier.fillMaxSize().background(hubCanvas).imePadding()) {
-        PhoneMediaTopAppBar(
-            if (!wide && selected != null) selected.title else "我的",
-            leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
-            leadingDescription = "返回",
-            onLeadingClick = if (!wide && selected != null) ::back else null,
-            actions = {
-                if (selected == null && onExit != null) {
-                    IconButton(onClick = onExit) {
-                        PhoneMediaIcon(R.drawable.media_ic_sign_out, "退出影视中心")
+        if (!useRail || (!wide && selected != null)) {
+            PhoneMediaTopAppBar(
+                if (!wide && selected != null) selected.title else "我的",
+                leadingIcon = if (!wide && selected != null) R.drawable.media_ic_caret_left else null,
+                leadingDescription = "返回",
+                onLeadingClick = if (!wide && selected != null) ::back else null,
+                actions = {
+                    if (selected == null && onExit != null) {
+                        IconButton(onClick = onExit) {
+                            PhoneMediaIcon(R.drawable.media_ic_sign_out, "退出影视中心")
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
         if (wide) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(288.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),

@@ -41,13 +41,14 @@ class MediaWriteJournal private constructor(private val file: AtomicFile, privat
     private val entries = LinkedHashMap<MediaOperation, Entry>()
     private val io = Mutex()
     private var closed = false
+    private var openCount = 1
 
     companion object {
         private const val MAX_FILE_BYTES = 12 * 1024 * 1024
         private const val SAVE_TIMEOUT_MS = 2_000L
-        // One caller-owned journal per app file prevents independent snapshots
-        // from overwriting one another. This registry owns no coroutine or I/O.
-        private val activeFiles = mutableSetOf<String>()
+        // One live journal per app file prevents independent snapshots from overwriting one
+        // another while allowing concurrent owners (e.g. phone/TV or ViewModel recreation) to share safely.
+        private val activeJournals = mutableMapOf<String, MediaWriteJournal>()
         /** Use an application context. The file and source wire paths remain app-private. */
         suspend fun open(context: Context, capacity: Int = 128): MediaWriteJournal {
             require(capacity in 1..1024)
@@ -55,20 +56,55 @@ class MediaWriteJournal private constructor(private val file: AtomicFile, privat
                 val root = context.filesDir ?: throw MediaJournalException("媒体库操作记录目录不可用")
                 val base = File(root, "media-library-writes.json")
                 val path = base.canonicalPath
-                synchronized(activeFiles) { check(activeFiles.add(path)) { "媒体库操作记录已打开" } }
-                try { MediaWriteJournal(AtomicFile(base), capacity, path).also { it.load() } }
-                catch (error: Exception) { synchronized(activeFiles) { activeFiles.remove(path) }; throw error }
+                val existing = synchronized(activeJournals) {
+                    activeJournals[path]?.takeIf { journal ->
+                        synchronized(journal) {
+                            if (journal.closed) false
+                            else {
+                                journal.openCount++
+                                true
+                            }
+                        }
+                    }
+                }
+                if (existing != null) return@withContext existing
+                val created = MediaWriteJournal(AtomicFile(base), capacity, path)
+                created.load()
+                synchronized(activeJournals) {
+                    val raced = activeJournals[path]?.takeIf { journal ->
+                        synchronized(journal) {
+                            if (journal.closed) false
+                            else {
+                                journal.openCount++
+                                true
+                            }
+                        }
+                    }
+                    if (raced != null) return@withContext raced
+                    activeJournals[path] = created
+                }
+                created
             }
         }
     }
 
     /** The owner closes the journal only after its writes have completed. */
     suspend fun close() = io.withLock {
-        synchronized(this) {
-            check(!closed && entries.values.none { it.inFlight }) { "媒体库操作仍在进行" }
+        val shouldRemove = synchronized(this) {
+            if (closed) return@withLock
+            if (openCount > 1) {
+                openCount--
+                return@withLock
+            }
+            openCount = 0
             closed = true
+            true
         }
-        synchronized(activeFiles) { activeFiles.remove(ownerPath) }
+        if (shouldRemove) {
+            synchronized(activeJournals) {
+                if (activeJournals[ownerPath] === this) activeJournals.remove(ownerPath)
+            }
+        }
     }
 
     /** Present records only for the currently active account. */
@@ -213,6 +249,7 @@ class MediaWriteJournal private constructor(private val file: AtomicFile, privat
             if (!base.exists() && !File(base.path + ".bak").exists() && !File(base.path + ".new").exists()) return
             throw MediaJournalException("无法读取媒体库操作记录", error)
         } catch (error: Exception) { throw MediaJournalException("无法读取媒体库操作记录", error) }
+        if (bytes.isEmpty()) return
         try {
             val decoded = Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString()

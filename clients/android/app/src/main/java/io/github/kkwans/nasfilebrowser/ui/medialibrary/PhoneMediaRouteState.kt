@@ -215,7 +215,9 @@ internal class PhoneMediaRouteState(
         if (selection == value) return
         val previousLibrary = libraryFilter
         catalogJob?.cancel()
-        if (catalog.isNotEmpty() || catalogCursor != null) catalogPages[selection] = CatalogPageCache(catalog, catalogCursor, catalogPageState, catalogProblem)
+        if (!catalogLoading && (catalog.isNotEmpty() || catalogCursor != null)) {
+            catalogPages[selection] = CatalogPageCache(catalog, catalogCursor, catalogPageState, catalogProblem)
+        }
         while (catalogPages.size > 8) catalogPages.remove(catalogPages.keys.first())
         selection = value
         val cached = catalogPages[value]
@@ -331,8 +333,14 @@ internal class PhoneMediaRouteState(
         val continuation = if (reset) null else peopleCursor
         if (discardCurrent) { people = emptyList(); peopleCursor = null }
         peopleLoading = true; peopleProblem = null
+        val expectedQuery = searchedQuery
+        val expectedLibrary = libraryFilter
+        val expectedMode = searchMode
         peopleJob = scope.launch {
-            when (val result = repository.searchPeople(searchedQuery, libraryFilter, cursor = continuation)) {
+            val result = repository.searchPeople(expectedQuery, expectedLibrary, cursor = continuation)
+            coroutineContext.ensureActive()
+            if (searchedQuery != expectedQuery || libraryFilter != expectedLibrary || searchMode != expectedMode) return@launch
+            when (result) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     people = (if (reset) page.items else people + page.items).distinctBy { "${it.ref.libraryId}/${it.ref.personId}" }
@@ -354,8 +362,14 @@ internal class PhoneMediaRouteState(
         val continuation = if (reset) null else collectionsCursor
         if (discardCurrent) { collections = emptyList(); collectionsCursor = null }
         collectionsLoading = true; collectionsProblem = null
+        val expectedQuery = searchedQuery
+        val expectedLibrary = libraryFilter
+        val expectedMode = searchMode
         collectionsJob = scope.launch {
-            when (val result = repository.searchCollections(searchedQuery, libraryFilter, cursor = continuation)) {
+            val result = repository.searchCollections(expectedQuery, expectedLibrary, cursor = continuation)
+            coroutineContext.ensureActive()
+            if (searchedQuery != expectedQuery || libraryFilter != expectedLibrary || searchMode != expectedMode) return@launch
+            when (result) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     collections = (if (reset) page.items else collections + page.items).distinctBy { "${it.ref.libraryId}/${it.ref.collectionId}" }
@@ -413,8 +427,14 @@ internal class PhoneMediaRouteState(
         val continuation = if (reset) null else filesCursor
         if (discardCurrent) { files = emptyList(); filesCursor = null }
         filesLoading = true; filesProblem = null
+        val expectedQuery = searchedQuery
+        val expectedLibrary = libraryFilter
+        val expectedMode = searchMode
         filesJob = scope.launch {
-            when (val result = repository.searchFiles(searchedQuery, libraryFilter, cursor = continuation)) {
+            val result = repository.searchFiles(expectedQuery, expectedLibrary, cursor = continuation)
+            coroutineContext.ensureActive()
+            if (searchedQuery != expectedQuery || libraryFilter != expectedLibrary || searchMode != expectedMode) return@launch
+            when (result) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     files = (if (reset) page.items else files + page.items).distinctBy { it.fileId }
@@ -510,12 +530,18 @@ internal class PhoneMediaRouteState(
         val continuation = if (reset) null else searchCursor
         if (discardCurrent) { searchResults = emptyList(); searchCursor = null }
         searchLoading = true; searchProblem = null
-        val query = selection.query(searchedQuery).let { requested ->
+        val expectedQuery = searchedQuery
+        val expectedSelection = selection
+        val expectedMode = searchMode
+        val query = expectedSelection.query(expectedQuery).let { requested ->
             if (home?.queryCapabilities?.filters?.contains("searchSort") != true && requested.sort in setOf(MediaCatalogSort.ID, MediaCatalogSort.NEWEST, MediaCatalogSort.UPDATED))
                 requested.copy(sort = MediaCatalogSort.ID, direction = null) else requested
         }
         searchJob = scope.launch {
-            when (val result = repository.catalog(query, continuation)) {
+            val result = repository.catalog(query, continuation)
+            coroutineContext.ensureActive()
+            if (searchedQuery != expectedQuery || selection != expectedSelection || searchMode != expectedMode) return@launch
+            when (result) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     searchResults = (if (reset) page.items else searchResults + page.items).distinctBy { key(it.ref) }
@@ -633,7 +659,10 @@ internal class PhoneMediaRouteState(
         detailJob?.cancel(); detailLoading = true; detailProblem = null
         val cursor = detailCursor
         detailJob = scope.launch {
-            when (val result = repository.catalogDetail(ref, cursor)) {
+            val result = repository.catalogDetail(ref, cursor)
+            coroutineContext.ensureActive()
+            if (detailRef != ref) return@launch
+            when (result) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) when (val value = result.value) {
                     is MediaCatalogDetail.Complete -> {
                         detail = value; detailCursor = null
@@ -692,11 +721,14 @@ internal class PhoneMediaRouteState(
                     is MediaWriteResult.Success -> {
                         pendingUserState = null
                         when (val fresh = repository.getUserState(ref)) {
-                            is MediaReadResult.Success -> detail?.let { loaded ->
+                            is MediaReadResult.Success -> if (detailRef == ref) detail?.let { loaded ->
                                 detail = loaded.copy(card = loaded.card?.copy(userState = fresh.value))
                                 fun updated(cards: List<MediaCatalogCard>) = cards.map { if (it.ref == ref) it.copy(userState = fresh.value) else it }
                                 catalog = updated(catalog); searchResults = updated(searchResults)
                                 personWorks = updated(personWorks); collectionWorks = updated(collectionWorks)
+                                if (loaded.detail.item.kind == MediaItemKind.SERIES && selectedSeason != null) {
+                                    loadEpisodes(reset = true)
+                                }
                             }
                             is MediaReadResult.Failure -> {
                                 if (fresh.error.invalidatesVisibleData()) {
@@ -777,12 +809,12 @@ internal class PhoneMediaRouteState(
         episodesLoading = true; episodesProblem = null
         episodesJob = scope.launch {
             when (val result = repository.episodes(ref, season, limit = 20, cursor = cursor)) {
-                is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                is MediaReadResult.Success -> if (result.scope == repository.scope && detailRef == ref && selectedSeason == season.ref.itemId) {
                     val page = result.value
                     episodes = (if (reset) page.items else episodes + page.items).distinctBy { key(it.ref) }
                     episodesCursor = page.nextCursor; episodesProblem = pageProblem(page.state, page.nextCursor != null)
                 }
-                is MediaReadResult.Failure -> if (result.scope == repository.scope) {
+                is MediaReadResult.Failure -> if (result.scope == repository.scope && detailRef == ref && selectedSeason == season.ref.itemId) {
                     if (result.error.invalidatesVisibleData()) { episodes = emptyList(); episodesCursor = null }
                     episodesProblem = problem(result.error, "无法加载剧集")
                 }

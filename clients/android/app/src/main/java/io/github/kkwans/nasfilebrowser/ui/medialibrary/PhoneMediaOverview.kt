@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.Constraints
                 withStyle(SpanStyle(color = secondary)) { append(if (expanded) "收起" else "更多") }
             }
         }
-        Text(value, style = style, modifier = Modifier.fillMaxWidth().then(
+        Text(value, style = style, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxWidth().then(
             if (overflowing) Modifier.clickable(role = Role.Button, onClickLabel = if (expanded) "收起简介" else "展开简介", onClick = toggle) else Modifier))
     }
 }

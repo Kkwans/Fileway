@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.serverTime
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
@@ -60,10 +61,76 @@ internal fun PhoneMediaScanHistory(
             }
         } finally { busy = false }
     }
-    LaunchedEffect(repository, libraryId, reviewScanId) {
-        if (reviewScanId == null) load()
+    val dualPane = LocalFilewayWindowLayout.current.useDualPane
+    LaunchedEffect(repository, libraryId, reviewScanId, dualPane) {
+        if (reviewScanId == null || dualPane) load()
     }
-    if (reviewScanId != null) {
+    LaunchedEffect(dualPane, scans, reviewScanId) {
+        if (dualPane && reviewScanId == null && scans.isNotEmpty()) {
+            onSelect(scans.first().id)
+        }
+    }
+    if (dualPane) {
+        BackHandler(onBack = onBack)
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            FilewayTopAppBar("扫描记录", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack, actions = {
+                TextButton(onClick = { scope.launch { load() } }, enabled = !busy) { Text("刷新") }
+            })
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                if (busy) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
+            }
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    modifier = Modifier.weight(0.32f).fillMaxHeight(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (problem != null) item(key = "problem") {
+                        MediaProblemCard(MediaProblem("无法读取扫描记录", providerProblem(problem!!), "刷新"), { scope.launch { load() } })
+                    }
+                    if (!busy && problem == null && scans.isEmpty()) item(key = "empty") {
+                        PhoneMediaEmptyState(R.drawable.ic_search, "暂无扫描记录", "在媒体库页面发起扫描后，这里会完整记录每次扫描的时间、耗时与匹配结果。")
+                    }
+                    items(scans, key = { it.id }) { scan ->
+                        ScanHistoryCard(scan = scan, selected = scan.id == reviewScanId, onClick = { onSelect(scan.id) })
+                    }
+                    if (next != null) item(key = "more") {
+                        TextButton(
+                            onClick = { val cursor = next; scope.launch { load(cursor) } },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        ) { Text("加载更多记录") }
+                    }
+                }
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                Box(Modifier.weight(0.68f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    val activeScanId = reviewScanId ?: scans.firstOrNull()?.id
+                    if (activeScanId != null) {
+                        PhoneMediaScanProgress(
+                            repository = repository,
+                            libraryId = libraryId,
+                            scanId = activeScanId,
+                            onBack = onBack,
+                            onHistory = { onSelect(null) },
+                            onReviewItem = onReviewItem,
+                            onCatalogChanged = onCatalogChanged,
+                            reviewInitiallyOpen = reviewInitiallyOpen,
+                            onBrowse = onBrowse,
+                            embedded = true,
+                        )
+                    } else if (!busy) {
+                        PhoneMediaEmptyState(R.drawable.ic_search, "选择一次扫描记录", "在左侧选择任意扫描任务，查看识别结果、文件变化与待确认条目。")
+                    }
+                }
+            }
+        }
+    } else if (reviewScanId != null) {
         PhoneMediaScanProgress(
             repository = repository,
             libraryId = libraryId,
@@ -98,7 +165,7 @@ internal fun PhoneMediaScanHistory(
 }
 
 @Composable
-private fun ScanHistoryCard(scan: MediaScan, onClick: () -> Unit) {
+private fun ScanHistoryCard(scan: MediaScan, selected: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val (statusText, statusColor) = scanStatusBadge(scan.status)
     val timeText = when {
@@ -110,8 +177,11 @@ private fun ScanHistoryCard(scan: MediaScan, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = colors.surface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+        color = if (selected) colors.primaryContainer.copy(alpha = 0.28f) else colors.surface,
+        border = BorderStroke(
+            if (selected) 1.dp else 0.5.dp,
+            if (selected) colors.primary.copy(alpha = 0.65f) else colors.outlineVariant.copy(alpha = 0.6f),
+        ),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -221,6 +291,7 @@ private fun PhoneMediaScanProgress(
     onCatalogChanged: () -> Unit,
     reviewInitiallyOpen: Boolean = false,
     onBrowse: () -> Unit,
+    embedded: Boolean = false,
 ) {
     var scan by remember(repository, scanId) { mutableStateOf<MediaScan?>(null) }
     var metadata by remember(repository, scanId) { mutableStateOf<MediaMetadataJob?>(null) }
@@ -389,7 +460,7 @@ private fun PhoneMediaScanProgress(
     val recognizing = metadata?.status in activeScanStates
     val resultTitle = if (scan?.status == MediaScanStatus.COMPLETED && !recognizing) "扫描结果" else "扫描进度"
     val anyLoading = busy || changing || resultLoading || fileLoading || paging
-    ScanHistoryPage(resultTitle, onBack, refresh = { refresh++ }, busy = anyLoading) {
+    ScanHistoryPage(resultTitle, onBack, refresh = { refresh++ }, busy = anyLoading, embedded = embedded) {
         if (retrying) item(key = "reconnecting") {
             Text("正在重新获取扫描进度", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -758,13 +829,16 @@ private fun ScanHistoryPage(
     onBack: () -> Unit,
     refresh: () -> Unit,
     busy: Boolean,
+    embedded: Boolean = false,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    if (!embedded) BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        FilewayTopAppBar(title, leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack, actions = {
-            TextButton(onClick = refresh, enabled = !busy) { Text("刷新") }
-        })
+        if (!embedded) {
+            FilewayTopAppBar(title, leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack, actions = {
+                TextButton(onClick = refresh, enabled = !busy) { Text("刷新") }
+            })
+        }
         Box(Modifier.fillMaxWidth().height(2.dp)) {
             if (busy) {
                 LinearProgressIndicator(
@@ -776,8 +850,8 @@ private fun ScanHistoryPage(
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
+                Modifier.widthIn(max = if (embedded) 760.dp else 640.dp).fillMaxWidth(),
+                contentPadding = PaddingValues(if (embedded) 24.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = content,
             )

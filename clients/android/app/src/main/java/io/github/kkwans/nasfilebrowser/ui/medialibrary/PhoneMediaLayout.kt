@@ -26,6 +26,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayHazeState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.FileOperationWindowMotion
@@ -48,19 +54,28 @@ internal fun PhoneMediaTheme(content: @Composable () -> Unit) {
 private fun MediaCanvasTheme(content: @Composable () -> Unit) {
     val inherited = MaterialTheme.colorScheme
     val font = rememberPhoneMediaFont()
-    CompositionLocalProvider(LocalPhoneMediaFont provides font, LocalFileOperationWindowMotion provides FileOperationWindowMotion(
-        R.style.MediaSheetWindowAnimation, R.style.MediaDialogWindowAnimation)) {
-    MaterialTheme(
-        colorScheme = if (inherited.background.luminance() > .5f) inherited.copy(
-            background = Color.White, onBackground = Color(0xFF151515), surface = Color.White, onSurface = Color(0xFF151515),
-            onSurfaceVariant = Color(0xFF767676), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F7F7),
-            surfaceContainer = Color(0xFFF3F3F3), surfaceContainerHigh = Color(0xFFEFEFEF), surfaceContainerHighest = Color(0xFFE8E8E8),
-            secondaryContainer = Color(0xFFF3F3F3), onSecondaryContainer = Color(0xFF767676), outlineVariant = Color(0xFFE7E7E7),
-        ) else inherited.copy(background = Color(0xFF101115), surface = Color(0xFF191A20), onSurfaceVariant = Color(0xFFB8BAC4)),
-        typography = PhoneMediaTypography,
-        shapes = MaterialTheme.shapes,
-        content = content,
+    val targetColors = if (inherited.background.luminance() > .5f) inherited.copy(
+        background = Color.White, onBackground = Color(0xFF151515), surface = Color.White, onSurface = Color(0xFF151515),
+        onSurfaceVariant = Color(0xFF767676), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F7F7),
+        surfaceContainer = Color(0xFFF3F3F3), surfaceContainerHigh = Color(0xFFEFEFEF), surfaceContainerHighest = Color(0xFFE8E8E8),
+        secondaryContainer = Color(0xFFF3F3F3), onSecondaryContainer = Color(0xFF767676), outlineVariant = Color(0xFFE7E7E7),
+    ) else inherited.copy(
+        background = Color(0xFF101115), onBackground = Color(0xFFF2F3F7),
+        surface = Color(0xFF191A20), onSurface = Color(0xFFF2F3F7),
+        onSurfaceVariant = Color(0xFFB8BAC4),
     )
+    CompositionLocalProvider(
+        LocalPhoneMediaFont provides font,
+        LocalFileOperationWindowMotion provides FileOperationWindowMotion(
+            R.style.MediaSheetWindowAnimation, R.style.MediaDialogWindowAnimation),
+    ) {
+        MaterialTheme(
+            colorScheme = targetColors,
+            typography = PhoneMediaTypography,
+            shapes = MaterialTheme.shapes,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides targetColors.onBackground, content = content)
+        }
     }
 }
 
@@ -85,41 +100,77 @@ internal val LocalMediaLandscapeNavigation = androidx.compose.runtime.staticComp
 
 @Composable
 internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, collapse: Float = 0f,
+    hazeState: HazeState? = LocalFilewayHazeState.current,
     actions: @Composable RowScope.(Color) -> Unit = {}) {
     val statusIcons = LocalFilewayLightStatusIconsOwner.current
     val owner = remember { Any() }
     SideEffect { statusIcons(owner, true) }
     DisposableEffect(owner) { onDispose { statusIcons(owner, null) } }
     val foreground = Color.White
-    val base = Color(0xFF101115)
-    val shade = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
-        base.copy(alpha = .75f + .25f * collapse), base.copy(alpha = .02f + .98f * collapse)))
-    Row(Modifier.fillMaxWidth().then(if (overlay) Modifier.background(shade) else Modifier.background(base))
-        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-        .padding(horizontal = 20.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (nav.showSourceSwitcher) {
-            PhoneMediaServiceSourceCapsule(nav.activeSource, nav.onSelectSource, onDarkBackdrop = true, compact = true)
-            Spacer(Modifier.width(24.dp))
+    val base = Color(0xFF101218)
+    val useGlass = overlay && collapse > 0.08f && hazeState != null
+    val barStyle = remember(collapse) {
+        val tint = base.copy(alpha = (0.76f * collapse).coerceIn(0f, 0.80f))
+        val fallback = base.copy(alpha = (0.92f * collapse).coerceIn(0f, 0.94f))
+        HazeBlurStyle {
+            blurRadius(28.dp)
+            noiseFactor(0.03f)
+            backgroundColor(fallback)
+            colorEffects(listOf(HazeColorEffect.tint(tint)))
+            fallbackColorEffect(HazeColorEffect.tint(fallback))
         }
-        Row(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            mediaDestinations.forEach { destination ->
-                val selected = nav.selected == destination.id
-                val tint = androidx.compose.animation.animateColorAsState(
-                    if (selected) foreground else foreground.copy(alpha = .72f), label = "mediaTab").value
-                Column(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                    .selectable(selected, role = Role.Tab, onClick = { nav.onSelect(destination.id) })
-                    .padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    Text(destination.label, style = phoneMediaTextStyle(16, 22, if (selected) FontWeight.Bold else FontWeight.Medium),
-                        color = tint, maxLines = 1)
-                    Spacer(Modifier.height(5.dp))
-                    Box(Modifier.width(18.dp).height(3.dp).background(if (selected) foreground else Color.Transparent,
-                        RoundedCornerShape(2.dp)))
+    }
+    val scrim = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+        Color.Black.copy(alpha = 0.44f * (1f - collapse * 0.6f)),
+        Color.Transparent,
+    ))
+    val barModifier = when {
+        !overlay -> Modifier.background(base)
+        useGlass -> Modifier.hazeBlur(HazeInput.Sources(hazeState!!), barStyle)
+        else -> Modifier.background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                base.copy(alpha = 0.78f * collapse),
+                base.copy(alpha = 0.88f * collapse),
+            ))
+        ).background(scrim)
+    }
+    Column(Modifier.fillMaxWidth().then(barModifier)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 24.dp).heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (nav.showSourceSwitcher) {
+                PhoneMediaServiceSourceCapsule(nav.activeSource, nav.onSelectSource, onDarkBackdrop = true, compact = true)
+                Spacer(Modifier.width(24.dp))
+            }
+            Row(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                mediaDestinations.forEach { destination ->
+                    val selected = nav.selected == destination.id
+                    val tint = androidx.compose.animation.animateColorAsState(
+                        if (selected) foreground else foreground.copy(alpha = .72f), label = "mediaTab").value
+                    Column(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .selectable(selected, role = Role.Tab, onClick = { nav.onSelect(destination.id) })
+                        .padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Text(destination.label, style = phoneMediaTextStyle(16, 22, if (selected) FontWeight.Bold else FontWeight.Medium),
+                            color = tint, maxLines = 1)
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.width(18.dp).height(3.dp).background(if (selected) foreground else Color.Transparent,
+                            RoundedCornerShape(2.dp)))
+                    }
                 }
             }
+            actions(foreground)
+            IconButton(nav.onExit) { FilewayIcon(Art.drawable.fileway_ic_close, "退出影视中心", Modifier.size(20.dp), foreground) }
         }
-        actions(foreground)
-        IconButton(nav.onExit) { FilewayIcon(Art.drawable.fileway_ic_close, "退出影视中心", Modifier.size(20.dp), foreground) }
+        if (!overlay || collapse > 0.08f) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = Color.White.copy(alpha = if (overlay) 0.14f * collapse else 0.10f),
+            )
+        }
     }
 }
 

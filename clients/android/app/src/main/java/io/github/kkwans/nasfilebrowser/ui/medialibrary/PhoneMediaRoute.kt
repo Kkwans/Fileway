@@ -1,6 +1,11 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayHazeState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -86,7 +92,13 @@ internal fun PhoneMediaRoute(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var previousLifecycle by remember { mutableStateOf(lifecycle) }
     LaunchedEffect(lifecycle) {
-        if (phoneMediaRefreshOnResume(previousLifecycle, lifecycle)) route.refreshHome()
+        if (phoneMediaRefreshOnResume(previousLifecycle, lifecycle)) {
+            route.refreshHome()
+            if (route.detail != null) {
+                route.loadDetail()
+                if (route.selectedSeason != null) route.loadEpisodes(reset = true)
+            }
+        }
         previousLifecycle = lifecycle
     }
     val binding = remember(session, repository) { MediaArtworkBinding(session, repository) }
@@ -106,15 +118,20 @@ internal fun PhoneMediaRoute(
     }
     var providerConfigAvailable by remember(repository) { mutableStateOf(true) }
     var ugreenConfigured by remember(repository) { mutableStateOf(false) }
+    var ugreenChecked by remember(repository) { mutableStateOf(false) }
     val canManageSession = session.api.identity.deviceSessionId.isEmpty()
     LaunchedEffect(repository) {
         val status = repository.providerStatus()
         if (status is MediaReadResult.Success) providerConfigAvailable = status.value.credentialStoreAvailable
     }
     LaunchedEffect(repository) {
-        val ugreen = repository.ugreenConnection()
-        if (ugreen is MediaReadResult.Success && ugreen.scope == repository.scope) {
-            ugreenConfigured = ugreen.value.configured
+        try {
+            val ugreen = repository.ugreenConnection()
+            if (ugreen is MediaReadResult.Success && ugreen.scope == repository.scope) {
+                ugreenConfigured = ugreen.value.configured
+            }
+        } finally {
+            ugreenChecked = true
         }
     }
     val activeServiceSource = if (ugreenConfigured) display.activeServiceSource else PhoneMediaServiceSource.FILEWAY
@@ -664,7 +681,13 @@ internal fun PhoneMediaRoute(
         } else openLibraryManager(id)
     }
     val activeFont = if (display.useStandardFont) standardPhoneMediaFont() else androidx.compose.ui.text.font.FontFamily.Default
-    CompositionLocalProvider(LocalMediaArtworkBinding provides binding, LocalPhoneMediaFont provides activeFont) {
+    val mediaHazeState = rememberHazeState()
+    CompositionLocalProvider(
+        LocalMediaArtworkBinding provides binding,
+        LocalPhoneMediaFont provides activeFont,
+        LocalFilewayHazeState provides mediaHazeState,
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+    ) {
         MaterialTheme(
             colorScheme = MaterialTheme.colorScheme,
             typography = PhoneMediaTypography,
@@ -675,7 +698,7 @@ internal fun PhoneMediaRoute(
         } else {
             MaterialTheme.colorScheme.background
         }
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.fillMaxSize().hazeSource(mediaHazeState).background(MaterialTheme.colorScheme.background)) {
         val safe = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val settingsSafe = Modifier.fillMaxSize().background(settingsCanvas).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
@@ -837,7 +860,14 @@ internal fun PhoneMediaRoute(
                         continueCount = watching.items.size,
                         downloadCount = downloads.state.collectAsStateWithLifecycle().value.items.count { it.mediaLibraryId.isNotBlank() })
                 }
-               } else if (activeServiceSource == PhoneMediaServiceSource.UGREEN) {
+               } else if (!ugreenChecked && display.activeServiceSource == PhoneMediaServiceSource.UGREEN) {
+                Box(contentModifier.background(MaterialTheme.colorScheme.background))
+               } else Crossfade(
+                   targetState = activeServiceSource,
+                   animationSpec = tween(220),
+                   label = "mediaSourceSwitch",
+               ) { currentServiceSource ->
+               if (currentServiceSource == PhoneMediaServiceSource.UGREEN) {
                 Column(contentModifier) {
                     PhoneMediaUGreenScreen(
                         session = session,
@@ -916,6 +946,7 @@ internal fun PhoneMediaRoute(
             ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
                 onLibrary = { selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
                 showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource)
+               }
                }
             }
         }

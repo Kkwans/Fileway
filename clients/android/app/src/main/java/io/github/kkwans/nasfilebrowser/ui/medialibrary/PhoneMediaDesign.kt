@@ -1,7 +1,9 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -236,17 +238,20 @@ internal fun phoneMediaSelectedNavigationIcon(resource: Int): Int = when (resour
 /** Page chrome consumes the same native type/icon roles as the contents, rather than the file browser's roles. */
 @Composable internal fun PhoneMediaTopAppBar(title: String, subtitle: String? = null, leadingIcon: Int?,
     leadingDescription: String = "", onLeadingClick: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-        .heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (leadingIcon != null && onLeadingClick != null) IconButton(onLeadingClick, Modifier.size(48.dp)) {
-            PhoneMediaIcon(leadingIcon, leadingDescription, Modifier.size(24.dp))
-        } else Spacer(Modifier.width(19.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-            Text(title, Modifier.semantics { heading() }, style = PhoneMediaType.pageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, style = PhoneMediaType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val ink = MaterialTheme.colorScheme.onSurface
+    CompositionLocalProvider(LocalContentColor provides ink) {
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (leadingIcon != null && onLeadingClick != null) IconButton(onLeadingClick, Modifier.size(48.dp)) {
+                PhoneMediaIcon(leadingIcon, leadingDescription, Modifier.size(24.dp), tint = ink)
+            } else Spacer(Modifier.width(19.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Text(title, Modifier.semantics { heading() }, style = PhoneMediaType.pageTitle, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!subtitle.isNullOrBlank()) Text(subtitle, style = PhoneMediaType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }
 
@@ -372,12 +377,47 @@ internal fun phoneMediaSelectedNavigationIcon(resource: Int): Int = when (resour
 }
 
 @Composable internal fun PhoneMediaEmptyState(icon: Int, title: String, description: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PhoneMediaIcon(icon, null, Modifier.size(36.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(title, style = PhoneMediaType.sectionTitle)
-        Text(description, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (actionLabel != null && onAction != null) TextButton(onAction, Modifier.heightIn(min = 48.dp)) { Text(actionLabel) }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(PhoneMediaRadius.hero),
+            color = colors.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.50f)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier.size(52.dp).background(colors.surfaceContainerHigh, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PhoneMediaIcon(icon, null, Modifier.size(26.dp), colors.onSurfaceVariant)
+                }
+                Text(
+                    title,
+                    style = PhoneMediaType.sectionTitle,
+                    color = colors.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Text(
+                    description,
+                    style = PhoneMediaType.secondary,
+                    color = colors.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                if (actionLabel != null && onAction != null) {
+                    Spacer(Modifier.height(2.dp))
+                    FilledTonalButton(onAction, Modifier.heightIn(min = 44.dp), shape = RoundedCornerShape(PhoneMediaRadius.card)) {
+                        Text(actionLabel, style = PhoneMediaType.action)
+                    }
+                }
+            }
+        }
     }
 }
