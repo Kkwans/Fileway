@@ -14,9 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -29,6 +29,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMenuItem
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -111,20 +112,38 @@ Column(Modifier.fillMaxSize()) {
             }
             items(state.items, key = { it.id }) { entry ->
                 val target = operationHistoryTarget(entry.target)
-                FilewayTaskCard(title = target.name.ifEmpty { entry.actionLabel },
-                    icon = { FilewayIcon(R.drawable.ic_history, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
-                    meta = {
-                        TaskRecordMeta(if (target.name.isEmpty()) entry.statusLabel else "${entry.actionLabel} · ${entry.statusLabel}", entry.createdAt,
-                            when (entry.status) { "failed" -> MaterialTheme.colorScheme.error; "submitted" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurfaceVariant })
-                    }, onClick = { if (selection.active) selection.toggle(entry.id) else detail = entry },
-                    onLongClick = { if (enabled) selection.start(entry.id) }, selected = entry.id in selection.ids,
-                    actions = { if (!selection.active) FilewayIconButton({ controller.deleteSelected(setOf(entry.id)) }, enabled = enabled && !state.showingPreviousFilter) {
-                        FilewayIcon(R.drawable.ic_trash, "删除记录：${target.name.ifEmpty { entry.actionLabel }}")
-                    } }) {
-                    target.parent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    if (entry.action != "trash.move" && entry.detail.isNotEmpty() && entry.detail != entry.target) Text(entry.detail, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val tone = when (entry.status) {
+                    "failed" -> TaskStatusTone.ERROR
+                    "submitted" -> TaskStatusTone.ACTIVE
+                    "succeeded", "completed" -> TaskStatusTone.SUCCESS
+                    else -> TaskStatusTone.NEUTRAL
                 }
+                val subtitleText = buildString {
+                    target.parent?.let { append(it) }
+                    if (entry.action != "trash.move" && entry.detail.isNotEmpty() && entry.detail != entry.target) {
+                        if (isNotEmpty()) append(" · ")
+                        append(entry.detail)
+                    }
+                }.takeIf { it.isNotBlank() }
+                TaskListEntryCard(
+                    title = target.name.ifEmpty { entry.actionLabel },
+                    statusLabel = if (target.name.isEmpty()) entry.statusLabel else "${entry.actionLabel} · ${entry.statusLabel}",
+                    statusTone = tone,
+                    metaText = serverTime(entry.createdAt),
+                    subtitle = subtitleText,
+                    leading = { TaskIconTray(R.drawable.ic_history, tint = taskStatusToneColor(tone)) },
+                    selected = entry.id in selection.ids,
+                    focused = useDual && detail?.id == entry.id && !selection.active,
+                    trailing = {
+                        if (!selection.active) {
+                            FilewayIconButton({ controller.deleteSelected(setOf(entry.id)) }, enabled = enabled && !state.showingPreviousFilter) {
+                                FilewayIcon(R.drawable.ic_trash, "删除记录：${target.name.ifEmpty { entry.actionLabel }}")
+                            }
+                        }
+                    },
+                    onClick = { if (selection.active) selection.toggle(entry.id) else detail = entry },
+                    onLongClick = { if (enabled) selection.start(entry.id) },
+                )
             }
             if (state.nextCursor.isNotEmpty() && !state.showingPreviousFilter) item {
                 FilewayTextButton({ controller.refresh(more = true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
@@ -147,42 +166,55 @@ Column(Modifier.fillMaxSize()) {
             detailPane = {
                 val activeEntry = detail
                 if (activeEntry != null) {
-                    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
-                        Column(Modifier.widthIn(max = 600.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("操作记录详情", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                FilewayIconButton({ detail = null }) { FilewayIcon(R.drawable.ic_close, "关闭详情") }
-                            }
-                            HorizontalDivider()
-                            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("${activeEntry.actionLabel} · ${activeEntry.statusLabel}", style = MaterialTheme.typography.titleMedium)
-                                SelectionContainer {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        if (activeEntry.target.isNotBlank()) FileOperationLocation("位置", activeEntry.target, showBasename = false)
-                                        if (activeEntry.detail.isNotEmpty() && activeEntry.detail != activeEntry.target) Text(activeEntry.detail, style = MaterialTheme.typography.bodySmall)
-                                        DetailMetadata("操作时间", historyTime(activeEntry.createdAt))
+                    val target = operationHistoryTarget(activeEntry.target)
+                    val tone = when (activeEntry.status) {
+                        "failed" -> TaskStatusTone.ERROR
+                        "submitted" -> TaskStatusTone.ACTIVE
+                        "succeeded", "completed" -> TaskStatusTone.SUCCESS
+                        else -> TaskStatusTone.NEUTRAL
+                    }
+                    TaskDetailStage(
+                        headerTitle = "操作记录详情",
+                        itemTitle = target.name.ifEmpty { activeEntry.actionLabel },
+                        statusLabel = "${activeEntry.actionLabel} · ${activeEntry.statusLabel}",
+                        statusTone = tone,
+                        icon = R.drawable.ic_history,
+                        onClose = { detail = null },
+                        metrics = listOf(
+                            TaskDetailMetric("操作动作", activeEntry.actionLabel),
+                            TaskDetailMetric("操作时间", historyTime(activeEntry.createdAt)),
+                        ),
+                        extraContent = {
+                            if (activeEntry.target.isNotBlank() || (activeEntry.detail.isNotEmpty() && activeEntry.detail != activeEntry.target)) {
+                                FilewaySettingsCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(16.dp),
+                                ) {
+                                    SelectionContainer {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (activeEntry.target.isNotBlank()) FileOperationLocation("位置", activeEntry.target, showBasename = false)
+                                            if (activeEntry.detail.isNotEmpty() && activeEntry.detail != activeEntry.target) {
+                                                Text(activeEntry.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilewaySheetActions(listOf(FilewayMenuEntry("delete", "删除记录", R.drawable.ic_trash, enabled = enabled, destructive = true))) {
-                                    controller.deleteSelected(setOf(activeEntry.id)); detail = null
-                                }
-                            }
-                        }
-                    }
+                        },
+                        footerActions = listOf(FilewayMenuEntry("delete", "删除记录", R.drawable.ic_trash, enabled = enabled, destructive = true)),
+                        onAction = {
+                            controller.deleteSelected(setOf(activeEntry.id))
+                            detail = null
+                        },
+                    )
                 } else {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(Modifier.widthIn(max = 460.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        FilewayIcon(R.drawable.ic_history, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
+                                TaskIconTray(R.drawable.ic_history, size = 48.dp, iconSize = 24.dp)
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("操作历史概览", style = MaterialTheme.typography.titleLarge)
-                                    Text("当前共 ${state.total} 条记录 · 点选左侧条目查看详情", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("操作历史概览", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+                                    Text("当前共 ${state.total} 条记录 · 点选左侧条目查看详情", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             FilewayOutlinedButton({ controller.refresh() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("刷新操作历史") }

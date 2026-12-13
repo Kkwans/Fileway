@@ -1,19 +1,38 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TaskCenterSection
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -50,11 +69,34 @@ internal val LocalTaskHeaderSection = staticCompositionLocalOf<Any> { TaskCenter
         val parentActive = LocalFilewayPageActive.current
         CompositionLocalProvider(LocalTaskHeaders provides headers) {
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            FilewayPageHeader("任务中心", actions = { headers.actions[TaskCenterSection.entries[pager.currentPage]]?.invoke(this) })
             val tabLabels = TaskCenterSection.entries.map { it.label }
             if (LocalFilewayWindowLayout.current.useNavigationRail) {
-                FilewayCompactPagerTabs(pager, tabLabels)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        text = "任务中心",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                    )
+                    FilewayCompactPagerTabs(pager, tabLabels)
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        headers.actions[TaskCenterSection.entries[pager.currentPage]]?.invoke(this)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             } else {
+                FilewayPageHeader("任务中心", actions = { headers.actions[TaskCenterSection.entries[pager.currentPage]]?.invoke(this) })
                 FilewayPagerTabs(pager, tabLabels)
             }
             androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
@@ -105,5 +147,436 @@ internal val LocalTaskHeaderSection = staticCompositionLocalOf<Any> { TaskCenter
         Text("连接服务器后查看后台任务", style = MaterialTheme.typography.titleMedium)
         Text("后台任务属于当前服务器和账号。连接后可查看进度、详情与处理结果。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilewayButton(onConnect) { Text("连接服务器") }
+    }
+}
+
+internal enum class TaskStatusTone { ACTIVE, SUCCESS, WARNING, ERROR, NEUTRAL }
+
+@Composable
+internal fun taskStatusToneColor(tone: TaskStatusTone): Color = when (tone) {
+    TaskStatusTone.ACTIVE -> MaterialTheme.colorScheme.primary
+    TaskStatusTone.SUCCESS -> if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFF15803D) else Color(0xFF4ADE80)
+    TaskStatusTone.WARNING -> if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFFB45309) else Color(0xFFFBBF24)
+    TaskStatusTone.ERROR -> MaterialTheme.colorScheme.error
+    TaskStatusTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+@Composable
+internal fun TaskStatusPill(label: String, tone: TaskStatusTone, modifier: Modifier = Modifier) {
+    val ink = taskStatusToneColor(tone)
+    val bgAlpha = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) 0.11f else 0.18f
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = ink.copy(alpha = bgAlpha),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun TaskFilterPillBar(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { option ->
+                val active = option == selected
+                Surface(
+                    onClick = { onSelect(option) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
+                    border = if (active) BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
+                    else BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+                ) {
+                    Text(
+                        text = option,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            content = trailing,
+        )
+    }
+}
+
+@Composable
+internal fun TaskListEntryCard(
+    title: String,
+    statusLabel: String,
+    statusTone: TaskStatusTone,
+    metaText: String,
+    leading: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    focused: Boolean = false,
+    progressFraction: Float? = null,
+    progressIndeterminate: Boolean = false,
+    progressLabel: String? = null,
+    errorText: String? = null,
+    subtitle: String? = null,
+    trailing: @Composable () -> Unit = {},
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onDoubleClick: (() -> Unit)? = null,
+    longClickLabel: String = "多选任务",
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    val selectionColors = filewaySelectionColors(
+        selected = selected,
+        focused = focused,
+        unselectedColor = colors.surfaceContainerLow,
+    )
+    val border = selectionColors.border ?: if (!selected && !focused) {
+        BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (colors.background.luminance() > 0.5f) 0.55f else 0.32f))
+    } else null
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick,
+                        onDoubleClick = onDoubleClick,
+                        onLongClickLabel = if (onLongClick != null) longClickLabel else null,
+                    )
+                } else Modifier,
+            )
+            .semantics {
+                this.selected = selected || focused
+                if (onDoubleClick != null) {
+                    customActions = listOf(CustomAccessibilityAction("打开") { onDoubleClick(); true })
+                }
+            },
+        shape = shape,
+        color = selectionColors.containerColor,
+        border = border,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { leading() }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TaskStatusPill(statusLabel, statusTone)
+                        Text(
+                            text = metaText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Box(Modifier.wrapContentSize(), contentAlignment = Alignment.Center) { trailing() }
+            }
+            if (progressIndeterminate || progressFraction != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!progressLabel.isNullOrBlank()) {
+                        Text(
+                            text = progressLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (progressIndeterminate) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        )
+                    } else if (progressFraction != null) {
+                        LinearProgressIndicator(
+                            progress = { progressFraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                    }
+                }
+            }
+            if (!errorText.isNullOrBlank()) {
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskIconTray(
+    icon: Int,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 22.dp,
+) {
+    val bgAlpha = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) 0.10f else 0.16f
+    Surface(
+        modifier = Modifier.size(size),
+        shape = RoundedCornerShape(12.dp),
+        color = tint.copy(alpha = bgAlpha),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            FilewayIcon(icon, null, Modifier.size(iconSize), tint = tint)
+        }
+    }
+}
+
+internal data class TaskDetailMetric(val label: String, val value: String)
+
+@Composable
+internal fun TaskDetailStage(
+    headerTitle: String,
+    itemTitle: String,
+    statusLabel: String,
+    statusTone: TaskStatusTone,
+    icon: Int,
+    onClose: () -> Unit,
+    metrics: List<TaskDetailMetric>,
+    modifier: Modifier = Modifier,
+    progressFraction: Float? = null,
+    progressIndeterminate: Boolean = false,
+    progressHeadline: String? = null,
+    errorText: String? = null,
+    extraContent: @Composable ColumnScope.() -> Unit = {},
+    footerActions: List<FilewayMenuEntry> = emptyList(),
+    onAction: (String) -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    val toneColor = taskStatusToneColor(statusTone)
+    Box(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(headerTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+                FilewayIconButton(onClose) { FilewayIcon(R.drawable.ic_close, "关闭详情") }
+            }
+            Column(
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                FilewaySettingsCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(18.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            TaskIconTray(icon = icon, tint = toneColor, size = 56.dp, iconSize = 28.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = itemTitle,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    TaskStatusPill(statusLabel, statusTone)
+                                    if (!progressHeadline.isNullOrBlank()) {
+                                        Text(
+                                            text = progressHeadline,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (progressIndeterminate) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                            )
+                        } else if (progressFraction != null) {
+                            LinearProgressIndicator(
+                                progress = { progressFraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                                gapSize = 0.dp,
+                                drawStopIndicator = {},
+                            )
+                        }
+                    }
+                }
+
+                if (metrics.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        metrics.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { metric ->
+                                    FilewaySettingsCard(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = metric.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = metric.value,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                                color = colors.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!errorText.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.error.copy(alpha = if (colors.background.luminance() > 0.5f) 0.08f else 0.14f),
+                        border = BorderStroke(0.5.dp, colors.error.copy(alpha = 0.35f)),
+                    ) {
+                        Text(
+                            text = errorText,
+                            modifier = Modifier.padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                        )
+                    }
+                }
+
+                extraContent()
+            }
+
+            if (footerActions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilewaySheetActions(footerActions, onAction = onAction)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskOverviewMetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+    FilewaySettingsCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

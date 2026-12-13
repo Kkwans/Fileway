@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,12 +20,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,8 +39,15 @@ import io.github.kkwans.nasfilebrowser.data.MediaAccountScope
 import io.github.kkwans.nasfilebrowser.download.*
 import io.github.kkwans.nasfilebrowser.ui.FileOperationSheet
 import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
+import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import io.github.kkwans.nasfilebrowser.ui.downloadDirectoryLabel
 import io.github.kkwans.nasfilebrowser.ui.readableSize
 import java.io.File
@@ -86,37 +98,91 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
     val records = all.filter { it.complete == completed }
     val works = records.groupBy { it.mediaWorkKey }.toList()
     val selected = records.filter { it.id in selection }
+    val totalCachedBytes = remember(all) { all.sumOf { it.downloaded.coerceAtLeast(0L) } }
+    val totalWorksCount = remember(all) { all.groupBy { it.mediaWorkKey }.size }
+    var selectedSeasonId by rememberSaveable(openedWork, completed) { mutableStateOf<String?>(null) }
     LaunchedEffect(records.map { it.id }) { selection = selection.intersect(records.map { it.id }.toSet()) }
     fun choose(item: DownloadRecord) { selection = if (item.id in selection) selection - item.id else selection + item.id }
-    fun androidx.compose.foundation.lazy.LazyListScope.episodeItems(entries: List<DownloadRecord>, showTitle: Boolean) {
+    fun androidx.compose.foundation.lazy.LazyListScope.episodeItems(entries: List<DownloadRecord>, showBanner: Boolean) {
         val prefix = entries.first().mediaWorkKey
         val seasons = entries.groupBy { it.mediaSeasonId }.values.sortedBy { mediaDownloadSeasonNumber(it.first()) ?: Long.MAX_VALUE }
-        if (showTitle) item(key = "title/$prefix") {
-            Text(entries.first().mediaWorkTitle.ifBlank { "影视下载" }, Modifier.padding(horizontal = 23.dp, vertical = 8.dp),
-                style = PhoneMediaType.sectionTitle)
+        val filteredSeasons = if (selectedSeasonId != null && seasons.any { it.first().mediaSeasonId == selectedSeasonId }) {
+            seasons.filter { it.first().mediaSeasonId == selectedSeasonId }
+        } else seasons
+        if (showBanner) {
+            item(key = "banner/$prefix") {
+                MediaDownloadStageBanner(
+                    entries = entries,
+                    busy = state.busy,
+                    onPlayOffline = {
+                        val target = sortMediaDownloadEntriesForPlayback(entries).firstOrNull {
+                            it.localUri.isNotBlank() && (it.complete || it.downloaded > 0)
+                        }
+                        if (target != null) onOpen(target)
+                    },
+                    onPauseAll = { controller.batch(entries.filter { it.active }, "pause") },
+                    onResumeAll = { controller.batch(entries.filter { !it.complete && !it.active }, "resume") },
+                )
+            }
         }
-        item(key = "count/$prefix") {
-            Text("${entries.size} 项 · 按季、集数排列", Modifier.padding(horizontal = 23.dp, vertical = 8.dp),
-                style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (seasons.size > 1) {
+            item(key = "season-filter/$prefix") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "season-all") {
+                        MediaSeasonFilterPill(
+                            label = "全部季 (${entries.size})",
+                            selected = selectedSeasonId == null,
+                            onClick = { selectedSeasonId = null },
+                        )
+                    }
+                    items(seasons, key = { "pill/${it.first().mediaSeasonId}" }) { season ->
+                        val sId = season.first().mediaSeasonId
+                        val label = mediaDownloadSeasonLabel(season.first()) ?: "其他集数"
+                        MediaSeasonFilterPill(
+                            label = "$label (${season.size})",
+                            selected = selectedSeasonId == sId,
+                            onClick = { selectedSeasonId = sId },
+                        )
+                    }
+                }
+            }
         }
-        seasons.forEach { season ->
+        filteredSeasons.forEach { season ->
             val sorted = season.sortedWith(compareBy<DownloadRecord> {
                 it.mediaEpisodeNumber.takeIf { number -> number > 0 } ?: Long.MAX_VALUE
             }.thenBy { it.createdAt })
-            if (season.first().mediaSeasonId.isNotBlank()) item(key = "season/$prefix/${season.first().mediaSeasonId}") {
-                Text(mediaDownloadSeasonLabel(season.first()) ?: "其他集数",
-                    Modifier.padding(start = 23.dp, end = 23.dp, top = 12.dp, bottom = 4.dp), style = PhoneMediaType.itemTitle)
+            if (season.first().mediaSeasonId.isNotBlank() && seasons.size == 1) {
+                item(key = "season/$prefix/${season.first().mediaSeasonId}") {
+                    Text(
+                        mediaDownloadSeasonLabel(season.first()) ?: "其他集数",
+                        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
+                        style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
             }
             items(sorted, key = { "entry/${it.id}" }) { item ->
-                MediaDownloadEntry(item, selecting, item.id in selection, state.busy, state.speeds[item.id],
-                    onSelect = { choose(item) }, onOpen = { onOpen(item) }, onMenu = { menu = item.id },
-                    onPause = { controller.pause(item) }, onResume = { controller.resume(item) })
+                MediaDownloadEntry(
+                    item = item,
+                    selecting = selecting,
+                    selected = item.id in selection,
+                    busy = state.busy,
+                    speed = state.speeds[item.id],
+                    onSelect = { choose(item) },
+                    onOpen = { onOpen(item) },
+                    onMenu = { menu = item.id },
+                    onPause = { controller.pause(item) },
+                    onResume = { controller.resume(item) },
+                )
             }
         }
     }
     @Composable fun entries(entries: List<DownloadRecord>) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-            episodeItems(entries, showTitle = true)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            episodeItems(entries, showBanner = true)
         }
     }
     fun leave() {
@@ -127,60 +193,142 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
         }
     }
     androidx.activity.compose.BackHandler(enabled = menu == null && deletion == null && !directory && (selecting || openedWork != null)) { leave() }
+    val windowLayout = LocalFilewayWindowLayout.current
+    val dual = LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
     Box(modifier.background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             PhoneMediaTopAppBar("我的下载", leadingIcon = R.drawable.media_ic_caret_left, leadingDescription = "返回", onLeadingClick = ::leave) {
-                TextButton({ selecting = !selecting; selection = emptySet() }, enabled = records.isNotEmpty() && !state.busy) { Text(if (selecting) "完成" else "选择") }
+                TextButton({ selecting = !selecting; selection = emptySet() }, enabled = records.isNotEmpty() && !state.busy) {
+                    Text(if (selecting) "完成" else "选择")
+                }
                 IconButton({ directory = true }) { PhoneMediaIcon(R.drawable.media_ic_folder_simple, "下载目录") }
             }
-            Row(Modifier.fillMaxWidth()) {
-                listOf(false to "下载中", true to "已下载").forEach { (value, label) ->
-                    Column(Modifier.weight(1f).clickable { completed = value; selecting = false; selection = emptySet(); openedWork = null }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(label, Modifier.padding(vertical = 14.dp), style = PhoneMediaType.itemTitle,
-                            color = if (completed == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Box(Modifier.width(20.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(
-                            if (completed == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.background))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                ) {
+                    Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(false to "下载中", true to "已下载").forEach { (value, label) ->
+                            val active = completed == value
+                            val count = all.count { it.complete == value }
+                            Surface(
+                                onClick = {
+                                    completed = value
+                                    selecting = false
+                                    selection = emptySet()
+                                    openedWork = null
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (active) 1.dp else 0.dp,
+                            ) {
+                                Text(
+                                    text = "$label ($count)",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    style = PhoneMediaType.badge.copy(
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (all.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Text(
+                            text = "共 $totalWorksCount 部 · ${readableSize(totalCachedBytes)}",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (selecting) LazyRow(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 12.dp)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            if (selecting) LazyRow(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 16.dp)) {
                 item { TextButton({ selection = if (selected.size == records.size) emptySet() else records.map { it.id }.toSet() }, enabled = !state.busy) { Text("${if (selected.size == records.size) "取消全选" else "全选"} (${selected.size})") } }
                 item { TextButton({ controller.batch(selected.filter { it.active }, "pause") }, enabled = !state.busy && selected.any { it.active }) { Text("暂停") } }
                 item { TextButton({ controller.batch(selected.filter { !it.active && !it.complete }, "resume") }, enabled = !state.busy && selected.any { !it.active && !it.complete }) { Text("继续") } }
                 item { TextButton({ deletion = selected }, enabled = !state.busy && selected.isNotEmpty()) { Text("删除本机下载", color = MaterialTheme.colorScheme.error) } }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
-                val dual = maxWidth >= 840.dp && maxWidth >= (300.dp + 360.dp) * fontScale
+
+            @Composable fun WorksListPane(paneModifier: Modifier) {
+                LazyColumn(
+                    modifier = paneModifier,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (works.isEmpty()) item {
+                        MediaDownloadsEmptyStage(
+                            icon = R.drawable.media_ic_download_simple,
+                            title = if (completed) "暂无已下载内容" else "暂无下载任务",
+                            subtitle = "从影片详情选择版本或集数，下载完成后即可在这里离线观看。",
+                        )
+                    }
+                    works.forEach { (key, work) ->
+                        item(key = "work/$key") {
+                            MediaDownloadWork(
+                                entries = work,
+                                selecting = selecting,
+                                selection = selection,
+                                focused = dual && openedWork == key,
+                                expanded = !dual && openedWork == key,
+                                busy = state.busy,
+                                onClick = { openedWork = if (dual) key else if (openedWork == key) null else key },
+                                onSelect = {
+                                    selection = if (work.all { it.id in selection }) selection - work.map { it.id }.toSet()
+                                    else selection + work.map { it.id }
+                                },
+                            )
+                        }
+                        if (!dual && openedWork == key) episodeItems(work, showBanner = false)
+                    }
+                }
+            }
+
+            if (dual) {
                 LaunchedEffect(dual, works.firstOrNull()?.first) {
-                    if (dual && (openedWork == null || works.none { it.first == openedWork }) && works.isNotEmpty()) {
+                    if ((openedWork == null || works.none { it.first == openedWork }) && works.isNotEmpty()) {
                         openedWork = works.first().first
                     }
                 }
                 val expanded = works.firstOrNull { it.first == openedWork }?.second
-                Row(Modifier.fillMaxSize()) {
-                    LazyColumn(Modifier.weight(if (dual) .42f else 1f).fillMaxHeight(), contentPadding = PaddingValues(vertical = 8.dp)) {
-                        if (works.isEmpty()) item { PhoneMediaEmptyState(R.drawable.media_ic_download_simple,
-                            if (completed) "暂无已下载内容" else "暂无下载任务", "从影片详情选择版本或集数，下载后可在这里查看。") }
-                        works.forEach { (key, work) ->
-                            item(key = "work/$key") {
-                                MediaDownloadWork(work, selecting, selection, openedWork == key, state.busy,
-                                    { openedWork = if (openedWork == key) null else key },
-                                    { selection = if (work.all { it.id in selection }) selection - work.map { it.id }.toSet() else selection + work.map { it.id } })
+                val splitState = rememberFilewaySplitWorkspaceState(
+                    sceneKey = "media_downloads",
+                    spec = SplitPaneSpec(defaultRatio = 0.38f, minLeftDp = 300f, minRightDp = 360f),
+                )
+                FilewaySplitWorkspace(
+                    state = splitState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    listPane = { WorksListPane(Modifier.fillMaxSize()) },
+                    detailPane = {
+                        Box(Modifier.fillMaxSize()) {
+                            if (expanded != null) {
+                                entries(expanded)
+                            } else {
+                                MediaDownloadsEmptyStage(
+                                    icon = R.drawable.media_ic_film_reel,
+                                    title = "选择一部作品",
+                                    subtitle = "在左侧选择已缓存的影视作品，即可查看分季集数、离线播放或管理下载。",
+                                )
                             }
-                            if (!dual && openedWork == key) episodeItems(work, showTitle = false)
                         }
-                    }
-                    if (dual) {
-                        VerticalDivider(Modifier.fillMaxHeight())
-                        Box(Modifier.weight(.58f).fillMaxHeight()) {
-                            if (expanded != null) entries(expanded)
-                            else PhoneMediaEmptyState(R.drawable.media_ic_film_reel, "选择一部作品", "查看集数、播放和管理本机下载。")
-                        }
-                    }
-                }
+                    },
+                )
+            } else {
+                WorksListPane(Modifier.weight(1f).fillMaxWidth())
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
@@ -207,6 +355,163 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
 }
 
 @Composable
+private fun MediaDownloadsEmptyStage(icon: Int, title: String, subtitle: String) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 360.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(72.dp).clip(CircleShape).background(colors.primary.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier.size(50.dp).clip(CircleShape).background(colors.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PhoneMediaIcon(icon, null, Modifier.size(26.dp), tint = colors.primary)
+                }
+            }
+            Text(
+                text = title,
+                style = PhoneMediaType.sectionTitle.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = PhoneMediaType.secondary,
+                color = colors.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaSeasonFilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) colors.primaryContainer else colors.surfaceContainerLow,
+        border = if (selected) BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
+        else BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = PhoneMediaType.badge.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MediaDownloadStageBanner(
+    entries: List<DownloadRecord>,
+    busy: Boolean,
+    onPlayOffline: () -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val first = entries.first()
+    val poster = entries.firstOrNull { it.mediaPosterPath.isNotBlank() && File(it.mediaPosterPath).exists() }?.mediaPosterPath
+    val completedCount = entries.count { it.complete }
+    val totalBytes = entries.sumOf { it.expectedSize.coerceAtLeast(0L) }
+    val downloadedBytes = entries.sumOf { it.downloaded.coerceAtLeast(0L) }
+    val hasPlayable = entries.any { it.localUri.isNotBlank() && (it.complete || it.downloaded > 0) }
+    val hasActive = entries.any { it.active }
+    val hasResumable = entries.any { !it.complete && !it.active && it.status in setOf("paused", "interrupted", "failed") }
+
+    FilewaySettingsCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(18.dp),
+        contentPadding = PaddingValues(18.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(76.dp, 108.dp).clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(colors.primary.copy(alpha = 0.22f), colors.surfaceContainerHighest),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (poster != null) {
+                    AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    PhoneMediaIcon(R.drawable.media_ic_film_reel, null, Modifier.size(30.dp), tint = colors.primary.copy(alpha = 0.85f))
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },
+                    style = PhoneMediaType.sectionTitle.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "已完成 $completedCount / ${entries.size} 集 · ${readableSize(downloadedBytes)}${if (totalBytes > 0) " / ${readableSize(totalBytes)}" else ""}",
+                    style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = onPlayOffline,
+                        enabled = !busy && hasPlayable,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+                    ) {
+                        PhoneMediaIcon(R.drawable.media_ic_play_fill, null, Modifier.size(16.dp).offset(x = 1.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("继续离线播放", style = PhoneMediaType.action)
+                    }
+                    if (hasActive) {
+                        OutlinedButton(
+                            onClick = onPauseAll,
+                            enabled = !busy,
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text("全部暂停", style = PhoneMediaType.action)
+                        }
+                    } else if (hasResumable) {
+                        OutlinedButton(
+                            onClick = onResumeAll,
+                            enabled = !busy,
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text("全部继续", style = PhoneMediaType.action)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selected: Boolean, busy: Boolean, speed: Long?,
     onSelect: () -> Unit, onOpen: () -> Unit, onMenu: () -> Unit, onPause: () -> Unit, onResume: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -216,22 +521,63 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
         }
     val displayTitle = if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集"
         else item.mediaWorkTitle.ifBlank { item.name.substringBeforeLast('.') }
+    val resolution = remember(item.name) { extractMediaResolution(item.name) }
+    val poster = item.mediaPosterPath.takeIf { it.isNotBlank() && File(it).exists() }
+    val selectionColors = filewaySelectionColors(selected = selecting && selected, focused = false, unselectedColor = colors.surfaceContainerLow)
+    val border = selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (colors.background.luminance() > 0.5f) 0.55f else 0.32f))
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.surfaceContainerLow,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = selectionColors.containerColor,
+        border = border,
     ) {
         Column(Modifier.fillMaxWidth().then(interaction).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        displayTitle,
-                        style = PhoneMediaType.itemTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Box(
+                    Modifier.size(84.dp, 52.dp).clip(RoundedCornerShape(8.dp))
+                        .background(Brush.linearGradient(listOf(colors.primary.copy(alpha = 0.18f), colors.surfaceContainerHighest))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (poster != null) {
+                        AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PhoneMediaIcon(
+                            if (item.complete || item.downloaded > 0) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
+                            null,
+                            Modifier.size(13.dp).then(if (item.complete || item.downloaded > 0) Modifier.offset(x = 1.dp) else Modifier),
+                            tint = Color.White,
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            displayTitle,
+                            style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (resolution != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = colors.primary.copy(alpha = 0.12f),
+                            ) {
+                                Text(
+                                    resolution,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    style = PhoneMediaType.badge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.primary,
+                                )
+                            }
+                        }
+                    }
                     val metaText = if (item.complete) {
                         val sizeStr = if (item.expectedSize > 0) readableSize(item.expectedSize) else readableSize(item.downloaded)
                         "已下载 · $sizeStr"
@@ -257,7 +603,7 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
                             enabled = !busy && item.localUri.isNotBlank(),
                             modifier = Modifier.size(36.dp),
                         ) {
-                            PhoneMediaIcon(R.drawable.media_ic_play_fill, "播放", Modifier.size(16.dp))
+                            PhoneMediaIcon(R.drawable.media_ic_play_fill, "播放", Modifier.size(16.dp).offset(x = 1.dp))
                         }
                     } else if (item.status in setOf("queued", "running", "paused", "interrupted", "failed")) {
                         FilledTonalIconButton(
@@ -280,10 +626,12 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
             if (!item.complete && item.expectedSize > 0) {
                 LinearProgressIndicator(
                     progress = { (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)),
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
                 )
             } else if (!item.complete && item.active && item.expectedSize < 0) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)))
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)))
             }
             if (item.error.isNotBlank()) {
                 Text(item.error, style = PhoneMediaType.badge, color = colors.error)
@@ -292,30 +640,46 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
     }
 }
 
-@Composable private fun MediaDownloadWork(entries: List<DownloadRecord>, selecting: Boolean, selection: Set<String>, expanded: Boolean, busy: Boolean,
-    onClick: () -> Unit, onSelect: () -> Unit) {
+@Composable private fun MediaDownloadWork(
+    entries: List<DownloadRecord>,
+    selecting: Boolean,
+    selection: Set<String>,
+    focused: Boolean,
+    expanded: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onSelect: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val first = entries.first()
     val poster = entries.firstOrNull { it.mediaPosterPath.isNotBlank() }?.mediaPosterPath
     val allSelected = entries.all { it.id in selection }
     val interaction = if (selecting) Modifier.toggleable(allSelected, enabled = !busy, role = Role.Checkbox) { onSelect() }
-        else Modifier.clickable(enabled = !busy, onClick = onClick).semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+        else Modifier.clickable(enabled = !busy, onClick = onClick).semantics { stateDescription = if (expanded || focused) "已选中" else "未选中" }
     val status = when {
-        entries.all { it.complete } -> "已下载" to androidx.compose.ui.graphics.Color(0xFF1F9D55)
+        entries.all { it.complete } -> "已下载" to Color(0xFF1F9D55)
         entries.any { it.status == "failed" } -> "下载失败" to colors.error
         entries.any { it.active } -> "下载中" to colors.primary
-        entries.any { it.status == "interrupted" } -> "已中断" to androidx.compose.ui.graphics.Color(0xFFD97706)
+        entries.any { it.status == "interrupted" } -> "已中断" to Color(0xFFD97706)
         entries.all { it.status == "paused" } -> "已暂停" to colors.onSurfaceVariant
         else -> "待查看" to colors.onSurfaceVariant
     }
+    val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
+    val totalBytes = entries.sumOf { it.expectedSize.coerceAtLeast(0) }
+    val fraction = if (totalBytes > 0) (downloaded.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f) else if (entries.all { it.complete }) 1f else 0f
+    val selectionColors = filewaySelectionColors(
+        selected = selecting && allSelected,
+        focused = !selecting && (focused || expanded),
+        unselectedColor = colors.surfaceContainerLow,
+    )
+    val border = selectionColors.border ?: if (!focused && !expanded && !(selecting && allSelected)) {
+        BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (colors.background.luminance() > 0.5f) 0.55f else 0.32f))
+    } else null
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            if (expanded) 1.dp else 0.5.dp,
-            if (expanded) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.65f),
-        ),
+        color = selectionColors.containerColor,
+        border = border,
     ) {
         Row(
             Modifier.fillMaxWidth().then(interaction).padding(12.dp),
@@ -324,51 +688,60 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
         ) {
             if (selecting) Checkbox(allSelected, onCheckedChange = null, enabled = !busy)
             Box(
-                Modifier.size(72.dp, 102.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainerHigh),
+                Modifier.size(64.dp, 94.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Brush.verticalGradient(listOf(colors.primary.copy(alpha = 0.22f), colors.surfaceContainerHighest))),
                 contentAlignment = Alignment.Center,
             ) {
                 if (poster != null && File(poster).exists()) {
                     AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
-                    PhoneMediaIcon(R.drawable.media_ic_film_reel, null, Modifier.size(26.dp), tint = colors.onSurfaceVariant)
+                    PhoneMediaIcon(R.drawable.media_ic_film_reel, null, Modifier.size(26.dp), tint = colors.primary.copy(alpha = 0.8f))
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },
-                    style = PhoneMediaType.itemTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = status.second.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(999.dp),
+                        color = status.second.copy(alpha = 0.14f),
                     ) {
                         Text(
                             status.first,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             style = PhoneMediaType.badge,
                             color = status.second,
                         )
                     }
                     if (entries.any { it.mediaEpisodeNumber > 0 }) {
+                        val completedCount = entries.count { it.complete }
                         Text(
-                            "共 ${entries.size} 集",
+                            "$completedCount / ${entries.size} 集",
                             style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                             color = colors.onSurfaceVariant,
                         )
                     }
                 }
-                val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
                 val total = if (entries.any { it.expectedSize < 0 }) "大小未知" else readableSize(entries.sumOf { it.expectedSize })
                 Text(
                     if (entries.all { it.complete }) "占用空间 $total" else "${readableSize(downloaded)} / $total",
                     style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                 )
+                if (!entries.all { it.complete }) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                    )
+                }
             }
-            if (!selecting) {
+            if (!selecting && !focused) {
                 PhoneMediaIcon(
                     if (expanded) R.drawable.media_ic_caret_up else R.drawable.media_ic_caret_down,
                     null,
@@ -379,6 +752,15 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
         }
     }
 }
+
+private fun sortMediaDownloadEntriesForPlayback(entries: List<DownloadRecord>): List<DownloadRecord> =
+    entries.sortedWith(compareBy<DownloadRecord> { mediaDownloadSeasonNumber(it) ?: Long.MAX_VALUE }
+        .thenBy { it.mediaEpisodeNumber.takeIf { number -> number > 0 } ?: Long.MAX_VALUE }
+        .thenBy { it.createdAt })
+
+private fun extractMediaResolution(name: String): String? =
+    Regex("(?i)(?:^|[._\\-\\s\\[(])(2160p|4k|1440p|1080p|720p|480p)(?:$|[._\\-\\s\\])])")
+        .find(name)?.groupValues?.get(1)?.uppercase()
 
 private fun mediaDownloadStatus(item: DownloadRecord) = when (item.status) {
     "completed" -> "已下载"; "queued" -> "等待下载"; "running" -> "正在下载"; "paused" -> "已暂停"

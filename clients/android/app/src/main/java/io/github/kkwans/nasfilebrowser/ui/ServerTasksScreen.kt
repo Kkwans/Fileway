@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMenuItem
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -113,8 +115,7 @@ Column(Modifier.fillMaxSize()) {
             for ((fileGroup, label) in groups) {
             val rows = state.items.filter { it.fileCategory == fileGroup }
             if (rows.isNotEmpty()) item(key = if (fileGroup) 1 else 2) {
-                Text(label, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
             }
             items(rows, key = { it.id }) { task ->
                 val cardActions = buildList {
@@ -124,14 +125,24 @@ Column(Modifier.fillMaxSize()) {
                     if (task.canArchive) add(FilewayTaskAction("archive", "删除记录", R.drawable.ic_trash, enabled = enabled && model.tasks.canEdit(task), primary = true))
                     if (task.archivedAt > 0) add(FilewayTaskAction("unarchive", "恢复记录", R.drawable.ic_restore, enabled = enabled && model.tasks.canEdit(task), primary = true))
                 }
-                FilewayTaskCard(
+                val tone = serverTaskStatusTone(task)
+                val ts = if (task.status == "completed") task.finishedAt else task.createdAt
+                val showProgress = task.active || (task.status != "completed" && (task.processedItems > 0 || task.processedBytes > 0 || task.processedSeconds > 0))
+                val progressSummary = if (showProgress) serverTaskProgressSummary(task) else null
+                val errorMsg = task.error.takeIf { it.isNotEmpty() && !(task.status == "canceled" && it in setOf("任务已取消", "task canceled", "context canceled")) }
+                TaskListEntryCard(
                     title = task.title.ifEmpty { task.typeLabel },
-                    icon = { FilewayIcon(serverTaskIcon(task), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
-                    meta = {
-                        TaskRecordMeta(task.statusLabel, if (task.status == "completed") task.finishedAt else task.createdAt,
-                            if (task.status in setOf("failed", "interrupted")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    },
-                    actions = {
+                    statusLabel = task.statusLabel,
+                    statusTone = tone,
+                    metaText = serverTime(ts),
+                    leading = { TaskIconTray(serverTaskIcon(task), tint = taskStatusToneColor(tone)) },
+                    selected = task.id in selection.ids,
+                    focused = useDual && state.focusId == task.id && !selection.active,
+                    progressFraction = if (task.active) task.progress else null,
+                    progressIndeterminate = task.active && task.progress == null,
+                    progressLabel = progressSummary,
+                    errorText = errorMsg,
+                    trailing = {
                         if (!selection.active) FilewayTaskActionStrip(cardActions, onAction = { command ->
                             when {
                                 command == "detail" -> model.tasks.select(task.id)
@@ -143,13 +154,8 @@ Column(Modifier.fillMaxSize()) {
                     },
                     onDoubleClick = if (!selection.active && task.status == "completed" && task.outputPath.startsWith('/')) ({ model.openRemotePath(task.outputPath) }) else null,
                     onClick = { if (selection.active) selection.toggle(task.id) else model.tasks.select(task.id) },
-                    onLongClick = { if (enabled) selection.start(task.id) }, selected = task.id in selection.ids || (useDual && state.focusId == task.id),
-                ) {
-                    if (task.active || task.status != "completed" && (task.processedItems > 0 || task.processedBytes > 0 || task.processedSeconds > 0)) TaskProgress(task)
-                    task.error.takeIf { it.isNotEmpty() && !(task.status == "canceled" && it in setOf("任务已取消", "task canceled", "context canceled")) }?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                    onLongClick = { if (enabled) selection.start(task.id) },
+                )
             }
             }
             if (state.nextCursor.isNotEmpty()) item { FilewayTextButton({ model.tasks.refresh(more = true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(if (state.paging) "正在加载" else "加载更多任务") } }
@@ -180,79 +186,101 @@ Column(Modifier.fillMaxSize()) {
                             if (task.archivedAt > 0) add(FilewayMenuEntry("unarchive", "恢复记录", R.drawable.ic_restore, enabled = detailEnabled && model.tasks.canEdit(task)))
                         }
                     }
-                    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
-                        Column(Modifier.widthIn(max = 620.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("任务详情", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                FilewayIconButton(model::closeTaskDetail) { FilewayIcon(R.drawable.ic_close, "关闭任务详情") }
+                    if (task != null) {
+                        val tone = serverTaskStatusTone(task)
+                        val metrics = buildList {
+                            add(TaskDetailMetric("创建时间", taskTimestamp(task.createdAt)))
+                            add(TaskDetailMetric(if (task.finishedAt > 0) "结束时间" else "开始时间", taskTimestamp(if (task.finishedAt > 0) task.finishedAt else task.startedAt)))
+                            if (task.totalBytes > 0) {
+                                add(TaskDetailMetric("处理大小", "${readableSize(task.processedBytes)} / ${readableSize(task.totalBytes)}"))
+                            } else if (task.processedBytes > 0) {
+                                add(TaskDetailMetric("已处理大小", readableSize(task.processedBytes)))
                             }
-                            HorizontalDivider()
-                            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                state.detailError?.let { Text(it, color = MaterialTheme.colorScheme.error); FilewayOutlinedButton({ state.focusId?.let(model.tasks::select) }) { Text("重新读取") } }
-                                if (task == null) {
-                                    Text(if (state.detailLoading) "读取中…" else "暂时无法读取", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                task?.let {
-                                    Text(task.title.ifEmpty { task.typeLabel }, style = MaterialTheme.typography.titleMedium)
-                                    Text("${task.typeLabel} · ${task.statusLabel}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (task.active) TaskProgress(task)
-                                    if (task.sourcePath.isNotEmpty()) FileOperationLocation("来源", task.sourcePath, showBasename = false)
-                                    if (task.outputPath.isNotEmpty()) FileOperationLocation("输出", task.outputPath, showBasename = false)
-                                    if (task.error.isNotEmpty()) Text(task.error, color = MaterialTheme.colorScheme.error)
-                                    HorizontalDivider()
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        DetailMetadata("创建时间", taskTimestamp(task.createdAt), Modifier.weight(1f))
-                                        DetailMetadata(if (task.finishedAt > 0) "结束时间" else "开始时间", taskTimestamp(if (task.finishedAt > 0) task.finishedAt else task.startedAt), Modifier.weight(1f))
-                                    }
-                                    if (task.totalBytes > 0 || task.totalItems > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        if (task.totalBytes > 0) DetailMetadata("处理大小", "${readableSize(task.processedBytes)} / ${readableSize(task.totalBytes)}", Modifier.weight(1f))
-                                        if (task.totalItems > 0) DetailMetadata("处理项目", "${task.processedItems} / ${task.totalItems}", Modifier.weight(1f))
-                                    }
-                                    if (!task.active && task.duration > 0) DetailMetadata("处理时长", "${clock((task.processedSeconds * 1000).toLong())} / ${clock((task.duration * 1000).toLong())}")
-                                    FilewayTextButton({ technicalDetails = !technicalDetails }) {
-                                        FilewayIcon(R.drawable.ic_info, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if (technicalDetails) "收起技术信息" else "技术信息")
-                                    }
-                                    if (technicalDetails) SelectionContainer { Text("任务 ID：${task.id}\n创建：${taskTimestamp(task.createdAt)}\n开始：${taskTimestamp(task.startedAt)}\n结束：${taskTimestamp(task.finishedAt)}", style = MaterialTheme.typography.bodySmall) }
-                                }
+                            if (task.totalItems > 0) {
+                                add(TaskDetailMetric("处理项目", "${task.processedItems} / ${task.totalItems}"))
                             }
-                            if (buttons.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilewaySheetActions(buttons) { action -> if (task != null) when (action) {
+                            if (!task.active && task.duration > 0) {
+                                add(TaskDetailMetric("处理时长", "${clock((task.processedSeconds * 1000).toLong())} / ${clock((task.duration * 1000).toLong())}"))
+                            }
+                            if (size % 2 == 1) {
+                                add(TaskDetailMetric("任务类型", task.typeLabel))
+                            }
+                        }
+                        TaskDetailStage(
+                            headerTitle = "任务详情",
+                            itemTitle = task.title.ifEmpty { task.typeLabel },
+                            statusLabel = "${task.typeLabel} · ${task.statusLabel}",
+                            statusTone = tone,
+                            icon = serverTaskIcon(task),
+                            onClose = model::closeTaskDetail,
+                            metrics = metrics,
+                            progressFraction = if (task.active) task.progress else null,
+                            progressIndeterminate = task.active && task.progress == null,
+                            progressHeadline = serverTaskProgressSummary(task),
+                            errorText = task.error.takeIf { it.isNotEmpty() } ?: state.detailError,
+                            extraContent = {
+                                if (task.sourcePath.isNotEmpty() || task.outputPath.isNotEmpty()) {
+                                    FilewaySettingsCard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(16.dp),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (task.sourcePath.isNotEmpty()) FileOperationLocation("来源", task.sourcePath, showBasename = false)
+                                            if (task.outputPath.isNotEmpty()) FileOperationLocation("输出", task.outputPath, showBasename = false)
+                                        }
+                                    }
+                                }
+                                FilewayTextButton({ technicalDetails = !technicalDetails }) {
+                                    FilewayIcon(R.drawable.ic_info, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (technicalDetails) "收起技术信息" else "技术信息")
+                                }
+                                if (technicalDetails) {
+                                    FilewaySettingsCard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(14.dp),
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                "任务 ID：${task.id}\n创建：${taskTimestamp(task.createdAt)}\n开始：${taskTimestamp(task.startedAt)}\n结束：${taskTimestamp(task.finishedAt)}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            footerActions = buttons,
+                            onAction = { action ->
+                                when (action) {
                                     "report" -> { model.tasks.closeDetail(); model.showAnalysis(task.id, task.type) }
                                     "output" -> { model.tasks.closeDetail(); model.openRemotePath(task.outputPath) }
                                     "archive", "unarchive" -> { model.tasks.action(task, action); model.tasks.closeDetail() }
                                     "cancel" -> if (task.pendingDeletion) model.tasks.action(task, "cancel") else confirmAction(task, action)
                                     else -> confirmAction(task, action)
-                                } }
+                                }
+                            },
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                state.detailError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error)
+                                    FilewayOutlinedButton({ state.focusId?.let(model.tasks::select) }) { Text("重新读取") }
+                                } ?: Text(if (state.detailLoading) "读取中…" else "暂时无法读取", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 } else {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.widthIn(max = 500.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        FilewayIcon(R.drawable.ic_tasks, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
+                                TaskIconTray(R.drawable.ic_tasks, size = 48.dp, iconSize = 24.dp)
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("后台任务概览", style = MaterialTheme.typography.titleLarge)
+                                    Text("后台任务概览", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
                                     Text("查看服务端转码、打包、存储分析与重复扫描任务", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${state.items.count { it.active }}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
-                                        Text("进行中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${state.total}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
-                                        Text("当前筛选", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                                TaskOverviewMetricTile("进行中", "${state.items.count { it.active }}", Modifier.weight(1f))
+                                TaskOverviewMetricTile("当前筛选", "${state.total}", Modifier.weight(1f))
                             }
                             FilewayOutlinedButton({ model.tasks.refresh() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("刷新后台任务") }
                         }
@@ -363,6 +391,28 @@ private fun serverTaskIcon(task: ServerTask): Int = when {
     task.type.startsWith("analysis") -> R.drawable.ic_storage
     task.type.startsWith("media") -> R.drawable.ic_video
     else -> R.drawable.ic_tasks
+}
+
+private fun serverTaskStatusTone(task: ServerTask): TaskStatusTone = when (task.status) {
+    "completed" -> TaskStatusTone.SUCCESS
+    "running", "queued" -> TaskStatusTone.ACTIVE
+    "paused", "interrupted" -> TaskStatusTone.WARNING
+    "failed" -> TaskStatusTone.ERROR
+    else -> TaskStatusTone.NEUTRAL
+}
+
+private fun serverTaskProgressSummary(task: ServerTask): String {
+    val counters = when {
+        task.duration > 0 -> "${clock((task.processedSeconds * 1000).toLong())} / ${clock((task.duration * 1000).toLong())}"
+        task.totalBytes > 0 -> "${readableSize(task.processedBytes)} / ${readableSize(task.totalBytes)}"
+        task.totalItems > 0 -> "${task.processedItems} / ${task.totalItems} 项"
+        task.processedBytes > 0 -> "已处理 ${readableSize(task.processedBytes)}"
+        else -> if (task.active) "等待进度数据" else task.statusLabel
+    }
+    val value = task.progress
+    return if (task.status == "completed") "已完成 · ${serverTime(task.finishedAt)}" else
+        (value?.let { "${(it * 100).toInt()}% · " } ?: "") + counters +
+            (if (task.speed.isFinite() && task.speed > 0) " · ${String.format(java.util.Locale.ROOT, "%.1f×", task.speed)}" else "")
 }
 
 @Composable internal fun TaskProgress(task: ServerTask) {
