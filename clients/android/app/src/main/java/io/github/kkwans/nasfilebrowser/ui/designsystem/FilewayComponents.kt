@@ -8,16 +8,21 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +43,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -49,8 +55,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,7 +66,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
@@ -67,6 +77,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -502,5 +513,241 @@ private fun FilewayCompactPagerTabsImpl(
                 }
             }
         }
+    }
+}
+
+/** Smooth spring-driven capsule switch inspired by iOS/ColorOS flagship controls. */
+@Composable
+fun FilewaySwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = FilewayTheme.colors
+    val light = colors.surface.luminance() > 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val trackWidth = 48.dp
+    val trackHeight = 28.dp
+    val thumbSize = 22.dp
+    val thumbPadding = 3.dp
+    val thumbWidth by animateDpAsState(
+        targetValue = if (pressed && enabled) 26.dp else thumbSize,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 600f),
+        label = "fileway_switch_thumb_width",
+    )
+    val thumbOffsetX by animateDpAsState(
+        targetValue = if (checked) trackWidth - thumbPadding - thumbWidth else thumbPadding,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f),
+        label = "fileway_switch_thumb_offset",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = when {
+            checked -> colors.primary
+            light -> Color(0xFFD8DFE9)
+            else -> Color(0xFF394659)
+        },
+        animationSpec = spring(stiffness = 520f),
+        label = "fileway_switch_track_color",
+    )
+    val interactiveModifier = if (onCheckedChange != null) {
+        Modifier
+            .minimumInteractiveComponentSize()
+            .toggleable(
+                value = checked,
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .then(interactiveModifier)
+            .size(width = trackWidth, height = trackHeight)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
+            .clip(CircleShape)
+            .background(trackColor, CircleShape),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffsetX)
+                .size(width = thumbWidth, height = thumbSize)
+                .shadow(
+                    elevation = if (enabled) 2.dp else 0.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.16f),
+                    spotColor = Color.Black.copy(alpha = 0.22f),
+                )
+                .background(Color.White, CircleShape),
+        )
+    }
+}
+
+/** Compact fused capsule stepper for reordering items up and down. */
+@Composable
+fun FilewayOrderStepButtons(
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    itemTitle: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FilewayTheme.colors
+    val light = colors.surface.luminance() > 0.5f
+    val containerColor = if (light) colors.surfaceContainerHigh.copy(alpha = 0.85f) else colors.surfaceContainerHigh
+    val borderColor = colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.40f)
+    val dividerColor = colors.outlineVariant.copy(alpha = if (light) 0.65f else 0.45f)
+
+    Surface(
+        modifier = modifier.height(32.dp),
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(0.5.dp, borderColor),
+        tonalElevation = 0.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OrderStepSegment(
+                icon = R.drawable.media_ic_caret_up,
+                contentDescription = "上移$itemTitle",
+                enabled = canMoveUp,
+                onClick = onMoveUp,
+                activeTint = colors.onSurface,
+                disabledTint = colors.onSurfaceVariant.copy(alpha = 0.32f),
+            )
+            Box(
+                Modifier
+                    .width(0.5.dp)
+                    .height(16.dp)
+                    .background(dividerColor),
+            )
+            OrderStepSegment(
+                icon = R.drawable.media_ic_caret_down,
+                contentDescription = "下移$itemTitle",
+                enabled = canMoveDown,
+                onClick = onMoveDown,
+                activeTint = colors.onSurface,
+                disabledTint = colors.onSurfaceVariant.copy(alpha = 0.32f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrderStepSegment(
+    icon: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    activeTint: Color,
+    disabledTint: Color,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 620f),
+        label = "order_step_scale",
+    )
+    Box(
+        modifier = Modifier
+            .width(34.dp)
+            .fillMaxHeight()
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        FilewayIcon(
+            icon,
+            null,
+            Modifier
+                .size(16.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale },
+            tint = if (enabled) activeTint else disabledTint,
+        )
+    }
+}
+
+/** Container and border pair for Apple Files / iPadOS style soft card selection and focus states. */
+@Immutable
+data class FilewaySelectionColors(
+    val containerColor: Color,
+    val border: BorderStroke?,
+)
+
+@Composable
+fun filewaySelectionColors(
+    selected: Boolean,
+    focused: Boolean,
+    unselectedColor: Color = FilewayTheme.colors.surface,
+): FilewaySelectionColors {
+    val colors = FilewayTheme.colors
+    val light = colors.surface.luminance() > 0.5f
+    return when {
+        selected -> FilewaySelectionColors(
+            containerColor = colors.primaryContainer,
+            border = BorderStroke(1.dp, colors.primary.copy(alpha = if (light) 0.45f else 0.55f)),
+        )
+        focused -> FilewaySelectionColors(
+            containerColor = colors.primary.copy(alpha = if (light) 0.10f else 0.16f),
+            border = null,
+        )
+        else -> FilewaySelectionColors(
+            containerColor = unselectedColor,
+            border = null,
+        )
+    }
+}
+
+/** Elevated grouped settings card with crisp light-mode hairline or subtle dark-mode top rim highlight. */
+@Composable
+fun FilewaySettingsCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(FilewayRadius.large),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = FilewayTheme.colors
+    val light = colors.surface.luminance() > 0.5f
+    val containerColor = if (light) Color.White else colors.surfaceContainer
+    val border = if (light) {
+        BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.65f))
+    } else {
+        BorderStroke(
+            0.5.dp,
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.03f),
+                ),
+            ),
+        )
+    }
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = containerColor,
+        border = border,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content,
+        )
     }
 }

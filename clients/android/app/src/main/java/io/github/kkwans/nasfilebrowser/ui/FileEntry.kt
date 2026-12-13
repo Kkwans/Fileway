@@ -36,6 +36,7 @@ import io.github.kkwans.nasfilebrowser.app.MediaKind
 import io.github.kkwans.nasfilebrowser.data.CompactGridSize
 import io.github.kkwans.nasfilebrowser.data.collectionPath
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import java.util.Locale
 
 /** Shared file card for directory and verified search results. */
@@ -165,19 +166,10 @@ import java.util.Locale
             }
         }
     }
-    val cardColor = when {
-        selected == true -> colors.primaryContainer
-        focused -> colors.primary.copy(alpha = 0.11f)
-        else -> colors.surface
-    }
-    val cardBorder = when {
-        selected == true -> BorderStroke(2.dp, colors.primary)
-        focused -> BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.55f))
-        else -> null
-    }
+    val selectionColors = filewaySelectionColors(selected = selected == true, focused = focused)
     Surface(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(action),
-        shape = RoundedCornerShape(12.dp), color = cardColor,
-        border = cardBorder) {
+        shape = RoundedCornerShape(12.dp), color = selectionColors.containerColor,
+        border = selectionColors.border) {
         Column {
             when (layout) {
                 FileLayout.COVER -> Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -203,15 +195,6 @@ import java.util.Locale
                 }
                 FileLayout.LIST -> Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (focused && selected == null) {
-                        Box(
-                            Modifier
-                                .width(3.dp)
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(colors.primary),
-                        )
-                    }
                     artwork(Modifier.size(44.dp))
                     caption(Modifier.weight(1f))
                     if (selected == null) FilewayIconButton(onClick = moreAction, enabled = enabled,
