@@ -19,12 +19,19 @@ internal class ReleaseClient(private val serverBaseUrl: String? = null) {
     private data class Page(val releases: List<AppRelease>, val hasNext: Boolean, val bytes: Int)
 
     suspend fun catalog(): ReleaseCatalog = withContext(Dispatchers.IO) {
+        val directFailure = try {
+            val latest = page(UpdatePolicy.RELEASES + "&page=1", 4 * 1024 * 1024, isGitHub = true)
+            if (latest.releases.isEmpty()) throw IOException("发布目录中没有手机版本")
+            return@withContext ReleaseCatalog(latest.releases.distinctBy { it.tag }, true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            failure
+        }
         val base = serverBaseUrl?.trimEnd('/')?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (base != null) {
             try {
-                val proxied = withTimeoutOrNull(10_000) {
-                    page("$base/api/app-updates/releases", 4 * 1024 * 1024, isGitHub = false)
-                } ?: throw IOException("服务器更新目录暂时不可用")
+                val proxied = page("$base/api/app-updates/releases?refresh=1", 4 * 1024 * 1024, isGitHub = false)
                 if (proxied.releases.isEmpty()) throw IOException("服务器没有返回手机版本")
                 val rewritten = proxied.releases.map { rel ->
                     rel.copy(assets = rel.assets.map { asset ->
@@ -35,18 +42,18 @@ internal class ReleaseClient(private val serverBaseUrl: String? = null) {
                 return@withContext ReleaseCatalog(rewritten.distinctBy { it.tag }, true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                // Fall through and report a clear combined message below.
+            } catch (failure: Exception) {
+                throw IOException("未能获取最新发布信息，请稍后重新检查", failure)
             }
         }
-        val result = page(UpdatePolicy.RELEASES + "&page=1", 4 * 1024 * 1024, isGitHub = true)
-        ReleaseCatalog(result.releases.distinctBy { it.tag }, true)
+        throw directFailure
     }
 
     /** The continuation owns the whole response, including body reads, so cancellation closes it. */
     private suspend fun page(url: String, limit: Int, isGitHub: Boolean): Page {
         check(limit > 0) { "更新信息超过读取预算" }
         val builder = Request.Builder().url(url).header("User-Agent", "Fileway-Android-Update")
+            .header("Cache-Control", "no-cache")
         if (isGitHub) {
             builder.header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2026-03-10")
         }
@@ -64,6 +71,9 @@ internal class ReleaseClient(private val serverBaseUrl: String? = null) {
                                 "更新服务暂时限流，稍后再试"
                             }
                             check(it.isSuccessful) { "更新服务暂不可用（HTTP ${it.code}），请稍后重试" }
+                            if (!isGitHub && it.header("X-Fileway-Update-Cache") != "miss") {
+                                throw IOException("服务器未能刷新发布目录")
+                            }
                             val bytes = it.body?.byteStream()?.use { stream ->
                                 val output = ByteArrayOutputStream(); val buffer = ByteArray(8192)
                                 while (continuation.isActive) {
