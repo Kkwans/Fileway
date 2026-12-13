@@ -488,8 +488,8 @@ private fun FileInspectorPane(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Visual preview stage card (adaptive horizontal/vertical hero for video, clean card for others)
                 if (kind == MediaKind.VIDEO) {
@@ -616,9 +616,9 @@ private fun VideoPosterStageCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(14.dp)) {
             val useHorizontalHero = maxWidth >= 480.dp
             if (useHorizontalHero) {
                 val posterWidth = (maxWidth * 0.42f).coerceIn(210.dp, 280.dp)
@@ -730,9 +730,9 @@ private fun FileHeroHeaderCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

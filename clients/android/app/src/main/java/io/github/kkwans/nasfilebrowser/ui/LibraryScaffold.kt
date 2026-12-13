@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.LibrarySection
@@ -39,18 +41,42 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val parentActive = LocalFilewayPageActive.current
     val chrome = remember { LibraryChrome() }
+    val useMergedRailHeader = LocalFilewayWindowLayout.current.useNavigationRail && chrome.back == null && chrome.tabs
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = { ClientNavigation(model, "library") }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            if (chrome.back != null) io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar(
-                chrome.title ?: sections[pager.currentPage].title, leadingIcon = io.github.kkwans.nasfilebrowser.R.drawable.ic_arrow_back,
-                leadingDescription = "返回分析记录", onLeadingClick = { chrome.back?.invoke() }, actions = chrome.actions)
-            else FilewayPageHeader(chrome.title ?: sections[pager.currentPage].title, actions = chrome.actions)
-            if (chrome.tabs) {
-                val labels = sections.map { it.label }
-                if (LocalFilewayWindowLayout.current.useNavigationRail) {
-                    FilewayCompactPagerTabs(pager, labels)
-                } else {
-                    FilewayPagerTabs(pager, labels)
+            if (useMergedRailHeader) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .heightIn(min = 58.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        chrome.title ?: sections[pager.currentPage].title,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FilewayCompactPagerTabs(pager, sections.map { it.label })
+                    Spacer(Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically, content = chrome.actions)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            } else {
+                if (chrome.back != null) io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar(
+                    chrome.title ?: sections[pager.currentPage].title, leadingIcon = io.github.kkwans.nasfilebrowser.R.drawable.ic_arrow_back,
+                    leadingDescription = "返回分析记录", onLeadingClick = { chrome.back?.invoke() }, actions = chrome.actions)
+                else FilewayPageHeader(chrome.title ?: sections[pager.currentPage].title, actions = chrome.actions)
+                if (chrome.tabs) {
+                    val labels = sections.map { it.label }
+                    if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                        FilewayCompactPagerTabs(pager, labels)
+                    } else {
+                        FilewayPagerTabs(pager, labels)
+                    }
                 }
             }
             HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), userScrollEnabled = chrome.tabs, beyondViewportPageCount = 1) { page ->
@@ -83,30 +109,63 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
         return
     }
     val pages = LibrarySection.entries.filter { it != LibrarySection.TASKS }
+    val useMergedRailHeader = LocalFilewayWindowLayout.current.useNavigationRail && back == null && tabs
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = { ClientNavigation(model, "library") }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            if (back != null) io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar(title ?: section.title,
-                leadingIcon = io.github.kkwans.nasfilebrowser.R.drawable.ic_arrow_back, leadingDescription = "返回分析记录", onLeadingClick = back, actions = actions)
-            else FilewayPageHeader(title ?: section.title, actions = actions)
             val pager = LocalLibraryPager.current
-            if (tabs && pager != null) {
+            if (useMergedRailHeader) {
                 val labels = pages.map { it.label }
-                if (LocalFilewayWindowLayout.current.useNavigationRail) {
-                    FilewayCompactPagerTabs(pager, labels)
-                } else {
-                    FilewayPagerTabs(pager, labels)
-                }
-            } else if (tabs) {
-                val labels = pages.map { it.label }
-                if (LocalFilewayWindowLayout.current.useNavigationRail) {
-                    FilewayCompactPagerTabs(
-                        selectedIndex = pages.indexOf(section).coerceAtLeast(0),
-                        labels = labels,
-                        onSelect = { model.librarySection(pages[it]) },
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .heightIn(min = 58.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        title ?: section.title,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                } else {
-                    PrimaryTabRow(selectedTabIndex = pages.indexOf(section).coerceAtLeast(0), containerColor = MaterialTheme.colorScheme.background) {
-                        pages.forEach { page -> Tab(page == section, { model.librarySection(page) }, text = { Text(page.label) }) }
+                    if (pager != null) {
+                        FilewayCompactPagerTabs(pager, labels)
+                    } else {
+                        FilewayCompactPagerTabs(
+                            selectedIndex = pages.indexOf(section).coerceAtLeast(0),
+                            labels = labels,
+                            onSelect = { model.librarySection(pages[it]) },
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            } else {
+                if (back != null) io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar(title ?: section.title,
+                    leadingIcon = io.github.kkwans.nasfilebrowser.R.drawable.ic_arrow_back, leadingDescription = "返回分析记录", onLeadingClick = back, actions = actions)
+                else FilewayPageHeader(title ?: section.title, actions = actions)
+                if (tabs && pager != null) {
+                    val labels = pages.map { it.label }
+                    if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                        FilewayCompactPagerTabs(pager, labels)
+                    } else {
+                        FilewayPagerTabs(pager, labels)
+                    }
+                } else if (tabs) {
+                    val labels = pages.map { it.label }
+                    if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                        FilewayCompactPagerTabs(
+                            selectedIndex = pages.indexOf(section).coerceAtLeast(0),
+                            labels = labels,
+                            onSelect = { model.librarySection(pages[it]) },
+                        )
+                    } else {
+                        PrimaryTabRow(selectedTabIndex = pages.indexOf(section).coerceAtLeast(0), containerColor = MaterialTheme.colorScheme.background) {
+                            pages.forEach { page -> Tab(page == section, { model.librarySection(page) }, text = { Text(page.label) }) }
+                        }
                     }
                 }
             }

@@ -19,8 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
@@ -38,7 +36,11 @@ import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.ClientDestination
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.destination
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySwitch
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.data.AppTheme
 import io.github.kkwans.nasfilebrowser.data.BackendKind
@@ -150,24 +152,42 @@ import kotlinx.coroutines.launch
                         items(categories.size) { idx ->
                             val (key, title, icon) = categories[idx]
                             val selected = activeCategory == key
+                            val selectionColors = filewaySelectionColors(
+                                selected = false,
+                                focused = selected,
+                                unselectedColor = Color.Transparent,
+                            )
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(FilewayRadius.medium))
                                     .selectable(selected = selected, role = Role.Tab) { activeCategory = key },
-                                shape = MaterialTheme.shapes.medium,
-                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                                shape = RoundedCornerShape(FilewayRadius.medium),
+                                color = selectionColors.containerColor,
+                                border = selectionColors.border,
                             ) {
                                 Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    FilewayIcon(
-                                        icon,
-                                        null,
-                                        Modifier.size(20.dp),
-                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        FilewayIcon(
+                                            icon,
+                                            null,
+                                            Modifier.size(18.dp),
+                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     Text(
                                         title,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -210,18 +230,57 @@ import kotlinx.coroutines.launch
                                 "appearance" -> {
                                     item {
                                         SettingsGroup("主题模式") {
-                                            Column(Modifier.fillMaxWidth().selectableGroup()) {
-                                                AppTheme.entries.forEach { mode ->
-                                                    io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow(
-                                                        mode.label(),
-                                                        selected = appearance.theme == mode,
-                                                        enabled = appearance.loaded && !appearance.saving,
-                                                    ) { model.appearance.save(mode) }
+                                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Row(
+                                                        Modifier.fillMaxWidth().padding(4.dp).selectableGroup(),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        val themeEnabled = appearance.loaded && !appearance.saving
+                                                        AppTheme.entries.forEach { mode ->
+                                                            val selected = appearance.theme == mode
+                                                            val selectionColors = filewaySelectionColors(
+                                                                selected = false,
+                                                                focused = selected,
+                                                                unselectedColor = Color.Transparent,
+                                                            )
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .selectable(
+                                                                        selected = selected,
+                                                                        enabled = themeEnabled,
+                                                                        role = Role.RadioButton,
+                                                                    ) { model.appearance.save(mode) },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                color = if (selected) MaterialTheme.colorScheme.surface else selectionColors.containerColor,
+                                                                shadowElevation = if (selected) 1.dp else 0.dp,
+                                                            ) {
+                                                                Box(
+                                                                    Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp),
+                                                                    contentAlignment = Alignment.Center,
+                                                                ) {
+                                                                    Text(
+                                                                        mode.label(),
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                            appearance.error?.let { message ->
-                                                Text(message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                                if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
+                                                appearance.error?.let { message ->
+                                                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                                    if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
+                                                }
                                             }
                                         }
                                     }
@@ -241,16 +300,14 @@ import kotlinx.coroutines.launch
                                                 preferenceScope.launch { try { model.playbackPreferences.saveAutoPictureInPicture(enabled) }
                                                     catch (error: Exception) { if (error is kotlinx.coroutines.CancellationException) throw error
                                                         android.widget.Toast.makeText(context, "无法保存画中画设置，请重试", android.widget.Toast.LENGTH_SHORT).show() } }
-                                            }).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                                            }).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                FilewayIcon(R.drawable.ic_pip, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                SettingsIconBadge(R.drawable.ic_pip)
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                     Text("离开应用时自动画中画", style = MaterialTheme.typography.bodyMedium)
                                                     Text("仅在视频正在播放时开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
-                                                Box(Modifier.size(width = 48.dp, height = 40.dp), contentAlignment = Alignment.Center) {
-                                                    Switch(autoPip, onCheckedChange = null, modifier = Modifier.scale(.8f).clearAndSetSemantics {})
-                                                }
+                                                FilewaySwitch(checked = autoPip, onCheckedChange = null)
                                             }
                                         }
                                     }
@@ -315,17 +372,14 @@ import kotlinx.coroutines.launch
                         preferenceScope.launch { try { model.playbackPreferences.saveAutoPictureInPicture(enabled) }
                             catch (error: Exception) { if (error is kotlinx.coroutines.CancellationException) throw error
                                 android.widget.Toast.makeText(context, "无法保存画中画设置，请重试", android.widget.Toast.LENGTH_SHORT).show() } }
-                    }).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    }).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FilewayIcon(R.drawable.ic_pip, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SettingsIconBadge(R.drawable.ic_pip)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("离开应用时自动画中画", style = MaterialTheme.typography.bodyMedium)
                             Text("仅在视频正在播放时开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        // The whole56dp row is the switch target; only its visual scales down.
-                        Box(Modifier.size(width = 48.dp, height = 40.dp), contentAlignment = Alignment.Center) {
-                            Switch(autoPip, onCheckedChange = null, modifier = Modifier.scale(.8f).clearAndSetSemantics {})
-                        }
+                        FilewaySwitch(checked = autoPip, onCheckedChange = null)
                     }
                 } }
                 item { CacheSettingsPanel(model) { message ->
@@ -397,19 +451,35 @@ import kotlinx.coroutines.launch
 /** One category per card; its actions remain full-width selectable rows. */
 @Composable internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${title}设置分组" }) {
-            Column(content = content)
-        }
+        Text(
+            title,
+            Modifier.padding(start = 4.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FilewaySettingsCard(
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${title}设置分组" },
+            content = content,
+        )
+    }
+}
+
+@Composable private fun SettingsIconBadge(icon: Int, tint: Color = MaterialTheme.colorScheme.primary) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(tint.copy(alpha = 0.11f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        FilewayIcon(icon, null, Modifier.size(18.dp), tint = tint)
     }
 }
 
 @Composable internal fun SettingsAction(title: String, subtitle: String, icon: Int, enabled: Boolean = true, navigation: Boolean = true, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = action).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = action).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        FilewayIcon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        SettingsIconBadge(icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -473,58 +543,76 @@ private fun TabletLayoutCustomizationGroups(
                     ) {
                         TabletSplitPreset.entries.forEach { preset ->
                             val selected = config.splitPreset == preset
+                            val selectionColors = filewaySelectionColors(
+                                selected = false,
+                                focused = selected,
+                                unselectedColor = colors.surfaceContainer.copy(alpha = 0.55f),
+                            )
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(FilewayRadius.medium))
                                     .selectable(selected = selected, role = Role.RadioButton) {
                                         TabletLayoutPreferences.applySplitPreset(context, preset)
                                     },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) colors.primary.copy(alpha = 0.12f) else colors.surfaceContainer.copy(alpha = 0.65f),
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(FilewayRadius.medium),
+                                color = selectionColors.containerColor,
+                                border = selectionColors.border ?: BorderStroke(
+                                    0.5.dp,
+                                    colors.outlineVariant.copy(alpha = if (selected) 0.35f else 0.5f),
                                 ),
                             ) {
                                 Column(
-                                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    // Miniature visual ratio bar
-                                    Row(
+                                    // Miniature two-pane window schematic
+                                    Box(
                                         Modifier
                                             .fillMaxWidth()
-                                            .height(10.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(colors.outlineVariant.copy(alpha = 0.35f)),
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            .height(24.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(colors.background.copy(alpha = 0.7f))
+                                            .padding(3.dp),
                                     ) {
-                                        Box(
-                                            Modifier
-                                                .weight(preset.ratio)
-                                                .fillMaxHeight()
-                                                .background(if (selected) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.55f)),
-                                        )
-                                        Box(
-                                            Modifier
-                                                .weight(1f - preset.ratio)
-                                                .fillMaxHeight()
-                                                .background(if (selected) colors.primary.copy(alpha = 0.32f) else colors.onSurfaceVariant.copy(alpha = 0.22f)),
-                                        )
+                                        Row(
+                                            Modifier.fillMaxSize(),
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .weight(preset.ratio)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(
+                                                        if (selected) colors.primary
+                                                        else colors.onSurfaceVariant.copy(alpha = 0.48f),
+                                                    ),
+                                            )
+                                            Box(
+                                                Modifier
+                                                    .weight(1f - preset.ratio)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(
+                                                        if (selected) colors.primary.copy(alpha = 0.28f)
+                                                        else colors.onSurfaceVariant.copy(alpha = 0.18f),
+                                                    ),
+                                            )
+                                        }
                                     }
                                     Text(
                                         preset.label,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.labelLarge,
                                         color = if (selected) colors.primary else colors.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         preset.ratioText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = if (selected) colors.primary.copy(alpha = 0.85f) else colors.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -659,28 +747,48 @@ private fun TabletOptionTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val selectionColors = filewaySelectionColors(
+        selected = false,
+        focused = selected,
+        unselectedColor = colors.surfaceContainer.copy(alpha = 0.55f),
+    )
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(FilewayRadius.medium))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) colors.primary.copy(alpha = 0.12f) else colors.surfaceContainer.copy(alpha = 0.65f),
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(FilewayRadius.medium),
+        color = selectionColors.containerColor,
+        border = selectionColors.border ?: BorderStroke(
+            0.5.dp,
+            colors.outlineVariant.copy(alpha = if (selected) 0.35f else 0.5f),
         ),
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) colors.primary else colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) colors.primary else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (selected) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary),
+                    )
+                }
+            }
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -704,7 +812,7 @@ private fun TabletSwitchRow(
             .fillMaxWidth()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .heightIn(min = 58.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -712,9 +820,7 @@ private fun TabletSwitchRow(
             Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.size(width = 48.dp, height = 40.dp), contentAlignment = Alignment.Center) {
-            Switch(checked = checked, onCheckedChange = null, modifier = Modifier.scale(.8f).clearAndSetSemantics {})
-        }
+        FilewaySwitch(checked = checked, onCheckedChange = null)
     }
 }
 

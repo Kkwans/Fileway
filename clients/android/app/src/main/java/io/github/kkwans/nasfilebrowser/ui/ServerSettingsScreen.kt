@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -56,7 +57,8 @@ private enum class GlobalSettingsGroup(val label: String, val icon: Int) {
             }
         }
     }) { insets ->
-        LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).semantics { contentDescription = "全局设置内容" }, state = overviewList,
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize().semantics { contentDescription = "全局设置内容" }, state = overviewList,
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { Text("设置影响当前服务器。默认用户项仅用于之后创建的账号。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
             if (state.loading || state.saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -150,6 +152,7 @@ private enum class GlobalSettingsGroup(val label: String, val icon: Int) {
                 GlobalSettingsGroup.RULES -> item { GlobalRules(draft.rules, enabled) { value -> controller.edit { it.copy(rules = value) } } }
             }
     } }
+    }
     if (state.confirmation) FileOperationSheet("保存全局设置？", controller::cancelConfirmation, canDismiss = !state.saving, footer = {
         FilewayTextButton(controller::cancelConfirmation, enabled = !state.saving) { Text("取消") }
         FilewayButton(controller::confirmSave, enabled = !state.saving && !state.unknown) { Text("确认保存") }
@@ -177,8 +180,10 @@ private enum class GlobalSettingsGroup(val label: String, val icon: Int) {
                 }
             }
         }) { insets ->
-            LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
+                LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            }
         }
     } else FileOperationSheet(title, onBack, canDismiss = canDismiss, footer = {
         FilewayOutlinedButton(onBack, enabled = canDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

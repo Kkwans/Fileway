@@ -26,6 +26,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 
 @Composable internal fun TrashScreen(model: ClientModel, client: ClientState) {
     val state by model.trash.state.collectAsStateWithLifecycle()
@@ -149,33 +150,35 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspace
                     val activeItem = details?.let { d -> state.items.firstOrNull { it.id == d.id } }
                     if (activeItem != null) {
                         Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
-                            Column(Modifier.widthIn(max = 600.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("回收站详情", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                    FilewayIconButton({ details = null }) { FilewayIcon(R.drawable.ic_close, "关闭详情") }
-                                }
-                                HorizontalDivider()
-                                SelectionContainer(Modifier.weight(1f, fill = false)) {
-                                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text(activeItem.name, style = MaterialTheme.typography.titleMedium)
-                                        FileOperationLocation("原位置", activeItem.path, showBasename = false)
-                                        Text("${if (activeItem.directory) "文件夹" else "文件"} · ${trashSize(activeItem)}", style = MaterialTheme.typography.bodyMedium)
-                                        Text("删除时间：${serverTime(activeItem.deletedAt)}", style = MaterialTheme.typography.bodyMedium)
-                                        if (activeItem.directory && activeItem.status == "available" && activeItem.sizeState !in setOf("accurate", "calculating") && (canDelete || state.permissions.admin)) {
-                                            FilewayOutlinedButton({ model.trash.measure(activeItem) }, enabled = enabled) { Text("统计大小") }
-                                        }
-                                        if (activeItem.sizeTaskId.isNotEmpty() && activeItem.sizeState in setOf("calculating", "failed", "incomplete")) {
-                                            FilewayOutlinedButton({ model.showServerTask(activeItem.sizeTaskId) }) { Text("查看大小统计任务") }
-                                        }
-                                        if (activeItem.error.isNotEmpty()) Text(activeItem.error, color = MaterialTheme.colorScheme.error)
+                            FilewaySettingsCard(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("回收站详情", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                                        FilewayIconButton({ details = null }) { FilewayIcon(R.drawable.ic_close, "关闭详情") }
                                     }
-                                }
-                                if (canDelete || canRestore) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    if (canDelete) FilewayOutlinedButton({ deleting = listOf(activeItem.id); details = null }, enabled = enabled && activeItem.status != "restoring", modifier = Modifier.weight(1f)) {
-                                        FilewayIcon(R.drawable.ic_trash, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("永久删除")
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    SelectionContainer(Modifier.weight(1f, fill = false)) {
+                                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Text(activeItem.name, style = MaterialTheme.typography.titleMedium)
+                                            FileOperationLocation("原位置", activeItem.path, showBasename = false)
+                                            Text("${if (activeItem.directory) "文件夹" else "文件"} · ${trashSize(activeItem)}", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                                            Text("删除时间：${serverTime(activeItem.deletedAt)}", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                                            if (activeItem.directory && activeItem.status == "available" && activeItem.sizeState !in setOf("accurate", "calculating") && (canDelete || state.permissions.admin)) {
+                                                FilewayOutlinedButton({ model.trash.measure(activeItem) }, enabled = enabled) { Text("统计大小") }
+                                            }
+                                            if (activeItem.sizeTaskId.isNotEmpty() && activeItem.sizeState in setOf("calculating", "failed", "incomplete")) {
+                                                FilewayOutlinedButton({ model.showServerTask(activeItem.sizeTaskId) }) { Text("查看大小统计任务") }
+                                            }
+                                            if (activeItem.error.isNotEmpty()) Text(activeItem.error, color = MaterialTheme.colorScheme.error)
+                                        }
                                     }
-                                    if (canRestore) FilewayButton({ model.trash.restore(activeItem); details = null }, enabled = enabled && activeItem.status == "available", modifier = Modifier.weight(1f)) {
-                                        FilewayIcon(R.drawable.ic_restore, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("还原")
+                                    if (canDelete || canRestore) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        if (canDelete) FilewayOutlinedButton({ deleting = listOf(activeItem.id); details = null }, enabled = enabled && activeItem.status != "restoring", modifier = Modifier.weight(1f)) {
+                                            FilewayIcon(R.drawable.ic_trash, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("永久删除")
+                                        }
+                                        if (canRestore) FilewayButton({ model.trash.restore(activeItem); details = null }, enabled = enabled && activeItem.status == "available", modifier = Modifier.weight(1f)) {
+                                            FilewayIcon(R.drawable.ic_restore, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("还原")
+                                        }
                                     }
                                 }
                             }

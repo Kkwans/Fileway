@@ -118,8 +118,8 @@ private enum class CacheImageOrder(val label: String) { NEWEST("时间：新到�
             error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
             if (ordered.isEmpty() && !busy) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text("本机还没有图片缓存", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalItemSpacing = 6.dp) {
+            } else LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(180.dp), Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalItemSpacing = 8.dp) {
                 items(ordered, key = { it.key }) { image ->
                     val isSelected = image.key in selected
                     val ratio = if (image.width > 0 && image.height > 0) (image.width.toFloat() / image.height).coerceIn(.2f, 5f) else 1f

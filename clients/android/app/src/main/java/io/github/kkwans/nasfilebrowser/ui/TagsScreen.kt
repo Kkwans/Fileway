@@ -35,6 +35,9 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
+import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 
 internal fun metadataColor(value: String, fallback: Color): Color = try { Color(android.graphics.Color.parseColor(value)) } catch (_: Exception) { fallback }
 
@@ -69,11 +72,27 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
             }
         }
         LibraryMessage(state.error ?: client.error, state.notice, state.loading || state.changing, model.tags::refresh)
-        if (state.loaded && state.items.isEmpty() && !state.loading && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("给文件加上自己的分类", style = MaterialTheme.typography.titleMedium)
-                Text("创建标签后，在文件详情中多选标记。颜色和关联会与网页端同步。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FilewayTextButton({ creating = true }) { Text("新建第一个标签") }
+        if (state.loaded && state.items.isEmpty() && !state.loading && state.error == null) Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            FilewaySettingsCard(Modifier.widthIn(max = 460.dp)) {
+                Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FilewayIcon(R.drawable.ic_tag, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text("给文件加上自己的分类", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "创建标签后，在文件详情中多选标记。颜色和关联会与网页端同步。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilewayButton({ creating = true }, enabled = enabled) {
+                        FilewayIcon(R.drawable.ic_add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("新建第一个标签")
+                    }
+                }
             }
         } else {
             val windowLayout = LocalFilewayWindowLayout.current
@@ -83,48 +102,103 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
             @Composable fun TagPathsColumn(modifier: Modifier) {
                 Column(modifier) {
                     if (dualPaneActive && tag != null) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        val tagColor = metadataColor(tag.color, MaterialTheme.colorScheme.primary)
+                        FilewaySettingsCard(
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                         ) {
-                            Box(Modifier.size(10.dp).background(metadataColor(tag.color, MaterialTheme.colorScheme.primary), CircleShape))
-                            Spacer(Modifier.width(8.dp))
-                            Text(tag.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            FilewayIconButton({ model.tags.filter(tag.id, !currentOnly); model.tab("files") }, enabled = enabled) {
-                                FilewayIcon(R.drawable.ic_search, "在文件页筛选此标签")
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(tagColor.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(Modifier.size(12.dp).background(tagColor, CircleShape))
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(tag.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = tagColor.copy(alpha = 0.14f),
+                                        ) {
+                                            Text(
+                                                "${state.paths.size} / ${state.pathTotal}",
+                                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = tagColor,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        if (currentOnly) "当前目录范围：${client.path}" else "全部关联路径",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                var scopeMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    FilewayOutlinedButton({ scopeMenu = true }, enabled = enabled) {
+                                        Text(if (currentOnly) "当前目录" else "全部关联")
+                                        Spacer(Modifier.width(4.dp))
+                                        FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(16.dp))
+                                    }
+                                    FilewayMenu(scopeMenu, { scopeMenu = false }, items = buildList {
+                                        add(FilewayMenuEntry("all", "全部关联", selected = !currentOnly))
+                                        add(FilewayMenuEntry("current", "当前目录", selected = currentOnly))
+                                    }, selection = FilewayMenuSelection.Single, onItemClick = {
+                                        scopeMenu = false
+                                        when (it.key) { "all" -> currentOnly = false; "current" -> currentOnly = true }
+                                    })
+                                }
+                                FilewayIconButton({ model.tags.filter(tag.id, !currentOnly); model.tab("files") }, enabled = enabled) {
+                                    FilewayIcon(R.drawable.ic_search, "在文件页筛选此标签")
+                                }
+                                FilewayIconButton({ editing = tag }, enabled = enabled) { FilewayIcon(R.drawable.ic_edit, "编辑标签") }
+                                FilewayIconButton({ removing = tag }, enabled = enabled) { FilewayIcon(R.drawable.ic_trash, "删除标签", tint = MaterialTheme.colorScheme.error) }
                             }
-                            FilewayIconButton({ editing = tag }, enabled = enabled) { FilewayIcon(R.drawable.ic_edit, "编辑标签") }
-                            FilewayIconButton({ removing = tag }, enabled = enabled) { FilewayIcon(R.drawable.ic_trash, "删除标签", tint = MaterialTheme.colorScheme.error) }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        var scopeMenu by remember { mutableStateOf(false) }
-                        Box {
-                            FilewayTextButton({ scopeMenu = true }, enabled = enabled, shape = RoundedCornerShape(12.dp)) {
-                                Text(if (currentOnly) "当前目录" else "全部关联")
-                                FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(18.dp))
+                    } else {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            var scopeMenu by remember { mutableStateOf(false) }
+                            Box {
+                                FilewayTextButton({ scopeMenu = true }, enabled = enabled, shape = RoundedCornerShape(12.dp)) {
+                                    Text(if (currentOnly) "当前目录" else "全部关联")
+                                    FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(18.dp))
+                                }
+                                FilewayMenu(scopeMenu, { scopeMenu = false }, items = buildList {
+                                    add(FilewayMenuEntry("all", "全部关联", selected = !currentOnly))
+                                    add(FilewayMenuEntry("current", "当前目录", selected = currentOnly))
+                                }, selection = FilewayMenuSelection.Single, onItemClick = {
+                                    scopeMenu = false
+                                    when (it.key) { "all" -> currentOnly = false; "current" -> currentOnly = true }
+                                })
                             }
-                            FilewayMenu(scopeMenu, { scopeMenu = false }, items = buildList {
-                                add(FilewayMenuEntry("all", "全部关联", selected = !currentOnly))
-                                add(FilewayMenuEntry("current", "当前目录", selected = currentOnly))
-                            }, selection = FilewayMenuSelection.Single, onItemClick = {
-                                scopeMenu = false
-                                when (it.key) { "all" -> currentOnly = false; "current" -> currentOnly = true }
-                            })
-                        }
-                        Text("${state.paths.size} / ${state.pathTotal}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!dualPaneActive) tag?.let { selected ->
-                            FilewayIconButton({ model.tags.filter(selected.id, !currentOnly); model.tab("files") }, enabled = enabled) {
-                                FilewayIcon(R.drawable.ic_search, "在文件页筛选此标签")
+                            Text("${state.paths.size} / ${state.pathTotal}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            tag?.let { selected ->
+                                FilewayIconButton({ model.tags.filter(selected.id, !currentOnly); model.tab("files") }, enabled = enabled) {
+                                    FilewayIcon(R.drawable.ic_search, "在文件页筛选此标签")
+                                }
+                                FilewayIconButton({ editing = selected }, enabled = enabled) { FilewayIcon(R.drawable.ic_edit, "编辑标签") }
+                                FilewayIconButton({ removing = selected }, enabled = enabled) { FilewayIcon(R.drawable.ic_trash, "删除标签", tint = MaterialTheme.colorScheme.error) }
                             }
-                            FilewayIconButton({ editing = selected }, enabled = enabled) { FilewayIcon(R.drawable.ic_edit, "编辑标签") }
-                            FilewayIconButton({ removing = selected }, enabled = enabled) { FilewayIcon(R.drawable.ic_trash, "删除标签", tint = MaterialTheme.colorScheme.error) }
                         }
                     }
                     LibraryMessage(state.pathsError, null, state.pathsLoading) { tag?.let { model.tags.loadPaths(it.id, if (currentOnly) client.path else null, parentWire = if (currentOnly) client.wirePath else null) } }
-                    LazyColumn(Modifier.weight(1f).semantics { contentDescription = "标签关联路径" }, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.paths.isEmpty() && !state.pathsLoading && state.pathsError == null) item { Text(if (currentOnly) "这个目录还没有直接标记的文件。" else "还没有关联路径。从文件详情中添加标记。", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    LazyColumn(Modifier.weight(1f).semantics { contentDescription = "标签关联路径" }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.paths.isEmpty() && !state.pathsLoading && state.pathsError == null) item {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (currentOnly) "这个目录还没有直接标记的文件。" else "还没有关联路径。从文件详情中添加标记。",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         items(state.paths, key = { it.key }) { row ->
                             val file = row.file
                             if (file != null) LibraryObjectCard(file.name, libraryLocation(file.path), fileArtworkIcon(file.name, file.directory),
@@ -137,18 +211,26 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
                                     if (file.directory) model.tags.filter(tag?.id, true)
                                     model.openTagged(file, candidates, sourceScope)
                                 }, trailing = { if (!selection.active) FilewayIconButton({ details = file }, enabled = enabled) { FilewayIcon(R.drawable.ic_info, "标签文件操作：${file.name}") } })
-                            else Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(
-                                onClick = { if (selection.active && row.ref.openable) selection.toggle(row.key) else pathDetails = row.path },
-                                onLongClick = if (row.ref.openable) ({ selection.start(row.key) }) else null),
-                                shape = RoundedCornerShape(12.dp), color = if (row.key in selection.ids) MaterialTheme.colorScheme.primary.copy(alpha = .09f) else MaterialTheme.colorScheme.surface,
-                                border = if (row.key in selection.ids) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(libraryBasename(row.path), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("位置 · ${libraryParent(row.path)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(row.error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                    Row {
-                                        FilewayTextButton({ pathDetails = row.path }) { Text("完整路径") }
-                                        tag?.let { value -> FilewayTextButton({ model.tags.removePath(value, row.ref, sourceScope) }, enabled = enabled && row.ref.identity != null) { Text("取消此关联") } }
+                            else {
+                                val rowSelected = row.key in selection.ids
+                                val rowColors = filewaySelectionColors(selected = rowSelected, focused = false)
+                                Surface(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(FilewayRadius.medium)).combinedClickable(
+                                        onClick = { if (selection.active && row.ref.openable) selection.toggle(row.key) else pathDetails = row.path },
+                                        onLongClick = if (row.ref.openable) ({ selection.start(row.key) }) else null,
+                                    ),
+                                    shape = RoundedCornerShape(FilewayRadius.medium),
+                                    color = rowColors.containerColor,
+                                    border = rowColors.border,
+                                ) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(libraryBasename(row.path), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("位置 · ${libraryParent(row.path)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(row.error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                        Row {
+                                            FilewayTextButton({ pathDetails = row.path }) { Text("完整路径") }
+                                            tag?.let { value -> FilewayTextButton({ model.tags.removePath(value, row.ref, sourceScope) }, enabled = enabled && row.ref.identity != null) { Text("取消此关联") } }
+                                        }
                                     }
                                 }
                             }
@@ -174,20 +256,32 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
                         ) {
                             items(state.items, key = { it.id }) { value ->
                                 val active = chosen == value.id
+                                val tagColor = metadataColor(value.color, MaterialTheme.colorScheme.primary)
+                                val selectionColors = filewaySelectionColors(
+                                    selected = false,
+                                    focused = active,
+                                    unselectedColor = Color.Transparent,
+                                )
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(FilewayRadius.medium))
                                         .selectable(selected = active, role = Role.Tab) { chosen = value.id },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(FilewayRadius.medium),
+                                    color = selectionColors.containerColor,
+                                    border = selectionColors.border,
                                 ) {
                                     Row(
-                                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        Box(Modifier.size(10.dp).background(metadataColor(value.color, MaterialTheme.colorScheme.primary), CircleShape))
+                                        Box(
+                                            Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(tagColor.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(Modifier.size(10.dp).background(tagColor, CircleShape))
+                                        }
                                         Text(
                                             value.name,
                                             modifier = Modifier.weight(1f),
@@ -196,10 +290,47 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        ) {
+                                            Text(
+                                                "${value.paths.size}",
+                                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "create-tag-entry") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                        .clip(RoundedCornerShape(FilewayRadius.medium)),
+                                    shape = RoundedCornerShape(FilewayRadius.medium),
+                                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f),
+                                    onClick = { if (enabled && state.loaded) creating = true },
+                                    enabled = enabled && state.loaded,
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            FilewayIcon(R.drawable.ic_add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                        }
                                         Text(
-                                            "${value.paths.size}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            "新建标签",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 }

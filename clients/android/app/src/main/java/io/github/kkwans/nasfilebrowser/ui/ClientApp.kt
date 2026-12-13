@@ -447,11 +447,31 @@ private fun MediaCatalogDestination(model: ClientModel) {
     MaterialTheme(colorScheme = colors) {
         Scaffold(containerColor = colors.background, bottomBar = { ClientNavigation(model, "recent") }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-                FilewayPageHeader("最近", actions = { headers.actions[RecentSection.entries[pager.currentPage]]?.invoke(this) })
                 val recentLabels = RecentSection.entries.map { it.label }
                 if (LocalFilewayWindowLayout.current.useNavigationRail) {
-                    FilewayCompactPagerTabs(pager, recentLabels)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .heightIn(min = 58.dp)
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Text(
+                            "最近",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                        FilewayCompactPagerTabs(pager, recentLabels)
+                        Spacer(Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            headers.actions[RecentSection.entries[pager.currentPage]]?.invoke(this)
+                        }
+                    }
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
                 } else {
+                    FilewayPageHeader("最近", actions = { headers.actions[RecentSection.entries[pager.currentPage]]?.invoke(this) })
                     FilewayPagerTabs(pager, recentLabels)
                 }
                 val recentState = rememberSaveableStateHolder()

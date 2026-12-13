@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -32,7 +33,8 @@ import io.github.kkwans.nasfilebrowser.app.AccountSettingsController
                 } })
         }
     }) { insets ->
-        LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).semantics { contentDescription = "账户设置内容" },
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().semantics { contentDescription = "账户设置内容" },
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.loading || state.saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.error?.let { message -> item { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -54,6 +56,7 @@ import io.github.kkwans.nasfilebrowser.app.AccountSettingsController
                     }, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } }
             }
+        }
         }
     }
     val passwordError = state.capabilities?.let { state.password.validationError(it) }

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySwitch
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
@@ -64,7 +65,8 @@ import io.github.kkwans.nasfilebrowser.data.*
             }
         }
     }) { insets ->
-        LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).semantics { contentDescription = "用户管理内容" },
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize().semantics { contentDescription = "用户管理内容" },
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.loading || state.saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
@@ -168,13 +170,14 @@ import io.github.kkwans.nasfilebrowser.data.*
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (state.unknown) FilewayTextButton(onReconnect, Modifier.heightIn(min = 48.dp)) { Text("重新连接核对") }
         }
+        }
     } }
 
 }
 
 @Composable internal fun AdminToggle(title: String, subtitle: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.bodyMedium); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Switch(checked, onCheckedChange = null, enabled = enabled)
+        FilewaySwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
