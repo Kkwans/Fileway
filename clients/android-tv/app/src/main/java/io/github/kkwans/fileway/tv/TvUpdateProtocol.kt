@@ -160,7 +160,7 @@ internal fun tvUpdateRemoteStatus(json: JSONObject, manifest: TvUpdateManifest, 
     val state = json.strictString("state")
     if (state == "failed") throw when (json.optString("code")) {
         "UPDATE_EXPIRED" -> TvUpdateError("更新已失效，请重新检查", recheck = true)
-        "UPSTREAM_RATE_LIMITED" -> TvUpdateError("发布服务请求过多，请稍后重试")
+        "UPSTREAM_RATE_LIMITED" -> TvUpdateError("发布服务暂时限流，稍后将可重新检查")
         "UPDATE_ARTIFACT_INVALID" -> TvUpdateError("服务器校验安装包失败，请重新检查", recheck = true)
         "UPDATE_CACHE_UNAVAILABLE" -> TvUpdateError("服务器更新缓存暂不可用，请稍后重试")
         "UPDATE_BUSY" -> TvUpdateError("服务器正在处理其他更新，请稍后重试")

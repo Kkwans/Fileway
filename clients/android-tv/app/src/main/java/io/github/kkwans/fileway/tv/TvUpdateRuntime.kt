@@ -163,7 +163,7 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
                         message = "部分更新清单未通过校验".takeIf { result.rejected })
                     result.rejected -> TvUpdateState(TvUpdatePhase.ERROR,
                         message = "更新清单未通过校验，请稍后重新检查")
-                    else -> TvUpdateState(TvUpdatePhase.EMPTY, message = "暂无适用于此电视的更新")
+                    else -> TvUpdateState(TvUpdatePhase.EMPTY, message = "当前已是最新版")
                 }
                 reconcileInstall()
             } catch (failure: Exception) {
@@ -536,7 +536,7 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
             is ServiceException -> when (failure.status) {
                 401, 403 -> TvUpdateError("当前登录已失效或没有更新权限，请重新连接", recheck = true)
                 404 -> TvUpdateError("更新已失效，请重新检查", recheck = true)
-                429 -> TvUpdateError("发布服务请求过多，请稍后重试")
+                429 -> TvUpdateError("更新服务暂时限流，稍后再试")
                 503 -> TvUpdateError("更新服务暂不可用，请稍后重试")
                 else -> TvUpdateError("服务器暂时无法处理更新请求，请重试")
             }
