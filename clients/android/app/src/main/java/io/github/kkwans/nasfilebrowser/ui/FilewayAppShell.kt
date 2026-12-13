@@ -208,8 +208,9 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
                 }
             },
         ) {
-            Box(Modifier.fillMaxSize().then(if (glassActive) Modifier.hazeSource(glass) else Modifier)) {
+            Box(Modifier.fillMaxSize().hazeSource(glass)) {
             CompositionLocalProvider(
+                LocalFilewayHazeState provides glass,
                 LocalFilewayNavigationPulse provides navigationPulse,
                 LocalFilewayDrawer provides { scope.launch { drawer.open() }; Unit },
                 LocalFilewayBack provides onBack,

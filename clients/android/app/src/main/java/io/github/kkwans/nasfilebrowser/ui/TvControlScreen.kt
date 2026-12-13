@@ -257,17 +257,19 @@ import kotlinx.coroutines.launch
                             }
                         }
                     }else{
-                        LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                            if(connection.device!=null) {
-                                item{TvPhoneTargetState(connection,model,recovering)}
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                            LazyColumn(Modifier.widthIn(max = 680.dp).fillMaxSize(),contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                if(connection.device!=null) {
+                                    item{TvPhoneTargetState(connection,model,recovering)}
+                                }
+                                else {
+                                    item{Text("选择 TV",style=MaterialTheme.typography.titleMedium)}
+                                    tvDeviceChoices(paired,discovery,model,permitted,
+                                        onSearch={if(permitted)model.search()else lan.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)},
+                                        onScan=::scan,onImage={image.launch("image/*")})
+                                }
+                                cameraError?.let{message->item{Text(message,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)}}
                             }
-                            else {
-                                item{Text("选择 TV",style=MaterialTheme.typography.titleMedium)}
-                                tvDeviceChoices(paired,discovery,model,permitted,
-                                    onSearch={if(permitted)model.search()else lan.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)},
-                                    onScan=::scan,onImage={image.launch("image/*")})
-                            }
-                            cameraError?.let{message->item{Text(message,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)}}
                         }
                     }
                 }

@@ -622,14 +622,24 @@ private fun SplitDividerHandle(
     val active = dragged || hovered
     val colors = MaterialTheme.colorScheme
 
-    val pillWidth by animateDpAsState(if (active) 6.dp else 4.dp, label = "splitPillWidth")
-    val pillHeight by animateDpAsState(if (active) 52.dp else 36.dp, label = "splitPillHeight")
+    val pillWidth by animateDpAsState(
+        targetValue = if (active) 6.dp else 4.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "splitPillWidth",
+    )
+    val pillHeight by animateDpAsState(
+        targetValue = if (active) 56.dp else 36.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "splitPillHeight",
+    )
     val pillColor by animateColorAsState(
-        targetValue = if (active) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.32f),
+        targetValue = if (active) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.34f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "splitPillColor",
     )
     val lineColor by animateColorAsState(
-        targetValue = if (active) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant.copy(alpha = 0.7f),
+        targetValue = if (active) colors.primary.copy(alpha = 0.38f) else colors.outlineVariant.copy(alpha = 0.55f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "splitLineColor",
     )
 

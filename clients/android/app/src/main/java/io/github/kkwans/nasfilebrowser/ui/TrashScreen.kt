@@ -46,6 +46,11 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspace
     val displayed = when (order) { "name" -> filtered.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }; "size" -> filtered.sortedByDescending { it.size }; else -> filtered.sortedByDescending { it.deletedAt } }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    LaunchedEffect(useDual, displayed) {
+        if (useDual && (details == null || displayed.none { it.id == details?.id })) {
+            details = displayed.firstOrNull()
+        }
+    }
     LibraryScaffold(model, LibrarySection.TRASH, actions = {
         if (canDelete || canRestore) FilewayIconButton({ selecting = !selecting; selected = emptySet() }, enabled = enabled) {
             FilewayIcon(if (selecting) R.drawable.ic_close else R.drawable.ic_select_multiple, if (selecting) "退出回收站多选" else "多选回收项目")

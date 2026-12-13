@@ -47,6 +47,11 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
     val selection = rememberFilewayTaskSelection(state.scope to filter, items.map { it.id })
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    LaunchedEffect(useDual, items) {
+        if (useDual && (details == null || items.none { it.id == details?.id })) {
+            details = items.firstOrNull()
+        }
+    }
     LibraryScaffold(model, LibrarySection.FAVORITES, actions = {
         FilewaySelectionToggle(selection, "多选收藏", enabled && items.isNotEmpty())
         FilewayIconButton({ managing = true }, enabled = enabled && state.loaded) { FilewayIcon(R.drawable.ic_settings, "管理收藏分组") }

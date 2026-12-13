@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,6 +63,12 @@ import io.github.kkwans.nasfilebrowser.upload.UploadRecord
     }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    LaunchedEffect(useDual, items) {
+        if (useDual && (infoId == null || items.none { it.id == infoId })) {
+            val preferred = items.firstOrNull { it.active } ?: items.firstOrNull()
+            if (preferred != null) infoId = preferred.id
+        }
+    }
     TaskCenterHeaderActions {
         FilewaySelectionToggle(selection, "多选上传", !state.busy && items.isNotEmpty())
     }
@@ -140,11 +147,10 @@ Column(Modifier.fillMaxSize()) {
     }
 }
     }
-    val hasAccountItems = state.items.any { it.accountKey == account && client.connected }
-    if (useDual && (hasAccountItems || filter != "全部")) {
+    if (useDual) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_uploads",
-            spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 320f, minRightDp = 360f),
+            spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),
         )
         FilewaySplitWorkspace(
             state = splitState,
@@ -181,11 +187,41 @@ Column(Modifier.fillMaxSize()) {
                         }
                     }
                 } else {
+                    val accountAll = state.items.filter { it.accountKey == account && client.connected }
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilewayIcon(R.drawable.ic_upload, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("上传任务共 ${items.size} 项", style = MaterialTheme.typography.titleMedium)
-                            Text("点击左侧上传记录即可在此查看实时进度、目标路径与快捷操作。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        FilewayIcon(R.drawable.ic_upload, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("上传任务概览", style = MaterialTheme.typography.titleLarge)
+                                    Text("管理本机文件到服务器目录的断点续传队列", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${accountAll.count { it.active }}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                        Text("进行中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${accountAll.count { it.complete }}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                        Text("已完成", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${accountAll.size}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                        Text("全部", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            FilewayButton({ model.tab("files") }, Modifier.fillMaxWidth()) { Text("选择服务器目录上传") }
                         }
                     }
                 }

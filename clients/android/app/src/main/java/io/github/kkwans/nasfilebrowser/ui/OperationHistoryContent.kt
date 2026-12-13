@@ -61,6 +61,11 @@ import java.time.format.DateTimeFormatter
     }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    LaunchedEffect(useDual, state.items) {
+        if (useDual && (detail == null || state.items.none { it.id == detail?.id })) {
+            detail = state.items.firstOrNull()
+        }
+    }
     @Composable fun HistoryListPane(modifier: Modifier) {
     FilewayRefresh(state.loading, { controller.refresh() }, modifier) {
 Column(Modifier.fillMaxSize()) {
@@ -130,11 +135,10 @@ Column(Modifier.fillMaxSize()) {
     }
 }
     }
-    val showSingleEmpty = state.items.isEmpty() && state.loaded && state.error == null && !state.loading && !state.filter.active
-    if (useDual && !showSingleEmpty) {
+    if (useDual) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_history",
-            spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 320f, minRightDp = 360f),
+            spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),
         )
         FilewaySplitWorkspace(
             state = splitState,
@@ -169,10 +173,19 @@ Column(Modifier.fillMaxSize()) {
                     }
                 } else {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilewayIcon(R.drawable.ic_history, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("操作记录共 ${state.total} 条", style = MaterialTheme.typography.titleMedium)
-                            Text("点选左侧记录即可查看完整路径、动作详情与时间戳。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        FilewayIcon(R.drawable.ic_history, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("操作历史概览", style = MaterialTheme.typography.titleLarge)
+                                    Text("当前共 ${state.total} 条记录 · 点选左侧条目查看详情", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            FilewayOutlinedButton({ controller.refresh() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("刷新操作历史") }
                         }
                     }
                 }

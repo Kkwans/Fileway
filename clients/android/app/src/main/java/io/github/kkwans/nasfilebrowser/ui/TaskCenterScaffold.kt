@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TaskCenterSection
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -49,7 +51,12 @@ internal val LocalTaskHeaderSection = staticCompositionLocalOf<Any> { TaskCenter
         CompositionLocalProvider(LocalTaskHeaders provides headers) {
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             FilewayPageHeader("任务中心", actions = { headers.actions[TaskCenterSection.entries[pager.currentPage]]?.invoke(this) })
-            FilewayPagerTabs(pager, TaskCenterSection.entries.map { it.label })
+            val tabLabels = TaskCenterSection.entries.map { it.label }
+            if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                FilewayCompactPagerTabs(pager, tabLabels)
+            } else {
+                FilewayPagerTabs(pager, tabLabels)
+            }
             androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
                 CompositionLocalProvider(LocalTaskHeaderSection provides TaskCenterSection.entries[page],
                     LocalFilewayPageActive provides (parentActive && pager.currentPage == page)) {

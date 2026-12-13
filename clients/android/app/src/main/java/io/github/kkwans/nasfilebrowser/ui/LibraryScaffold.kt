@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.LibrarySection
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
 
 @Composable internal fun libraryChipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .10f), selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -43,7 +45,14 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
                 chrome.title ?: sections[pager.currentPage].title, leadingIcon = io.github.kkwans.nasfilebrowser.R.drawable.ic_arrow_back,
                 leadingDescription = "返回分析记录", onLeadingClick = { chrome.back?.invoke() }, actions = chrome.actions)
             else FilewayPageHeader(chrome.title ?: sections[pager.currentPage].title, actions = chrome.actions)
-            if (chrome.tabs) FilewayPagerTabs(pager, sections.map { it.label })
+            if (chrome.tabs) {
+                val labels = sections.map { it.label }
+                if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                    FilewayCompactPagerTabs(pager, labels)
+                } else {
+                    FilewayPagerTabs(pager, labels)
+                }
+            }
             HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), userScrollEnabled = chrome.tabs, beyondViewportPageCount = 1) { page ->
                 holder.SaveableStateProvider(sections[page].name) {
                     CompositionLocalProvider(LocalLibraryPager provides pager, LocalLibraryChrome provides chrome,
@@ -80,9 +89,26 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
                 leadingIcon = io.github.kkwans.nasfilebrowser.R.drawable.ic_arrow_back, leadingDescription = "返回分析记录", onLeadingClick = back, actions = actions)
             else FilewayPageHeader(title ?: section.title, actions = actions)
             val pager = LocalLibraryPager.current
-            if (tabs && pager != null) FilewayPagerTabs(pager, pages.map { it.label })
-            else if (tabs) PrimaryTabRow(selectedTabIndex = pages.indexOf(section).coerceAtLeast(0), containerColor = MaterialTheme.colorScheme.background) {
-                pages.forEach { page -> Tab(page == section, { model.librarySection(page) }, text = { Text(page.label) }) }
+            if (tabs && pager != null) {
+                val labels = pages.map { it.label }
+                if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                    FilewayCompactPagerTabs(pager, labels)
+                } else {
+                    FilewayPagerTabs(pager, labels)
+                }
+            } else if (tabs) {
+                val labels = pages.map { it.label }
+                if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                    FilewayCompactPagerTabs(
+                        selectedIndex = pages.indexOf(section).coerceAtLeast(0),
+                        labels = labels,
+                        onSelect = { model.librarySection(pages[it]) },
+                    )
+                } else {
+                    PrimaryTabRow(selectedTabIndex = pages.indexOf(section).coerceAtLeast(0), containerColor = MaterialTheme.colorScheme.background) {
+                        pages.forEach { page -> Tab(page == section, { model.librarySection(page) }, text = { Text(page.label) }) }
+                    }
+                }
             }
             LibraryRefreshContent(model, section, content)
         }

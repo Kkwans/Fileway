@@ -75,6 +75,12 @@ internal fun serverTime(value: Long): String = if (value <= 0) "未提供" else 
     }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    LaunchedEffect(useDual, state.items) {
+        if (useDual && (state.focusId == null || state.items.none { it.id == state.focusId })) {
+            val preferred = state.items.firstOrNull { it.active } ?: state.items.firstOrNull()
+            if (preferred != null) model.tasks.select(preferred.id)
+        }
+    }
     LaunchedEffect(list, state.scope) { snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }.collect(model.tasks::watch) }
     @Composable fun ServerTasksListPane(modifier: Modifier) {
     FilewayRefresh(state.loading, { model.tasks.refresh() }, modifier) {
@@ -151,11 +157,10 @@ Column(Modifier.fillMaxSize()) {
     }
 }
     }
-    val showSingleEmpty = state.items.isEmpty() && !state.loading && state.error == null && state.filter.text.isBlank()
-    if (useDual && !showSingleEmpty) {
+    if (useDual) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_server",
-            spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 320f, minRightDp = 360f),
+            spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),
         )
         FilewaySplitWorkspace(
             state = splitState,
@@ -223,10 +228,33 @@ Column(Modifier.fillMaxSize()) {
                     }
                 } else {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilewayIcon(R.drawable.ic_tasks, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("后台任务共 ${state.total} 项", style = MaterialTheme.typography.titleMedium)
-                            Text("点选左侧任务即可查看实时进度、输入输出路径、日志与控制操作。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        FilewayIcon(R.drawable.ic_tasks, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("后台任务概览", style = MaterialTheme.typography.titleLarge)
+                                    Text("查看服务端转码、打包、存储分析与重复扫描任务", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${state.items.count { it.active }}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                        Text("进行中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${state.total}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                        Text("当前筛选", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            FilewayOutlinedButton({ model.tasks.refresh() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("刷新后台任务") }
                         }
                     }
                 }

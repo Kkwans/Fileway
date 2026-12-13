@@ -43,6 +43,9 @@ import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaRoute
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaLoading
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaProblem
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaProblemCard
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FileDetailWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
@@ -85,17 +88,13 @@ import java.util.Locale
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
     val workspaceHost = remember(state.previewScope) { FilewayWorkspaceHost() }
-    val splitSceneKey = when {
-        state.searchDisplayed -> "search"
-        state.tab == "recent" -> "recent"
-        else -> "files"
-    }
+    val splitSceneKey = if (state.tab == "recent") "recent" else "files"
     val fileSplitState = rememberFilewaySplitWorkspaceState(
         sceneKey = splitSceneKey,
         spec = SplitPaneSpec(defaultRatio = tabletConfig.primaryWorkspaceDefaultRatio(), minLeftDp = 300f, minRightDp = 360f),
     )
     val supportsUnifiedFileSplit = state.connected && tabletConfig.useWorkspaceDualPane(windowLayout) &&
-        (state.searchDisplayed || state.tab == "files" || state.tab == "recent")
+        !state.searchDisplayed && (state.tab == "files" || state.tab == "recent")
     LaunchedEffect(supportsUnifiedFileSplit) {
         if (!supportsUnifiedFileSplit && fileSplitState.detailFullscreen) {
             fileSplitState.setDetailFullscreen(false)
@@ -147,24 +146,25 @@ import java.util.Locale
         CreateFileDialog(model.documentEdits, model::verifyDocumentDirectory)
     }
     if (state.startupPending) {
-        StartupRestoreScreen(state = state, onCancel = model::cancel)
+        FilewayHazeContainer { StartupRestoreScreen(state = state, onCancel = model::cancel) }
         return
     }
     if (!supportsUnifiedFileSplit) {
-        if (state.image != null) { ImageScreen(model, state.image!!); return }
+        if (state.image != null) { FilewayHazeContainer { ImageScreen(model, state.image!!) }; return }
         if (state.selected != null) {
-            if (state.selected!!.mediaKind() == MediaKind.AUDIO) AudioScreen(model, state.selected!!) else PlayerScreen(model, state.selected!!)
+            if (state.selected!!.mediaKind() == MediaKind.AUDIO) FilewayHazeContainer { AudioScreen(model, state.selected!!) }
+            else PlayerScreen(model, state.selected!!)
             return
         }
-        if (documentEdit.file != null) { LibraryTheme { DocumentEditorScreen(model.documentEdits, {}) }; return }
-        if (document.file != null) { LibraryTheme {
+        if (documentEdit.file != null) { FilewayHazeContainer { LibraryTheme { DocumentEditorScreen(model.documentEdits, {}) } }; return }
+        if (document.file != null) { FilewayHazeContainer { LibraryTheme {
             DocumentPreviewScreen(model.documents, model::closeTemporaryContent, model::download,
                 document.file!!.downloadId.isEmpty() && state.permissions.download && !model.isTemporaryContent(document.file!!),
                 onEdit = if (document.file!!.downloadId.isEmpty() && state.permissions.modify && !model.isTemporaryContent(document.file!!)) {
                     file, text -> model.documentEdits.open(file, text, state.previewScope)
                 } else null, imageCache = model.cache)
-        }; return }
-        if (archive.file != null) { LibraryTheme {
+        } }; return }
+        if (archive.file != null) { FilewayHazeContainer { LibraryTheme {
             ArchiveScreen(model.archives, ::requestBack, { model.closeArchive(); model.showFileTask() },
                 { directory -> model.archives.close(); model.verifyDocumentDirectory(directory) },
                 onOpenEntry = { entry -> model.openArchiveEntry(entry, state.previewScope) })
@@ -183,38 +183,42 @@ import java.util.Locale
                     }, confirmButton = { FilewayTextButton({ if (archiveEntry.preparing) model.archiveEntry.cancel() else model.archiveEntry.dismissError() }, enabled = !archiveEntry.canceling) {
                         Text(if (archiveEntry.preparing) "取消准备" else "关闭")
                     } })
-        }; return }
+        } }; return }
     }
-    if (state.tab == "account" && state.connected) { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
+    if (state.tab == "account" && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
         AccountSettingsScreen(model.accountSettings, ::requestBack, model::disconnect)
-    } }; return }
-    if (state.tab == "admin-users" && state.connected) { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
+    } } }; return }
+    if (state.tab == "admin-users" && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
         AdminUsersScreen(model.adminUsers, ::requestBack, model::disconnect)
-    } }; return }
-    if (state.tab == "server-settings" && state.connected) { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
+    } } }; return }
+    if (state.tab == "server-settings" && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
         ServerSettingsScreen(model.serverSettings, ::requestBack, model::disconnect)
-    } }; return }
-    if (shell.open && state.connected) { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { ShellScreen(model.shell, model::finishShellNavigation) } }; return }
-    if (state.tab == "updates") { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { AppUpdatesScreen(model) } }; return }
-    if (state.tab == "cache-images") { CacheGalleryScreen(model); return }
+    } } }; return }
+    if (shell.open && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { ShellScreen(model.shell, model::finishShellNavigation) } } }; return }
+    if (state.tab == "updates") { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { AppUpdatesScreen(model) } } }; return }
+    if (state.tab == "cache-images") { FilewayHazeContainer { CacheGalleryScreen(model) }; return }
     if (state.tab == "local-files") {
-        localPageState.SaveableStateProvider("local-files") {
-            LibraryTheme {
-                LocalDeviceBrowserScreen(
-                    connected = state.connected,
-                    onBack = {
-                        localPageState.removeState("local-files")
-                        model.closeLocalDeviceBrowser()
-                    },
-                    onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
-                )
+        FilewayHazeContainer {
+            localPageState.SaveableStateProvider("local-files") {
+                LibraryTheme {
+                    LocalDeviceBrowserScreen(
+                        connected = state.connected,
+                        onBack = {
+                            localPageState.removeState("local-files")
+                            model.closeLocalDeviceBrowser()
+                        },
+                        onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
+                    )
+                }
             }
         }
         return
     }
     if (!state.connected && state.tab == "downloads") {
-        LocalDownloadsScaffold(::requestBack) {
-            CompositionLocalProvider(LocalSkipBottomNavigation provides true) { DownloadsScreen(model) }
+        FilewayHazeContainer {
+            LocalDownloadsScaffold(::requestBack) {
+                CompositionLocalProvider(LocalSkipBottomNavigation provides true) { DownloadsScreen(model) }
+            }
         }
         return
     }
@@ -274,7 +278,7 @@ import java.util.Locale
     }
     pageState.SaveableStateProvider(pageKey) {
         LibraryTheme {
-            val isSplitTarget = supportsUnifiedFileSplit && (searchShown || state.tab == "files" || state.tab == "recent")
+            val isSplitTarget = supportsUnifiedFileSplit && (state.tab == "files" || state.tab == "recent")
             if (isSplitTarget) {
                 val shellRegisterFullscreen = LocalFilewayDetailFullscreenOwner.current
                 val workspaceFullscreenToken = remember { Any() }
@@ -288,11 +292,8 @@ import java.util.Locale
                     FilewaySplitWorkspace(
                         state = fileSplitState,
                         listPane = {
-                            when {
-                                searchShown -> SearchScreen(model, state)
-                                state.tab == "files" -> BrowserScreen(model, state, ::selectLocalVideo)
-                                else -> RecentScreen(model, state, recent)
-                            }
+                            if (state.tab == "files") BrowserScreen(model, state, ::selectLocalVideo)
+                            else RecentScreen(model, state, recent)
                         },
                         detailPane = {
                             FileDetailWorkspace(
@@ -385,6 +386,31 @@ private fun MediaCatalogDestination(model: ClientModel) {
     val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
     val splitController = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalSplitWorkspaceController.current
     val accessState by model.recentAccess.state.collectAsStateWithLifecycle()
+    LaunchedEffect(workspaceHost, state.recentSection, recent, accessState.items) {
+        if (workspaceHost != null) {
+            if (workspaceHost.inspectedFile == null && workspaceHost.activeViewerKey == null) {
+                if (state.recentSection == RecentSection.PLAYBACK) {
+                    recent.firstOrNull()?.let { snap ->
+                        val file = ResourceRef(snap.path, snap.wirePath, snap.name, false, if (mediaKind(snap.name) == MediaKind.AUDIO) "audio" else "video", 0)
+                        workspaceHost.inspect(
+                            file,
+                            onOpen = { model.openRecent(snap) },
+                            onLocation = { model.openContainingDirectory(file) },
+                        )
+                    }
+                } else {
+                    accessState.items.firstOrNull { it.openable }?.let { item ->
+                        val res = item.resource()
+                        workspaceHost.inspect(
+                            res,
+                            onOpen = { model.openRecentAccess(item, accessState.scope) },
+                            onLocation = { model.openRecentAccessLocation(item, accessState.scope) },
+                        )
+                    }
+                }
+            }
+        }
+    }
     LaunchedEffect(workspaceHost, state.recentSection, recent.size, accessState.items.size) {
         if (workspaceHost != null) {
             workspaceHost.batchSummary = null
@@ -422,7 +448,12 @@ private fun MediaCatalogDestination(model: ClientModel) {
         Scaffold(containerColor = colors.background, bottomBar = { ClientNavigation(model, "recent") }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
                 FilewayPageHeader("最近", actions = { headers.actions[RecentSection.entries[pager.currentPage]]?.invoke(this) })
-                FilewayPagerTabs(pager, RecentSection.entries.map { it.label })
+                val recentLabels = RecentSection.entries.map { it.label }
+                if (LocalFilewayWindowLayout.current.useNavigationRail) {
+                    FilewayCompactPagerTabs(pager, recentLabels)
+                } else {
+                    FilewayPagerTabs(pager, recentLabels)
+                }
                 val recentState = rememberSaveableStateHolder()
                 androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
                 CompositionLocalProvider(LocalTaskHeaders provides headers, LocalTaskHeaderSection provides RecentSection.entries[page],
@@ -507,11 +538,15 @@ private fun MediaCatalogDestination(model: ClientModel) {
                         }
                         LazyColumn(Modifier.weight(1f).semantics { contentDescription = "最近播放列表" }, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (recent.isEmpty() && !state.busy) item {
-                                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.background) {
-                                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilewayIcon(R.drawable.ic_history, null, Modifier.size(24.dp), tint = colors.primary)
+                                Box(Modifier.fillParentMaxHeight(0.75f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Column(
+                                        Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        FilewayIcon(R.drawable.ic_history, null, Modifier.size(32.dp), tint = colors.primary)
                                         Text("还没有播放记录", style = MaterialTheme.typography.titleMedium)
-                                        Text("从文件页打开视频，观看进度会保存在这里。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                        Text("从文件页打开视频，观看进度会保存在这里。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                         FilewayTextButton(onClick = { model.tab("files") }) { Text("浏览文件") }
                                     }
                                 }
@@ -598,6 +633,19 @@ private fun MediaCatalogDestination(model: ClientModel) {
 }
 
 internal fun clock(ms: Long): String { val s = ms.coerceAtLeast(0) / 1000; return if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) }
+
+@Composable
+private fun FilewayHazeContainer(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val hazeState = rememberHazeState()
+    CompositionLocalProvider(LocalFilewayHazeState provides hazeState) {
+        Box(modifier.fillMaxSize().hazeSource(hazeState)) {
+            content()
+        }
+    }
+}
 
 @Composable
 private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {

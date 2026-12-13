@@ -1,30 +1,20 @@
 package io.github.kkwans.nasfilebrowser.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -39,11 +29,18 @@ import io.github.kkwans.nasfilebrowser.data.SearchEnding
 import io.github.kkwans.nasfilebrowser.data.SearchResult
 import io.github.kkwans.nasfilebrowser.data.SearchScope
 import io.github.kkwans.nasfilebrowser.data.CompactGridSize
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FileDetailWorkspace
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayWorkspaceHost
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWorkspaceHost
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletClickAction
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletDirectoryOverview
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletWorkspacePolicy
 import io.github.kkwans.nasfilebrowser.ui.adaptive.dismissEmbeddedViewersForSwitch
+import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
 @Composable internal fun SearchScreen(model: ClientModel, client: ClientState) {
@@ -57,9 +54,26 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     val focus = LocalFocusManager.current
     val onBack = LocalFilewayBack.current ?: { model.back(); Unit }
     var details by remember(state.resultBaseWirePath) { mutableStateOf<SearchResult?>(null) }
-    val workspaceHost = LocalFilewayWorkspaceHost.current
-    val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
+    val windowLayout = LocalFilewayWindowLayout.current
+    val tabletConfig = LocalTabletLayoutConfig.current
+    val useDual = tabletConfig.useWorkspaceDualPane(windowLayout)
+    val ownHost = remember(client.previewScope) { FilewayWorkspaceHost() }
+    val workspaceHost = LocalFilewayWorkspaceHost.current ?: if (useDual) ownHost else null
     val splitController = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalSplitWorkspaceController.current
+    val hasSearchedOrResults = state.running || state.items.isNotEmpty() || state.ending != null || state.message != null || client.error != null
+    LaunchedEffect(workspaceHost, displayed, hasSearchedOrResults) {
+        if (workspaceHost != null && hasSearchedOrResults && workspaceHost.inspectedFile == null && workspaceHost.activeViewerKey == null) {
+            val firstRes = displayed.firstOrNull()?.resource(state.resultBasePath, state.resultBaseWirePath)
+            if (firstRes != null && !firstRes.directory) {
+                val firstResult = displayed.first()
+                workspaceHost.inspect(
+                    firstRes,
+                    onOpen = { model.search.openResult(firstResult) },
+                    onLocation = { model.openContainingDirectory(firstRes) },
+                )
+            }
+        }
+    }
     LaunchedEffect(workspaceHost, state.query, state.resultBasePath, displayed.size) {
         if (workspaceHost != null) {
             workspaceHost.batchSummary = null
@@ -78,143 +92,213 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     fun submit() { if (!model.state.value.busy) { focus.clearFocus(); model.search.submit() } }
     MaterialTheme(colorScheme = colors) {
         Scaffold(containerColor = colors.background) { insets ->
-            Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
-                FilewayRefresh(state.running, { if (!state.running && !client.busy && state.query.isNotBlank()) model.search.refresh() }) {
-Column(Modifier.widthIn(max = 960.dp).fillMaxSize().imePadding()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = if (useDual) 16.dp else 8.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilewayIconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                             FilewayIcon(R.drawable.ic_arrow_back, "返回文件", Modifier.size(22.dp), tint = colors.onBackground)
                         }
                         FilewaySearchField(state.query, { if (!model.state.value.busy) model.search.query(it) },
                             "搜索文件名", Modifier.weight(1f), enabled = !client.busy, submit = ::submit)
-                        FilewaySelectionToggle(selection, "多选搜索结果", !client.busy && displayed.isNotEmpty())
-                    }
-                    if (selection.active) FilewayTaskSelectionBar(selection, !client.busy && !trash.changing, {
-                        selection.select(if (selection.ids.size == displayed.size) emptyList() else displayed.map { it.relativePath })
-                    }) {
-                        if (client.permissions.download) FilewayIconButton({ model.downloadFiles(chosen) }, enabled = !client.busy && chosen.isNotEmpty() && chosen.size == selection.ids.size) {
-                            FilewayIcon(R.drawable.ic_download, "下载所选文件")
-                        }
-                        if (client.permissions.delete) FilewayIconButton({ pendingTrash = chosen }, enabled = !client.busy && !trash.changing && chosen.isNotEmpty() && chosen.size == selection.ids.size) {
-                            FilewayIcon(R.drawable.ic_trash, "将所选文件移入回收站")
+                        if (displayed.isNotEmpty()) {
+                            FilewaySelectionToggle(selection, "多选搜索结果", !client.busy)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FileCategoryMenu(state.categories.ifEmpty { if (state.category == FileCategory.ALL) emptySet() else setOf(state.category) }, !client.busy, model.search::categories)
-                        Spacer(Modifier.weight(1f))
-                        FileOrderMenu(state.order, enabled = !client.busy, select = model.search::order)
-                        FileLayoutMenu(client.fileLayout, enabled = !client.busy, compactGridSize = client.compactGridSize,
-                            onCompactGridSize = model::compactGridSize, select = model::fileLayout)
-                    }
-                    FileCollection(displayed, client.fileLayout, Modifier.weight(1f), "搜索结果",
-                        resetKey = listOf(client.previewScope, state.resultBaseWirePath, state.query, state.scope, state.categories, state.category, state.order), keyOf = { it.relativePath }, compactGridSize = client.compactGridSize, header = {
-                        Column {
-                        Column {
-                            Row(Modifier.fillMaxWidth().padding(top = 4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SearchScope.entries.forEach { value ->
-                                    val selected = state.scope == value
-                                    Column(Modifier.weight(1f).selectable(selected = selected, role = Role.Tab, enabled = !client.busy,
-                                        onClick = { if (!model.state.value.busy) model.search.scope(value) }).heightIn(min = 48.dp), verticalArrangement = Arrangement.SpaceBetween,
-                                        horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(value.label, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = TextAlign.Center,
-                                            color = if (selected) colors.primary else colors.onSurfaceVariant,
-                                            style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                                        Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.primary else Color.Transparent))
-                                    }
-                                }
-                            }
-                            HorizontalDivider(color = colors.outlineVariant)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SearchScope.entries.forEach { value ->
+                            FilterChip(
+                                selected = state.scope == value,
+                                onClick = { if (!model.state.value.busy) model.search.scope(value) },
+                                label = { Text(value.label) },
+                                enabled = !client.busy,
+                                colors = libraryChipColors(),
+                            )
                         }
-                        Column {
-                            if (state.scope != SearchScope.GLOBAL) Text(state.resultBasePath,
-                                Modifier.fillMaxWidth().padding(top = 8.dp), style = FilewayTheme.text.metadata,
-                                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val active = state.running || state.openingPath != null || client.busy
-                            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (active) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
-                                val label = when {
-                                    client.busy -> client.stage.ifBlank { "正在加载" }
-                                    state.openingPath != null -> "正在确认文件"
-                                    state.running -> if (state.items.isEmpty()) "正在搜索" else "已收到 ${state.items.size} 项，正在搜索"
-                                    state.ending == SearchEnding.COMPLETED -> "找到 ${state.items.size} 项"
-                                    state.items.isNotEmpty() -> "已保留 ${state.items.size} 项"
-                                    else -> if (state.scope == SearchScope.GLOBAL) "搜索全部文件" else "搜索这个目录"
-                                }
-                                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
-                                if (active) FilewayTextButton(onClick = { model.search.cancel(); if (client.busy) model.cancel() }) { Text("取消") }
-                            }
-                            val message = client.error ?: state.message
-                            if (message != null) Text(message, style = MaterialTheme.typography.bodyLarge,
-                                color = if (state.ending == SearchEnding.FAILED || client.error != null) MaterialTheme.colorScheme.error else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 8.dp))
-                            if (!active && state.ending in setOf(SearchEnding.FAILED, SearchEnding.TIMEOUT, SearchEnding.LIMIT, SearchEnding.CANCELED)) {
-                                FilewayTextButton(onClick = ::submit) { Text("重新搜索") }
-                            }
-                            if (!active && state.items.isEmpty() && state.message == null && client.error == null) {
-                                Text(if (state.ending == SearchEnding.COMPLETED) "没有匹配的文件。试试更短的关键词或扩大范围。" else if (state.scope == SearchScope.GLOBAL) "输入文件名，查找账号可访问的全部文件。" else "输入文件名，查找这个目录中的文件。",
-                                    style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 16.dp))
-                            }
-                            if (!active && state.items.isNotEmpty() && displayed.isEmpty()) {
-                                Text("当前搜索结果中没有此类型的文件。", color = colors.onSurfaceVariant)
-                                FilewayTextButton(onClick = { model.search.category(FileCategory.ALL) }) { Text("显示全部结果") }
-                            }
+                        if (state.scope != SearchScope.GLOBAL && state.resultBasePath.isNotBlank()) {
+                            Text(
+                                state.resultBasePath,
+                                style = FilewayTheme.text.metadata,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
                         }
-                        }
-                    }) { result ->
-                        val resource = result.resource(state.resultBasePath, state.resultBaseWirePath)
-                        SearchResultRow(model, result, state.resultBasePath, state.resultBaseWirePath, client.fileLayout,
-                            state.scope, state.openingPath == result.relativePath, enabled = !client.busy, compactGridSize = client.compactGridSize,
-                            open = { if (selection.active) selection.toggle(result.relativePath) else if (!model.state.value.busy) { focus.clearFocus(); workspaceHost?.clearInspection(); model.search.openResult(result) } },
-                            details = {
-                                if (workspaceHost != null && resource != null) {
-                                    focus.clearFocus()
-                                    when (tabletConfig.resolveClickAction(TabletWorkspacePolicy.actionFor(resource))) {
-                                        TabletClickAction.ENTER_DIRECTORY -> {
-                                            workspaceHost.clearInspection()
-                                            model.search.openResult(result)
-                                        }
-                                        TabletClickAction.STAGE_VIDEO, TabletClickAction.INSPECT_FILE -> {
-                                            dismissEmbeddedViewersForSwitch(model)
-                                            workspaceHost.inspect(
-                                                resource,
-                                                onOpen = { model.search.openResult(result) },
-                                                onLocation = { model.openContainingDirectory(resource) },
-                                            )
-                                        }
-                                        TabletClickAction.OPEN_EMBEDDED -> {
-                                            workspaceHost.clearInspection()
-                                            dismissEmbeddedViewersForSwitch(model)
-                                            model.search.openResult(result)
-                                        }
-                                        TabletClickAction.OPEN_FULLSCREEN -> {
-                                            workspaceHost.clearInspection()
-                                            dismissEmbeddedViewersForSwitch(model)
-                                            splitController?.setDetailFullscreen(true)
-                                            model.search.openResult(result)
-                                        }
-                                    }
-                                } else {
-                                    details = result
-                                }
-                            },
-                            onMoreClick = if (workspaceHost != null && resource != null) {
-                                {
-                                    focus.clearFocus()
-                                    dismissEmbeddedViewersForSwitch(model)
-                                    workspaceHost.inspect(
-                                        resource,
-                                        onOpen = { model.search.openResult(result) },
-                                        onLocation = { model.openContainingDirectory(resource) },
-                                    )
-                                }
-                            } else null,
-                            focused = workspaceHost != null && resource != null && workspaceHost.focusedFileKey == resource.mediaKey,
-                            selected = if (selection.active) result.relativePath in selection.ids else null,
-                            onSelect = { selection.start(result.relativePath) })
                     }
                 }
-}
-
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+                if (!hasSearchedOrResults) {
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Column(
+                            Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(64.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = colors.primary.copy(alpha = 0.12f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    FilewayIcon(R.drawable.ic_search, null, Modifier.size(30.dp), tint = colors.primary)
+                                }
+                            }
+                            Text(
+                                if (state.scope == SearchScope.GLOBAL) "搜索全部文件" else "搜索当前目录",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.onBackground,
+                            )
+                            Text(
+                                if (state.scope == SearchScope.GLOBAL) "输入文件名关键词，查找账号可访问的全部文件与媒体。"
+                                else "输入文件名关键词，在 ${state.resultBasePath} 中快速查找。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                } else {
+                    @Composable
+                    fun SearchResultsListPane(modifier: Modifier) {
+                        FilewayRefresh(state.running, { if (!state.running && !client.busy && state.query.isNotBlank()) model.search.refresh() }, modifier) {
+                            Column(Modifier.fillMaxSize()) {
+                                if (selection.active) FilewayTaskSelectionBar(selection, !client.busy && !trash.changing, {
+                                    selection.select(if (selection.ids.size == displayed.size) emptyList() else displayed.map { it.relativePath })
+                                }) {
+                                    if (client.permissions.download) FilewayIconButton({ model.downloadFiles(chosen) }, enabled = !client.busy && chosen.isNotEmpty() && chosen.size == selection.ids.size) {
+                                        FilewayIcon(R.drawable.ic_download, "下载所选文件")
+                                    }
+                                    if (client.permissions.delete) FilewayIconButton({ pendingTrash = chosen }, enabled = !client.busy && !trash.changing && chosen.isNotEmpty() && chosen.size == selection.ids.size) {
+                                        FilewayIcon(R.drawable.ic_trash, "将所选文件移入回收站")
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    FileCategoryMenu(state.categories.ifEmpty { if (state.category == FileCategory.ALL) emptySet() else setOf(state.category) }, !client.busy, model.search::categories)
+                                    Spacer(Modifier.weight(1f))
+                                    FileOrderMenu(state.order, enabled = !client.busy, select = model.search::order)
+                                    FileLayoutMenu(client.fileLayout, enabled = !client.busy, compactGridSize = client.compactGridSize,
+                                        onCompactGridSize = model::compactGridSize, select = model::fileLayout)
+                                }
+                                FileCollection(displayed, client.fileLayout, Modifier.weight(1f), "搜索结果",
+                                    resetKey = listOf(client.previewScope, state.resultBaseWirePath, state.query, state.scope, state.categories, state.category, state.order), keyOf = { it.relativePath }, compactGridSize = client.compactGridSize, header = {
+                                    Column {
+                                        val active = state.running || state.openingPath != null || client.busy
+                                        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            if (active) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
+                                            val label = when {
+                                                client.busy -> client.stage.ifBlank { "正在加载" }
+                                                state.openingPath != null -> "正在确认文件"
+                                                state.running -> if (state.items.isEmpty()) "正在搜索" else "已收到 ${state.items.size} 项，正在搜索"
+                                                state.ending == SearchEnding.COMPLETED -> "找到 ${state.items.size} 项"
+                                                state.items.isNotEmpty() -> "已保留 ${state.items.size} 项"
+                                                else -> if (state.scope == SearchScope.GLOBAL) "搜索全部文件" else "搜索这个目录"
+                                            }
+                                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
+                                            if (active) FilewayTextButton(onClick = { model.search.cancel(); if (client.busy) model.cancel() }) { Text("取消") }
+                                        }
+                                        val message = client.error ?: state.message
+                                        if (message != null) Text(message, style = MaterialTheme.typography.bodyLarge,
+                                            color = if (state.ending == SearchEnding.FAILED || client.error != null) MaterialTheme.colorScheme.error else colors.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 8.dp))
+                                        if (!active && state.ending in setOf(SearchEnding.FAILED, SearchEnding.TIMEOUT, SearchEnding.LIMIT, SearchEnding.CANCELED)) {
+                                            FilewayTextButton(onClick = ::submit) { Text("重新搜索") }
+                                        }
+                                        if (!active && state.items.isEmpty() && state.message == null && client.error == null) {
+                                            Text("没有匹配的文件。试试更短的关键词或扩大范围。",
+                                                style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 16.dp))
+                                        }
+                                        if (!active && state.items.isNotEmpty() && displayed.isEmpty()) {
+                                            Text("当前搜索结果中没有此类型的文件。", color = colors.onSurfaceVariant)
+                                            FilewayTextButton(onClick = { model.search.category(FileCategory.ALL) }) { Text("显示全部结果") }
+                                        }
+                                    }
+                                }) { result ->
+                                    val resource = result.resource(state.resultBasePath, state.resultBaseWirePath)
+                                    SearchResultRow(model, result, state.resultBasePath, state.resultBaseWirePath, client.fileLayout,
+                                        state.scope, state.openingPath == result.relativePath, enabled = !client.busy, compactGridSize = client.compactGridSize,
+                                        open = { if (selection.active) selection.toggle(result.relativePath) else if (!model.state.value.busy) { focus.clearFocus(); workspaceHost?.clearInspection(); model.search.openResult(result) } },
+                                        details = {
+                                            if (workspaceHost != null && resource != null) {
+                                                focus.clearFocus()
+                                                when (tabletConfig.resolveClickAction(TabletWorkspacePolicy.actionFor(resource))) {
+                                                    TabletClickAction.ENTER_DIRECTORY -> {
+                                                        workspaceHost.clearInspection()
+                                                        model.search.openResult(result)
+                                                    }
+                                                    TabletClickAction.STAGE_VIDEO, TabletClickAction.INSPECT_FILE -> {
+                                                        dismissEmbeddedViewersForSwitch(model)
+                                                        workspaceHost.inspect(
+                                                            resource,
+                                                            onOpen = { model.search.openResult(result) },
+                                                            onLocation = { model.openContainingDirectory(resource) },
+                                                        )
+                                                    }
+                                                    TabletClickAction.OPEN_EMBEDDED -> {
+                                                        workspaceHost.clearInspection()
+                                                        dismissEmbeddedViewersForSwitch(model)
+                                                        model.search.openResult(result)
+                                                    }
+                                                    TabletClickAction.OPEN_FULLSCREEN -> {
+                                                        workspaceHost.clearInspection()
+                                                        dismissEmbeddedViewersForSwitch(model)
+                                                        splitController?.setDetailFullscreen(true)
+                                                        model.search.openResult(result)
+                                                    }
+                                                }
+                                            } else {
+                                                details = result
+                                            }
+                                        },
+                                        onMoreClick = if (workspaceHost != null && resource != null) {
+                                            {
+                                                focus.clearFocus()
+                                                dismissEmbeddedViewersForSwitch(model)
+                                                workspaceHost.inspect(
+                                                    resource,
+                                                    onOpen = { model.search.openResult(result) },
+                                                    onLocation = { model.openContainingDirectory(resource) },
+                                                )
+                                            }
+                                        } else null,
+                                        focused = workspaceHost != null && resource != null && workspaceHost.focusedFileKey == resource.mediaKey,
+                                        selected = if (selection.active) result.relativePath in selection.ids else null,
+                                        onSelect = { selection.start(result.relativePath) })
+                                }
+                            }
+                        }
+                    }
+                    if (useDual && workspaceHost != null) {
+                        val splitState = rememberFilewaySplitWorkspaceState(
+                            sceneKey = "search",
+                            spec = SplitPaneSpec(defaultRatio = tabletConfig.primaryWorkspaceDefaultRatio(), minLeftDp = 300f, minRightDp = 360f),
+                        )
+                        CompositionLocalProvider(LocalFilewayWorkspaceHost provides workspaceHost) {
+                            FilewaySplitWorkspace(
+                                state = splitState,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                listPane = { SearchResultsListPane(Modifier.fillMaxSize()) },
+                                detailPane = {
+                                    FileDetailWorkspace(
+                                        model = model,
+                                        state = client,
+                                        host = workspaceHost,
+                                        splitState = splitState,
+                                        onRequestBack = onBack,
+                                    )
+                                },
+                            )
+                        }
+                    } else {
+                        SearchResultsListPane(Modifier.weight(1f).fillMaxWidth())
+                    }
+                }
             }
         }
         pendingTrash?.let { files -> FilewayAlertDialog(onDismissRequest = { if (!trash.changing) pendingTrash = null }, title = { Text("将 ${files.size} 项移入回收站？") },

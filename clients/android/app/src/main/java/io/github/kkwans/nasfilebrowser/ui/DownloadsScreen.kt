@@ -8,14 +8,15 @@ import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -120,6 +121,22 @@ import kotlinx.coroutines.withContext
     var clearSelected by remember(filter) { mutableStateOf(false) }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    LaunchedEffect(useDual, fileRecords, mediaWorks) {
+        if (useDual) {
+            val validFile = detailsId != null && fileRecords.any { it.id == detailsId }
+            val validMedia = mediaWork != null && mediaWorks.any { it.first == mediaWork }
+            if (!validFile && !validMedia) {
+                val preferredFile = fileRecords.firstOrNull { it.active } ?: fileRecords.firstOrNull()
+                if (preferredFile != null) {
+                    detailsId = preferredFile.id
+                    mediaWork = null
+                } else if (mediaWorks.isNotEmpty()) {
+                    mediaWork = mediaWorks.first().first
+                    detailsId = null
+                }
+            }
+        }
+    }
     TaskCenterHeaderActions {
         FilewaySelectionToggle(selection, "多选下载", !state.busy && fileRecords.isNotEmpty())
     }
@@ -149,13 +166,22 @@ Column(Modifier.fillMaxSize()) {
                 }
             }
             if (mediaWorks.isNotEmpty()) {
-                item(key = "media-heading") { Text("影视下载", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
-                item(key = "media-works") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
-                        items(mediaWorks, key = { it.first }) { (key, entries) ->
-                            MediaDownloadWorkCard(entries) { mediaWork = key }
-                        }
-                    }
+                item(key = "media-heading") {
+                    Text(
+                        "影视下载",
+                        Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                items(mediaWorks, key = { "media/" + it.first }) { (key, entries) ->
+                    MediaDownloadWorkCard(
+                        entries = entries,
+                        selected = useDual && mediaWork == key,
+                        onClick = {
+                            mediaWork = key
+                            if (useDual) detailsId = null
+                        },
+                    )
                 }
             }
             items(fileRecords, key = { it.id }) { item ->
@@ -193,7 +219,13 @@ Column(Modifier.fillMaxSize()) {
                         else FilewayIcon(fileArtworkIcon(item.name, false, item.type), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
                     },
                     onDoubleClick = if (!selection.active && canOpen) ({ openDownloaded(context, model, item, kind) }) else null,
-                    onClick = { if (selection.active) selection.toggle(item.id) else detailsId = item.id },
+                    onClick = {
+                        if (selection.active) selection.toggle(item.id)
+                        else {
+                            detailsId = item.id
+                            if (useDual) mediaWork = null
+                        }
+                    },
                     onLongClick = { if (!state.busy) selection.start(item.id) }, selected = item.id in selection.ids || (useDual && detailsId == item.id),
                     meta = {
                         TransferListMeta(item.createdAt, item.activeMillis, item.timingComplete,
@@ -215,10 +247,10 @@ Column(Modifier.fillMaxSize()) {
     }
 }
     }
-    if (useDual && !(state.items.isEmpty() && filter == "全部")) {
+    if (useDual) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_downloads",
-            spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 320f, minRightDp = 360f),
+            spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),
         )
         FilewaySplitWorkspace(
             state = splitState,
@@ -226,6 +258,9 @@ Column(Modifier.fillMaxSize()) {
             listPane = { DownloadsListPane(Modifier.fillMaxSize()) },
             detailPane = {
                 val activeItem = state.items.firstOrNull { it.id == detailsId }
+                val activeMediaEntries = mediaWork?.let { key ->
+                    sortMediaDownloadEntries(state.items.filter { it.mediaDownload && it.mediaWorkKey == key })
+                }.orEmpty()
                 if (activeItem != null) {
                     val footer = actionsFor(activeItem).filter { it.key in setOf("toggle", "open", "folder", "delete") }.map {
                         FilewayMenuEntry(it.key, when (it.key) { "folder" -> "所在目录"; "delete" -> "删除"; else -> it.label }, it.icon,
@@ -261,14 +296,78 @@ Column(Modifier.fillMaxSize()) {
                             }
                         }
                     }
-                } else {
-                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilewayIcon(R.drawable.ic_download, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("下载记录共 ${records.size} 项", style = MaterialTheme.typography.titleMedium)
-                            Text("点击左侧下载任务即可查看实时进度、本机目录与离线打开入口。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (activeMediaEntries.isNotEmpty()) {
+                    val firstMedia = activeMediaEntries.first()
+                    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
+                        Column(Modifier.widthIn(max = 620.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val firstMediaPoster = remember(activeMediaEntries) {
+                                    activeMediaEntries.firstNotNullOfOrNull { entry ->
+                                        entry.mediaPosterPath.takeIf { it.isNotBlank() && File(it).exists() }
+                                    }
+                                }
+                                var detailPosterFailed by remember(firstMediaPoster) { mutableStateOf(false) }
+                                Box(
+                                    Modifier.size(52.dp, 76.dp).clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                                    MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                ),
+                                            ),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (firstMediaPoster != null && !detailPosterFailed) AsyncImage(
+                                        model = File(firstMediaPoster),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        onError = { detailPosterFailed = true },
+                                    ) else FilewayIcon(R.drawable.ic_video, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(firstMedia.mediaWorkTitle.ifBlank { "影视下载" }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val completedCount = activeMediaEntries.count { it.complete }
+                                    Text("$completedCount / ${activeMediaEntries.size} 项已完成", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                FilewayIconButton({ mediaWork = null }) { FilewayIcon(R.drawable.ic_close, "关闭详情") }
+                            }
+                            HorizontalDivider()
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                                items(activeMediaEntries, key = { it.id }) { item ->
+                                    val fraction = if (item.expectedSize > 0) (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) else 0f
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集 · ${item.name}" else item.name,
+                                                style = MaterialTheme.typography.titleSmall)
+                                            Text("${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)} · ${if (item.complete) "已完成" else item.status}",
+                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (!item.complete) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth().height(4.dp))
+                                            FilewayTaskActionStrip(actionsFor(item), alwaysMenu = false, onAction = { action -> perform(item, action) },
+                                                moreLabel = "下载操作：${item.name}")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                } else {
+                    DownloadsOverviewDashboard(
+                        totalCount = state.items.size,
+                        activeCount = state.items.count { it.active },
+                        completedCount = state.items.count { it.complete },
+                        directoryLabel = downloadDirectoryLabel(state.tree),
+                        busy = state.busy,
+                        onOpenSettings = { settings = true },
+                        onOpenFolder = { openFolder(state.tree) },
+                        onBrowseFiles = { model.tab("files") },
+                    )
                 }
             },
         )
@@ -304,7 +403,7 @@ Column(Modifier.fillMaxSize()) {
             }
         }
     }
-    mediaWork?.let { key ->
+    if (!useDual) mediaWork?.let { key ->
         val entries = sortMediaDownloadEntries(state.items.filter { it.mediaDownload && it.mediaWorkKey == key })
         if (entries.isNotEmpty()) FileOperationSheet(entries.first().mediaWorkTitle.ifBlank { "影视下载" }, { mediaWork = null }) {
             LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -365,31 +464,193 @@ Column(Modifier.fillMaxSize()) {
         dismissButton = { FilewayTextButton({ remove = null }) { Text("取消") } }) }
 }
 
-@Composable private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, onClick: () -> Unit) {
+@Composable
+private fun DownloadsOverviewDashboard(
+    totalCount: Int,
+    activeCount: Int,
+    completedCount: Int,
+    directoryLabel: String,
+    busy: Boolean,
+    onOpenSettings: () -> Unit,
+    onOpenFolder: () -> Unit,
+    onBrowseFiles: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val availableBytes = remember {
+        runCatching {
+            val stat = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path)
+            stat.availableBytes
+        }.getOrDefault(0L)
+    }
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.primary.copy(alpha = 0.12f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        FilewayIcon(R.drawable.ic_download, null, Modifier.size(24.dp), tint = colors.primary)
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("传输与存储概览", style = MaterialTheme.typography.titleLarge)
+                    Text("管理本机离线文件、下载目录与可用存储空间", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OverviewMetricTile("进行中", activeCount.toString(), Modifier.weight(1f))
+                OverviewMetricTile("已完成", completedCount.toString(), Modifier.weight(1f))
+                OverviewMetricTile("全部记录", totalCount.toString(), Modifier.weight(1f))
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("本机下载目录", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                    Text(directoryLabel, style = MaterialTheme.typography.titleSmall)
+                    if (availableBytes > 0L) {
+                        Text(
+                            "设备可用空间：${readableSize(availableBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilewayOutlinedButton(onClick = onOpenSettings, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            Text("更改目录")
+                        }
+                        FilewayOutlinedButton(onClick = onOpenFolder, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            Text("打开目录")
+                        }
+                    }
+                }
+            }
+            FilewayButton(onClick = onBrowseFiles, modifier = Modifier.fillMaxWidth()) {
+                Text("前往文件库选择下载内容")
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewMetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, selected: Boolean = false, onClick: () -> Unit) {
     val first = entries.first()
     val total = entries.sumOf { it.expectedSize.coerceAtLeast(0) }
     val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
     val completed = entries.count { it.complete }
     val active = entries.count { it.active }
     val fraction = if (total > 0) (downloaded.toDouble() / total).toFloat().coerceIn(0f, 1f) else 0f
-    Card(onClick = onClick, modifier = Modifier.width(280.dp)) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(72.dp, 104.dp).clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                if (first.mediaPosterPath.isNotBlank()) AsyncImage(
-                    model = File(first.mediaPosterPath), contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                ) else FilewayIcon(R.drawable.ic_video, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) colors.primary.copy(alpha = 0.10f) else colors.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 0.5.dp,
+            color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val posterPath = remember(entries) {
+                entries.firstNotNullOfOrNull { entry ->
+                    entry.mediaPosterPath.takeIf { it.isNotBlank() && File(it).exists() }
+                }
+            }
+            var posterFailed by remember(posterPath) { mutableStateOf(false) }
+            Box(
+                Modifier.size(76.dp, 112.dp).clip(RoundedCornerShape(10.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                colors.primary.copy(alpha = 0.22f),
+                                colors.surfaceContainerHighest,
+                            ),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (posterPath != null && !posterFailed) AsyncImage(
+                    model = File(posterPath),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    onError = { posterFailed = true },
+                ) else {
+                    FilewayIcon(R.drawable.ic_video, null, Modifier.size(30.dp), tint = colors.primary.copy(alpha = 0.8f))
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(first.mediaWorkTitle.ifBlank { first.name }, style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val label = if (entries.any { it.mediaEpisodeNumber > 0 }) "$completed / ${entries.size} 集完成"
+                Text(
+                    first.mediaWorkTitle.ifBlank { first.name },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val label = if (entries.any { it.mediaEpisodeNumber > 0 }) "$completed / ${entries.size} 集已完成"
                 else if (completed > 0) "已完成" else if (active > 0) "正在下载" else "未完成"
-                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("${readableSize(downloaded)} / ${readableSize(total)}", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (completed < entries.size) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (completed == entries.size) colors.primary.copy(alpha = 0.12f) else colors.surfaceContainerHighest,
+                    ) {
+                        Text(
+                            label,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = if (completed == entries.size) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
+                    if (completed < entries.size) {
+                        Text(
+                            "${(fraction * 100).toInt().coerceAtMost(99)}%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = colors.primary,
+                        )
+                    }
+                }
+                Text(
+                    "${readableSize(downloaded)} / ${readableSize(total)}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant,
+                )
+                if (completed < entries.size) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
+                    )
+                }
             }
         }
     }

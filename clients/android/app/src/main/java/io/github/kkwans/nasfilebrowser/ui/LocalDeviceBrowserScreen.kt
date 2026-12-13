@@ -66,7 +66,11 @@ import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.DocumentPreviewController
 import io.github.kkwans.nasfilebrowser.app.FileLayout
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
+import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import kotlinx.coroutines.Dispatchers
@@ -328,6 +332,7 @@ internal fun LocalDeviceBrowserScreen(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val windowLayout = LocalFilewayWindowLayout.current
+    val useDual = LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
     val workspace by remember(context) { LocalWorkspaceStore.state(context) }.collectAsStateWithLifecycle()
     val visibilityMode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()
 
@@ -375,6 +380,15 @@ internal fun LocalDeviceBrowserScreen(
     var newTagName by remember { mutableStateOf("") }
     var actionFile by remember { mutableStateOf<File?>(null) }
     var actionSiblings by remember { mutableStateOf(emptyList<File>()) }
+    var inspectedFile by remember { mutableStateOf<File?>(null) }
+    var inspectedSiblings by remember { mutableStateOf(emptyList<File>()) }
+    LaunchedEffect(useDual, actionFile) {
+        if (useDual && actionFile != null) {
+            inspectedFile = actionFile
+            inspectedSiblings = actionSiblings
+            actionFile = null
+        }
+    }
     var openRequest by remember { mutableStateOf<LocalOpenRequest?>(null) }
     val openPreferences = remember(context) { context.getSharedPreferences("local-open-defaults", android.content.Context.MODE_PRIVATE) }
 
@@ -948,7 +962,39 @@ internal fun LocalDeviceBrowserScreen(
                 }
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-            browserState.SaveableStateProvider("browser") { bodyContent(Modifier.weight(1f).navigationBarsPadding()) }
+            if (useDual) {
+                val splitState = rememberFilewaySplitWorkspaceState(
+                    sceneKey = "local_device_browser",
+                    spec = SplitPaneSpec(defaultRatio = 0.38f, minLeftDp = 300f, minRightDp = 360f),
+                )
+                FilewaySplitWorkspace(
+                    state = splitState,
+                    modifier = Modifier.weight(1f).navigationBarsPadding(),
+                    listPane = {
+                        browserState.SaveableStateProvider("browser") {
+                            bodyContent(Modifier.fillMaxSize())
+                        }
+                    },
+                    detailPane = {
+                        LocalDeviceInspectorPane(
+                            file = inspectedFile?.takeIf { it.exists() },
+                            siblings = inspectedSiblings,
+                            currentPath = currentPath,
+                            storageSummary = storageSummary,
+                            entryCount = entries.size,
+                            workspace = workspace,
+                            onOpen = { f, sibs -> openEntry(f, sibs, useDefault = false) },
+                            onOpenWith = { f, sibs -> openRequest = LocalOpenRequest(f, sibs) },
+                            onToggleFavorite = { f -> LocalWorkspaceStore.toggleFavorite(context, f.absolutePath) },
+                            onToggleTag = { f, tag -> LocalWorkspaceStore.toggleFileTag(context, f.absolutePath, tag) },
+                            onCreateTag = { newTagName = ""; newTagDialogOpen = true },
+                            onClear = { inspectedFile = null },
+                        )
+                    },
+                )
+            } else {
+                browserState.SaveableStateProvider("browser") { bodyContent(Modifier.weight(1f).navigationBarsPadding()) }
+            }
         }
     } else {
         Scaffold(
@@ -1004,7 +1050,7 @@ internal fun LocalDeviceBrowserScreen(
         }
     }
 
-    actionFile?.let { file ->
+    if (!useDual) actionFile?.let { file ->
         val isFav = file.absolutePath in workspace.favoritePaths
         val currentTags = workspace.fileTags[file.absolutePath].orEmpty()
         val folderStats by produceState<Pair<Long, Int>?>(null, file.absolutePath) {
@@ -1563,4 +1609,212 @@ private fun openLocalFileWithSystem(context: android.content.Context, file: File
     }.onFailure {
         Toast.makeText(context, "没有可打开此文件的应用", Toast.LENGTH_SHORT).show()
     }.isSuccess
+}
+
+@Composable
+private fun LocalDeviceInspectorPane(
+    file: File?,
+    siblings: List<File>,
+    currentPath: String,
+    storageSummary: String?,
+    entryCount: Int,
+    workspace: LocalWorkspaceSnapshot,
+    onOpen: (File, List<File>) -> Unit,
+    onOpenWith: (File, List<File>) -> Unit,
+    onToggleFavorite: (File) -> Unit,
+    onToggleTag: (File, String) -> Unit,
+    onCreateTag: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    if (file == null) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.size(60.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.primary.copy(alpha = 0.12f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        FilewayIcon(R.drawable.ic_folder, null, Modifier.size(28.dp), tint = colors.primary)
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        File(currentPath).name.ifBlank { "本机存储" },
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        currentPath,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("当前目录共有 $entryCount 项", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                        if (!storageSummary.isNullOrBlank()) {
+                            Text(storageSummary, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                        }
+                    }
+                }
+                Text(
+                    "点选左侧文件“更多”或长按多选，即可在此预览缩略图、属性与管理本地标签。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+
+    val type = remember(file.absolutePath, file.isDirectory) { classifyLocalFile(file) }
+    val isFav = file.absolutePath in workspace.favoritePaths
+    val currentTags = workspace.fileTags[file.absolutePath].orEmpty()
+    val modifiedText = remember(file.absolutePath, file.lastModified()) {
+        if (file.lastModified() > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
+        else "未知"
+    }
+    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("属性与预览", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                FilewayIconButton(onClick = onClear) { FilewayIcon(R.drawable.ic_close, "关闭预览") }
+            }
+            when (type) {
+                LocalFileType.IMAGE -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(16.dp)).clickable { onOpen(file, siblings) },
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current).data(file).crossfade(true).build(),
+                            contentDescription = file.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+                LocalFileType.VIDEO -> {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).clickable { onOpen(file, siblings) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LocalVideoThumbnail(file, Modifier.fillMaxSize(), ContentScale.Crop)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.52f),
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                FilewayIcon(R.drawable.art_play, "播放视频", Modifier.size(26.dp), tint = Color.White)
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Surface(Modifier.size(48.dp), shape = RoundedCornerShape(12.dp), color = colors.primary.copy(alpha = 0.12f)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    FilewayIcon(localFileIcon(type), null, Modifier.size(24.dp), tint = colors.primary)
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (file.isDirectory) "本机文件夹" else "${file.extension.uppercase(Locale.ROOT).ifBlank { "文件" }} · ${readableSize(file.length())}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (type == LocalFileType.IMAGE || type == LocalFileType.VIDEO) {
+                Text(file.name, style = MaterialTheme.typography.titleMedium)
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("路径：${file.absolutePath}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    if (!file.isDirectory) {
+                        Text("大小：${readableSize(file.length())}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                    }
+                    Text("修改时间：$modifiedText", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                }
+            }
+            FilewayButton(
+                onClick = { onOpen(file, siblings) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(
+                    when (type) {
+                        LocalFileType.DIRECTORY -> "打开文件夹"
+                        LocalFileType.VIDEO, LocalFileType.AUDIO -> "立即播放"
+                        LocalFileType.IMAGE, LocalFileType.TEXT -> "查看文件"
+                        LocalFileType.OTHER -> "打开文件"
+                    },
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilewayOutlinedButton(
+                    onClick = { onToggleFavorite(file) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (isFav) "取消收藏" else "加入收藏") }
+                if (!file.isDirectory && type != LocalFileType.OTHER) {
+                    FilewayOutlinedButton(
+                        onClick = { onOpenWith(file, siblings) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("打开方式") }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("本地标签", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    workspace.tags.forEach { tag ->
+                        FilterChip(
+                            selected = tag in currentTags,
+                            onClick = { onToggleTag(file, tag) },
+                            label = { Text(tag) },
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                    }
+                    FilterChip(
+                        selected = false,
+                        onClick = onCreateTag,
+                        label = { Text("+ 新建标签") },
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                }
+            }
+        }
+    }
 }

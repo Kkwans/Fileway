@@ -1027,35 +1027,47 @@ private fun DirectoryOverviewPane(
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            overview.quickActions.chunked(2).forEach { rowActions ->
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    rowActions.forEach { action ->
-                                        FilewayOutlinedButton(
-                                            onClick = action.onClick,
-                                            enabled = action.enabled,
-                                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        overview.quickActions.chunked(2).forEach { rowActions ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                rowActions.forEach { action ->
+                                    Surface(
+                                        onClick = action.onClick,
+                                        enabled = action.enabled,
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.surfaceContainerLow,
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
                                         ) {
-                                            FilewayIcon(action.icon, null, Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            FilewayIcon(
+                                                action.icon,
+                                                null,
+                                                Modifier.size(18.dp),
+                                                tint = if (action.enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                action.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (action.enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.5f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                     }
-                                    if (rowActions.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
+                                }
+                                if (rowActions.size == 1) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }

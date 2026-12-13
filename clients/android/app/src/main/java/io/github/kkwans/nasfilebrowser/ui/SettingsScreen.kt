@@ -121,7 +121,7 @@ import kotlinx.coroutines.launch
         if (windowLayout.useDualPane) {
             val splitState = rememberFilewaySplitWorkspaceState(
                 sceneKey = "settings",
-                spec = SplitPaneSpec(defaultRatio = 0.34f, minLeftDp = 260f, minRightDp = 400f),
+                spec = SplitPaneSpec(defaultRatio = 0.27f, minLeftDp = 248f, minRightDp = 400f),
             )
             val categories = remember(state.connected, state.permissions.admin, state.permissions.execute) {
                 buildList {
@@ -144,7 +144,7 @@ import kotlinx.coroutines.launch
                 listPane = {
                     LazyColumn(
                         Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(categories.size) { idx ->
