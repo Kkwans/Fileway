@@ -594,23 +594,20 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                         AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                     } else {
-                        EditorialArtworkPlaceholder(
-                            title = "",
-                            style = EditorialArtworkStyle.LANDSCAPE,
-                            modifier = Modifier.fillMaxSize(),
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(Color(0xFF28354E), Color(0xFF151D2E)),
+                                ),
+                            ),
                         )
                     }
-                    Box(
-                        Modifier.size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PhoneMediaIcon(
-                            if (item.complete || item.downloaded > 0) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
-                            null,
-                            Modifier.size(13.dp).then(if (item.complete || item.downloaded > 0) Modifier.offset(x = 1.dp) else Modifier),
-                            tint = Color.White,
-                        )
-                    }
+                    PhoneMediaIcon(
+                        if (item.complete || item.downloaded > 0) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
+                        null,
+                        Modifier.size(18.dp).then(if (item.complete || item.downloaded > 0) Modifier.offset(x = 1.dp) else Modifier),
+                        tint = Color.White.copy(alpha = 0.94f),
+                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -181,33 +181,18 @@ internal fun EditorialArtworkPlaceholder(
             )
         }
 
-        val ringSize = when (style) {
-            EditorialArtworkStyle.COLLAGE -> 26.dp
-            EditorialArtworkStyle.LANDSCAPE -> 38.dp
-            EditorialArtworkStyle.AVATAR -> 46.dp
-            EditorialArtworkStyle.POSTER -> 44.dp
-        }
         val iconSize = when (style) {
-            EditorialArtworkStyle.COLLAGE -> 12.dp
-            EditorialArtworkStyle.LANDSCAPE -> 17.dp
-            EditorialArtworkStyle.AVATAR -> 22.dp
-            EditorialArtworkStyle.POSTER -> 20.dp
+            EditorialArtworkStyle.COLLAGE -> 16.dp
+            EditorialArtworkStyle.LANDSCAPE -> 24.dp
+            EditorialArtworkStyle.AVATAR -> 28.dp
+            EditorialArtworkStyle.POSTER -> 28.dp
         }
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .size(ringSize)
-                .background(ink.copy(alpha = if (light) 0.07f else 0.10f), CircleShape)
-                .border(0.75.dp, ink.copy(alpha = if (light) 0.16f else 0.20f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            FilewayIcon(
-                if (style == EditorialArtworkStyle.AVATAR) R.drawable.ic_person else R.drawable.ic_video,
-                null,
-                Modifier.size(iconSize),
-                tint = ink.copy(alpha = 0.72f),
-            )
-        }
+        FilewayIcon(
+            if (style == EditorialArtworkStyle.AVATAR) R.drawable.ic_person else R.drawable.ic_video,
+            null,
+            Modifier.align(Alignment.Center).size(iconSize),
+            tint = ink.copy(alpha = if (light) 0.42f else 0.48f),
+        )
     }
 }
 
