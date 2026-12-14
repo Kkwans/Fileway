@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -254,6 +255,71 @@ fun FilewayObjectSummary(name: String, location: String? = null, metadata: Strin
     }
 }
 
+/** Strictly centered single-column empty state stage for full-width or single-pane screens. */
+@Composable
+internal fun FilewayCenteredEmptyStage(
+    icon: Int,
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    actionEnabled: Boolean = true,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconContent: (@Composable () -> Unit)? = null,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (iconContent != null) {
+                iconContent()
+            } else {
+                val bgAlpha = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) 0.10f else 0.16f
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(iconTint.copy(alpha = bgAlpha)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilewayIcon(icon, null, Modifier.size(26.dp), tint = iconTint)
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (onAction != null && !actionLabel.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onAction,
+                    enabled = actionEnabled,
+                    modifier = Modifier.heightIn(min = FilewaySpace.target),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(actionLabel, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
 /** Content-sized empty state, suitable for an empty collection or a bounded panel. */
 @Composable
 fun FilewayEmptyState(
@@ -418,20 +484,25 @@ private fun FilewayCompactPagerTabsImpl(
         val measuredDp = with(density) { maxTextPx.toDp() } + 32.dp
         measuredDp.coerceIn(84.dp, 168.dp)
     }
-    val outerShape = RoundedCornerShape(FilewayRadius.large)
-    val innerShape = RoundedCornerShape(10.dp)
-    val selectedFill = colors.primary.copy(alpha = if (light) 0.10f else 0.16f)
+    val trackPadding = 3.dp
+    val outerShape = RoundedCornerShape(12.dp)
+    val thumbShape = RoundedCornerShape(9.dp)
+    val trackColor = if (light) Color(0xFFEAEFF5) else Color(0xFF1A2230)
+    val thumbColor = if (light) Color.White else Color(0xFF283347)
+    val thumbBorder = if (light) {
+        BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.06f))
+    } else {
+        BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f))
+    }
     val clampedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
-    val animatedOffset by animateDpAsState(
-        targetValue = segmentWidth * (if (isScrolling) positionFraction else clampedIndex.toFloat()),
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 480f),
-        label = "compact_tab_pill",
-    )
 
     BoxWithConstraints(
         modifier = modifier
+            .height(40.dp)
             .wrapContentWidth(Alignment.Start)
             .clip(outerShape)
+            .background(trackColor, outerShape)
+            .padding(trackPadding)
             .selectableGroup(),
     ) {
         val maxSegment = if (maxWidth.value.isFinite()) {
@@ -439,34 +510,41 @@ private fun FilewayCompactPagerTabsImpl(
         } else {
             segmentWidth
         }
-        val effectiveSegmentWidth = maxSegment.coerceAtLeast(68.dp)
-        val pillOffset = if (effectiveSegmentWidth == segmentWidth) {
-            animatedOffset
-        } else {
-            effectiveSegmentWidth * (if (isScrolling) positionFraction else clampedIndex.toFloat())
-        }
-        val indicatorWidth = (effectiveSegmentWidth * 0.36f).coerceIn(18.dp, 28.dp)
+        val effectiveSegmentWidth = maxSegment.coerceAtLeast(64.dp)
+        val totalInnerWidth = effectiveSegmentWidth * labels.size
+        val targetFraction = if (isScrolling) positionFraction else clampedIndex.toFloat()
+        val animatedOffset by animateDpAsState(
+            targetValue = effectiveSegmentWidth * clampedIndex.toFloat(),
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 480f),
+            label = "compact_tab_pill",
+        )
+        val pillOffset = if (isScrolling) effectiveSegmentWidth * targetFraction else animatedOffset
 
-        Box(Modifier.height(40.dp)) {
+        Box(Modifier.width(totalInnerWidth).fillMaxHeight()) {
             Box(
                 Modifier
                     .offset(x = pillOffset)
                     .width(effectiveSegmentWidth)
                     .fillMaxHeight()
-                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                    .background(selectedFill, innerShape),
+                    .then(
+                        if (light) {
+                            Modifier.shadow(
+                                elevation = 1.dp,
+                                shape = thumbShape,
+                                ambientColor = Color.Black.copy(alpha = 0.12f),
+                                spotColor = Color.Black.copy(alpha = 0.16f),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .background(thumbColor, thumbShape)
+                    .border(thumbBorder, thumbShape),
             )
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .offset(x = pillOffset + (effectiveSegmentWidth - indicatorWidth) / 2f)
-                    .padding(bottom = 2.dp)
-                    .width(indicatorWidth)
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(colors.primary),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.width(totalInnerWidth).fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 labels.forEachIndexed { index, label ->
                     val selected = index == clampedIndex
                     val interactionSource = remember { MutableInteractionSource() }
@@ -479,7 +557,7 @@ private fun FilewayCompactPagerTabsImpl(
                     val labelColor by animateColorAsState(
                         targetValue = when {
                             !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
-                            selected -> colors.primary
+                            selected -> colors.onSurface
                             else -> colors.onSurfaceVariant
                         },
                         label = "compact_tab_color",
@@ -489,7 +567,7 @@ private fun FilewayCompactPagerTabsImpl(
                             .width(effectiveSegmentWidth)
                             .fillMaxHeight()
                             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-                            .clip(innerShape)
+                            .clip(thumbShape)
                             .selectable(
                                 selected = selected,
                                 interactionSource = interactionSource,
@@ -498,13 +576,14 @@ private fun FilewayCompactPagerTabsImpl(
                                 role = Role.Tab,
                                 onClick = { onSelect(index) },
                             )
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = label,
                             style = selectedStyle.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
                             color = labelColor,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,

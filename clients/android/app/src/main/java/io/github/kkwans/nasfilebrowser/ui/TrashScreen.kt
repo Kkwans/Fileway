@@ -26,6 +26,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 
 @Composable internal fun TrashScreen(model: ClientModel, client: ClientState) {
@@ -109,12 +110,17 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
                 }
             }
         }
-        if (state.loaded && displayed.isEmpty() && !state.loading && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (state.items.isEmpty()) "回收站是空的" else "没有匹配的项目", style = MaterialTheme.typography.titleMedium)
-                Text(if (state.items.isEmpty()) "从文件详情移入的内容会出现在这里，可恢复到原位置。" else "试试切换状态筛选，查看其他回收记录。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端回收站列表" }, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        if (state.loaded && displayed.isEmpty() && !state.loading && state.error == null) {
+            FilewayCenteredEmptyStage(
+                icon = R.drawable.ic_trash,
+                title = if (state.items.isEmpty()) "回收站是空的" else "没有匹配的项目",
+                description = if (state.items.isEmpty()) "从文件详情移入的内容会出现在这里，可恢复到原位置。" else "试试切换状态筛选，查看其他回收记录。",
+                actionLabel = if (state.items.isEmpty()) null else "查看全部",
+                onAction = if (state.items.isEmpty()) null else ({ status = "all" }),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+            )
+        } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端回收站列表" }, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(displayed, key = { it.id }) { item ->
                 LibraryObjectCard(item.name, libraryLocation(item.path), fileArtworkIcon(item.name, item.directory),
                     summary = "${trashSize(item)} · ${serverTime(item.deletedAt)}",
@@ -144,7 +150,8 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
         }
             }
         }
-        if (useDual && !(state.loaded && state.items.isEmpty() && !state.loading && state.error == null)) {
+        val activeItem = details?.let { d -> displayed.firstOrNull { it.id == d.id } }
+        if (useDual && (displayed.isNotEmpty() || activeItem != null)) {
             val splitState = rememberFilewaySplitWorkspaceState(
                 sceneKey = "library_trash",
                 spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 300f, minRightDp = 360f),
@@ -154,7 +161,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 listPane = { TrashListColumn(Modifier.fillMaxSize()) },
                 detailPane = {
-                    val activeItem = details?.let { d -> state.items.firstOrNull { it.id == d.id } }
                     if (activeItem != null) {
                         Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
                             FilewaySettingsCard(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {

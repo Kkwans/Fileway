@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -122,6 +123,7 @@ internal fun FilewayNavigationRail(
                     .width(80.dp)
                     .fillMaxHeight(),
                 containerColor = colors.background,
+                windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start),
                 header = {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -216,7 +218,7 @@ internal fun FilewayNavigationRail(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = 8.dp),
                 ) {
                     HorizontalDivider(
                         modifier = Modifier.width(40.dp).padding(vertical = 4.dp),

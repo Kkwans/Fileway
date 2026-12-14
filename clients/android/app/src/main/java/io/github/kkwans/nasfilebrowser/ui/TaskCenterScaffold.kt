@@ -63,7 +63,11 @@ internal val LocalTaskHeaderSection = staticCompositionLocalOf<Any> { TaskCenter
 /** Owns global insets and navigation once; each group supplies content only. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TaskCenterScaffold(model: ClientModel, section: TaskCenterSection, content: @Composable ColumnScope.(TaskCenterSection) -> Unit) {
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = { ClientNavigation(model, "taskcenter") }) { insets ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        bottomBar = { ClientNavigation(model, "taskcenter") },
+    ) { insets ->
         val pager = rememberFilewayPager(section.ordinal, TaskCenterSection.entries.size) { model.taskCenterSection(TaskCenterSection.entries[it]) }
         val headers = remember { FilewayPageActionRegistry() }
         val parentActive = LocalFilewayPageActive.current
@@ -409,7 +413,11 @@ internal fun TaskDetailStage(
 ) {
     val colors = MaterialTheme.colorScheme
     val toneColor = taskStatusToneColor(statusTone)
-    Box(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.TopCenter) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(
+        modifier.fillMaxSize().padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 12.dp + navBottom),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Column(
             modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp),

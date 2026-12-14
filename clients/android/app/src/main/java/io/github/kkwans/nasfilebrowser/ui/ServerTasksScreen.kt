@@ -32,6 +32,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMenuItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import java.time.Instant
@@ -105,12 +106,26 @@ Column(Modifier.fillMaxSize()) {
 
         }
         LibraryMessage(state.error, state.notice, state.loading || state.changing) { model.tasks.refresh() }
-        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端任务列表" }, state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.items.isEmpty() && !state.loading && state.error == null) item {
-            Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                Text("没有匹配的任务，可调整筛选条件", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        if (state.items.isEmpty() && !state.loading && state.error == null) {
+            val hasFilter = state.filter.text.isNotBlank() ||
+                state.filter.view != TaskView.ALL ||
+                state.filter.category.isNotEmpty() ||
+                state.filter.type.isNotEmpty() ||
+                state.filter.owner.isNotEmpty() ||
+                state.filter.from > 0 ||
+                state.filter.to > 0
+            FilewayCenteredEmptyStage(
+                icon = R.drawable.ic_tasks,
+                title = if (hasFilter) "没有匹配的任务" else "还没有后台任务",
+                description = "可调整筛选条件，或稍后刷新查看服务端转码、打包与分析任务。",
+                actionLabel = "刷新任务",
+                onAction = { model.tasks.refresh() },
+                actionEnabled = enabled,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+            )
+        } else {
+        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端任务列表" }, state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val groups = listOf(true to "文件任务", false to "其他任务")
             for ((fileGroup, label) in groups) {
             val rows = state.items.filter { it.fileCategory == fileGroup }
@@ -160,10 +175,11 @@ Column(Modifier.fillMaxSize()) {
             }
             if (state.nextCursor.isNotEmpty()) item { FilewayTextButton({ model.tasks.refresh(more = true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(if (state.paging) "正在加载" else "加载更多任务") } }
         }
+        }
     }
 }
     }
-    if (useDual) {
+    if (useDual && (state.items.isNotEmpty() || state.focusId != null || state.loading || state.error != null)) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_server",
             spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),

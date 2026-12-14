@@ -42,7 +42,11 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
     val parentActive = LocalFilewayPageActive.current
     val chrome = remember { LibraryChrome() }
     val useMergedRailHeader = LocalFilewayWindowLayout.current.useNavigationRail && chrome.back == null && chrome.tabs
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = { ClientNavigation(model, "library") }) { insets ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        bottomBar = { ClientNavigation(model, "library") },
+    ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             if (useMergedRailHeader) {
                 Row(
@@ -104,7 +108,11 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
     }
     val pages = LibrarySection.entries.filter { it != LibrarySection.TASKS }
     val useMergedRailHeader = LocalFilewayWindowLayout.current.useNavigationRail && back == null && tabs
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = { ClientNavigation(model, "library") }) { insets ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        bottomBar = { ClientNavigation(model, "library") },
+    ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             val pager = LocalLibraryPager.current
             if (useMergedRailHeader) {

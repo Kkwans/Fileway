@@ -108,11 +108,10 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             androidx.compose.runtime.SideEffect {
-                if (!viewerOwnsGlobalBars && !darkCanvas) {
-                    val bars = WindowCompat.getInsetsController(window, window.decorView)
-                    bars.isAppearanceLightStatusBars = lightStatusBars
-                    bars.isAppearanceLightNavigationBars = !dark
-                }
+                window.isNavigationBarContrastEnforced = false
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                bars.isAppearanceLightStatusBars = lightStatusBars
+                bars.isAppearanceLightNavigationBars = lightBars
             }
             CompositionLocalProvider(
                 LocalFilewayWindowLayout provides windowLayout,

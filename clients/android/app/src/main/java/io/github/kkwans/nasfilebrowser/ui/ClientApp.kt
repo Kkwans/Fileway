@@ -52,6 +52,7 @@ import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaProblem
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaProblemCard
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FileDetailWorkspace
@@ -250,7 +251,13 @@ import java.util.Locale
     }
     pageState.SaveableStateProvider(pageKey) {
         LibraryTheme {
-            val isSplitTarget = supportsUnifiedFileSplit && (state.tab == "files" || state.tab == "recent")
+            val recentAccessState by model.recentAccess.state.collectAsStateWithLifecycle()
+            val recentIsEmpty = state.tab == "recent" &&
+                workspaceHost.inspectedFile == null &&
+                workspaceHost.activeViewerKey == null &&
+                ((state.recentSection == RecentSection.PLAYBACK && recent.isEmpty() && !state.busy) ||
+                    (state.recentSection == RecentSection.ACCESS && recentAccessState.items.isEmpty() && !recentAccessState.loading))
+            val isSplitTarget = supportsUnifiedFileSplit && (state.tab == "files" || (state.tab == "recent" && !recentIsEmpty))
             if (isSplitTarget) {
                 val shellRegisterFullscreen = LocalFilewayDetailFullscreenOwner.current
                 val workspaceFullscreenToken = remember { Any() }
@@ -597,7 +604,11 @@ private fun MediaCatalogDestination(model: ClientModel) {
         onDispose { model.stopRecentPlaybackRefresh(state.previewScope) }
     }
     MaterialTheme(colorScheme = colors) {
-        Scaffold(containerColor = colors.background, bottomBar = { ClientNavigation(model, "recent") }) { insets ->
+        Scaffold(
+            containerColor = colors.background,
+            contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            bottomBar = { ClientNavigation(model, "recent") },
+        ) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
                 val recentLabels = RecentSection.entries.map { it.label }
                 if (LocalFilewayWindowLayout.current.useNavigationRail) {
@@ -703,21 +714,18 @@ private fun MediaCatalogDestination(model: ClientModel) {
                         if (state.busy) {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(state.stage, modifier = Modifier.weight(1f)); FilewayTextButton(onClick = model::cancel) { Text("取消") } }
                         }
-                        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "最近播放列表" }, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (recent.isEmpty() && !state.busy) item {
-                                Box(Modifier.fillParentMaxHeight(0.75f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Column(
-                                        Modifier.padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        FilewayIcon(R.drawable.ic_history, null, Modifier.size(32.dp), tint = colors.primary)
-                                        Text("还没有播放记录", style = MaterialTheme.typography.titleMedium)
-                                        Text("从文件页打开视频，观看进度会保存在这里。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                        FilewayTextButton(onClick = { model.tab("files") }) { Text("浏览文件") }
-                                    }
-                                }
-                            }
+                        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        if (recent.isEmpty() && !state.busy) {
+                            FilewayCenteredEmptyStage(
+                                icon = R.drawable.ic_history,
+                                title = "还没有播放记录",
+                                description = "从文件页打开视频，观看进度会保存在这里。",
+                                actionLabel = "浏览文件",
+                                onAction = { model.tab("files") },
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+                            )
+                        } else {
+                        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "最近播放列表" }, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(recent, key = { it.resourceKey }) { snapshot ->
                                 val file = recentPlaybackResource(snapshot)
                                 FileEntry(model, file, FileLayout.DETAIL, enabled = recentEnabled,
@@ -774,6 +782,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
                                     focused = workspaceHost != null && workspaceHost.focusedFileKey == file.mediaKey,
                                     onSelect = { selection.start(snapshot.resourceKey) })
                             }
+                        }
                         }
                     }
                     }

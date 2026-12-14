@@ -28,6 +28,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMenuItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import java.time.Instant
@@ -100,16 +101,27 @@ Column(Modifier.fillMaxSize()) {
         if (state.showingPreviousFilter) Text("筛选结果尚未更新，以下保留上次读取的记录。", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilewayToast(state.notice)
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        if (state.items.isEmpty() && state.loaded && state.error == null && !state.loading) {
+            FilewayCenteredEmptyStage(
+                icon = R.drawable.ic_history,
+                title = if (state.filter.active) "没有匹配的操作记录" else "还没有操作记录",
+                description = if (state.filter.active) "调整关键词、动作、状态或日期后再试。" else "重命名、移动、上传和任务操作会记录在这里。",
+                actionLabel = if (state.filter.active) "重置筛选" else "刷新记录",
+                onAction = {
+                    if (state.filter.active) {
+                        search = ""
+                        controller.filter(OperationHistoryFilter())
+                    } else {
+                        controller.refresh()
+                    }
+                },
+                actionEnabled = enabled,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+            )
+        } else {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "操作历史列表" },
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.items.isEmpty() && state.loaded && state.error == null && !state.loading) item {
-                Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    FilewayIcon(R.drawable.ic_history, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (state.filter.active) "没有匹配的操作记录" else "还没有操作记录", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
-                    Text(if (state.filter.active) "调整关键词、动作、状态或日期后再试。" else "重命名、移动、上传和任务操作会记录在这里。",
-                        Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-            }
+            contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.items, key = { it.id }) { entry ->
                 val target = operationHistoryTarget(entry.target)
                 val tone = when (entry.status) {
@@ -151,10 +163,11 @@ Column(Modifier.fillMaxSize()) {
                 }
             }
         }
+        }
     }
 }
     }
-    if (useDual) {
+    if (useDual && (state.items.isNotEmpty() || detail != null || !state.loaded || state.loading || state.error != null)) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_history",
             spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),

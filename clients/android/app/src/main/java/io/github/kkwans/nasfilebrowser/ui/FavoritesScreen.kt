@@ -31,6 +31,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 
 private fun favoriteColor(value: String, fallback: Color): Color = try { Color(android.graphics.Color.parseColor(value)) } catch (_: Exception) { fallback }
 
@@ -80,16 +81,25 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
                 FilewayTextButton(onClick = model.favorites::refresh, enabled = enabled) { Text("刷新") }
             } }
             FilewayToast(state.notice)
-            if (state.loaded && items.isEmpty() && !state.loading && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (state.items.isEmpty()) io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusIcon(
-                        io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusAnimation.EMPTY_FAVORITES, state.scope, Modifier.size(40.dp), play = LocalFilewayPageActive.current)
-                    else FilewayIcon(R.drawable.ic_bookmark, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(if (state.items.isEmpty()) "常用文件，随手收藏" else if (filter == "") "还没有未分组的收藏" else "这个分组还没有收藏", style = MaterialTheme.typography.titleMedium)
-                    Text(if (state.items.isEmpty()) "长按文件或文件夹，在详情中加入收藏。这里与网页端同步。" else "试试其他分组，或在收藏的更多菜单中调整分组。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FilewayTextButton(onClick = { model.tab("files") }) { Text("浏览文件") }
-                }
-            } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端收藏列表" }, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            if (state.loaded && items.isEmpty() && !state.loading && state.error == null) {
+                FilewayCenteredEmptyStage(
+                    icon = R.drawable.ic_bookmark,
+                    title = if (state.items.isEmpty()) "常用文件，随手收藏" else if (filter == "") "还没有未分组的收藏" else "这个分组还没有收藏",
+                    description = if (state.items.isEmpty()) "长按文件或文件夹，在详情中加入收藏。这里与网页端同步。" else "试试其他分组，或在收藏的更多菜单中调整分组。",
+                    actionLabel = if (state.items.isEmpty()) "浏览文件" else "查看全部收藏",
+                    onAction = { if (state.items.isEmpty()) model.tab("files") else filter = null },
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+                    iconContent = if (state.items.isEmpty()) ({
+                        io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusIcon(
+                            io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusAnimation.EMPTY_FAVORITES,
+                            state.scope,
+                            Modifier.size(48.dp),
+                            play = LocalFilewayPageActive.current,
+                        )
+                    }) else null,
+                )
+            } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端收藏列表" }, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(items, key = { it.id }) { favorite ->
                     var menu by remember(favorite.id) { mutableStateOf(false) }
                     val basename = libraryBasename(favorite.path)
@@ -128,7 +138,8 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
             }
             }
         }
-        if (useDual && state.items.isNotEmpty()) {
+        val activeFavorite = details?.let { d -> items.firstOrNull { it.id == d.id } }
+        if (useDual && (items.isNotEmpty() || activeFavorite != null)) {
             val splitState = rememberFilewaySplitWorkspaceState(
                 sceneKey = "library_favorites",
                 spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 300f, minRightDp = 360f),
@@ -138,7 +149,6 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 listPane = { FavoritesListColumn(Modifier.fillMaxSize()) },
                 detailPane = {
-                    val activeFavorite = details?.let { d -> state.items.firstOrNull { it.id == d.id } }
                     if (activeFavorite != null) {
                         FavoriteInlineDetailPane(
                             model = model,

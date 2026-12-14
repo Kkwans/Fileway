@@ -35,6 +35,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
@@ -72,28 +73,17 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
             }
         }
         LibraryMessage(state.error ?: client.error, state.notice, state.loading || state.changing, model.tags::refresh)
-        if (state.loaded && state.items.isEmpty() && !state.loading && state.error == null) Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-            FilewaySettingsCard(Modifier.widthIn(max = 460.dp)) {
-                Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        FilewayIcon(R.drawable.ic_tag, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Text("给文件加上自己的分类", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "创建标签后，在文件详情中多选标记。颜色和关联会与网页端同步。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FilewayButton({ creating = true }, enabled = enabled) {
-                        FilewayIcon(R.drawable.ic_add, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("新建第一个标签")
-                    }
-                }
-            }
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        if (state.loaded && state.items.isEmpty() && !state.loading && state.error == null) {
+            FilewayCenteredEmptyStage(
+                icon = R.drawable.ic_tag,
+                title = "给文件加上自己的分类",
+                description = "创建标签后，在文件详情中多选标记。颜色和关联会与网页端同步。",
+                actionLabel = "新建第一个标签",
+                onAction = { creating = true },
+                actionEnabled = enabled,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+            )
         } else {
             val windowLayout = LocalFilewayWindowLayout.current
             val candidates = state.paths.mapNotNull { it.file }
@@ -190,15 +180,15 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
                         }
                     }
                     LibraryMessage(state.pathsError, null, state.pathsLoading) { tag?.let { model.tags.loadPaths(it.id, if (currentOnly) client.path else null, parentWire = if (currentOnly) client.wirePath else null) } }
-                    LazyColumn(Modifier.weight(1f).semantics { contentDescription = "标签关联路径" }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.paths.isEmpty() && !state.pathsLoading && state.pathsError == null) item {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    if (currentOnly) "这个目录还没有直接标记的文件。" else "还没有关联路径。从文件详情中添加标记。",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                    if (state.paths.isEmpty() && !state.pathsLoading && state.pathsError == null) {
+                        FilewayCenteredEmptyStage(
+                            icon = R.drawable.ic_tag,
+                            title = if (currentOnly) "当前目录还没有标记文件" else "还没有关联路径",
+                            description = if (currentOnly) "在文件详情中为当前目录的文件添加此标签。" else "从文件详情中添加标记，关联路径会显示在这里。",
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+                        )
+                    } else {
+                    LazyColumn(Modifier.weight(1f).semantics { contentDescription = "标签关联路径" }, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(state.paths, key = { it.key }) { row ->
                             val file = row.file
                             if (file != null) LibraryObjectCard(file.name, libraryLocation(file.path), fileArtworkIcon(file.name, file.directory),
@@ -238,6 +228,7 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
                         if (state.paths.size < state.pathTotal) item { FilewayTextButton({ tag?.let { model.tags.loadPaths(it.id, if (currentOnly) client.path else null, true, if (currentOnly) client.wirePath else null) } }, enabled = !state.pathsLoading && enabled,
                             modifier = Modifier.fillMaxWidth()) { Text("加载更多关联") } }
                     }
+                    }
                 }
             }
             if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)) {
@@ -251,7 +242,7 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
                     listPane = {
                         LazyColumn(
                             Modifier.fillMaxSize().semantics { contentDescription = "标签列表" },
-                            contentPadding = PaddingValues(12.dp),
+                            contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             items(state.items, key = { it.id }) { value ->

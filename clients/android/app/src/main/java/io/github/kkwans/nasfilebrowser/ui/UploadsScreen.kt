@@ -22,6 +22,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.upload.UploadRecord
 
@@ -32,7 +33,8 @@ import io.github.kkwans.nasfilebrowser.upload.UploadRecord
     var cancel by remember { mutableStateOf<UploadRecord?>(null) }
     val client by model.state.collectAsStateWithLifecycle()
     val account = model.cacheAccount()
-    val items = state.items.filter { it.accountKey == account && client.connected }.filter { when (filter) { "已完成" -> it.complete; "未完成" -> !it.complete; else -> true } }
+    val accountItems = state.items.filter { it.accountKey == account && client.connected }
+    val items = accountItems.filter { when (filter) { "已完成" -> it.complete; "未完成" -> !it.complete; else -> true } }
     val selection = rememberFilewayTaskSelection(account to filter, items.map { it.id })
     val chosen = items.filter { it.id in selection.ids }
     var clearSelected by remember(account, filter) { mutableStateOf(false) }
@@ -111,20 +113,22 @@ Column(Modifier.fillMaxSize()) {
         }
         state.error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
         FilewayToast(state.notice)
-        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机上传列表" }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (items.isEmpty()) item {
-                FilewaySettingsCard(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                    contentPadding = PaddingValues(28.dp),
-                ) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TaskIconTray(R.drawable.ic_upload, size = 56.dp, iconSize = 26.dp)
-                        Text(if (state.items.isEmpty()) "把本机文件带回文件库" else "这里还没有${filter}的上传", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-                        Text("在服务器文件页选择上传文件或文件夹，确认目标后开始。本机原文件不会被删除。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FilewayTonalButton({ model.tab("files") }) { Text("选择服务器目录") }
-                    }
-                }
-            }
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        if (items.isEmpty()) {
+            FilewayCenteredEmptyStage(
+                icon = R.drawable.ic_upload,
+                title = if (accountItems.isEmpty()) "把本机文件带回文件库" else "这里还没有${filter}的上传",
+                description = if (accountItems.isEmpty()) {
+                    "在服务器文件页选择上传文件或文件夹，确认目标后开始。本机原文件不会被删除。"
+                } else {
+                    "试试切换上方的筛选条件，或在文件页发起新的上传。"
+                },
+                actionLabel = if (accountItems.isEmpty()) "选择服务器目录" else "查看全部上传",
+                onAction = { if (accountItems.isEmpty()) model.tab("files") else filter = "全部" },
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+            )
+        } else {
+        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机上传列表" }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items, key = { it.id }) { item ->
                 val transferred = maxOf(item.uploaded, state.sent[item.id] ?: 0).coerceAtMost(item.expectedSize)
                 val fraction = if (item.expectedSize > 0) (transferred.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) else if (item.complete) 1f else 0f
@@ -184,10 +188,12 @@ Column(Modifier.fillMaxSize()) {
                 )
             }
         }
+        }
     }
 }
     }
-    if (useDual) {
+    val activeRow = state.items.firstOrNull { it.id == infoId && it.accountKey == account }
+    if (useDual && (items.isNotEmpty() || activeRow != null)) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_uploads",
             spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),
@@ -197,7 +203,6 @@ Column(Modifier.fillMaxSize()) {
             modifier = Modifier.fillMaxSize(),
             listPane = { UploadsListPane(Modifier.fillMaxSize()) },
             detailPane = {
-                val activeRow = state.items.firstOrNull { it.id == infoId && it.accountKey == account }
                 if (activeRow != null) {
                     val transferred = maxOf(activeRow.uploaded, state.sent[activeRow.id] ?: 0).coerceAtMost(activeRow.expectedSize)
                     val fraction = if (activeRow.expectedSize > 0) (transferred.toDouble() / activeRow.expectedSize).toFloat().coerceIn(0f, 1f) else if (activeRow.complete) 1f else 0f
