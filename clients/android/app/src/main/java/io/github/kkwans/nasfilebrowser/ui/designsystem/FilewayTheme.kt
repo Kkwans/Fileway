@@ -16,6 +16,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -232,18 +233,32 @@ object FilewayMotion {
 }
 
 /** Translucent controls over the system compositor's live video blur. */
-@Composable internal fun FilewayPlayerPanelTheme(blurred: Boolean, light: Boolean = false, sheltered: Boolean = false, content: @Composable () -> Unit) {
-    val colors = remember(blurred, light, sheltered) {
+@Composable internal fun FilewayPlayerPanelTheme(
+    blurred: Boolean,
+    light: Boolean = false,
+    sheltered: Boolean = false,
+    ambientTint: Color = Color.Unspecified,
+    content: @Composable () -> Unit,
+) {
+    val colors = remember(blurred, light, sheltered, ambientTint) {
         if (light) BlueLightColors.copy(surface = Color.White.copy(alpha = if (blurred) { if (sheltered) .92f else .78f } else 1f))
-        else if (blurred) FilewayPlayerColors.copy(
-            surface = Color(0xFF171A20).copy(alpha = if (sheltered) .89f else .56f),
-            surfaceContainerLow = Color.White.copy(alpha = .04f),
-            surfaceContainer = Color.White.copy(alpha = .05f),
-            surfaceContainerHigh = Color.White.copy(alpha = .08f),
-            surfaceContainerHighest = Color.White.copy(alpha = .11f),
-            surfaceVariant = Color.White.copy(alpha = .07f),
-            primaryContainer = FilewayPlayerColors.primary.copy(alpha = .18f),
-        ) else FilewayPlayerColors.copy(surface = FilewayPlayerColors.surface.copy(alpha = .96f))
+        else {
+            val charcoalBase = Color(0xFF0E1117)
+            val tintedBase = if (ambientTint != Color.Unspecified) {
+                lerp(charcoalBase, ambientTint.copy(alpha = 1f), 0.14f)
+            } else {
+                charcoalBase
+            }
+            if (blurred) FilewayPlayerColors.copy(
+                surface = tintedBase.copy(alpha = if (sheltered) .84f else .72f),
+                surfaceContainerLow = Color.White.copy(alpha = .05f),
+                surfaceContainer = Color.White.copy(alpha = .065f),
+                surfaceContainerHigh = Color.White.copy(alpha = .095f),
+                surfaceContainerHighest = Color.White.copy(alpha = .13f),
+                surfaceVariant = Color.White.copy(alpha = .08f),
+                primaryContainer = FilewayPlayerColors.primary.copy(alpha = .20f),
+            ) else FilewayPlayerColors.copy(surface = tintedBase.copy(alpha = .94f))
+        }
     }
     val parent = FilewayTheme.status
     val status = remember(parent, colors) { parent.copy(mediaSurface = colors.surface,

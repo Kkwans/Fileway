@@ -5,6 +5,7 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
@@ -19,6 +20,7 @@ import androidx.core.view.WindowCompat
  */
 @Composable internal fun rememberPlayerPanelBlur(
     window: Window?, landscape: Boolean, width: Int, right: Int, top: Int, floating: Boolean = false,
+    cornerRadius: Dp = if (floating) 24.dp else 20.dp,
 ): Boolean {
     SideEffect {
         window?.let {
@@ -48,5 +50,6 @@ import androidx.core.view.WindowCompat
         blurRadius = if (tablet) 52.dp else 24.dp,
         bottomAttached = !landscape && !floating,
         dimAmount = if (floating) .36f else .16f,
+        cornerRadius = cornerRadius,
     )
 }

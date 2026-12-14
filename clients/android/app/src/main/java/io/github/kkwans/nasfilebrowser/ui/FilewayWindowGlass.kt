@@ -35,13 +35,14 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
     blurRadius: Dp = 24.dp,
     bottomAttached: Boolean = false,
     dimAmount: Float = .36f,
+    cornerRadius: Dp = if (bottomAttached) 16.dp else 20.dp,
 ): Boolean {
     val manager = remember(window) { window?.context?.getSystemService(WindowManager::class.java) }
     var enabled by remember(window) {
         mutableStateOf(Build.VERSION.SDK_INT >= 31 && manager?.isCrossWindowBlurEnabled == true)
     }
     val radius = with(LocalDensity.current) { blurRadius.roundToPx().coerceAtMost(120) }
-    val corner = with(LocalDensity.current) { (if (bottomAttached) 16.dp else 20.dp).toPx() }
+    val corner = with(LocalDensity.current) { cornerRadius.toPx() }
     val background = remember(window, corner, bottomAttached) {
         filewayWindowGlassBackground(corner, bottomAttached)
     }

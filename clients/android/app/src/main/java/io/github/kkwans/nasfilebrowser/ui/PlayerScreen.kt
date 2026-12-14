@@ -57,12 +57,18 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1709,6 +1715,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                 } else null, feedback = feedback, backLabel = when (sheet) { PlayerSheet.DECODER -> "返回画面设置"; PlayerSheet.SPEED_EDIT, PlayerSheet.SPEED_PRESETS -> "返回播放速度"; PlayerSheet.SUBTITLE_FONT -> "返回字幕调整"; else -> "返回字幕轨道" },
                     floating = useTabletTheater && isTabletWindow,
                     lightPanel = useHostChrome && isTabletWindow && hostColors.background.luminance() > .5f,
+                    ambientTint = artwork.atmosphere.firstOrNull() ?: Color.Unspecified,
                     headerDetail = if (sheet == PlayerSheet.QUEUE) queue?.let { "${it.index + 1} / ${it.items.size}" } else null,
                     feedbackBottomInset = if (sheet == PlayerSheet.SUBTITLE_ADJUST) with(LocalDensity.current) { subtitleFooterHeight.toDp() } else 0.dp) {
                     when (sheet) {
@@ -2037,8 +2044,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             item { SourceField("读取来源", playbackSourceLabel) }
                             if (!catalog && !deviceVideo) item { SourceField("路径", file.path) }
                             if (file.downloadId.isEmpty() && !deviceVideo && !model.isTemporaryContent(file)) item {
-                                FilewayOutlinedButton({ sheet = null; model.openContainingDirectory(file) }, Modifier.fillMaxWidth(),
-                                    enabled = client.connected && !client.busy) {
+                                PlayerGlassCapsuleButton(
+                                    onClick = { sheet = null; model.openContainingDirectory(file) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = client.connected && !client.busy,
+                                ) {
                                     FilewayIcon(R.drawable.ic_folder, null, Modifier.size(20.dp))
                                     Spacer(Modifier.width(8.dp)); Text("打开所在目录")
                                 }
@@ -2193,7 +2203,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         color = FilewayTheme.status.mediaSecondary, maxLines = 1)
 }
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun PlayerPanel(landscape: Boolean, immersive: Boolean, title: String, dismiss: () -> Unit, back: (() -> Unit)? = null, feedback: SnackbarHostState, backLabel: String = "返回字幕轨道", headerDetail: String? = null, feedbackBottomInset: Dp = 0.dp, floating: Boolean = false, lightPanel: Boolean = false, content: @Composable () -> Unit) {
+@Composable private fun PlayerPanel(landscape: Boolean, immersive: Boolean, title: String, dismiss: () -> Unit, back: (() -> Unit)? = null, feedback: SnackbarHostState, backLabel: String = "返回字幕轨道", headerDetail: String? = null, feedbackBottomInset: Dp = 0.dp, floating: Boolean = false, lightPanel: Boolean = false, ambientTint: Color = Color.Unspecified, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val viewport = LocalWindowInfo.current.containerSize
@@ -2248,8 +2258,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             if (hideIme) { imeDismissRequested = true; keyboard?.hide() }
             else (back ?: dismiss)()
         }
+        val panelCorner = if (floating || landscape) 24.dp else 20.dp
         val panelWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val panelBlurred = rememberPlayerPanelBlur(panelWindow, landscape, panelWidth, panelRight, top, floating)
+        val panelBlurred = rememberPlayerPanelBlur(panelWindow, landscape, panelWidth, panelRight, top, floating, cornerRadius = panelCorner)
         PlayerWindowBars(panelWindow, immersive, !lightPanel)
         SideEffect {
             @Suppress("DEPRECATION")
@@ -2260,12 +2271,68 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             .heightIn(max = with(density) { panelHeight.toDp() })
             .semantics { contentDescription = "播放设置" }) {
             val panel = Modifier.fillMaxWidth().then(if (landscape && !floating) Modifier.fillMaxHeight() else Modifier)
-            val panelShape = if (landscape || floating) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            val panelShape = if (landscape || floating) RoundedCornerShape(panelCorner) else RoundedCornerShape(topStart = panelCorner, topEnd = panelCorner)
             io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPlayerPanelTheme(panelBlurred, light = lightPanel,
-                sheltered = configuration.smallestScreenWidthDp >= 600) {
+                sheltered = configuration.smallestScreenWidthDp >= 600, ambientTint = ambientTint) {
             CompositionLocalProvider(LocalContentColor provides FilewayTheme.status.mediaContent) {
+            val specularHighlight = remember(lightPanel, ambientTint) {
+                if (lightPanel) {
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.34f),
+                        0.24f to Color.White.copy(alpha = 0.08f),
+                        1.0f to Color.Transparent,
+                    )
+                } else {
+                    val ambientGlow = if (ambientTint != Color.Unspecified) {
+                        ambientTint.copy(alpha = 0.08f)
+                    } else {
+                        Color.White.copy(alpha = 0.03f)
+                    }
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.11f),
+                        0.16f to ambientGlow,
+                        0.46f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.16f),
+                    )
+                }
+            }
+            val borderBrush = remember(lightPanel) {
+                if (lightPanel) {
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color(0xFF8292A6).copy(alpha = 0.22f)))
+                } else {
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.30f),
+                        0.35f to Color.White.copy(alpha = 0.13f),
+                        1.0f to Color.White.copy(alpha = 0.06f),
+                    )
+                }
+            }
             Column(panel.clip(panelShape).background(FilewayTheme.status.mediaSurface)
-                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .22f), Color.White.copy(alpha = .04f))), panelShape)
+                .background(specularHighlight)
+                // Inset the 1.dp inner rim so decorView.clipToOutline never clips corner anti-aliasing.
+                .drawWithContent {
+                    drawContent()
+                    val strokePx = 1.dp.toPx()
+                    val insetPx = 1.dp.toPx()
+                    val innerRadiusPx = (panelCorner - 1.dp).toPx().coerceAtLeast(0f)
+                    val topCorner = CornerRadius(innerRadiusPx, innerRadiusPx)
+                    val bottomCorner = if (landscape || floating) topCorner else CornerRadius.Zero
+                    val outlinePath = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = insetPx,
+                                top = insetPx,
+                                right = size.width - insetPx,
+                                bottom = if (landscape || floating) size.height - insetPx else size.height + strokePx,
+                                topLeftCornerRadius = topCorner,
+                                topRightCornerRadius = topCorner,
+                                bottomLeftCornerRadius = bottomCorner,
+                                bottomRightCornerRadius = bottomCorner,
+                            ),
+                        )
+                    }
+                    drawPath(outlinePath, borderBrush, style = Stroke(width = strokePx))
+                }
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() }), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = if (back != null) 4.dp else 20.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {

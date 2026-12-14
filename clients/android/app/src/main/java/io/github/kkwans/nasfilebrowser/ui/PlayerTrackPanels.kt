@@ -46,7 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -142,21 +144,23 @@ internal fun PlayerTrackRow(
     val rowRole = if (selected == null) Role.Button else Role.RadioButton
     val interaction = if (selected == null) Modifier.clickable(enabled = enabled, role = rowRole, onClick = choose)
         else Modifier.selectable(selected, enabled = enabled, role = rowRole, onClick = choose)
-    val rowShape = RoundedCornerShape(12.dp)
+    val rowShape = RoundedCornerShape(14.dp)
+    val primary = FilewayTheme.colors.primary
     Row(Modifier.padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 3.dp).fillMaxWidth()
         .clip(rowShape)
         .background(
             when {
-                checked -> FilewayTheme.colors.primary.copy(alpha = .15f)
-                mediaSurface -> Color.White.copy(alpha = .035f)
+                checked -> primary.copy(alpha = .18f)
+                mediaSurface -> Color.White.copy(alpha = .05f)
                 else -> Color.Transparent
             },
         )
         .then(
             if (checked || mediaSurface) Modifier.border(
                 BorderStroke(
-                    if (checked) 1.dp else 0.5.dp,
-                    if (checked) FilewayTheme.colors.primary.copy(alpha = .50f) else Color.White.copy(alpha = .08f),
+                    if (checked) 1.dp else 0.75.dp,
+                    if (checked) Brush.verticalGradient(listOf(lerp(primary, Color.White, 0.30f).copy(alpha = .75f), primary.copy(alpha = .48f)))
+                    else Brush.verticalGradient(listOf(Color.White.copy(alpha = .17f), Color.White.copy(alpha = .06f))),
                 ),
                 rowShape,
             ) else Modifier,
@@ -465,7 +469,7 @@ internal fun SubtitleAdjustmentContent(
     canSave: Boolean = false,
 ) {
     Row(Modifier.fillMaxWidth().then(modifier), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilewayOutlinedButton(onReset, Modifier.weight(1f).heightIn(min = 48.dp),
+        PlayerGlassCapsuleButton(onReset, Modifier.weight(1f),
             enabled = canReset, contentPadding = PaddingValues(horizontal = 12.dp)) {
             FilewayIcon(R.drawable.ic_refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("恢复默认")
         }
@@ -523,7 +527,7 @@ internal fun SubtitleAdjustmentContent(
     }
     HorizontalDivider(color = FilewayTheme.status.mediaSecondary.copy(alpha = .16f))
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilewayOutlinedButton(onUseOnce, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !saving) {
+        PlayerGlassCapsuleButton(onUseOnce, Modifier.weight(1f), enabled = !saving) {
             FilewayIcon(R.drawable.ic_visibility, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("本次使用")
         }
         FilewayButton(onSetDefault, Modifier.weight(1f).heightIn(min = 48.dp),

@@ -1,6 +1,13 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,9 +19,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -22,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMotion
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.data.DefaultPlaybackRatePresets
 import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
@@ -49,42 +62,103 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { value ->
                     val chosen = rate == value
-                    Surface(
-                        onClick = { onPreset(value) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (chosen) FilewayTheme.colors.primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f),
-                        border = BorderStroke(
-                            if (chosen) 1.dp else 0.75.dp,
-                            if (chosen) FilewayTheme.colors.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f),
-                        ),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = chosen },
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                            Text(
-                                "${value}×",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = if (chosen) FilewayTheme.colors.primary else FilewayTheme.status.mediaContent,
+                    val primary = FilewayTheme.colors.primary
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pressed by interactionSource.collectIsPressedAsState()
+                    val scale by animateFloatAsState(
+                        targetValue = if (pressed) 0.96f else 1f,
+                        animationSpec = tween(FilewayMotion.press),
+                        label = "speedChipScale",
+                    )
+                    val chipShape = RoundedCornerShape(14.dp)
+                    val bgBrush = if (chosen) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                primary.copy(alpha = if (pressed) 0.40f else 0.32f),
+                                primary.copy(alpha = if (pressed) 0.22f else 0.15f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (pressed) 0.17f else 0.10f),
+                                Color.White.copy(alpha = if (pressed) 0.09f else 0.04f),
+                            ),
+                        )
+                    }
+                    val borderBrush = if (chosen) {
+                        Brush.verticalGradient(
+                            listOf(
+                                lerp(primary, Color.White, 0.42f).copy(alpha = 0.88f),
+                                primary.copy(alpha = 0.52f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.07f),
+                            ),
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .clip(chipShape)
+                            .background(bgBrush, chipShape)
+                            .then(
+                                if (chosen) Modifier.background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                                    ),
+                                    chipShape,
+                                ) else Modifier,
                             )
-                        }
+                            .border(BorderStroke(if (chosen) 1.dp else 0.8.dp, borderBrush), chipShape)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { onPreset(value) },
+                            )
+                            .semantics { selected = chosen }
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "${value}×",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (chosen) Color.White else FilewayTheme.status.mediaContent,
+                        )
                     }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilewayOutlinedButton(onClick = { onEdit(false) }, shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("自定义播放速度") }
-            FilewayIconButton(onClick = onEditPresets, modifier = Modifier.size(48.dp)) {
-                FilewayIcon(R.drawable.ic_edit, "编辑倍速预设", Modifier.size(22.dp))
+            PlayerGlassCapsuleButton(
+                onClick = { onEdit(false) },
+                modifier = Modifier.weight(1f),
+            ) { Text("自定义播放速度") }
+            PlayerGlassIconButton(onClick = onEditPresets) {
+                FilewayIcon(R.drawable.ic_edit, "编辑倍速预设", Modifier.size(20.dp))
             }
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
         Text("长按倍速 · ${holdRate}×", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         Text("松手立即恢复长按前的速度", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
-        FilewayOutlinedButton(onClick = { onEdit(true) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        PlayerGlassCapsuleButton(
+            onClick = { onEdit(true) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Text("调整长按倍速")
         }
     }
@@ -117,8 +191,11 @@ private data class SpeedPresetDraft(val id: Int, val text: String)
             }
         }
         item {
-            FilewayOutlinedButton(onClick = { rows.add(SpeedPresetDraft(nextId++, "")) }, enabled = !saving,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            PlayerGlassCapsuleButton(
+                onClick = { rows.add(SpeedPresetDraft(nextId++, "")) },
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 FilewayIcon(R.drawable.ic_add, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("添加倍速")
             }
         }
@@ -129,10 +206,14 @@ private data class SpeedPresetDraft(val id: Int, val text: String)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilewayOutlinedButton(onClick = {
-                    rows.clear()
-                    rows.addAll(DefaultPlaybackRatePresets.map { SpeedPresetDraft(nextId++, it.toString()) })
-                }, enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("恢复默认") }
+                PlayerGlassCapsuleButton(
+                    onClick = {
+                        rows.clear()
+                        rows.addAll(DefaultPlaybackRatePresets.map { SpeedPresetDraft(nextId++, it.toString()) })
+                    },
+                    enabled = !saving,
+                    modifier = Modifier.weight(1f),
+                ) { Text("恢复默认") }
                 FilewayButton(onClick = { onSave(parsed.filterNotNull()) }, enabled = valid && !saving,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (saving) "正在保存…" else "保存") }
             }
