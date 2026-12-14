@@ -222,8 +222,10 @@ Column(Modifier.fillMaxSize()) {
                     )
                 }
                 items(mediaWorks, key = { "media/" + it.first }) { (key, entries) ->
+                    val workSpeed = entries.filter { it.active }.sumOf { state.speeds[it.id]?.coerceAtLeast(0L) ?: 0L }
                     MediaDownloadWorkCard(
                         entries = entries,
+                        activeSpeed = workSpeed,
                         focused = useDual && mediaWork == key,
                         onClick = {
                             mediaWork = key
@@ -255,14 +257,19 @@ Column(Modifier.fillMaxSize()) {
                 else if (unknownZip) "已接收 ${readableSize(item.downloaded)}"
                 else "${(fraction * 100).toInt().coerceAtMost(99)}% · ${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)}"
                 val speed = if (item.active) state.speeds[item.id]?.let { readableSize(it) + "/s" } else null
-                val progressLine = if (!item.complete) listOfNotNull(progress, speed).joinToString(" · ") else null
-                val metaText = buildString {
-                    if (item.complete) {
-                        append(readableSize(item.expectedSize))
-                        if (item.createdAt > 0) append(" · ${serverTime(item.createdAt)}")
-                    } else {
-                        append(serverTime(item.createdAt))
-                    }
+                val avgSpeed = if (item.complete) io.github.kkwans.nasfilebrowser.data.transferAverageBytesPerSecond(item.downloaded, item.activeMillis, item.timingComplete)?.let { readableSize(it) + "/s" } else null
+                val progressLine = if (!item.complete) listOfNotNull(progress, speed ?: if (item.active) "0 B/s" else null).joinToString(" · ") else null
+                val metaText = if (item.complete) {
+                    listOfNotNull(
+                        readableSize(item.expectedSize),
+                        avgSpeed?.let { "平均 $it" },
+                        item.createdAt.takeIf { it > 0 }?.let(::serverTime),
+                    ).joinToString(" · ")
+                } else {
+                    listOfNotNull(
+                        speed,
+                        item.createdAt.takeIf { it > 0 }?.let(::serverTime),
+                    ).joinToString(" · ")
                 }
                 val cardActions = actionsFor(item).filterNot { it.key == "toggle" }
                 TaskListEntryCard(
@@ -287,7 +294,10 @@ Column(Modifier.fillMaxSize()) {
                                 play = completionObserved && LocalFilewayPageActive.current,
                             )
                         } else {
-                            TaskIconTray(fileArtworkIcon(item.name, false, item.type))
+                            TaskIconTray(
+                                icon = fileArtworkIcon(item.name, false, item.type),
+                                tint = fileArtworkTint(item.name, false, item.type),
+                            )
                         }
                     },
                     selected = item.id in selection.ids,
@@ -361,7 +371,13 @@ Column(Modifier.fillMaxSize()) {
                     }
                     val metrics = buildList {
                         add(TaskDetailMetric("传输大小", if (unknownZip) "${readableSize(activeItem.downloaded)} (ZIP待定)" else "${readableSize(activeItem.downloaded)} / ${readableSize(activeItem.expectedSize)}"))
-                        add(TaskDetailMetric(if (activeItem.active) "实时速率" else "平均速率", speed ?: avgSpeed ?: (if (activeItem.timingComplete || activeItem.activeMillis > 0) transferRuntime(activeItem.activeMillis, activeItem.timingComplete) else "未记录")))
+                        add(
+                            TaskDetailMetric(
+                                if (activeItem.active) "实时速率" else "平均速率",
+                                if (activeItem.active) (speed ?: "0 B/s")
+                                else (avgSpeed ?: if (activeItem.timingComplete || activeItem.activeMillis > 0) transferRuntime(activeItem.activeMillis, activeItem.timingComplete) else "未记录"),
+                            ),
+                        )
                         add(TaskDetailMetric("创建时间", serverTime(activeItem.createdAt)))
                         add(TaskDetailMetric("最近更新", serverTime(activeItem.updatedAt)))
                     }
@@ -371,6 +387,7 @@ Column(Modifier.fillMaxSize()) {
                         statusLabel = statusLabel,
                         statusTone = statusTone,
                         icon = fileArtworkIcon(activeItem.name, false, activeItem.type),
+                        iconTint = fileArtworkTint(activeItem.name, false, activeItem.type),
                         onClose = { detailsId = null },
                         metrics = metrics,
                         progressFraction = if (!unknownZip) fraction else null,
@@ -452,7 +469,7 @@ Column(Modifier.fillMaxSize()) {
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentScale = ContentScale.Crop,
                                                 onError = { detailPosterFailed = true },
-                                            ) else FilewayIcon(R.drawable.ic_video, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                                            ) else FilewayIcon(R.drawable.ic_file_video_clean, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
                                         }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(firstMedia.mediaWorkTitle.ifBlank { "影视下载" }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -707,7 +724,7 @@ private fun DownloadsOverviewDashboard(
 }
 
 @Composable
-private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, focused: Boolean = false, onClick: () -> Unit) {
+private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, activeSpeed: Long = 0L, focused: Boolean = false, onClick: () -> Unit) {
     val first = entries.first()
     val total = entries.sumOf { it.expectedSize.coerceAtLeast(0) }
     val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
@@ -760,7 +777,7 @@ private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, focused: Boolea
                     contentScale = ContentScale.Crop,
                     onError = { posterFailed = true },
                 ) else {
-                    FilewayIcon(R.drawable.ic_video, null, Modifier.size(28.dp), tint = colors.primary.copy(alpha = 0.85f))
+                    FilewayIcon(R.drawable.ic_file_video_clean, null, Modifier.size(28.dp), tint = colors.primary.copy(alpha = 0.85f))
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -795,7 +812,10 @@ private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, focused: Boolea
                     }
                 }
                 Text(
-                    "${readableSize(downloaded)} / ${readableSize(total)}",
+                    listOfNotNull(
+                        "${readableSize(downloaded)} / ${readableSize(total)}",
+                        activeSpeed.takeIf { it > 0L }?.let { "↓ ${readableSize(it)}/s" },
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                 )

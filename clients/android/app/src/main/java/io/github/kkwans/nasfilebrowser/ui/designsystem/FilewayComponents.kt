@@ -419,14 +419,12 @@ private fun FilewayCompactPagerTabsImpl(
         measuredDp.coerceIn(84.dp, 168.dp)
     }
     val outerShape = RoundedCornerShape(FilewayRadius.large)
-    val innerShape = RoundedCornerShape(FilewayRadius.medium)
-    val trackPadding = 4.dp
-    val trackColor = if (light) colors.surfaceContainerHigh.copy(alpha = 0.85f) else colors.surfaceContainerHigh
-    val pillColor = if (light) colors.surface else colors.surfaceBright
+    val innerShape = RoundedCornerShape(10.dp)
+    val selectedFill = colors.primary.copy(alpha = if (light) 0.10f else 0.16f)
     val clampedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
     val animatedOffset by animateDpAsState(
         targetValue = segmentWidth * (if (isScrolling) positionFraction else clampedIndex.toFloat()),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 480f),
         label = "compact_tab_pill",
     )
 
@@ -434,9 +432,6 @@ private fun FilewayCompactPagerTabsImpl(
         modifier = modifier
             .wrapContentWidth(Alignment.Start)
             .clip(outerShape)
-            .background(trackColor, outerShape)
-            .border(0.5.dp, colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.35f), outerShape)
-            .padding(trackPadding)
             .selectableGroup(),
     ) {
         val maxSegment = if (maxWidth.value.isFinite()) {
@@ -444,27 +439,32 @@ private fun FilewayCompactPagerTabsImpl(
         } else {
             segmentWidth
         }
-        val effectiveSegmentWidth = maxSegment.coerceAtLeast(64.dp)
+        val effectiveSegmentWidth = maxSegment.coerceAtLeast(68.dp)
         val pillOffset = if (effectiveSegmentWidth == segmentWidth) {
             animatedOffset
         } else {
             effectiveSegmentWidth * (if (isScrolling) positionFraction else clampedIndex.toFloat())
         }
+        val indicatorWidth = (effectiveSegmentWidth * 0.36f).coerceIn(18.dp, 28.dp)
 
-        Box(Modifier.height(36.dp)) {
+        Box(Modifier.height(40.dp)) {
             Box(
                 Modifier
                     .offset(x = pillOffset)
                     .width(effectiveSegmentWidth)
                     .fillMaxHeight()
-                    .shadow(
-                        elevation = if (light) 2.dp else 4.dp,
-                        shape = innerShape,
-                        ambientColor = Color.Black.copy(alpha = 0.12f),
-                        spotColor = Color.Black.copy(alpha = 0.16f),
-                    )
-                    .background(pillColor, innerShape)
-                    .border(0.5.dp, colors.outlineVariant.copy(alpha = if (light) 0.30f else 0.45f), innerShape),
+                    .padding(vertical = 2.dp, horizontal = 2.dp)
+                    .background(selectedFill, innerShape),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = pillOffset + (effectiveSegmentWidth - indicatorWidth) / 2f)
+                    .padding(bottom = 2.dp)
+                    .width(indicatorWidth)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { index, label ->
@@ -479,7 +479,7 @@ private fun FilewayCompactPagerTabsImpl(
                     val labelColor by animateColorAsState(
                         targetValue = when {
                             !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
-                            selected -> colors.onSurface
+                            selected -> colors.primary
                             else -> colors.onSurfaceVariant
                         },
                         label = "compact_tab_color",
@@ -498,7 +498,7 @@ private fun FilewayCompactPagerTabsImpl(
                                 role = Role.Tab,
                                 onClick = { onSelect(index) },
                             )
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

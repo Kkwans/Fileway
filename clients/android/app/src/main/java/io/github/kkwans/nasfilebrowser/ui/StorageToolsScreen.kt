@@ -92,9 +92,6 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("选择扫描范围，查看空间占用或内容相同的文件。扫描由当前服务器执行。", Modifier.padding(4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                     if (state.volumes.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("磁盘概览", style = MaterialTheme.typography.titleMedium) }
                     gridItems(state.volumes, key = { "volume/" + it.getString("path") }) { volume ->
                         val total = volume.optLong("totalSpace")

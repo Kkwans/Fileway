@@ -74,17 +74,11 @@ internal val LocalTaskHeaderSection = staticCompositionLocalOf<Any> { TaskCenter
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 58.dp)
+                        .heightIn(min = 56.dp)
                         .padding(horizontal = 20.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text(
-                        text = "任务中心",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                    )
                     FilewayCompactPagerTabs(pager, tabLabels)
                     Spacer(Modifier.weight(1f))
                     Row(
@@ -407,6 +401,7 @@ internal fun TaskDetailStage(
     progressIndeterminate: Boolean = false,
     progressHeadline: String? = null,
     errorText: String? = null,
+    iconTint: Color? = null,
     extraContent: @Composable ColumnScope.() -> Unit = {},
     footerActions: List<FilewayMenuEntry> = emptyList(),
     onAction: (String) -> Unit = {},
@@ -439,7 +434,7 @@ internal fun TaskDetailStage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            TaskIconTray(icon = icon, tint = toneColor, size = 56.dp, iconSize = 28.dp)
+                            TaskIconTray(icon = icon, tint = iconTint ?: toneColor, size = 56.dp, iconSize = 28.dp)
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),

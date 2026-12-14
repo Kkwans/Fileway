@@ -134,7 +134,7 @@ import kotlinx.coroutines.awaitCancellation
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 FilewayIcon(fileArtworkIcon(file), null,
                     Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 32.dp else iconSize),
-                    tint = if (file.directory) folderAccent else colors.onSurfaceVariant)
+                    tint = if (file.directory) folderAccent else fileArtworkTint(file.name, false, file.type))
                 if (layout == FileLayout.UNBOUNDED && !file.directory && fileArtworkIcon(file) == R.drawable.ic_file) {
                     val extension = file.name.substringAfterLast('.', "").uppercase(Locale.ROOT).take(6)
                     if (extension.isNotEmpty()) Text(extension, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
@@ -359,18 +359,18 @@ private fun QuietVideoThumbnail(
                 }
                 Surface(
                     shape = CircleShape,
-                    color = colors.surface.copy(alpha = 0.65f),
-                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                    color = colors.surface.copy(alpha = 0.72f),
+                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.35f)),
                 ) {
                     Box(
                         modifier = Modifier.size(if (compact) 26.dp else 36.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         FilewayIcon(
-                            R.drawable.ic_video,
+                            R.drawable.ic_file_video_clean,
                             null,
                             Modifier.size(if (compact) 14.dp else 18.dp),
-                            tint = colors.onSurfaceVariant.copy(alpha = 0.62f),
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.75f),
                         )
                     }
                 }

@@ -49,17 +49,11 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
                     Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .heightIn(min = 58.dp)
+                        .heightIn(min = 56.dp)
                         .padding(horizontal = 20.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text(
-                        chrome.title ?: sections[pager.currentPage].title,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                     FilewayCompactPagerTabs(pager, sections.map { it.label })
                     Spacer(Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically, content = chrome.actions)
@@ -119,17 +113,11 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
                     Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .heightIn(min = 58.dp)
+                        .heightIn(min = 56.dp)
                         .padding(horizontal = 20.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text(
-                        title ?: section.title,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                     if (pager != null) {
                         FilewayCompactPagerTabs(pager, labels)
                     } else {
