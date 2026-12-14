@@ -129,8 +129,9 @@ import kotlinx.coroutines.withContext
     var clearSelected by remember(filter) { mutableStateOf(false) }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    val navBottomPadding = if (LocalSkipBottomNavigation.current) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     LaunchedEffect(useDual, fileRecords, mediaWorks) {
-        if (useDual) {
+        if (useDual && state.items.isNotEmpty()) {
             val validFile = detailsId != null && fileRecords.any { it.id == detailsId }
             val validMedia = mediaWork != null && mediaWorks.any { it.first == mediaWork }
             if (!validFile && !validMedia) {
@@ -199,17 +200,19 @@ Column(Modifier.fillMaxSize()) {
         }
         state.error?.let { message -> Text(message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
         FilewayToast(state.notice)
-        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机下载列表" }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机下载列表" }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp + navBottomPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (records.isEmpty()) item {
-                FilewaySettingsCard(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                    contentPadding = PaddingValues(28.dp),
-                ) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TaskIconTray(R.drawable.ic_download, size = 56.dp, iconSize = 26.dp)
-                        Text(if (state.items.isEmpty()) "把文件带在身边" else "这里还没有${filter}的文件", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-                        Text("从影视中心或文件详情中下载。下载中的视频可边下边播，完成的图片和视频可离线打开。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FilewayTonalButton({ model.tab("files") }) { Text("浏览服务器文件") }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    FilewaySettingsCard(
+                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(vertical = 16.dp),
+                        contentPadding = PaddingValues(28.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TaskIconTray(R.drawable.ic_download, size = 56.dp, iconSize = 26.dp)
+                            Text(if (state.items.isEmpty()) "把文件带在身边" else "这里还没有${filter}的文件", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                            Text("从影视中心或文件详情中下载。下载中的视频可边下边播，完成的图片和视频可离线打开。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FilewayTonalButton({ model.tab("files") }) { Text("浏览服务器文件") }
+                        }
                     }
                 }
             }
@@ -344,7 +347,7 @@ Column(Modifier.fillMaxSize()) {
     }
 }
     }
-    if (useDual) {
+    if (useDual && state.items.isNotEmpty()) {
         val splitState = rememberFilewaySplitWorkspaceState(
             sceneKey = "tasks_downloads",
             spec = SplitPaneSpec(defaultRatio = 0.42f, minLeftDp = 320f, minRightDp = 360f),
@@ -512,7 +515,7 @@ Column(Modifier.fillMaxSize()) {
                                     }
                                 }
                             }
-                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp + navBottomPadding)) {
                                 items(activeMediaEntries, key = { it.id }) { item ->
                                     val fraction = if (item.expectedSize > 0) (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) else 0f
                                     val (epLabel, epTone) = downloadStatusPresentation(item, false)

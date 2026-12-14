@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -98,9 +99,16 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     fun submit() { if (!model.state.value.busy) { focus.clearFocus(); model.search.submit() } }
     MaterialTheme(colorScheme = colors) {
         Scaffold(containerColor = colors.background) { insets ->
+            val layoutDirection = LocalLayoutDirection.current
+            val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val topInsets = PaddingValues(
+                start = insets.calculateStartPadding(layoutDirection),
+                top = insets.calculateTopPadding(),
+                end = insets.calculateEndPadding(layoutDirection),
+            )
             AnimatedContent(
                 targetState = hasSearchedOrResults,
-                modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+                modifier = Modifier.fillMaxSize().padding(topInsets).consumeWindowInsets(insets).imePadding(),
                 transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
                 label = "searchStageTransition",
             ) { showResultsWorkspace ->
@@ -115,7 +123,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
                             }
                         }
                         Box(
-                            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+                            Modifier.weight(1f).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp + navBottomPadding),
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(
@@ -286,7 +294,11 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
                                             FilewayTextButton(onClick = { model.search.category(FileCategory.ALL) }) { Text("显示全部结果") }
                                         }
                                     }
-                                }) { result ->
+                                },
+                                    footer = if (navBottomPadding > 0.dp) {
+                                        { Spacer(Modifier.height(navBottomPadding)) }
+                                    } else null,
+                                ) { result ->
                                     val resource = result.resource(state.resultBasePath, state.resultBaseWirePath)
                                     SearchResultRow(model, result, state.resultBasePath, state.resultBaseWirePath, client.fileLayout,
                                         state.scope, state.openingPath == result.relativePath, enabled = !client.busy, compactGridSize = client.compactGridSize,

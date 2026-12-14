@@ -19,6 +19,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -258,7 +259,19 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
             containerColor = colors.background,
             bottomBar = { ClientNavigation(model, "files") },
         ) { insets ->
-            FilewayRefresh(state.busy, model::retry, Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            val skipBottomNav = LocalSkipBottomNavigation.current
+            val layoutDirection = LocalLayoutDirection.current
+            val navBottomPadding = if (skipBottomNav) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+            val contentInsets = if (skipBottomNav) {
+                PaddingValues(
+                    start = insets.calculateStartPadding(layoutDirection),
+                    top = insets.calculateTopPadding(),
+                    end = insets.calculateEndPadding(layoutDirection),
+                )
+            } else {
+                insets
+            }
+            FilewayRefresh(state.busy, model::retry, Modifier.fillMaxSize().padding(contentInsets).consumeWindowInsets(insets)) {
 Column(Modifier.fillMaxSize()) {
                 FilewayPageHeader("文件") {
                     if (state.permissions.create) Box {
@@ -392,8 +405,13 @@ Column(Modifier.fillMaxSize()) {
                     secondaryHeader = if (hiddenDisplayed.isNotEmpty()) {
                         { HiddenFilesSectionDivider(hiddenDisplayed.size) }
                     } else null,
-                    footer = if (foldedCount > 0) {
-                        { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
+                    footer = if (foldedCount > 0 || navBottomPadding > 0.dp) {
+                        {
+                            Column {
+                                if (foldedCount > 0) FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded }
+                                if (navBottomPadding > 0.dp) Spacer(Modifier.height(navBottomPadding))
+                            }
+                        }
                     } else null,
                 ) { file ->
                     FileEntry(

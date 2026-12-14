@@ -81,12 +81,12 @@ import kotlinx.coroutines.awaitCancellation
     }
     val tintFolderByRisk = file.directory && riskColor != null && riskDisplayMode == RiskDisplayMode.FOLDER_COLOR
     val showRiskIconBadge = riskColor != null && riskDisplayMode == RiskDisplayMode.ICON_BADGE
-    val folderAccent = remember(file.name, file.directory, riskColor, tintFolderByRisk, associated, folderColorEnabled, colors.primary) {
+    val folderAccent: androidx.compose.ui.graphics.Color? = remember(file.name, file.directory, riskColor, tintFolderByRisk, associated, folderColorEnabled, colors.primary) {
         when {
-            !file.directory -> colors.primary
+            !file.directory -> null
             tintFolderByRisk -> riskColor
-            !folderColorEnabled -> colors.primary
-            else -> associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) } ?: colors.primary
+            !folderColorEnabled -> null
+            else -> associated.firstOrNull()?.let { metadataColor(it.color, colors.primary) }
         }
     }
     val action = (if (selected != null) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox) { open() }

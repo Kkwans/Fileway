@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -507,11 +509,12 @@ private fun FileInspectorPane(
     val kind = file.mediaKind()
     val foreground = remember(file.mediaKey) { FileOperationForeground() }
     DisposableEffect(foreground) { onDispose { foreground.close() } }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
     ) {
         FilewayTopAppBar(
             title = if (kind == MediaKind.VIDEO) "视频预览" else if (file.directory) "文件夹详情" else "文件详情",
@@ -537,7 +540,7 @@ private fun FileInspectorPane(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp + navBottom),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Visual preview stage card (adaptive horizontal/vertical hero for video, clean card for others)
@@ -601,7 +604,7 @@ private fun VideoPosterStageCard(
         Box(
             modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black)
+                .background(Brush.linearGradient(listOf(Color(0xFF202938), Color(0xFF151C28))))
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = "播放视频", onClick = onPlayEmbedded),
         ) {
             PlaybackFrameOrPosterThumbnail(
@@ -864,11 +867,12 @@ private fun BatchSelectionPane(
     val totalBytes = remember(summary.items) { summary.items.filterNot { it.directory }.sumOf { it.size.coerceAtLeast(0L) } }
     val folderCount = remember(summary.items) { summary.items.count { it.directory } }
     val fileCount = summary.items.size - folderCount
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
     ) {
         FilewayTopAppBar(
             title = summary.title,
@@ -948,7 +952,7 @@ private fun BatchSelectionPane(
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp + navBottom),
                     ) {
                         items(summary.items, key = { it.mediaKey }) { item ->
                             Surface(
@@ -1004,10 +1008,11 @@ private fun DirectoryOverviewPane(
 ) {
     val colors = FilewayTheme.colors
     val tabletConfig = LocalTabletLayoutConfig.current
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
     ) {
         if (onExpandLeftPane != null) {
             FilewayTopAppBar(
@@ -1028,7 +1033,8 @@ private fun DirectoryOverviewPane(
                 Modifier
                     .widthIn(max = 520.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = navBottom),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -1075,18 +1081,11 @@ private fun DirectoryOverviewPane(
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    if (overview.quickActions.size == 1) {
-                        Box(
-                            Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val action = overview.quickActions.first()
-                            QuickActionCard(
-                                action = action,
-                                modifier = Modifier.widthIn(min = 180.dp, max = 240.dp).fillMaxWidth(),
-                            )
-                        }
-                    } else {
+                    FilewaySettingsCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(14.dp),
+                    ) {
                         Column(
                             Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1199,9 +1198,9 @@ private fun QuickActionCard(
         onClick = action.onClick,
         enabled = action.enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(14.dp),
-        color = if (light) colors.surface else colors.surfaceContainer,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = if (action.enabled) 0.48f else 0.25f)),
+        shape = RoundedCornerShape(12.dp),
+        color = if (light) colors.surfaceContainerLow else colors.surfaceContainerHigh,
+        border = null,
         modifier = modifier
             .heightIn(min = 52.dp)
             .graphicsLayer {

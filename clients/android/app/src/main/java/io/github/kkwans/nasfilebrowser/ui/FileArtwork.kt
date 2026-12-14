@@ -8,21 +8,21 @@ import io.github.kkwans.nasfilebrowser.app.mediaKind
 import java.util.Locale
 
 internal enum class FileArtworkCategory(val icon: Int, val tint: Color) {
-    FOLDER(R.drawable.ic_folder, Color(0xFF2563EB)),
+    FOLDER(R.drawable.ic_folder, Color(0xFF3B82F6)),
     IMAGE(R.drawable.ic_image, Color(0xFF10B981)),
-    VIDEO(R.drawable.ic_file_video_clean, Color(0xFF6366F1)),
+    VIDEO(R.drawable.ic_video, Color(0xFF6366F1)),
     AUDIO(R.drawable.ic_audio, Color(0xFF8B5CF6)),
-    SUBTITLE(R.drawable.ic_file_subtitle, Color(0xFF0EA5E9)),
-    ARCHIVE(R.drawable.ic_file_archive, Color(0xFFD97706)),
-    PDF(R.drawable.ic_file_pdf, Color(0xFFEF4444)),
-    MARKDOWN(R.drawable.ic_file_markdown, Color(0xFF475569)),
+    SUBTITLE(R.drawable.ic_subtitles, Color(0xFF0EA5E9)),
+    ARCHIVE(R.drawable.ic_archive, Color(0xFFD97706)),
+    PDF(R.drawable.ic_pdf, Color(0xFFEF4444)),
+    MARKDOWN(R.drawable.ic_markdown, Color(0xFF475569)),
     DOC(R.drawable.ic_file_doc, Color(0xFF2563EB)),
-    SHEET(R.drawable.ic_file_sheet, Color(0xFF16A34A)),
+    SHEET(R.drawable.ic_csv, Color(0xFF16A34A)),
     SLIDE(R.drawable.ic_file_slide, Color(0xFFEA580C)),
-    CODE(R.drawable.ic_file_code, Color(0xFF0D9488)),
+    CODE(R.drawable.ic_code, Color(0xFF0D9488)),
     APK(R.drawable.ic_file_apk, Color(0xFF65A30D)),
     TEXT(R.drawable.ic_text, Color(0xFF64748B)),
-    OTHER(R.drawable.ic_file, Color(0xFF64748B)),
+    OTHER(R.drawable.ic_file_generic, Color(0xFF64748B)),
 }
 
 private val subtitleExtensions = setOf("sup", "srt", "ass", "ssa", "vtt", "sub", "idx", "lrc")
@@ -56,26 +56,6 @@ internal fun classifyFileArtwork(name: String, directory: Boolean, type: String 
         FileCategory.CODE.matches(name, false) || FileCategory.CONFIG.matches(name, false) -> FileArtworkCategory.CODE
         ext in textExtensions || type == "text" -> FileArtworkCategory.TEXT
         else -> FileArtworkCategory.OTHER
-    }
-}
-
-internal fun fileArtworkBadge(name: String, category: FileArtworkCategory): String {
-    val dot = name.lastIndexOf('.')
-    val ext = if (dot >= 0 && dot < name.length - 1) {
-        name.substring(dot + 1).trim().uppercase(Locale.ROOT)
-    } else {
-        ""
-    }
-    return when (category) {
-        FileArtworkCategory.PDF -> "PDF"
-        FileArtworkCategory.MARKDOWN -> "MD"
-        FileArtworkCategory.SUBTITLE -> ext.ifEmpty { "SUB" }.take(4)
-        FileArtworkCategory.DOC -> ext.ifEmpty { "DOC" }.take(4)
-        FileArtworkCategory.SHEET -> ext.ifEmpty { "XLS" }.take(4)
-        FileArtworkCategory.SLIDE -> ext.ifEmpty { "PPT" }.take(4)
-        FileArtworkCategory.TEXT -> ext.ifEmpty { "TXT" }.take(4)
-        FileArtworkCategory.OTHER -> if (ext.length in 1..4) ext else ""
-        else -> ext.take(4)
     }
 }
 

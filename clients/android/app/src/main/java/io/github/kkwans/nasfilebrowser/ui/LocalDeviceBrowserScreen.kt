@@ -209,6 +209,7 @@ private fun LocalNativeFileCollection(
     secondaryFiles: List<File> = emptyList(),
     secondaryHeader: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
+    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
     onOpen: (File) -> Unit,
     onMore: (File) -> Unit,
     onToggleSelect: (File) -> Unit = {},
@@ -224,7 +225,14 @@ private fun LocalNativeFileCollection(
         keyOf = { it.absolutePath },
         secondaryEntries = secondaryFiles,
         secondaryHeader = secondaryHeader,
-        footer = footer,
+        footer = if (footer != null || bottomPadding > 0.dp) {
+            {
+                Column {
+                    footer?.invoke()
+                    if (bottomPadding > 0.dp) Spacer(Modifier.height(bottomPadding))
+                }
+            }
+        } else null,
     ) { file ->
         val ref = remember(file.absolutePath, file.length(), file.lastModified()) { file.toLocalResourceRef() }
         val fileType = remember(file.absolutePath, file.isDirectory) { classifyLocalFile(file) }
@@ -832,6 +840,7 @@ internal fun LocalDeviceBrowserScreen(
                             footer = if (foldedCount > 0) {
                                 { FoldedSystemFilesBar(foldedCount, foldedExpanded) { foldedExpanded = !foldedExpanded } }
                             } else null,
+                            bottomPadding = if (useRail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
                             onOpen = { openEntry(it, visibleEntries) },
                             onMore = { actionSiblings = visibleEntries; actionFile = it },
                             onToggleSelect = { f ->
@@ -860,6 +869,7 @@ internal fun LocalDeviceBrowserScreen(
                             layout = layout,
                             resetKey = listOf("local-recent", recentFiles.size),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
+                            bottomPadding = if (useRail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
                             onOpen = { openEntry(it, recentFiles) },
                             onMore = { actionSiblings = recentFiles; actionFile = it },
                         )
@@ -881,6 +891,7 @@ internal fun LocalDeviceBrowserScreen(
                             layout = layout,
                             resetKey = listOf("local-favorites", favFiles.size),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
+                            bottomPadding = if (useRail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
                             onOpen = { openEntry(it, favFiles) },
                             onMore = { actionSiblings = favFiles; actionFile = it },
                         )
@@ -929,6 +940,7 @@ internal fun LocalDeviceBrowserScreen(
                                 layout = layout,
                                 resetKey = listOf("local-tags", selectedTag, taggedFiles.size),
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                                bottomPadding = if (useRail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
                                 onOpen = { openEntry(it, taggedFiles) },
                                 onMore = { actionSiblings = taggedFiles; actionFile = it },
                             )
@@ -969,7 +981,7 @@ internal fun LocalDeviceBrowserScreen(
                 )
                 FilewaySplitWorkspace(
                     state = splitState,
-                    modifier = Modifier.weight(1f).navigationBarsPadding(),
+                    modifier = Modifier.weight(1f),
                     listPane = {
                         browserState.SaveableStateProvider("browser") {
                             bodyContent(Modifier.fillMaxSize())
@@ -993,7 +1005,7 @@ internal fun LocalDeviceBrowserScreen(
                     },
                 )
             } else {
-                browserState.SaveableStateProvider("browser") { bodyContent(Modifier.weight(1f).navigationBarsPadding()) }
+                browserState.SaveableStateProvider("browser") { bodyContent(Modifier.weight(1f)) }
             }
         }
     } else {
@@ -1627,10 +1639,11 @@ private fun LocalDeviceInspectorPane(
     onClear: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     if (file == null) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = navBottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -1682,9 +1695,9 @@ private fun LocalDeviceInspectorPane(
         if (file.lastModified() > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
         else "未知"
     }
-    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+            Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = navBottomPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
