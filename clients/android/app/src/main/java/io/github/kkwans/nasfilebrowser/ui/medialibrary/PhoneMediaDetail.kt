@@ -93,15 +93,13 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             label = "detailHeroTone",
         )
         val detailHazeState = rememberHazeState()
+        val canvas = lerp(Color(0xFF0E1015), animatedDetailTone, 0.36f)
+        val darkScheme = immersiveCinemaDarkColorScheme(canvas, MaterialTheme.colorScheme)
+        MaterialTheme(colorScheme = darkScheme) {
+        CompositionLocalProvider(LocalContentColor provides darkScheme.onBackground) {
         BoxWithConstraints(modifier.fillMaxSize()) {
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val isTabletCinematic = maxWidth >= 600.dp && maxHeight >= 480.dp
-            val isLightCanvas = MaterialTheme.colorScheme.background.luminance() > 0.5f
-            val canvas = if (!isLightCanvas && isTabletCinematic && detailHeroTone != null) {
-                lerp(Color(0xFF0E1015), animatedDetailTone, 0.36f)
-            } else {
-                MaterialTheme.colorScheme.background
-            }
             Box(Modifier.matchParentSize().background(canvas))
             val split = false
             val workWidth = maxWidth
@@ -122,8 +120,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
             SideEffect {
-                val overHero = !collapsed && (state.backdrop != null || (isTabletCinematic && state.poster != null))
-                statusIcons(statusOwner, if (overHero || !isLightCanvas) true else false)
+                statusIcons(statusOwner, true)
             }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -423,6 +420,8 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                 }
             }
+        }
+        }
         }
     }
 }

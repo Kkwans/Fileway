@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
@@ -32,6 +33,8 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayOrderStepButtons
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
@@ -44,8 +47,13 @@ private enum class SettingsPage(val title: String) {
     MEMBERS("用户权限"), TASKS("后台任务"),
 }
 
-private data class SettingsEntry(val title: String, val page: SettingsPage? = null,
-    val description: String? = null, val action: (() -> Unit)? = null)
+private data class SettingsEntry(
+    val title: String,
+    val icon: Int,
+    val page: SettingsPage? = null,
+    val description: String? = null,
+    val action: (() -> Unit)? = null,
+)
 
 @Composable
 internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, onProvider: () -> Unit,
@@ -60,21 +68,24 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     }
     val groups = buildList {
         if (preferences != null) add("个性化" to listOf(
-            SettingsEntry("导航菜单", SettingsPage.NAVIGATION), SettingsEntry("首页管理", SettingsPage.HOME),
-            SettingsEntry("内容卡片", SettingsPage.CARDS), SettingsEntry("详情信息", SettingsPage.DETAILS)))
+            SettingsEntry("导航菜单", R.drawable.media_ic_list_bullets, SettingsPage.NAVIGATION),
+            SettingsEntry("首页管理", R.drawable.media_ic_house_simple, SettingsPage.HOME),
+            SettingsEntry("内容卡片", R.drawable.media_ic_squares_four, SettingsPage.CARDS),
+            SettingsEntry("详情信息", R.drawable.media_ic_info, SettingsPage.DETAILS),
+        ))
         val media = buildList {
-            if (canManageLibraries) add(SettingsEntry("媒体库", action = onLibraries))
-            if (canConfigureProvider) add(SettingsEntry("数据源", action = onProvider))
+            if (canManageLibraries) add(SettingsEntry("媒体库", R.drawable.media_ic_film_reel, action = onLibraries))
+            if (canConfigureProvider) add(SettingsEntry("数据源", R.drawable.media_ic_link_simple, action = onProvider))
         }
         if (media.isNotEmpty()) add("媒体资料" to media)
         val service = buildList {
-            if (managed.isNotEmpty() && onMembers != null) add(SettingsEntry("用户权限", SettingsPage.MEMBERS))
-            if (managed.isNotEmpty() && onScanHistory != null) add(SettingsEntry("后台任务", SettingsPage.TASKS))
+            if (managed.isNotEmpty() && onMembers != null) add(SettingsEntry("用户权限", R.drawable.media_ic_user, SettingsPage.MEMBERS))
+            if (managed.isNotEmpty() && onScanHistory != null) add(SettingsEntry("后台任务", R.drawable.media_ic_arrows_clockwise, SettingsPage.TASKS))
         }
         if (service.isNotEmpty()) add("服务与管理" to service)
         val watching = buildList {
-            if (onPlaybackSettings != null) add(SettingsEntry("播放设置", action = onPlaybackSettings))
-            if (onDownloadSettings != null) add(SettingsEntry("下载目录", action = onDownloadSettings))
+            if (onPlaybackSettings != null) add(SettingsEntry("播放设置", R.drawable.media_ic_play, action = onPlaybackSettings))
+            if (onDownloadSettings != null) add(SettingsEntry("下载目录", R.drawable.media_ic_folder_simple, action = onDownloadSettings))
         }
         if (watching.isNotEmpty()) add("观看与下载" to watching)
     }
@@ -139,11 +150,23 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                             }
                         }
                         groups.forEach { (title, entries) ->
-                            SettingsSection(title) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = title,
+                                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp).semantics { heading() },
+                                    style = phoneMediaTextStyle(12, 16, FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 entries.forEach { entry ->
-                                    SettingsTextRow(entry.title, selected = entry.page != null && entry.page == active) {
-                                        if (entry.page != null) selectedName = entry.page.name else entry.action?.invoke()
-                                    }
+                                    SidebarNavRow(
+                                        title = entry.title,
+                                        icon = entry.icon,
+                                        selected = entry.page != null && entry.page == active,
+                                        trailingChevron = entry.page == null,
+                                        onClick = {
+                                            if (entry.page != null) selectedName = entry.page.name else entry.action?.invoke()
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -196,7 +219,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                         }
                         groups.forEach { (title, entries) ->
                             SettingsSection(title) {
-                                entries.forEach { entry -> SettingsTextRow(entry.title) {
+                                entries.forEach { entry -> SettingsTextRow(entry.title, icon = entry.icon) {
                                     if (entry.page != null) selectedName = entry.page.name else entry.action?.invoke()
                                 } }
                             }
@@ -223,7 +246,72 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun SettingsTextRow(title: String, description: String? = null, selected: Boolean = false, onClick: () -> Unit) {
+private fun SidebarNavRow(
+    title: String,
+    icon: Int,
+    selected: Boolean,
+    trailingChevron: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val selection = filewaySelectionColors(selected = false, focused = selected, unselectedColor = Color.Transparent)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FilewayRadius.medium))
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        shape = RoundedCornerShape(FilewayRadius.medium),
+        color = selection.containerColor,
+        border = selection.border,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                PhoneMediaIcon(
+                    icon,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                )
+            }
+            Text(
+                title,
+                modifier = Modifier.weight(1f),
+                style = PhoneMediaType.body.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                color = if (selected) colors.primary else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (trailingChevron) {
+                PhoneMediaIcon(
+                    R.drawable.media_ic_caret_right,
+                    null,
+                    Modifier.size(16.dp),
+                    tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTextRow(
+    title: String,
+    icon: Int? = null,
+    description: String? = null,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     val selection = filewaySelectionColors(selected = false, focused = selected, unselectedColor = Color.Transparent)
     Row(
         Modifier.fillMaxWidth()
@@ -235,16 +323,32 @@ private fun SettingsTextRow(title: String, description: String? = null, selected
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                PhoneMediaIcon(
+                    icon,
+                    null,
+                    Modifier.size(17.dp),
+                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                )
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
                 style = PhoneMediaType.body.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) colors.primary else colors.onSurface,
             )
-            if (description != null) Text(description, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (description != null) Text(description, style = PhoneMediaType.secondary, color = colors.onSurfaceVariant)
         }
         PhoneMediaIcon(R.drawable.media_ic_caret_right, null, Modifier.size(18.dp),
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            tint = if (selected) colors.primary else colors.onSurfaceVariant)
     }
 }
 
@@ -330,15 +434,15 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
             SettingsSection("海报信息") {
                 SettingsSwitch("显示影片评分", value.showCardRatings) { enabled -> change { it.copy(showCardRatings = enabled) } }
             }
-            SettingsSection("内容视图") {
+            SettingsChoiceGroup("内容视图") {
                 SettingsChoice("标准海报", value.catalogView == PhoneMediaView.POSTERS) { change { it.copy(catalogView = PhoneMediaView.POSTERS) } }
                 SettingsChoice("图文列表", value.catalogView == PhoneMediaView.DETAILS) { change { it.copy(catalogView = PhoneMediaView.DETAILS) } }
             }
-            SettingsSection("卡片密度") {
+            SettingsChoiceGroup("卡片密度") {
                 SettingsChoice("舒适", value.density == PhoneMediaDensity.COMFORTABLE) { change { it.copy(density = PhoneMediaDensity.COMFORTABLE) } }
                 SettingsChoice("紧凑", value.density == PhoneMediaDensity.COMPACT) { change { it.copy(density = PhoneMediaDensity.COMPACT) } }
             }
-            SettingsSection("影视中心字体") {
+            SettingsChoiceGroup("影视中心字体") {
                 SettingsChoice("跟随系统", !value.useStandardFont) { change { it.copy(useStandardFont = false) } }
                 SettingsChoice("标准无衬线 (Noto Sans SC)", value.useStandardFont) { change { it.copy(useStandardFont = true) } }
             }
@@ -384,26 +488,38 @@ private fun SettingsSwitch(title: String, checked: Boolean, description: String?
 }
 
 @Composable
-private fun SettingsChoice(title: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick)
-        .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = PhoneMediaType.body)
-        RadioButton(selected, onClick = null)
+private fun SettingsChoiceGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            title,
+            Modifier.padding(start = 4.dp).semantics { heading() },
+            style = phoneMediaTextStyle(13, 18, FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
+}
+
+@Composable
+private fun SettingsChoice(title: String, selected: Boolean, onClick: () -> Unit) {
+    FilewaySelectionRow(
+        title = title,
+        selected = selected,
+        onClick = onClick,
+    )
 }
 
 @Composable
 private fun SettingsSortableRow(title: String, checked: Boolean, canMoveUp: Boolean, canMoveDown: Boolean,
     enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit, onMove: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.weight(1f).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-            .heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, Modifier.weight(1f), style = PhoneMediaType.body, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f))
-            FilewaySwitch(checked = checked, onCheckedChange = null, enabled = enabled)
-        }
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         FilewayOrderStepButtons(
             canMoveUp = enabled && canMoveUp,
             canMoveDown = enabled && canMoveDown,
@@ -411,6 +527,15 @@ private fun SettingsSortableRow(title: String, checked: Boolean, canMoveUp: Bool
             onMoveDown = { onMove(1) },
             itemTitle = title,
         )
+        Text(
+            title,
+            Modifier.weight(1f),
+            style = PhoneMediaType.body,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f),
+        )
+        FilewaySwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

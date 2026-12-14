@@ -634,7 +634,11 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)))
             }
             if (item.error.isNotBlank()) {
-                Text(item.error, style = PhoneMediaType.badge, color = colors.error)
+                Text(
+                    io.github.kkwans.nasfilebrowser.ui.formatFriendlyDownloadError(item.error),
+                    style = PhoneMediaType.badge,
+                    color = colors.error,
+                )
             }
         }
     }

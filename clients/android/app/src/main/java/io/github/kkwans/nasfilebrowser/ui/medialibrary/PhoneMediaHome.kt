@@ -38,6 +38,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -191,8 +192,12 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     else (gridState.firstVisibleItemScrollOffset / heroFadePx).coerceIn(0f, 1f)
                 }
             }
-            val overDarkHero = hasHeroSection && scrollCollapse < 0.52f
             val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+            val navigation = LocalMediaLandscapeNavigation.current
+            val featuredFirst = state.display.homeSectionOrder.firstOrNull(state.display::isHomeSectionVisible) == PhoneMediaHomeSection.FEATURED
+            val immersive = !isLightTheme && navigation != null && hasHeroSection && state.problem == null && featuredFirst
+            val isPhoneImmersive = !isLightTheme && navigation == null && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst
+            val overDarkHero = (immersive || isPhoneImmersive) && scrollCollapse < 0.52f
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
             SideEffect {
@@ -201,23 +206,26 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
 
             val canvas = MaterialTheme.colorScheme.background
-            val headerForeground = if (hasHeroSection) lerp(Color.White, MaterialTheme.colorScheme.onBackground, scrollCollapse)
-                else MaterialTheme.colorScheme.onBackground
-            val headerBarBg = if (hasHeroSection) canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f)) else Color.Transparent
+            val headerForeground = if (immersive || isPhoneImmersive) {
+                lerp(Color.White, MaterialTheme.colorScheme.onBackground, scrollCollapse)
+            } else {
+                MaterialTheme.colorScheme.onBackground
+            }
+            val headerBarBg = if (immersive || isPhoneImmersive) {
+                canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f))
+            } else {
+                canvas.copy(alpha = 0.96f)
+            }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val navigation = LocalMediaLandscapeNavigation.current
-            val featuredFirst = state.display.homeSectionOrder.firstOrNull(state.display::isHomeSectionVisible) == PhoneMediaHomeSection.FEATURED
-            val immersive = navigation != null && hasHeroSection && state.problem == null && featuredFirst
-            val isPhoneImmersive = navigation == null && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst
             val canvasWidth = maxWidth
             val shortLandscape = maxHeight < 480.dp
             val heroHeight = when {
                 immersive -> (maxHeight * .58f).coerceIn(306.dp, 520.dp)
                 isPhoneImmersive -> (maxHeight * 0.48f).coerceIn(330.dp, 460.dp)
                 shortLandscape -> 168.dp
-                maxWidth >= 840.dp -> (maxHeight * 0.40f).coerceIn(220.dp, 330.dp)
-                maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(200.dp, 290.dp)
-                else -> ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(180.dp, 268.dp)
+                maxWidth >= 840.dp -> (maxHeight * 0.44f).coerceIn(260.dp, 380.dp)
+                maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(220.dp, 310.dp)
+                else -> ((maxWidth - spec.pageInset * 2) * 9f / 16f).coerceIn(192.dp, 268.dp)
             }
             val prefetchBinding = LocalMediaArtworkBinding.current
             val prefetchContext = LocalContext.current
@@ -323,7 +331,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
                         onExit?.let { MediaIconAction(R.drawable.media_ic_sign_out, "退出影视中心", it, tint = headerForeground) }
                     }
-                    if (isPhoneImmersive && scrollCollapse > 0.12f) {
+                    if (scrollCollapse > 0.12f) {
                         HorizontalDivider(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = (scrollCollapse * 0.55f).coerceIn(0f, 0.55f)),
@@ -691,12 +699,17 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 
 @Composable private fun PhoneContinueSkeleton() {
     val shimmer = rememberMediaShimmerBrush()
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
-        repeat(3) {
-            item {
-                Column(Modifier.width(216.dp)) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(PhoneMediaRadius.card)).background(shimmer))
-                    PosterCaptionSkeleton(shimmer, 6.dp, 2.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val spacing = 12.dp
+        val cardWidth = 216.dp
+        val count = ((maxWidth + spacing) / (cardWidth + spacing)).toInt().coerceAtLeast(2) + 1
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(spacing), contentPadding = PaddingValues(end = 8.dp)) {
+            repeat(count) {
+                item {
+                    Column(Modifier.width(cardWidth)) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(PhoneMediaRadius.card)).background(shimmer))
+                        PosterCaptionSkeleton(shimmer, 6.dp, 2.dp)
+                    }
                 }
             }
         }
@@ -705,10 +718,15 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 
 @Composable private fun PhoneLandscapeSkeletonRow() {
     val shimmer = rememberMediaShimmerBrush()
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp)) {
-        repeat(3) {
-            item {
-                Box(Modifier.width(264.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).background(shimmer))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val spacing = 12.dp
+        val cardWidth = 264.dp
+        val count = ((maxWidth + spacing) / (cardWidth + spacing)).toInt().coerceAtLeast(2) + 1
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(spacing), contentPadding = PaddingValues(end = 8.dp)) {
+            repeat(count) {
+                item {
+                    Box(Modifier.width(cardWidth).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).background(shimmer))
+                }
             }
         }
     }
@@ -716,7 +734,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 
 @Composable private fun PhoneFeaturedSkeleton(heroHeight: androidx.compose.ui.unit.Dp = 210.dp, edgeToEdge: Boolean = false) {
     val shimmer = rememberMediaShimmerBrush()
-    val shape = RoundedCornerShape(if (edgeToEdge) 0.dp else PhoneMediaRadius.hero)
+    val shape = RoundedCornerShape(if (edgeToEdge) 0.dp else 22.dp)
     Box(Modifier.fillMaxWidth().height(heroHeight).clip(shape).background(shimmer)) {
         Column(
             Modifier.align(Alignment.BottomStart).padding(horizontal = if (edgeToEdge) 20.dp else 16.dp, vertical = 20.dp),
@@ -771,9 +789,19 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
         }
     }
     val edgeToEdge = immersive || phoneImmersive
-    val heroShape = RoundedCornerShape(if (edgeToEdge) 0.dp else PhoneMediaRadius.hero)
+    val heroShape = RoundedCornerShape(if (edgeToEdge) 0.dp else 22.dp)
     val canvas = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxWidth().clip(heroShape)) {
+    val cardShadowModifier = if (edgeToEdge) {
+        Modifier
+    } else {
+        Modifier.shadow(
+            elevation = 8.dp,
+            shape = heroShape,
+            ambientColor = Color.Black.copy(alpha = 0.12f),
+            spotColor = Color.Black.copy(alpha = 0.16f),
+        )
+    }
+    Box(Modifier.fillMaxWidth().then(cardShadowModifier).clip(heroShape)) {
         HorizontalPager(pager, key = { entries[it].id }, pageSpacing = if (edgeToEdge) 0.dp else 12.dp, modifier = Modifier.fillMaxWidth()
             .onFocusChanged { focused = it.hasFocus }.focusGroup().pointerInput(Unit) {
                 try { awaitPointerEventScope { while (true) {
@@ -785,7 +813,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             }) { index ->
             val entry = entries[index]
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
-                border = if (edgeToEdge) null else BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                border = if (edgeToEdge) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 colors = CardDefaults.cardColors(containerColor = PhoneMediaInk.defaultHeroTone)) {
                 Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (entry.backdrop != null) {
@@ -801,14 +829,14 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         )
                         if (immersive) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
                             0f to tone, .20f to tone, .56f to Color.Transparent)))
-                        val darkGuard = if (edgeToEdge) tone else Color.Black
+                        val darkGuard = if (edgeToEdge) tone else Color(0xFF0E1218)
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = if (phoneImmersive) 0.34f else 0.16f),
-                            0.22f to Color.Transparent,
-                            0.44f to Color.Transparent,
-                            0.64f to darkGuard.copy(alpha = 0.42f),
-                            0.82f to darkGuard.copy(alpha = 0.84f),
-                            1.00f to darkGuard.copy(alpha = 0.96f),
+                            0.00f to Color.Black.copy(alpha = if (edgeToEdge) 0.34f else 0.06f),
+                            0.24f to Color.Transparent,
+                            0.48f to Color.Transparent,
+                            0.68f to darkGuard.copy(alpha = 0.44f),
+                            0.84f to darkGuard.copy(alpha = 0.80f),
+                            1.00f to darkGuard.copy(alpha = 0.92f),
                         )))
                         if (edgeToEdge) Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(38.dp)
@@ -826,12 +854,12 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         )
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
                             tone, tone.copy(alpha = 0.88f), Color.Transparent))))
-                        val darkGuard = if (edgeToEdge) tone else Color.Black
+                        val darkGuard = if (edgeToEdge) tone else Color(0xFF0E1218)
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = if (phoneImmersive) 0.28f else 0.08f),
+                            0.00f to Color.Black.copy(alpha = if (edgeToEdge) 0.28f else 0.04f),
                             0.45f to Color.Transparent,
                             0.78f to darkGuard.copy(alpha = 0.78f),
-                            1.00f to darkGuard.copy(alpha = 0.96f),
+                            1.00f to darkGuard.copy(alpha = 0.92f),
                         )))
                         if (edgeToEdge) Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(38.dp)

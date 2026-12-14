@@ -3,7 +3,9 @@ package io.github.kkwans.nasfilebrowser.ui.medialibrary
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -277,17 +279,23 @@ internal fun PhoneMediaSearch(
                     onCancel = { onAction(PhoneMediaAction.CloseSearch) },
                     autoFocus = query.isBlank() && !searched,
                 )
-                LazyRow(
-                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = if (isLight) colors.surfaceContainerLow else colors.surfaceContainer,
+                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.65f else 0.40f)),
                 ) {
-                    items(modes.size) { idx ->
-                        val (itemMode, label) = modes[idx]
-                        SearchCategoryCapsule(
-                            label = label,
-                            selected = mode == itemMode,
-                            onClick = { onAction(PhoneMediaAction.SearchMode(itemMode)) },
-                        )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        modes.forEach { (itemMode, label) ->
+                            SearchCategoryCapsule(
+                                label = label,
+                                selected = mode == itemMode,
+                                onClick = { onAction(PhoneMediaAction.SearchMode(itemMode)) },
+                            )
+                        }
                     }
                 }
             }
@@ -327,28 +335,29 @@ internal fun PhoneMediaSearch(
                     ) {
                         if (phoneMediaSearchShowsIntro(searched, busy) && issue == null) {
                             item(key = "search-intro", span = { GridItemSpan(maxLineSpan) }) {
-                                Box(Modifier.fillMaxWidth().padding(top = 28.dp), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),
                                         color = if (isLight) colors.surface else colors.surfaceContainerLow,
-                                        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.75f else 0.45f)),
-                                        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                                        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.70f else 0.45f)),
+                                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 30.dp),
+                                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 34.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             Surface(
                                                 shape = CircleShape,
-                                                color = colors.primary.copy(alpha = if (isLight) 0.10f else 0.18f),
+                                                color = colors.primary.copy(alpha = if (isLight) 0.09f else 0.16f),
+                                                border = BorderStroke(0.5.dp, colors.primary.copy(alpha = 0.22f)),
                                                 modifier = Modifier.size(56.dp),
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     FilewayIcon(
                                                         Art.drawable.fileway_ic_search,
                                                         null,
-                                                        Modifier.size(26.dp),
+                                                        Modifier.size(24.dp),
                                                         tint = colors.primary,
                                                     )
                                                 }
@@ -364,26 +373,6 @@ internal fun PhoneMediaSearch(
                                                 color = colors.onSurfaceVariant,
                                                 textAlign = TextAlign.Center,
                                             )
-                                            FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                modes.forEach { (targetMode, label) ->
-                                                    Surface(
-                                                        onClick = { onAction(PhoneMediaAction.SearchMode(targetMode)) },
-                                                        shape = RoundedCornerShape(PhoneMediaRadius.pill),
-                                                        color = if (mode == targetMode) colors.primary.copy(alpha = 0.12f)
-                                                        else colors.surfaceContainer,
-                                                    ) {
-                                                        Text(
-                                                            text = label,
-                                                            style = phoneMediaTextStyle(12, 16, FontWeight.Medium),
-                                                            color = if (mode == targetMode) colors.primary else colors.onSurfaceVariant,
-                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                        )
-                                                    }
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -491,24 +480,25 @@ private fun SearchCategoryCapsule(
     val isLight = colors.background.luminance() > 0.5f
     val container by animateColorAsState(
         targetValue = when {
-            selected -> colors.primary
-            isLight -> colors.surface
-            else -> colors.surfaceContainerLow
+            selected && isLight -> colors.surface
+            selected -> colors.surfaceContainerHigh
+            else -> Color.Transparent
         },
         label = "searchModeBg",
     )
     val content by animateColorAsState(
-        targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+        targetValue = if (selected) colors.primary else colors.onSurfaceVariant,
         label = "searchModeFg",
     )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(PhoneMediaRadius.pill),
+        shape = CircleShape,
         color = container,
-        border = if (selected) null else BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.75f else 0.45f)),
-        modifier = Modifier.heightIn(min = 38.dp).semantics { role = Role.Tab },
+        shadowElevation = if (selected && isLight) 1.dp else 0.dp,
+        border = if (selected) BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.45f else 0.28f)) else null,
+        modifier = Modifier.heightIn(min = 34.dp).semantics { role = Role.Tab },
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text(
                 text = label,
                 style = phoneMediaTextStyle(13, 18, if (selected) FontWeight.SemiBold else FontWeight.Medium),

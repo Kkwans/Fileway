@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -87,4 +89,54 @@ internal fun PhoneDetailAction(label: String, icon: Int, onClick: () -> Unit, mo
             Text(label, style = PhoneDetailType.action)
         }
     }
+}
+
+/**
+ * Forces a cohesive cinema-grade dark ColorScheme tinted by the artwork-extracted [canvas],
+ * ensuring media detail and collection detail screens never leak light-mode surfaces or dark text.
+ */
+internal fun immersiveCinemaDarkColorScheme(canvas: Color, base: ColorScheme): ColorScheme {
+    val surfaceLow = lerp(canvas, Color.White, 0.04f)
+    val surface = lerp(canvas, Color.White, 0.06f)
+    val surfaceContainer = lerp(canvas, Color.White, 0.09f)
+    val surfaceHigh = lerp(canvas, Color.White, 0.12f)
+    val surfaceHighest = lerp(canvas, Color.White, 0.16f)
+    return base.copy(
+        primary = Color(0xFF8DBBFF),
+        onPrimary = Color(0xFF0E2954),
+        primaryContainer = Color(0xFF203A61),
+        onPrimaryContainer = Color(0xFFD6E5FF),
+        secondary = Color(0xFFB7C6DD),
+        onSecondary = Color(0xFF24344D),
+        secondaryContainer = Color(0xFF2C3B52),
+        onSecondaryContainer = Color(0xFFDCE6F5),
+        tertiary = Color(0xFFCFC3E1),
+        onTertiary = Color(0xFF383047),
+        tertiaryContainer = Color(0xFF4C415D),
+        onTertiaryContainer = Color(0xFFEADFF5),
+        background = canvas,
+        onBackground = Color(0xFFF3F6FA),
+        surface = surface,
+        onSurface = Color(0xFFF3F6FA),
+        surfaceDim = canvas,
+        surfaceBright = surfaceHighest,
+        surfaceContainerLowest = lerp(canvas, Color.Black, 0.18f),
+        surfaceContainerLow = surfaceLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceHigh,
+        surfaceContainerHighest = surfaceHighest,
+        surfaceVariant = surfaceHigh,
+        onSurfaceVariant = Color(0xFFAAB8CD),
+        outline = Color(0xFF8396B1),
+        outlineVariant = Color(0xFF36455B),
+        inverseSurface = Color(0xFFF3F6FA),
+        inverseOnSurface = Color(0xFF14181F),
+        inversePrimary = Color(0xFF2D6CE0),
+        surfaceTint = Color(0xFF8DBBFF),
+        error = Color(0xFFFFB4AA),
+        onError = Color(0xFF571D19),
+        errorContainer = Color(0xFF4E2926),
+        onErrorContainer = Color(0xFFFFDAD3),
+        scrim = Color.Black,
+    )
 }

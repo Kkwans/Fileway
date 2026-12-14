@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -30,26 +32,40 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySpace
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import io.github.kkwans.fileway.design.R as Art
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PhoneMediaCollectionResult(
@@ -251,53 +267,80 @@ internal fun PhoneMediaCollectionWorks(
     onBack: () -> Unit,
     onAction: (PhoneMediaAction) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val isLight = colors.background.luminance() > 0.5f
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
-        val boxWidth = maxWidth
-        val grid = phoneMediaGridSpec(boxWidth)
-        val gridState = rememberLazyGridState()
-        val heroArt = entries.firstOrNull { it.backdrop != null }?.backdrop ?: entries.firstOrNull()?.poster
-        val heroHeight = if (boxWidth >= 600.dp) 236.dp else 196.dp
-        PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
-            onAction(PhoneMediaAction.LoadMore("collection-works"))
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(grid.columns),
-            state = gridState,
-            modifier = Modifier.fillMaxSize().statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = grid.pageInset,
-                end = grid.pageInset,
-                top = 12.dp,
-                bottom = FilewaySpace.section,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
-            verticalArrangement = Arrangement.spacedBy(FilewaySpace.page),
-        ) {
-            item(key = "collection-hero", span = { GridItemSpan(maxLineSpan) }) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.65f else 0.35f)),
-                    modifier = Modifier.fillMaxWidth().height(heroHeight),
+    val heroArt = entries.firstOrNull { it.backdrop != null }?.backdrop ?: entries.firstOrNull()?.poster
+    val toneScope = rememberCoroutineScope()
+    var heroTone by remember(name) { mutableStateOf<Color?>(null) }
+    val animatedTone by animateColorAsState(
+        targetValue = heroTone ?: PhoneMediaInk.defaultHeroTone,
+        animationSpec = tween(380),
+        label = "collectionHeroTone",
+    )
+    val canvas = lerp(Color(0xFF0E1015), animatedTone, 0.36f)
+    val darkScheme = immersiveCinemaDarkColorScheme(canvas, MaterialTheme.colorScheme)
+    val statusIcons = LocalFilewayLightStatusIconsOwner.current
+    val statusOwner = remember { Any() }
+    SideEffect { statusIcons(statusOwner, true) }
+    DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
+
+    MaterialTheme(colorScheme = darkScheme) {
+        CompositionLocalProvider(LocalContentColor provides darkScheme.onBackground) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(canvas)) {
+                val boxWidth = maxWidth
+                val grid = phoneMediaGridSpec(boxWidth)
+                val gridState = rememberLazyGridState()
+                val heroHeight = if (boxWidth >= 600.dp) 236.dp else 196.dp
+                PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
+                    onAction(PhoneMediaAction.LoadMore("collection-works"))
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(grid.columns),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                    contentPadding = PaddingValues(
+                        start = grid.pageInset,
+                        end = grid.pageInset,
+                        top = 12.dp,
+                        bottom = FilewaySpace.section,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
+                    verticalArrangement = Arrangement.spacedBy(FilewaySpace.page),
                 ) {
-                    Box(Modifier.fillMaxSize()) {
-                        val heroGuard = if (isLight) Color(0xFF14181F) else colors.background
-                        if (heroArt != null) {
-                            MediaImage(heroArt, imageLoader, Modifier.fillMaxSize(), framed = false)
-                        } else {
-                            Box(Modifier.fillMaxSize().background(PhoneMediaInk.defaultHeroTone))
-                        }
-                        Box(
-                            Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = 0.38f),
-                                    0.45f to heroGuard.copy(alpha = 0.48f),
-                                    0.85f to heroGuard.copy(alpha = 0.88f),
-                                    1.00f to heroGuard.copy(alpha = 0.96f),
-                                ),
-                            ),
-                        )
+                    item(key = "collection-hero", span = { GridItemSpan(maxLineSpan) }) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier.fillMaxWidth().height(heroHeight),
+                        ) {
+                            Box(Modifier.fillMaxSize()) {
+                                if (heroArt != null) {
+                                    MediaImage(
+                                        heroArt,
+                                        imageLoader,
+                                        Modifier.fillMaxSize(),
+                                        framed = false,
+                                        onBitmapLoaded = { bmp ->
+                                            if (heroTone == null) {
+                                                toneScope.launch {
+                                                    heroTone = withContext(Dispatchers.Default) {
+                                                        extractDominantHeroTone(bmp)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxSize().background(PhoneMediaInk.defaultHeroTone))
+                                }
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(
+                                            0.00f to Color.Black.copy(alpha = 0.38f),
+                                            0.45f to canvas.copy(alpha = 0.46f),
+                                            0.85f to canvas.copy(alpha = 0.86f),
+                                            1.00f to canvas.copy(alpha = 0.96f),
+                                        ),
+                                    ),
+                                )
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -387,6 +430,8 @@ internal fun PhoneMediaCollectionWorks(
                 item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
                     MediaPaging("collection-works", false, true, onAction)
                 }
+            }
+        }
             }
         }
     }
