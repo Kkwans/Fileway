@@ -100,6 +100,17 @@ internal class AppUpdates(
     private val mutable = MutableStateFlow(UpdateState())
     val state = mutable.asStateFlow()
     private val preferences = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+    private val catalogPreferences = context.getSharedPreferences("app-updates-catalog", Context.MODE_PRIVATE)
+    private val catalogCache = object : ReleaseCatalogCache {
+        override fun load(): CachedReleaseCatalog? {
+            val etag = catalogPreferences.getString("etag", null)?.takeIf { it.isNotBlank() } ?: return null
+            val json = catalogPreferences.getString("json", null)?.takeIf { it.isNotBlank() } ?: return null
+            return CachedReleaseCatalog(etag, json)
+        }
+        override fun save(etag: String, json: String) {
+            catalogPreferences.edit().putString("etag", etag).putString("json", json).apply()
+        }
+    }
     private val downloads = UpdateDownloads(context)
     private val packages = UpdatePackages(context)
     private var task: Job? = null
@@ -131,7 +142,7 @@ internal class AppUpdates(
         historyMutable.value = previous.copy(loading = true, message = null)
         historyTask = scope.launch {
             try {
-                val result = ReleaseClient(serverBaseUrl()).catalog()
+                val result = ReleaseClient(serverBaseUrl(), catalogCache).catalog()
                 if (revision == historyRevision && mutable.value.update?.release?.tag == target.tag) {
                     catalog = result; historyMutable.value = historyFor(result, target)
                 }
@@ -170,7 +181,7 @@ internal class AppUpdates(
             mutable.value = UpdateState(UpdatePhase.CHECKING)
             try {
                 withContext(Dispatchers.IO) { if (owned != null) clearDownload() }
-                val snapshot = ReleaseClient(serverBaseUrl()).catalog()
+                val snapshot = ReleaseClient(serverBaseUrl(), catalogCache).catalog()
                 catalog = snapshot
                 val releases = snapshot.releases
                 check(releases.any { UpdatePolicy.compatible(it, Build.SUPPORTED_ABIS.toList()) != null }) {

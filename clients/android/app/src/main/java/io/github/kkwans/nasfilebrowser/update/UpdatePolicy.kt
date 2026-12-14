@@ -45,6 +45,8 @@ internal data class AppUpdate(val release: AppRelease, val asset: UpdateAsset)
 internal object UpdatePolicy {
     const val REPOSITORY = "https://github.com/Kkwans/Fileway"
     const val RELEASES = "https://api.github.com/repos/Kkwans/Fileway/releases?per_page=100"
+    const val RELEASES_ATOM = "$REPOSITORY/releases.atom"
+    const val EXPANDED_ASSETS = "$REPOSITORY/releases/expanded_assets"
     const val MAX_APK_BYTES = 512L * 1024 * 1024
     private const val MISNUMBERED_VERSION = "1.10.0"
     private data class ReleaseTag(val version: String, val revision: Int?)
