@@ -146,6 +146,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val player = NativePlayer(application)
     val playbackPreferences = PlaybackPreferences(application)
     val cache = CacheController(application, viewModelScope)
+    val mediaCatalogCache = MediaCatalogLocalCache(application, viewModelScope)
+    private val directoryCache = android.util.LruCache<String, List<ResourceRef>>(64)
     val videoStreamCache get() = cache.playbackStreams
     val downloads = DownloadController(application, viewModelScope)
     internal val updates = io.github.kkwans.nasfilebrowser.update.AppUpdates(
@@ -811,9 +813,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val encoded = wire.ifEmpty { path.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") } }
         applyDirectory(bound.api.request("GET", "/api/resources$encoded?dimensions=1"), path, wire, bound)
     }
+    private fun directoryCacheKey(bound: SessionContext, path: String, wire: String): String =
+        "${bound.owner}\u0000${wire.ifEmpty { path }}"
     private suspend fun applyDirectory(data: JSONObject, path: String, wire: String, bound: SessionContext) {
         val files = directoryFiles(data)
         if (generation == bound.generation && context == bound) {
+            directoryCache.put(directoryCacheKey(bound, path, wire), files)
             store.saveDirectory(bound.account, path, wire)
             if (generation == bound.generation && context == bound) {
                 if (pendingDirectory == (path to wire)) pendingDirectory = null
@@ -1845,10 +1850,17 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             mutable.value = mutable.value.copy(searchDisplayed = false)
         }
         operation?.cancel(); val expected = generation
-        mutable.value = mutable.value.copy(busy = true, stage = "正在读取目录", error = null)
+        val cachedFiles = directoryCache.get(directoryCacheKey(bound, path, wire))
+        if (cachedFiles != null) {
+            mutable.value = mutable.value.copy(busy = false, stage = "", path = path, wirePath = wire, files = cachedFiles, error = null)
+        } else {
+            mutable.value = mutable.value.copy(busy = true, stage = "正在读取目录", error = null)
+        }
         operation = viewModelScope.launch {
             try { loadDirectory(path, wire, bound) } catch (error: Exception) {
-                if (error !is CancellationException && generation == expected) mutable.value = mutable.value.copy(busy = false, error = error.message ?: "目录读取失败")
+                if (error !is CancellationException && generation == expected && cachedFiles == null) {
+                    mutable.value = mutable.value.copy(busy = false, error = error.message ?: "目录读取失败")
+                }
             }
         }
     }
@@ -2493,6 +2505,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         transferRefresh = viewModelScope.launch {
             try {
                 val files = directoryFiles(bound.api.request("GET", "/api/resources${current.wirePath.ifEmpty { SearchResult.encodePath(current.path) }}"))
+                directoryCache.put(directoryCacheKey(bound, current.path, current.wirePath), files)
                 val after = mutable.value
                 if (context === bound && generation == bound.generation && after.path == current.path && after.wirePath == current.wirePath &&
                     !after.busy && after.selected == null && after.image == null) mutable.value = after.copy(files = files)
@@ -2594,7 +2607,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (recentCloudJob?.isActive == true && recentCloudOwner == bound.api.id) return
         recentCloudJob?.cancel(); recentCloudOwner = bound.api.id
         val readEpoch = ++recentCloudReadEpoch
-        mutable.value = mutable.value.copy(recentPlaybackLoading = recentCloudEntries == null || mediaClosing?.isActive == true)
+        mutable.value = mutable.value.copy(recentPlaybackLoading = (recentCloudEntries == null && recentMutable.value.isEmpty()) || mediaClosing?.isActive == true)
         recentCloudJob = viewModelScope.launch {
             try {
                 mediaClosing?.join()
@@ -2901,6 +2914,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         endPlayback(); val old = context; context = null
         recentJob?.cancel(); recentCloudJob?.cancel(); recentCloudOwner = ""; recentCloudUnavailable = false
         recentLocalEntries = emptyList(); recentCloudEntries = null; recentMutable.value = emptyList()
+        directoryCache.evictAll()
         mutable.value = mutable.value.copy(recentPlaybackError = null, recentPlaybackDeleting = false, recentPlaybackLoading = false, health = null, recoveryInProgress = false, recoveryNeedsPassword = false, recoveryError = null)
         val previous = closing; val media = mediaClosing
         if (old != null) closing = cleanup.launch { previous?.join(); media?.join(); old.api.close() }

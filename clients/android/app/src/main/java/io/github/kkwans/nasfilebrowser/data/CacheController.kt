@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
+import coil3.request.crossfade
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.player.PlaybackCacheLimits
 import io.github.kkwans.nasfilebrowser.player.PlaybackCacheRetention
@@ -28,7 +30,7 @@ import java.io.File
 import java.security.MessageDigest
 
 const val CACHE_MB = 1024L * 1024
-data class CacheSettings(val thumbnailMB: Long = 500, val playbackMB: Long = 1024, val cleanupHours: Int = 24,
+data class CacheSettings(val thumbnailMB: Long = 1024, val playbackMB: Long = 1024, val cleanupHours: Int = 168,
     val imageMB: Long = 1024, val imageQuality: ImageQuality = ImageQuality.ORIGINAL) {
     fun validate() { require(thumbnailMB in 0..10240 && playbackMB in 0..10240 && imageMB in 0..51200 && cleanupHours in 1..720) }
 }
@@ -46,7 +48,7 @@ class CachedImageLease internal constructor(val file: File, private val snapshot
 
 private fun readCacheSettings(context: Context): CacheSettings {
     val p = context.getSharedPreferences("cache_settings", Context.MODE_PRIVATE)
-    return CacheSettings(p.getLong("thumbnail_mb", 500), p.getLong("playback_mb", 1024), p.getInt("cleanup_hours", 24),
+    return CacheSettings(p.getLong("thumbnail_mb", 1024), p.getLong("playback_mb", 1024), p.getInt("cleanup_hours", 168),
         p.getLong("image_mb", 1024), runCatching { ImageQuality.valueOf(p.getString("image_quality", "ORIGINAL")!!) }.getOrDefault(ImageQuality.ORIGINAL))
         .also { it.validate() }
 }
@@ -115,8 +117,15 @@ class CacheController(private val context: Context, private val scope: Coroutine
     @Synchronized fun previewAspect(key: String): Float? = previewAspects[key]
     @Synchronized fun rememberPreviewAspect(key: String, ratio: Float): Float = ratio.also { previewAspects[key] = it }
 
-    val thumbnailLoader = mutableStateOf(loader(null, 16))
-    val imageLoader = mutableStateOf(loader(null, 32))
+    private fun dynamicMemoryCacheMB(percent: Double, minMB: Int, maxMB: Int): Int {
+        val maxHeapMB = (Runtime.getRuntime().maxMemory() / CACHE_MB).toInt().coerceAtLeast(minMB)
+        return (maxHeapMB * percent).toInt().coerceIn(minMB, maxMB)
+    }
+    private fun thumbnailMemoryCacheMB(): Int = dynamicMemoryCacheMB(0.16, 64, 128)
+    private fun imageMemoryCacheMB(): Int = dynamicMemoryCacheMB(0.20, 96, 128)
+
+    val thumbnailLoader = mutableStateOf(loader(null, thumbnailMemoryCacheMB()))
+    val imageLoader = mutableStateOf(loader(null, imageMemoryCacheMB()))
     private val index = File(context.filesDir, "image-cache-index.json")
     init {
         scope.launch {
@@ -159,7 +168,12 @@ class CacheController(private val context: Context, private val scope: Coroutine
     }
     suspend fun awaitReady() = ready.await()
     private fun loader(disk: DiskCache?, mb: Int) = ImageLoader.Builder(context.applicationContext)
-        .memoryCache { MemoryCache.Builder().maxSizeBytes(mb * CACHE_MB).build() }.diskCache(disk).build()
+        .memoryCache { MemoryCache.Builder().maxSizeBytes(mb * CACHE_MB).build() }
+        .diskCache(disk)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .crossfade(200)
+        .build()
     private fun disk(name: String, mb: Long): DiskCache? = if (mb == 0L) null else DiskCache.Builder()
         .directory(File(context.filesDir, name).toOkioPath()).maxSizeBytes(mb * CACHE_MB).build()
     private fun resize(settings: CacheSettings) {
@@ -169,7 +183,7 @@ class CacheController(private val context: Context, private val scope: Coroutine
         if (settings.imageMB == 0L) File(context.filesDir, "image-cache").deleteRecursively()
         thumbnailDisk = disk("thumbnail-cache", settings.thumbnailMB)
         imageDisk = disk("image-cache", settings.imageMB)
-        thumbnailLoader.value = loader(thumbnailDisk, 16); imageLoader.value = loader(imageDisk, 32)
+        thumbnailLoader.value = loader(thumbnailDisk, thumbnailMemoryCacheMB()); imageLoader.value = loader(imageDisk, imageMemoryCacheMB())
     }
     fun save(settings: CacheSettings) { scope.launch { edit(settings) } }
     private suspend fun edit(settings: CacheSettings) = lock.withLock {

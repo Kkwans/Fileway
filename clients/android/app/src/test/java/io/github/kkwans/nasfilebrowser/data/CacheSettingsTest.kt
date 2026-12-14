@@ -4,8 +4,8 @@ import org.junit.Test
 class CacheSettingsTest {
     @Test fun defaultsAndBoundaries() {
         val config = CacheSettings(); config.validate()
-        assertEquals(500L, config.thumbnailMB); assertEquals(1024L, config.playbackMB)
-        assertEquals(24, config.cleanupHours); assertEquals(1024L, config.imageMB)
+        assertEquals(1024L, config.thumbnailMB); assertEquals(1024L, config.playbackMB)
+        assertEquals(168, config.cleanupHours); assertEquals(1024L, config.imageMB)
         assertEquals(ImageQuality.ORIGINAL, config.imageQuality)
         config.copy(thumbnailMB = 10240, playbackMB = 0, imageMB = 51200, cleanupHours = 720).validate()
     }
