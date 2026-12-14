@@ -47,7 +47,9 @@ import io.github.kkwans.nasfilebrowser.data.BackendKind
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalPredictiveBackEnabled
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
+import io.github.kkwans.nasfilebrowser.ui.adaptive.PredictiveBackPreferences
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletContentDensity
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletLayoutConfig
@@ -108,6 +110,7 @@ import kotlinx.coroutines.launch
     val preferenceScope = rememberCoroutineScope()
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = LocalTabletLayoutConfig.current
+    val predictiveBackEnabled = LocalPredictiveBackEnabled.current
     var activeCategory by remember(state.connected) {
         mutableStateOf(if (state.connected) "account" else "appearance")
     }
@@ -290,6 +293,9 @@ import kotlinx.coroutines.launch
                                         }
                                     }
                                     item {
+                                        PredictiveBackSettingsGroup(context = context, enabled = predictiveBackEnabled)
+                                    }
+                                    item {
                                         TabletLayoutCustomizationGroups(context = context, config = tabletConfig)
                                     }
                                 }
@@ -404,6 +410,9 @@ import kotlinx.coroutines.launch
                     SettingsGroup("系统与隐藏文件规则") {
                         FileVisibilitySettingsSection()
                     }
+                }
+                item {
+                    PredictiveBackSettingsGroup(context = context, enabled = predictiveBackEnabled)
                 }
                 if (!windowLayout.isCompact) item {
                     TabletLayoutCustomizationGroups(context = context, config = tabletConfig)
@@ -821,6 +830,39 @@ private fun TabletSwitchRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         FilewaySwitch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun PredictiveBackSettingsGroup(
+    context: android.content.Context,
+    enabled: Boolean,
+) {
+    SettingsGroup("交互体验") {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = enabled,
+                    role = Role.Switch,
+                    onValueChange = { PredictiveBackPreferences.setEnabled(context, it) },
+                )
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsIconBadge(R.drawable.ic_arrow_back)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("预测性返回手势动画", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "侧滑返回时页面跟手微缩并预览上一页，关闭后使用常规返回",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilewaySwitch(checked = enabled, onCheckedChange = null)
+        }
     }
 }
 

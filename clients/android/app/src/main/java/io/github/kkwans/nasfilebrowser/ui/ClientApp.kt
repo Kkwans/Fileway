@@ -4,6 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,11 +55,14 @@ import dev.chrisbanes.haze.rememberHazeState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FileDetailWorkspace
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayPredictiveBackContainer
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayWorkspaceHost
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayDetailFullscreenOwner
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWorkspaceHost
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalPredictiveBackEnabled
+import io.github.kkwans.nasfilebrowser.ui.adaptive.PredictiveBackPreferences
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletClickAction
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletWorkspacePolicy
@@ -85,6 +95,7 @@ import java.util.Locale
     val archive by model.archives.state.collectAsStateWithLifecycle()
     val archiveEntry by model.archiveEntry.state.collectAsStateWithLifecycle()
     val shell by model.shell.state.collectAsStateWithLifecycle()
+    val predictiveBackEnabled by PredictiveBackPreferences.observe(appContext).collectAsStateWithLifecycle()
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
     val workspaceHost = remember(state.previewScope) { FilewayWorkspaceHost() }
@@ -149,83 +160,46 @@ import java.util.Locale
         FilewayHazeContainer { StartupRestoreScreen(state = state, onCancel = model::cancel) }
         return
     }
-    if (!supportsUnifiedFileSplit) {
-        if (state.image != null) { FilewayHazeContainer { ImageScreen(model, state.image!!) }; return }
-        if (state.selected != null) {
-            if (state.selected!!.mediaKind() == MediaKind.AUDIO) FilewayHazeContainer { AudioScreen(model, state.selected!!) }
-            else PlayerScreen(model, state.selected!!)
-            return
-        }
-        if (documentEdit.file != null) { FilewayHazeContainer { LibraryTheme { DocumentEditorScreen(model.documentEdits, {}) } }; return }
-        if (document.file != null) { FilewayHazeContainer { LibraryTheme {
-            DocumentPreviewScreen(model.documents, model::closeTemporaryContent, model::download,
-                document.file!!.downloadId.isEmpty() && state.permissions.download && !model.isTemporaryContent(document.file!!),
-                onEdit = if (document.file!!.downloadId.isEmpty() && state.permissions.modify && !model.isTemporaryContent(document.file!!)) {
-                    file, text -> model.documentEdits.open(file, text, state.previewScope)
-                } else null, imageCache = model.cache)
-        } }; return }
-        if (archive.file != null) { FilewayHazeContainer { LibraryTheme {
-            ArchiveScreen(model.archives, ::requestBack, { model.closeArchive(); model.showFileTask() },
-                { directory -> model.archives.close(); model.verifyDocumentDirectory(directory) },
-                onOpenEntry = { entry -> model.openArchiveEntry(entry, state.previewScope) })
-            if (archiveEntry.archive?.mediaKey == archive.file?.mediaKey && (archiveEntry.preparing || archiveEntry.canceling || archiveEntry.error != null))
-                FilewayAlertDialog(onDismissRequest = { if (archiveEntry.preparing) model.archiveEntry.cancel() else model.archiveEntry.dismissError() },
-                    title = { Text(if (archiveEntry.error != null) "包内文件未能打开" else "正在准备包内文件") }, text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(archiveEntry.error ?: archiveEntry.stage)
-                            if (archiveEntry.preparing) {
-                                val progress = archiveEntry.progress
-                                if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                                else LinearProgressIndicator(Modifier.fillMaxWidth())
-                                if (archiveEntry.size > 0) Text("${readableSize(archiveEntry.processedBytes)} / ${readableSize(archiveEntry.size)}", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }, confirmButton = { FilewayTextButton({ if (archiveEntry.preparing) model.archiveEntry.cancel() else model.archiveEntry.dismissError() }, enabled = !archiveEntry.canceling) {
-                        Text(if (archiveEntry.preparing) "取消准备" else "关闭")
-                    } })
-        } }; return }
+    val isAuxiliaryOverlayTab = (state.tab == "account" && state.connected) ||
+        (state.tab == "admin-users" && state.connected) ||
+        (state.tab == "server-settings" && state.connected) ||
+        state.tab == "updates" ||
+        state.tab == "cache-images" ||
+        state.tab == "local-files" ||
+        (!state.connected && state.tab == "downloads")
+    var lastShellTab by remember(state.previewScope, state.connected) {
+        mutableStateOf(if (state.connected) "files" else "connection")
     }
-    if (state.tab == "account" && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
-        AccountSettingsScreen(model.accountSettings, ::requestBack, model::disconnect)
-    } } }; return }
-    if (state.tab == "admin-users" && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
-        AdminUsersScreen(model.adminUsers, ::requestBack, model::disconnect)
-    } } }; return }
-    if (state.tab == "server-settings" && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme {
-        ServerSettingsScreen(model.serverSettings, ::requestBack, model::disconnect)
-    } } }; return }
-    if (shell.open && state.connected) { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { ShellScreen(model.shell, model::finishShellNavigation) } } }; return }
-    if (state.tab == "updates") { FilewayHazeContainer { CompositionLocalProvider(LocalFilewaySessionModel provides model) { LibraryTheme { AppUpdatesScreen(model) } } }; return }
-    if (state.tab == "cache-images") { FilewayHazeContainer { CacheGalleryScreen(model) }; return }
-    if (state.tab == "local-files") {
-        FilewayHazeContainer {
-            localPageState.SaveableStateProvider("local-files") {
-                LibraryTheme {
-                    LocalDeviceBrowserScreen(
-                        connected = state.connected,
-                        onBack = {
-                            localPageState.removeState("local-files")
-                            model.closeLocalDeviceBrowser()
-                        },
-                        onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
-                    )
-                }
-            }
-        }
-        return
+    if (!isAuxiliaryOverlayTab) {
+        lastShellTab = state.tab
     }
-    if (!state.connected && state.tab == "downloads") {
-        FilewayHazeContainer {
-            LocalDownloadsScaffold(::requestBack) {
-                CompositionLocalProvider(LocalSkipBottomNavigation provides true) { DownloadsScreen(model) }
-            }
-        }
-        return
+    val overlayKind = when {
+        !supportsUnifiedFileSplit && state.image != null -> ClientOverlayKind.IMAGE
+        !supportsUnifiedFileSplit && documentEdit.file != null -> ClientOverlayKind.DOCUMENT_EDIT
+        !supportsUnifiedFileSplit && document.file != null -> ClientOverlayKind.DOCUMENT_PREVIEW
+        !supportsUnifiedFileSplit && archive.file != null -> ClientOverlayKind.ARCHIVE
+        state.tab == "account" && state.connected -> ClientOverlayKind.ACCOUNT
+        state.tab == "admin-users" && state.connected -> ClientOverlayKind.ADMIN_USERS
+        state.tab == "server-settings" && state.connected -> ClientOverlayKind.SERVER_SETTINGS
+        shell.open && state.connected -> ClientOverlayKind.SHELL
+        state.tab == "updates" -> ClientOverlayKind.UPDATES
+        state.tab == "cache-images" -> ClientOverlayKind.CACHE_IMAGES
+        state.tab == "local-files" -> ClientOverlayKind.LOCAL_FILES
+        !state.connected && state.tab == "downloads" -> ClientOverlayKind.LOCAL_DOWNLOADS
+        else -> ClientOverlayKind.NONE
     }
-    val rootState = state
-    FilewayAppShell(model, state, ::requestBack) { mainPage ->
-    val state = if (mainPage == null) rootState else rootState.copy(
-        tab = if (mainPage == ClientMainDestination.TASKS) rootState.taskCenterSection.route else mainPage.route)
+    val hasMediaOverlay = !supportsUnifiedFileSplit && state.selected != null
+    val hasOverlay = hasMediaOverlay || overlayKind != ClientOverlayKind.NONE
+    val shellRootState = if (isAuxiliaryOverlayTab) state.copy(tab = lastShellTab) else state
+    CompositionLocalProvider(
+        LocalPredictiveBackEnabled provides predictiveBackEnabled,
+        LocalFilewayBack provides ::requestBack,
+    ) {
+    Box(Modifier.fillMaxSize()) {
+    FilewayAppShell(model, shellRootState, ::requestBack) { mainPage ->
+    val state = if (mainPage == null) shellRootState else shellRootState.copy(
+        tab = if (mainPage == ClientMainDestination.TASKS) shellRootState.taskCenterSection.route else mainPage.route)
+    CompositionLocalProvider(LocalFilewayPageActive provides !hasOverlay) {
     val taskGroup = TaskCenterSection.forRoute(state.tab)
     if (taskGroup != null && state.connected) {
         LibraryTheme {
@@ -329,6 +303,190 @@ import java.util.Locale
     }
     }
     }
+    }
+    AnimatedContent(
+        targetState = overlayKind,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            if (targetState == ClientOverlayKind.NONE) {
+                fadeIn(tween(180)) togetherWith
+                    (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 10 })
+            } else {
+                (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { it / 10 }) togetherWith
+                    fadeOut(tween(160))
+            }
+        },
+        label = "clientOverlay",
+    ) { kind ->
+        if (kind != ClientOverlayKind.NONE) {
+            FilewayPredictiveBackContainer(
+                enabled = predictiveBackEnabled && !hasMediaOverlay,
+                onBack = ::requestBack,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (kind == ClientOverlayKind.IMAGE) androidx.compose.ui.graphics.Color.Black
+                            else MaterialTheme.colorScheme.background,
+                        ),
+                ) {
+                    when (kind) {
+                        ClientOverlayKind.IMAGE -> state.image?.let { img ->
+                            FilewayHazeContainer { ImageScreen(model, img) }
+                        }
+                        ClientOverlayKind.DOCUMENT_EDIT -> documentEdit.file?.let {
+                            FilewayHazeContainer { LibraryTheme { DocumentEditorScreen(model.documentEdits, {}) } }
+                        }
+                        ClientOverlayKind.DOCUMENT_PREVIEW -> document.file?.let { docFile ->
+                            FilewayHazeContainer {
+                                LibraryTheme {
+                                    DocumentPreviewScreen(
+                                        model.documents,
+                                        model::closeTemporaryContent,
+                                        model::download,
+                                        docFile.downloadId.isEmpty() && state.permissions.download && !model.isTemporaryContent(docFile),
+                                        onEdit = if (docFile.downloadId.isEmpty() && state.permissions.modify && !model.isTemporaryContent(docFile)) {
+                                            file, text -> model.documentEdits.open(file, text, state.previewScope)
+                                        } else null,
+                                        imageCache = model.cache,
+                                    )
+                                }
+                            }
+                        }
+                        ClientOverlayKind.ARCHIVE -> archive.file?.let { archiveFile ->
+                            FilewayHazeContainer {
+                                LibraryTheme {
+                                    ArchiveScreen(
+                                        model.archives,
+                                        ::requestBack,
+                                        { model.closeArchive(); model.showFileTask() },
+                                        { directory -> model.archives.close(); model.verifyDocumentDirectory(directory) },
+                                        onOpenEntry = { entry -> model.openArchiveEntry(entry, state.previewScope) },
+                                    )
+                                    if (archiveEntry.archive?.mediaKey == archiveFile.mediaKey &&
+                                        (archiveEntry.preparing || archiveEntry.canceling || archiveEntry.error != null)
+                                    ) {
+                                        FilewayAlertDialog(
+                                            onDismissRequest = { if (archiveEntry.preparing) model.archiveEntry.cancel() else model.archiveEntry.dismissError() },
+                                            title = { Text(if (archiveEntry.error != null) "包内文件未能打开" else "正在准备包内文件") },
+                                            text = {
+                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    Text(archiveEntry.error ?: archiveEntry.stage)
+                                                    if (archiveEntry.preparing) {
+                                                        val progress = archiveEntry.progress
+                                                        if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                                                        if (archiveEntry.size > 0) {
+                                                            Text(
+                                                                "${readableSize(archiveEntry.processedBytes)} / ${readableSize(archiveEntry.size)}",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            confirmButton = {
+                                                FilewayTextButton(
+                                                    { if (archiveEntry.preparing) model.archiveEntry.cancel() else model.archiveEntry.dismissError() },
+                                                    enabled = !archiveEntry.canceling,
+                                                ) {
+                                                    Text(if (archiveEntry.preparing) "取消准备" else "关闭")
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        ClientOverlayKind.ACCOUNT -> FilewayHazeContainer {
+                            CompositionLocalProvider(LocalFilewaySessionModel provides model) {
+                                LibraryTheme { AccountSettingsScreen(model.accountSettings, ::requestBack, model::disconnect) }
+                            }
+                        }
+                        ClientOverlayKind.ADMIN_USERS -> FilewayHazeContainer {
+                            CompositionLocalProvider(LocalFilewaySessionModel provides model) {
+                                LibraryTheme { AdminUsersScreen(model.adminUsers, ::requestBack, model::disconnect) }
+                            }
+                        }
+                        ClientOverlayKind.SERVER_SETTINGS -> FilewayHazeContainer {
+                            CompositionLocalProvider(LocalFilewaySessionModel provides model) {
+                                LibraryTheme { ServerSettingsScreen(model.serverSettings, ::requestBack, model::disconnect) }
+                            }
+                        }
+                        ClientOverlayKind.SHELL -> FilewayHazeContainer {
+                            CompositionLocalProvider(LocalFilewaySessionModel provides model) {
+                                LibraryTheme { ShellScreen(model.shell, model::finishShellNavigation) }
+                            }
+                        }
+                        ClientOverlayKind.UPDATES -> FilewayHazeContainer {
+                            CompositionLocalProvider(LocalFilewaySessionModel provides model) {
+                                LibraryTheme { AppUpdatesScreen(model) }
+                            }
+                        }
+                        ClientOverlayKind.CACHE_IMAGES -> FilewayHazeContainer { CacheGalleryScreen(model) }
+                        ClientOverlayKind.LOCAL_FILES -> FilewayHazeContainer {
+                            localPageState.SaveableStateProvider("local-files") {
+                                LibraryTheme {
+                                    LocalDeviceBrowserScreen(
+                                        connected = state.connected,
+                                        onBack = {
+                                            localPageState.removeState("local-files")
+                                            model.closeLocalDeviceBrowser()
+                                        },
+                                        onOpenMedia = { file, siblings -> model.openLocalDeviceMedia(file, siblings) },
+                                    )
+                                }
+                            }
+                        }
+                        ClientOverlayKind.LOCAL_DOWNLOADS -> FilewayHazeContainer {
+                            LocalDownloadsScaffold(::requestBack) {
+                                CompositionLocalProvider(LocalSkipBottomNavigation provides true) { DownloadsScreen(model) }
+                            }
+                        }
+                        ClientOverlayKind.NONE -> Unit
+                    }
+                }
+            }
+        }
+    }
+    if (hasMediaOverlay) {
+        val selected = state.selected!!
+        FilewayPredictiveBackContainer(
+            enabled = predictiveBackEnabled,
+            onBack = ::requestBack,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (selected.mediaKind() == MediaKind.AUDIO) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    FilewayHazeContainer { AudioScreen(model, selected) }
+                }
+            } else {
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+                    PlayerScreen(model, selected)
+                }
+            }
+        }
+    }
+    }
+    }
+}
+
+private enum class ClientOverlayKind {
+    NONE,
+    IMAGE,
+    DOCUMENT_EDIT,
+    DOCUMENT_PREVIEW,
+    ARCHIVE,
+    ACCOUNT,
+    ADMIN_USERS,
+    SERVER_SETTINGS,
+    SHELL,
+    UPDATES,
+    CACHE_IMAGES,
+    LOCAL_FILES,
+    LOCAL_DOWNLOADS,
 }
 
 @Composable
