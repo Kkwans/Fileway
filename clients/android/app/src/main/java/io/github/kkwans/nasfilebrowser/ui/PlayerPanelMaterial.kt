@@ -20,7 +20,7 @@ import androidx.core.view.WindowCompat
  */
 @Composable internal fun rememberPlayerPanelBlur(
     window: Window?, landscape: Boolean, width: Int, right: Int, top: Int, floating: Boolean = false,
-    cornerRadius: Dp = if (floating) 24.dp else 20.dp,
+    cornerRadius: Dp = 20.dp,
 ): Boolean {
     SideEffect {
         window?.let {

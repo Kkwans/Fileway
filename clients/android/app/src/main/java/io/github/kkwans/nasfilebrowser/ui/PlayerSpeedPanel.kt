@@ -71,36 +71,11 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                         label = "speedChipScale",
                     )
                     val chipShape = RoundedCornerShape(14.dp)
-                    val bgBrush = if (chosen) {
-                        Brush.radialGradient(
-                            colors = listOf(
-                                lerp(primary, Color.White, 0.18f).copy(alpha = if (pressed) 0.44f else 0.34f),
-                                primary.copy(alpha = if (pressed) 0.24f else 0.16f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (pressed) 0.16f else 0.09f),
-                                Color.White.copy(alpha = if (pressed) 0.08f else 0.035f),
-                            ),
-                        )
+                    val fillColor = when {
+                        chosen -> primary.copy(alpha = if (pressed) 0.24f else 0.18f)
+                        else -> Color.White.copy(alpha = if (pressed) 0.12f else 0.055f)
                     }
-                    val borderBrush = if (chosen) {
-                        Brush.verticalGradient(
-                            listOf(
-                                lerp(primary, Color.White, 0.55f).copy(alpha = 0.95f),
-                                primary.copy(alpha = 0.48f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.19f),
-                                Color.White.copy(alpha = 0.06f),
-                            ),
-                        )
-                    }
+                    val borderColor = if (chosen) primary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.11f)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -111,17 +86,8 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                                 scaleY = scale
                             }
                             .clip(chipShape)
-                            .background(bgBrush, chipShape)
-                            .then(
-                                if (chosen) Modifier.background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.White.copy(alpha = 0.22f),
-                                        0.55f to Color.Transparent,
-                                    ),
-                                    chipShape,
-                                ) else Modifier,
-                            )
-                            .border(BorderStroke(if (chosen) 1.1.dp else 0.75.dp, borderBrush), chipShape)
+                            .background(fillColor, chipShape)
+                            .border(BorderStroke(0.5.dp, borderColor), chipShape)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null,
@@ -153,21 +119,10 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                 FilewayIcon(R.drawable.ic_edit, "编辑倍速预设", Modifier.size(20.dp))
             }
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp)
-                .height(0.75.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.14f),
-                            Color.White.copy(alpha = 0.14f),
-                            Color.Transparent,
-                        ),
-                    ),
-                ),
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 2.dp),
+            thickness = 0.5.dp,
+            color = Color.White.copy(alpha = 0.10f),
         )
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("长按倍速 · ${holdRate}×", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))

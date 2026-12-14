@@ -188,6 +188,21 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     var subtitleOffset by remember(file) { mutableStateOf("") }
     var subtitleOffsetError by remember(file) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    var activeViewport by remember { mutableStateOf<PlayerViewport?>(null) }
+    var lastSnapshotMs by remember(file.mediaKey) { mutableLongStateOf(0L) }
+    fun snapshotCurrentFrame() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSnapshotMs < 400L) return
+        val current = liveState
+        if (current.width <= 0 || current.height <= 0) return
+        lastSnapshotMs = now
+        capturePlaybackFrameSnapshot(context, activeViewport, file.mediaKey, current.width, current.height)
+    }
+    var wasPlaying by remember(file.mediaKey) { mutableStateOf(false) }
+    LaunchedEffect(file.mediaKey, state.playing) {
+        if (wasPlaying && !state.playing) snapshotCurrentFrame()
+        wasPlaying = state.playing
+    }
     val download = downloads.items.firstOrNull { it.id == file.downloadId }
     val deviceVideo = model.isDeviceVideo(file)
     val catalog = model.isCatalogContent(file)
@@ -376,10 +391,18 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         accessibility.addTouchExplorationStateChangeListener(listener)
         onDispose { accessibility.removeTouchExplorationStateChangeListener(listener) }
     }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, _ -> gestureForeground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+    DisposableEffect(lifecycle, file.mediaKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            gestureForeground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (event == Lifecycle.Event.ON_PAUSE && liveState.width > 0 && liveState.height > 0) {
+                snapshotCurrentFrame()
+            }
+        }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            snapshotCurrentFrame()
+            lifecycle.removeObserver(observer)
+        }
     }
     LaunchedEffect(visible, interaction, sheet, seek != null, pictureSeek != null, blocked, state.playing, exploration, draggingVertical) {
         if (draggingVertical) visible = false
@@ -558,10 +581,16 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             factory = {
                                 PlayerViewport(it, synchronizeComposeSurface = true).apply {
                                     onPictureBoundsChanged = { bounds -> pictureBounds = bounds }
-                                }.also(model.player::attach)
+                                }.also {
+                                    activeViewport = it
+                                    model.player.attach(it)
+                                }
                             },
                             onReset = null,
-                            onRelease = { viewport -> model.player.detach(viewport) },
+                            onRelease = { viewport ->
+                                if (activeViewport === viewport) activeViewport = null
+                                model.player.detach(viewport)
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .onGloballyPositioned { coordinates ->
@@ -1973,8 +2002,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             Surface(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color.White.copy(alpha = 0.06f),
-                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                                color = Color.White.copy(alpha = 0.045f),
+                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -2002,8 +2031,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
-                                                border = BorderStroke(1.dp, if (selected) FilewayTheme.colors.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f)),
+                                                color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f),
+                                                border = BorderStroke(0.5.dp, if (selected) FilewayTheme.colors.primary.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.10f)),
                                                 modifier = Modifier.weight(1f),
                                             ) {
                                                 Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -2259,7 +2288,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             if (hideIme) { imeDismissRequested = true; keyboard?.hide() }
             else (back ?: dismiss)()
         }
-        val panelCorner = if (floating || landscape) 24.dp else 20.dp
+        val panelCorner = 20.dp
         val panelWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         val panelBlurred = rememberPlayerPanelBlur(panelWindow, landscape, panelWidth, panelRight, top, floating, cornerRadius = panelCorner)
         PlayerWindowBars(panelWindow, immersive, !lightPanel)
@@ -2276,56 +2305,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPlayerPanelTheme(panelBlurred, light = lightPanel,
                 sheltered = configuration.smallestScreenWidthDp >= 600, ambientTint = ambientTint) {
             CompositionLocalProvider(LocalContentColor provides FilewayTheme.status.mediaContent) {
-            val specularHighlight = remember(lightPanel, ambientTint) {
-                if (lightPanel) {
-                    Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.34f),
-                        0.24f to Color.White.copy(alpha = 0.08f),
-                        1.0f to Color.Transparent,
-                    )
-                } else {
-                    val topSheen = if (ambientTint != Color.Unspecified) {
-                        lerp(Color.White, ambientTint, 0.20f).copy(alpha = 0.12f)
-                    } else {
-                        Color.White.copy(alpha = 0.11f)
-                    }
-                    val ambientGlow = if (ambientTint != Color.Unspecified) {
-                        ambientTint.copy(alpha = 0.10f)
-                    } else {
-                        Color.White.copy(alpha = 0.035f)
-                    }
-                    Brush.verticalGradient(
-                        0.0f to topSheen,
-                        0.18f to ambientGlow,
-                        0.50f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.11f),
-                    )
-                }
-            }
-            val borderBrush = remember(lightPanel, ambientTint) {
-                if (lightPanel) {
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color(0xFF8292A6).copy(alpha = 0.22f)))
-                } else {
-                    val topRim = if (ambientTint != Color.Unspecified) {
-                        lerp(Color.White, ambientTint, 0.18f).copy(alpha = 0.34f)
-                    } else {
-                        Color.White.copy(alpha = 0.31f)
-                    }
-                    Brush.verticalGradient(
-                        0.0f to topRim,
-                        0.35f to Color.White.copy(alpha = 0.14f),
-                        1.0f to Color.White.copy(alpha = 0.06f),
-                    )
-                }
-            }
+            val borderColor = if (lightPanel) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.13f)
             Column(panel.clip(panelShape).background(FilewayTheme.status.mediaSurface)
-                .background(specularHighlight)
-                // Inset the 1.dp inner rim so decorView.clipToOutline never clips corner anti-aliasing.
+                // Inset the 0.5.dp flat hairline rim so decorView.clipToOutline never clips corner anti-aliasing.
                 .drawWithContent {
                     drawContent()
-                    val strokePx = 1.dp.toPx()
-                    val insetPx = 1.dp.toPx()
-                    val innerRadiusPx = (panelCorner - 1.dp).toPx().coerceAtLeast(0f)
+                    val strokePx = 0.5.dp.toPx()
+                    val insetPx = 0.5.dp.toPx()
+                    val innerRadiusPx = (panelCorner - 0.5.dp).toPx().coerceAtLeast(0f)
                     val topCorner = CornerRadius(innerRadiusPx, innerRadiusPx)
                     val bottomCorner = if (landscape || floating) topCorner else CornerRadius.Zero
                     val outlinePath = Path().apply {
@@ -2342,7 +2329,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             ),
                         )
                     }
-                    drawPath(outlinePath, borderBrush, style = Stroke(width = strokePx))
+                    drawPath(outlinePath, borderColor, style = Stroke(width = strokePx))
                 }
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() })) {
@@ -2363,21 +2350,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         fontFamily = FontFamily.Monospace, color = FilewayTheme.status.mediaSecondary, maxLines = 1) }
                     PlayerIcon(R.drawable.art_close, "关闭播放设置", dismiss)
                 }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
-                        .height(0.75.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    if (lightPanel) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f),
-                                    if (lightPanel) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f),
-                                    Color.Transparent,
-                                ),
-                            ),
-                        ),
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    thickness = 0.5.dp,
+                    color = if (lightPanel) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f),
                 )
                 Box(Modifier.weight(1f, fill = false).fillMaxWidth()) { content() }
             }
@@ -2395,18 +2371,13 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 @Composable private fun Choice(title: String, detail: String, selected: Boolean, enabled: Boolean = true, choose: () -> Unit) {
     val primary = FilewayTheme.colors.primary
     val shape = RoundedCornerShape(14.dp)
-    val borderBrush = if (selected) {
-        Brush.verticalGradient(listOf(lerp(primary, Color.White, 0.48f).copy(alpha = 0.90f), primary.copy(alpha = 0.46f)))
-    } else {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.05f)))
-    }
     Surface(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.5.dp).fillMaxWidth()
             .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = choose)
             .alpha(if (enabled) 1f else .38f),
         shape = shape,
-        color = if (selected) primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.045f),
-        border = BorderStroke(if (selected) 1.1.dp else 0.75.dp, borderBrush),
+        color = if (selected) primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f),
+        border = BorderStroke(0.5.dp, if (selected) primary.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.10f)),
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 9.dp),
@@ -2418,12 +2389,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                 if (detail.isNotBlank()) Text(detail, style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
             }
             Box(
-                Modifier.size(22.dp).then(
-                    if (selected) Modifier.background(Brush.radialGradient(listOf(primary.copy(alpha = 0.28f), Color.Transparent))) else Modifier,
-                ),
+                Modifier.size(22.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (selected) FilewayIcon(R.drawable.art_check, null, Modifier.size(19.dp), tint = lerp(primary, Color.White, 0.25f))
+                if (selected) FilewayIcon(R.drawable.art_check, null, Modifier.size(18.dp), tint = lerp(primary, Color.White, 0.20f))
             }
         }
     }
@@ -2441,5 +2410,91 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             contentColor = FilewayTheme.colors.onSurface, actionColor = FilewayTheme.colors.primary,
             dismissActionContentColor = FilewayTheme.colors.onSurfaceVariant,
             shape = RoundedCornerShape(12.dp))
+    }
+}
+
+private val PlaybackFrameSnapshotScope = kotlinx.coroutines.CoroutineScope(
+    kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+)
+
+private fun playbackFrameSha256Hex(input: String): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest(input.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+private fun capturePlaybackFrameSnapshot(
+    context: Context,
+    viewport: PlayerViewport?,
+    mediaKey: String,
+    videoWidth: Int,
+    videoHeight: Int,
+) {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) return
+    if (viewport == null || mediaKey.isBlank() || videoWidth <= 0 || videoHeight <= 0) return
+    if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return
+    val appContext = context.applicationContext
+    try {
+        val surfaceView = viewport.video
+        if (surfaceView.visibility == android.view.View.VISIBLE) {
+            if (!surfaceView.isAttachedToWindow) return
+            val surface = surfaceView.holder?.surface ?: return
+            if (!surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) return
+            val srcW = surfaceView.width
+            val srcH = surfaceView.height
+            val targetW = minOf(480, srcW).coerceAtLeast(1)
+            val targetH = ((targetW.toFloat() / srcW) * srcH).roundToInt().coerceAtLeast(1)
+            val bitmap = android.graphics.Bitmap.createBitmap(targetW, targetH, android.graphics.Bitmap.Config.ARGB_8888)
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            android.view.PixelCopy.request(
+                surfaceView,
+                bitmap,
+                { result ->
+                    if (result == android.view.PixelCopy.SUCCESS) {
+                        savePlaybackFrameBitmapAsync(appContext, mediaKey, bitmap)
+                    } else {
+                        runCatching { bitmap.recycle() }
+                    }
+                },
+                handler,
+            )
+        } else {
+            val textureView = viewport.sdrTexture
+            if (textureView.visibility != android.view.View.VISIBLE || !textureView.isAvailable ||
+                textureView.width <= 0 || textureView.height <= 0) return
+            val targetW = minOf(480, textureView.width).coerceAtLeast(1)
+            val targetH = ((targetW.toFloat() / textureView.width) * textureView.height).roundToInt().coerceAtLeast(1)
+            val bitmap = textureView.getBitmap(targetW, targetH) ?: return
+            savePlaybackFrameBitmapAsync(appContext, mediaKey, bitmap)
+        }
+    } catch (_: Throwable) {
+        // Silently ignore unsupported hardware/DRM surfaces or transient disposal states.
+    }
+}
+
+private fun savePlaybackFrameBitmapAsync(
+    appContext: Context,
+    mediaKey: String,
+    bitmap: android.graphics.Bitmap,
+) {
+    PlaybackFrameSnapshotScope.launch {
+        try {
+            val dir = java.io.File(appContext.filesDir, "playback-frames")
+            if (!dir.exists()) dir.mkdirs()
+            val hash = playbackFrameSha256Hex(mediaKey)
+            val target = java.io.File(dir, "$hash.jpg")
+            val temp = java.io.File(dir, "$hash.jpg.tmp")
+            java.io.FileOutputStream(temp).use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                out.flush()
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        } catch (_: Throwable) {
+            // Ignore all disk/IO errors silently.
+        } finally {
+            runCatching { bitmap.recycle() }
+        }
     }
 }

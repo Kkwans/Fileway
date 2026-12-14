@@ -50,18 +50,12 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
 /** Acrylic-style material roles, shared by native windows, Haze overlays, and the Compose drawer. */
 @Composable internal fun filewayGlassBorder(inner: Boolean = false): BorderStroke {
     val light = FilewayTheme.colors.surface.luminance() > .5f
-    val colors = if (light) {
-        listOf(
-            Color.White.copy(alpha = if (inner) .42f else .82f),
-            Color(0xFF8292A6).copy(alpha = if (inner) .12f else .24f),
-        )
+    val color = if (light) {
+        Color(0xFF8292A6).copy(alpha = if (inner) .16f else .22f)
     } else {
-        listOf(
-            Color.White.copy(alpha = if (inner) .16f else .28f),
-            Color.White.copy(alpha = if (inner) .04f else .07f),
-        )
+        Color.White.copy(alpha = if (inner) .09f else .13f)
     }
-    return BorderStroke(1.dp, Brush.verticalGradient(colors))
+    return BorderStroke(0.5.dp, color)
 }
 
 @Composable internal fun Modifier.filewayGlassFrame(shape: Shape = RoundedCornerShape(16.dp)): Modifier =
@@ -113,7 +107,7 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
     }
 }
 
-/** High-contrast translucent glass capsule button for player acrylic panels. */
+/** Flat frosted acrylic capsule button for player acrylic panels. */
 @Composable internal fun PlayerGlassCapsuleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -125,23 +119,13 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.97f else 1f,
+        targetValue = if (pressed && enabled) 0.98f else 1f,
         animationSpec = tween(FilewayMotion.press),
         label = "capsuleScale",
     )
-    val fillBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (pressed && enabled) 0.21f else 0.12f),
-            Color.White.copy(alpha = if (pressed && enabled) 0.13f else 0.06f),
-        ),
-    )
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (pressed && enabled) 0.40f else 0.28f),
-            Color.White.copy(alpha = 0.09f),
-        ),
-    )
-    val contentColor = Color.White.copy(alpha = if (enabled) 0.96f else 0.38f)
+    val fillColor = Color.White.copy(alpha = if (pressed && enabled) 0.13f else 0.065f)
+    val borderColor = Color.White.copy(alpha = if (pressed && enabled) 0.22f else 0.12f)
+    val contentColor = Color.White.copy(alpha = if (enabled) 0.94f else 0.38f)
     Row(
         modifier = modifier
             .graphicsLayer {
@@ -150,8 +134,8 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
             }
             .defaultMinSize(minHeight = 48.dp)
             .clip(shape)
-            .background(fillBrush, shape)
-            .border(BorderStroke(0.85.dp, borderBrush), shape)
+            .background(fillColor, shape)
+            .border(BorderStroke(0.5.dp, borderColor), shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -172,7 +156,7 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
     }
 }
 
-/** Matching circular translucent glass icon button for player acrylic panels. */
+/** Matching circular flat frosted acrylic icon button for player acrylic panels. */
 @Composable internal fun PlayerGlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -182,22 +166,12 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.94f else 1f,
+        targetValue = if (pressed && enabled) 0.95f else 1f,
         animationSpec = tween(FilewayMotion.press),
         label = "glassIconScale",
     )
-    val fillBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (pressed && enabled) 0.20f else 0.12f),
-            Color.White.copy(alpha = if (pressed && enabled) 0.12f else 0.06f),
-        ),
-    )
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = 0.28f),
-            Color.White.copy(alpha = 0.09f),
-        ),
-    )
+    val fillColor = Color.White.copy(alpha = if (pressed && enabled) 0.13f else 0.065f)
+    val borderColor = Color.White.copy(alpha = if (pressed && enabled) 0.22f else 0.12f)
     Box(
         modifier = modifier
             .size(48.dp)
@@ -206,8 +180,8 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
                 scaleY = scale
             }
             .clip(CircleShape)
-            .background(fillBrush, CircleShape)
-            .border(BorderStroke(0.85.dp, borderBrush), CircleShape)
+            .background(fillColor, CircleShape)
+            .border(BorderStroke(0.5.dp, borderColor), CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

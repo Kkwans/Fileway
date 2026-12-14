@@ -146,23 +146,12 @@ internal fun PlayerTrackRow(
         else Modifier.selectable(selected, enabled = enabled, role = rowRole, onClick = choose)
     val rowShape = RoundedCornerShape(14.dp)
     val primary = FilewayTheme.colors.primary
-    val selectedFill = Brush.horizontalGradient(
-        listOf(
-            primary.copy(alpha = 0.24f),
-            lerp(primary, Color.White, 0.12f).copy(alpha = 0.13f),
-        ),
-    )
     Row(Modifier.padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 2.5.dp).fillMaxWidth()
         .clip(rowShape)
         .then(
             when {
-                checked && mediaSurface -> Modifier
-                    .background(selectedFill, rowShape)
-                    .background(
-                        Brush.verticalGradient(0.0f to Color.White.copy(alpha = 0.10f), 0.5f to Color.Transparent),
-                        rowShape,
-                    )
-                checked -> Modifier.background(primary.copy(alpha = .18f), rowShape)
+                checked && mediaSurface -> Modifier.background(primary.copy(alpha = 0.16f), rowShape)
+                checked -> Modifier.background(primary.copy(alpha = .14f), rowShape)
                 mediaSurface -> Modifier.background(Color.White.copy(alpha = .045f), rowShape)
                 else -> Modifier
             },
@@ -170,9 +159,8 @@ internal fun PlayerTrackRow(
         .then(
             if (checked || mediaSurface) Modifier.border(
                 BorderStroke(
-                    if (checked) 1.1.dp else 0.75.dp,
-                    if (checked) Brush.verticalGradient(listOf(lerp(primary, Color.White, 0.50f).copy(alpha = .92f), primary.copy(alpha = .46f)))
-                    else Brush.verticalGradient(listOf(Color.White.copy(alpha = .15f), Color.White.copy(alpha = .05f))),
+                    0.5.dp,
+                    if (checked) primary.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.10f),
                 ),
                 rowShape,
             ) else Modifier,
@@ -205,14 +193,15 @@ internal fun PlayerTrackRow(
         }
         if (pending) CircularProgressIndicator(Modifier.size(16.dp), color = secondary, strokeWidth = 2.dp)
         if (selected != null) Box(
-            Modifier.size(22.dp).then(
-                if (checked) Modifier.background(
-                    Brush.radialGradient(listOf(primary.copy(alpha = 0.28f), Color.Transparent)),
-                ) else Modifier,
-            ),
+            Modifier.size(22.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) FilewayIcon(R.drawable.art_check, null, Modifier.size(19.dp), tint = lerp(primary, Color.White, 0.25f))
+            if (checked) FilewayIcon(
+                R.drawable.art_check,
+                null,
+                Modifier.size(18.dp),
+                tint = if (mediaSurface) lerp(primary, Color.White, 0.20f) else primary,
+            )
         }
     }
 }
@@ -257,8 +246,10 @@ internal fun PlayerSubtitleActions(actions: List<PlayerSubtitleAction>, mediaSur
         .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         actions.forEach { (icon, title, click, enabled) ->
-            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
-                .background(filewayGlassLayerColor()).then(Modifier.filewayGlassFrame(RoundedCornerShape(14.dp)))
+            val actionShape = RoundedCornerShape(14.dp)
+            Column(Modifier.weight(1f).fillMaxHeight().clip(actionShape)
+                .background(if (mediaSurface) Color.White.copy(alpha = 0.055f) else MaterialTheme.colorScheme.surfaceContainerHigh, actionShape)
+                .border(BorderStroke(0.5.dp, if (mediaSurface) Color.White.copy(alpha = 0.11f) else MaterialTheme.colorScheme.outlineVariant), actionShape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = click)
                 .heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -20,18 +20,18 @@ import io.github.kkwans.nasfilebrowser.player.SdrToneMappingState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
 internal object PlayerGlassInk {
-    val cardBg = Color.White.copy(alpha = 0.085f)
-    val cardBgSubtle = Color.White.copy(alpha = 0.05f)
-    val chipBg = Color.White.copy(alpha = 0.12f)
-    val border = Color.White.copy(alpha = 0.16f)
-    val divider = Color.White.copy(alpha = 0.11f)
+    val cardBg = Color.White.copy(alpha = 0.055f)
+    val cardBgSubtle = Color.White.copy(alpha = 0.045f)
+    val chipBg = Color.White.copy(alpha = 0.10f)
+    val border = Color.White.copy(alpha = 0.10f)
+    val divider = Color.White.copy(alpha = 0.10f)
     val textPrimary = Color.White
     val textSecondary = Color.White.copy(alpha = 0.72f)
     val accent = Color(0xFF66ACFF)
-    val accentBg = Color(0xFF4C9AFF).copy(alpha = 0.22f)
-    val accentBorder = Color(0xFF8CC2FF).copy(alpha = 0.85f)
+    val accentBg = Color(0xFF4C9AFF).copy(alpha = 0.16f)
+    val accentBorder = Color(0xFF66ACFF).copy(alpha = 0.50f)
     val gold = Color(0xFFF0C58E)
-    val goldBg = Color(0xFFF0C58E).copy(alpha = 0.18f)
+    val goldBg = Color(0xFFF0C58E).copy(alpha = 0.16f)
     val error = Color(0xFFFF7B72)
 }
 
@@ -46,7 +46,7 @@ internal object PlayerGlassInk {
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             color = PlayerGlassInk.cardBg,
-            border = BorderStroke(0.8.dp, PlayerGlassInk.border),
+            border = BorderStroke(0.5.dp, PlayerGlassInk.border),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -87,7 +87,7 @@ internal object PlayerGlassInk {
                     shape = RoundedCornerShape(14.dp),
                     color = if (selected) PlayerGlassInk.accentBg else PlayerGlassInk.cardBgSubtle,
                     border = BorderStroke(
-                        if (selected) 1.dp else 0.8.dp,
+                        0.5.dp,
                         if (selected) PlayerGlassInk.accentBorder else PlayerGlassInk.border,
                     ),
                 ) {
