@@ -1,5 +1,11 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -92,79 +98,140 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     fun submit() { if (!model.state.value.busy) { focus.clearFocus(); model.search.submit() } }
     MaterialTheme(colorScheme = colors) {
         Scaffold(containerColor = colors.background) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = if (useDual) 16.dp else 8.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilewayIconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                            FilewayIcon(R.drawable.ic_arrow_back, "返回文件", Modifier.size(22.dp), tint = colors.onBackground)
-                        }
-                        FilewaySearchField(state.query, { if (!model.state.value.busy) model.search.query(it) },
-                            "搜索文件名", Modifier.weight(1f), enabled = !client.busy, submit = ::submit)
-                        if (displayed.isNotEmpty()) {
-                            FilewaySelectionToggle(selection, "多选搜索结果", !client.busy)
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SearchScope.entries.forEach { value ->
-                            FilterChip(
-                                selected = state.scope == value,
-                                onClick = { if (!model.state.value.busy) model.search.scope(value) },
-                                label = { Text(value.label) },
-                                enabled = !client.busy,
-                                colors = libraryChipColors(),
-                            )
-                        }
-                        if (state.scope != SearchScope.GLOBAL && state.resultBasePath.isNotBlank()) {
-                            Text(
-                                state.resultBasePath,
-                                style = FilewayTheme.text.metadata,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
-                if (!hasSearchedOrResults) {
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(
-                            Modifier.widthIn(max = 520.dp).fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+            AnimatedContent(
+                targetState = hasSearchedOrResults,
+                modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                label = "searchStageTransition",
+            ) { showResultsWorkspace ->
+                if (!showResultsWorkspace) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = if (useDual) 16.dp else 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Surface(
-                                modifier = Modifier.size(64.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                color = colors.primary.copy(alpha = 0.12f),
+                            FilewayIconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                                FilewayIcon(R.drawable.ic_arrow_back, "返回文件", Modifier.size(22.dp), tint = colors.onBackground)
+                            }
+                        }
+                        Box(
+                            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    FilewayIcon(R.drawable.ic_search, null, Modifier.size(30.dp), tint = colors.primary)
+                                Surface(
+                                    modifier = Modifier.size(56.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = colors.primary.copy(alpha = 0.10f),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        FilewayIcon(R.drawable.ic_search, null, Modifier.size(26.dp), tint = colors.primary)
+                                    }
+                                }
+                                Text(
+                                    if (state.scope == SearchScope.GLOBAL) "全局文件搜索" else "搜索当前目录",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = colors.onBackground,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = colors.surface,
+                                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+                                    shadowElevation = 2.dp,
+                                ) {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                        FilewaySearchField(
+                                            state.query,
+                                            { if (!model.state.value.busy) model.search.query(it) },
+                                            "输入文件名关键词搜索",
+                                            Modifier.fillMaxWidth(),
+                                            enabled = !client.busy,
+                                            submit = ::submit,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SearchScope.entries.forEach { value ->
+                                        FilterChip(
+                                            selected = state.scope == value,
+                                            onClick = { if (!model.state.value.busy) model.search.scope(value) },
+                                            label = { Text(value.label) },
+                                            enabled = !client.busy,
+                                            colors = libraryChipColors(),
+                                        )
+                                    }
+                                }
+                                if (state.scope != SearchScope.GLOBAL && state.resultBasePath.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.surfaceContainer,
+                                    ) {
+                                        Text(
+                                            state.resultBasePath,
+                                            style = FilewayTheme.text.metadata,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
                                 }
                             }
-                            Text(
-                                if (state.scope == SearchScope.GLOBAL) "搜索全部文件" else "搜索当前目录",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.onBackground,
-                            )
-                            Text(
-                                if (state.scope == SearchScope.GLOBAL) "输入文件名关键词，查找账号可访问的全部文件与媒体。"
-                                else "输入文件名关键词，在 ${state.resultBasePath} 中快速查找。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
                         }
                     }
                 } else {
+                    Column(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = if (useDual) 16.dp else 8.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilewayIconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                                    FilewayIcon(R.drawable.ic_arrow_back, "返回文件", Modifier.size(22.dp), tint = colors.onBackground)
+                                }
+                                FilewaySearchField(state.query, { if (!model.state.value.busy) model.search.query(it) },
+                                    "搜索文件名", Modifier.weight(1f), enabled = !client.busy, submit = ::submit)
+                                if (displayed.isNotEmpty()) {
+                                    FilewaySelectionToggle(selection, "多选搜索结果", !client.busy)
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SearchScope.entries.forEach { value ->
+                                    FilterChip(
+                                        selected = state.scope == value,
+                                        onClick = { if (!model.state.value.busy) model.search.scope(value) },
+                                        label = { Text(value.label) },
+                                        enabled = !client.busy,
+                                        colors = libraryChipColors(),
+                                    )
+                                }
+                                if (state.scope != SearchScope.GLOBAL && state.resultBasePath.isNotBlank()) {
+                                    Text(
+                                        state.resultBasePath,
+                                        style = FilewayTheme.text.metadata,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
                     @Composable
                     fun SearchResultsListPane(modifier: Modifier) {
                         FilewayRefresh(state.running, { if (!state.running && !client.busy && state.query.isNotBlank()) model.search.refresh() }, modifier) {
@@ -297,6 +364,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
                         }
                     } else {
                         SearchResultsListPane(Modifier.weight(1f).fillMaxWidth())
+                    }
                     }
                 }
             }

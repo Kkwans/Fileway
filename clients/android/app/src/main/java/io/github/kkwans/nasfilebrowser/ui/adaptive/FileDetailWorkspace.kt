@@ -93,7 +93,35 @@ import io.github.kkwans.nasfilebrowser.ui.FileDetailsBody
 import io.github.kkwans.nasfilebrowser.ui.FileOperationDestination
 import io.github.kkwans.nasfilebrowser.ui.FileOperationForeground
 import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import coil3.Image as CoilImage
+import coil3.compose.asPainter
+import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import io.github.kkwans.nasfilebrowser.data.DirectorySize
+import io.github.kkwans.nasfilebrowser.data.PreviewLease
+import io.github.kkwans.nasfilebrowser.ui.FileOperationLocation
 import io.github.kkwans.nasfilebrowser.ui.FilewayButton
+import io.github.kkwans.nasfilebrowser.ui.LocalTvHandoff
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
+import io.github.kkwans.nasfilebrowser.ui.displayModified
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 import io.github.kkwans.nasfilebrowser.ui.FilewayOutlinedButton
@@ -532,7 +560,7 @@ private fun FileInspectorPane(
                 }
 
                 CompositionLocalProvider(LocalFileOperationForeground provides foreground) {
-                    FileDetailsBody(
+                    TabletFileInspectorDetails(
                         file = file,
                         openEnabled = !state.busy,
                         model = model,
@@ -541,9 +569,6 @@ private fun FileInspectorPane(
                                 onClose()
                             }
                         },
-                        showNameField = false,
-                        scrollable = false,
-                        tabletCards = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -577,13 +602,13 @@ private fun VideoPosterStageCard(
                 .background(Color.Black)
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = "播放视频", onClick = onPlayEmbedded),
         ) {
-            MediaThumbnail(
+            PlaybackFrameOrPosterThumbnail(
                 model = model,
                 file = file,
+                snapshot = snapshot,
                 modifier = Modifier.fillMaxSize(),
-                showStatusText = false,
                 contentScale = ContentScale.Crop,
-                naturalAspect = false,
+                placeholderIconSize = 44.dp,
             )
             Box(
                 Modifier
@@ -1033,85 +1058,53 @@ private fun DirectoryOverviewPane(
                         )
                     }
                 }
-                if (overview != null && (overview.totalCount > 0 || overview.sizeMeasuring || overview.sizeBytes != null)) {
+                if (overview != null && overview.totalCount > 0) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (overview.totalCount > 0) {
-                            OverviewStatChip("共 ${overview.totalCount} 项")
-                            if (overview.folderCount > 0) OverviewStatChip("文件夹 ${overview.folderCount}")
-                            if (overview.videoCount > 0) OverviewStatChip("视频 ${overview.videoCount}")
-                            if (overview.imageCount > 0) OverviewStatChip("图片 ${overview.imageCount}")
-                            if (overview.audioCount > 0) OverviewStatChip("音频 ${overview.audioCount}")
-                            if (overview.otherCount > 0) {
-                                OverviewStatChip("其他 ${overview.otherCount}")
-                            } else if (overview.documentCount > 0) {
-                                OverviewStatChip("文档 ${overview.documentCount}")
-                            }
-                        }
-                        if (overview.sizeMeasuring || overview.sizeBytes != null) {
-                            AnimatedContent(
-                                targetState = overview.sizeMeasuring to overview.sizeBytes,
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                label = "overviewSizeBadge",
-                            ) { (measuring, bytes) ->
-                                if (measuring) {
-                                    OverviewStatChip("计算中…", loading = true)
-                                } else if (bytes != null) {
-                                    OverviewStatChip("占用 ${formatDirectorySize(bytes)}")
-                                }
-                            }
+                        OverviewStatChip("共 ${overview.totalCount} 项")
+                        if (overview.folderCount > 0) OverviewStatChip("文件夹 ${overview.folderCount}")
+                        if (overview.videoCount > 0) OverviewStatChip("视频 ${overview.videoCount}")
+                        if (overview.imageCount > 0) OverviewStatChip("图片 ${overview.imageCount}")
+                        if (overview.audioCount > 0) OverviewStatChip("音频 ${overview.audioCount}")
+                        if (overview.otherCount > 0) {
+                            OverviewStatChip("其他 ${overview.otherCount}")
+                        } else if (overview.documentCount > 0) {
+                            OverviewStatChip("文档 ${overview.documentCount}")
                         }
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (overview.quickActions.size == 1) {
-                            Box(
-                                Modifier.fillMaxWidth().padding(14.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val action = overview.quickActions.first()
-                                FilewayOutlinedButton(
-                                    onClick = action.onClick,
-                                    enabled = action.enabled,
-                                    modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth().heightIn(min = 46.dp),
+                    if (overview.quickActions.size == 1) {
+                        Box(
+                            Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val action = overview.quickActions.first()
+                            QuickActionCard(
+                                action = action,
+                                modifier = Modifier.widthIn(min = 180.dp, max = 240.dp).fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            overview.quickActions.chunked(2).forEach { rowActions ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    FilewayIcon(action.icon, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        } else {
-                            Column(
-                                Modifier.fillMaxWidth().padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                overview.quickActions.chunked(2).forEach { rowActions ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        rowActions.forEach { action ->
-                                            FilewayOutlinedButton(
-                                                onClick = action.onClick,
-                                                enabled = action.enabled,
-                                                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                                            ) {
-                                                FilewayIcon(action.icon, null, Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                        if (rowActions.size == 1) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
+                                    rowActions.forEach { action ->
+                                        QuickActionCard(
+                                            action = action,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    if (rowActions.size == 1) {
+                                        Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -1119,25 +1112,14 @@ private fun DirectoryOverviewPane(
                     }
                 }
                 if (tabletConfig.showWorkspaceHints) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    FlowRow(
                         modifier = Modifier.padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            "点选左侧文件即可在此直接预览与管理；左右拖动中间分割线可自由调节栏宽。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            WorkspaceShortcutChip("Ctrl + F", "搜索")
-                            WorkspaceShortcutChip("F11", "全屏")
-                            WorkspaceShortcutChip("双击分割线", "复位")
-                        }
+                        WorkspaceShortcutChip("Ctrl + F", "搜索")
+                        WorkspaceShortcutChip("F11", "全屏")
+                        WorkspaceShortcutChip("双击分割线", "复位")
                     }
                 }
             }
@@ -1200,8 +1182,335 @@ private fun OverviewStatChip(label: String, loading: Boolean = false) {
     }
 }
 
-private fun formatDirectorySize(size: Long): String = when {
-    size < 0L -> "大小未知"
-    size >= 1L shl 40 -> String.format(Locale.ROOT, "%.2f TB", size.toDouble() / (1L shl 40))
-    else -> readableSize(size)
+@Composable
+private fun QuickActionCard(
+    action: TabletQuickAction,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FilewayTheme.colors
+    val light = colors.surface.luminance() > 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && action.enabled) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "quickActionScale",
+    )
+    Surface(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(14.dp),
+        color = if (light) colors.surface else colors.surfaceContainer,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = if (action.enabled) 0.48f else 0.25f)),
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (action.enabled) 1f else 0.5f
+            },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            FilewayIcon(
+                action.icon,
+                null,
+                Modifier.size(18.dp),
+                tint = colors.primary,
+            )
+            Text(
+                action.label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TabletFileInspectorDetails(
+    file: ResourceRef,
+    openEnabled: Boolean,
+    model: ClientModel,
+    actions: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val needsMetadata = file.downloadId.isEmpty() && !model.isTemporaryContent(file)
+    var fetched by remember(file.mediaKey) { mutableStateOf(file) }
+    var fetching by remember(file.mediaKey) { mutableStateOf(needsMetadata) }
+    var resolved by remember(file.mediaKey) { mutableStateOf(!needsMetadata || file.modified.isNotBlank()) }
+    var metadataError by remember(file.mediaKey) { mutableStateOf<String?>(null) }
+    var retry by remember(file.mediaKey) { mutableIntStateOf(0) }
+    var size by remember(file.mediaKey) { mutableStateOf<DirectorySize?>(null) }
+    var sizeError by remember(file.mediaKey) { mutableStateOf<String?>(null) }
+    var folders by remember(file.mediaKey) { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var sizing by remember(file.mediaKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    DisposableEffect(file.mediaKey) { onDispose { sizing?.cancel() } }
+
+    LaunchedEffect(file.mediaKey, model, retry) {
+        if (needsMetadata) {
+            try {
+                fetching = true
+                fetched = model.resourceMetadata(file)
+                resolved = true
+                metadataError = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                metadataError = failure.message ?: "元数据暂时无法读取"
+            } finally {
+                fetching = false
+            }
+        }
+    }
+
+    val metadata = remember(fetched) {
+        if (fetched.type.isNotBlank() || fetched.directory) {
+            fetched
+        } else {
+            val inferred = when (fetched.mediaKind()) {
+                MediaKind.VIDEO -> "video"
+                MediaKind.IMAGE -> "image"
+                MediaKind.AUDIO -> "audio"
+                null -> if (documentPreviewKind(fetched) != DocumentPreviewKind.OTHER) "text" else ""
+            }
+            if (inferred.isNotEmpty()) fetched.copy(type = inferred) else fetched
+        }
+    }
+    val tvHandoff = LocalTvHandoff.current
+    val sourceScope = remember(file.mediaKey, model) { model.state.value.previewScope }
+    val hasTvCast = tvHandoff != null && resolved && metadata.mediaKind() != null &&
+        metadata.downloadId.isEmpty() && !model.isTemporaryContent(metadata)
+    val locationPath = metadata.path.ifBlank { file.path }.ifBlank { metadata.wirePath.ifBlank { file.wirePath } }
+    val modifiedText = displayModified(metadata.modified) ?: if (fetching) "读取中…" else null
+    val createdText = displayModified(metadata.created) ?: if (fetching) "读取中…" else null
+    val sizeText = when {
+        metadata.directory -> null
+        metadata.size > 0L -> readableSize(metadata.size)
+        fetching -> "读取中…"
+        else -> null
+    }
+
+    @Composable
+    fun InspectorField(label: String, value: String, fieldModifier: Modifier = Modifier) {
+        Column(fieldModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = FilewayTheme.text.metadata, color = FilewayTheme.colors.onSurfaceVariant)
+            SelectionContainer { Text(value, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+
+    Column(
+        modifier.semantics { contentDescription = "文件详情内容" },
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = FilewayTheme.colors.surface,
+            border = BorderStroke(1.dp, FilewayTheme.colors.outlineVariant.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("文件操作", style = MaterialTheme.typography.titleSmall, color = FilewayTheme.colors.onSurface)
+                if (hasTvCast) {
+                    FilewayOutlinedButton(
+                        onClick = { tvHandoff(metadata, sourceScope) },
+                        enabled = openEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        FilewayIcon(io.github.kkwans.fileway.design.R.drawable.fileway_ic_cast, null, Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("在 TV 播放")
+                    }
+                }
+                CompositionLocalProvider(io.github.kkwans.nasfilebrowser.ui.LocalFileDetailsActionsEnabled provides resolved) {
+                    actions()
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = FilewayTheme.colors.surface,
+            border = BorderStroke(1.dp, FilewayTheme.colors.outlineVariant.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("属性与位置", style = MaterialTheme.typography.titleSmall, color = FilewayTheme.colors.onSurface)
+                if (locationPath.isNotBlank()) {
+                    FileOperationLocation("位置", locationPath, showBasename = false)
+                    HorizontalDivider(color = FilewayTheme.colors.outlineVariant.copy(alpha = 0.6f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    InspectorField("类型", fileTypeLabel(metadata), Modifier.weight(1f))
+                    if (metadata.directory) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(role = Role.Button) {
+                                        if (sizing?.isActive == true) {
+                                            sizing?.cancel()
+                                        } else {
+                                            sizing = scope.launch {
+                                                folders = 0
+                                                sizeError = null
+                                                size = null
+                                                try {
+                                                    size = model.directorySize(metadata) { folders = it }
+                                                } catch (failure: Exception) {
+                                                    if (failure is CancellationException) throw failure
+                                                    sizeError = failure.message ?: "统计失败，请重试"
+                                                } finally {
+                                                    sizing = null
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .semantics {
+                                        contentDescription = if (sizing?.isActive == true) "停止统计文件夹大小" else "统计或重新统计文件夹大小"
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("大小", style = FilewayTheme.text.metadata, color = FilewayTheme.colors.onSurfaceVariant)
+                                Text(
+                                    if (sizing?.isActive == true) "停止统计 · $folders 目录"
+                                    else size?.let { "${readableSize(it.bytes)} · ${it.files} 个文件" } ?: "统计大小",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = FilewayTheme.colors.primary,
+                                )
+                            }
+                            size?.takeIf { it.skippedLinks > 0 }?.let {
+                                Text("不含 ${it.skippedLinks} 个符号链接", style = FilewayTheme.text.metadata)
+                            }
+                            sizeError?.let {
+                                Text(it, color = FilewayTheme.colors.error, style = FilewayTheme.text.metadata)
+                            }
+                        }
+                    } else if (sizeText != null) {
+                        InspectorField("大小", sizeText, Modifier.weight(1f))
+                    }
+                }
+                if (modifiedText != null || createdText != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        if (modifiedText != null) InspectorField("修改时间", modifiedText, Modifier.weight(1f))
+                        if (createdText != null) InspectorField("创建时间", createdText, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        metadataError?.let {
+            FilewayStatusBanner(it, FilewayStatusKind.ERROR, { retry += 1 }, "重新读取元数据")
+        }
+    }
+}
+
+@Composable
+internal fun PlaybackFrameOrPosterThumbnail(
+    model: ClientModel,
+    file: ResourceRef,
+    snapshot: PlaybackSnapshot?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    placeholderIconSize: androidx.compose.ui.unit.Dp = 28.dp,
+) {
+    val colors = FilewayTheme.colors
+    val context = LocalContext.current
+    val client by model.state.collectAsStateWithLifecycle()
+    val cache by model.cache.state.collectAsStateWithLifecycle()
+    val previewKey = model.thumbnailKey(file)
+    val cacheKey = "$previewKey/contain"
+    val loader = model.previewImageLoader
+
+    val frameKeys = remember(file.mediaKey, snapshot?.resourceKey) {
+        listOfNotNull(file.mediaKey.takeIf { it.isNotBlank() }, snapshot?.resourceKey?.takeIf { it.isNotBlank() }).distinct()
+    }
+    var localFrame by remember(frameKeys) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var localChecked by remember(frameKeys) { mutableStateOf(false) }
+    var remoteDecoded by remember(cache.revision, client.previewScope, file.mediaKey) {
+        mutableStateOf<CoilImage?>(loader.memoryCache?.get(MemoryCache.Key(cacheKey))?.image)
+    }
+
+    LaunchedEffect(frameKeys, snapshot?.updatedAt) {
+        localChecked = false
+        localFrame = withContext(Dispatchers.IO) {
+            frameKeys.firstNotNullOfOrNull { key ->
+                val hash = sha256Hex(key)
+                val frameFile = File(context.filesDir, "playback-frames/$hash.jpg")
+                if (frameFile.isFile && frameFile.length() > 0L) {
+                    runCatching { android.graphics.BitmapFactory.decodeFile(frameFile.absolutePath)?.asImageBitmap() }.getOrNull()
+                } else {
+                    null
+                }
+            }
+        }
+        localChecked = true
+    }
+
+    LaunchedEffect(localChecked, localFrame, cache.revision, client.previewScope, file.mediaKey) {
+        if (!localChecked || localFrame != null || remoteDecoded != null) return@LaunchedEffect
+        var owned: PreviewLease? = null
+        try {
+            if (client.previewScope.isEmpty() && file.downloadId.isEmpty()) return@LaunchedEffect
+            owned = model.thumbnailPreview(file)
+            val request = ImageRequest.Builder(context)
+                .data(owned.url)
+                .size(512, 512)
+                .memoryCacheKey(cacheKey)
+                .diskCacheKey(cacheKey)
+                .diskCachePolicy(
+                    if (cache.settings.thumbnailMB == 0L || model.isTemporaryContent(file)) CachePolicy.DISABLED
+                    else CachePolicy.ENABLED,
+                )
+                .build()
+            val loaded = (loader.execute(request) as? SuccessResult)?.image
+            if (loaded != null && loaded.width > 0 && loaded.height > 0) {
+                remoteDecoded = loaded
+            }
+            awaitCancellation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        } finally {
+            runCatching { owned?.release() }
+        }
+    }
+
+    Box(
+        modifier = modifier.background(colors.surfaceContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            localFrame != null -> Image(
+                bitmap = localFrame!!,
+                contentDescription = "${file.name} 播放进度预览",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+            )
+            remoteDecoded != null -> Image(
+                painter = remoteDecoded!!.asPainter(context),
+                contentDescription = "${file.name} 预览",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+            )
+            else -> Image(
+                painter = painterResource(R.drawable.ic_file_video_clean),
+                contentDescription = null,
+                modifier = Modifier.size(placeholderIconSize),
+            )
+        }
+    }
+}
+
+private fun sha256Hex(input: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(input.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }

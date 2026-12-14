@@ -63,14 +63,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                 UpdateVersionComparisonRow(state)
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.45f))
                 UpdateStatusBlock(state = state, select = updates::select)
-                if (update == null && state.error == null && state.status.isEmpty()) {
-                    Text(
-                        if (state.phase == UpdatePhase.CURRENT) "已是最新版本，暂无待安装更新。点击下方按钮可重新核对最新发行说明。"
-                        else "点击下方「检查更新」获取最新发行说明与历史版本更新日志。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
                 UpdateActionButtonsBlock(
                     state = state,
                     check = updates::check,
@@ -404,14 +396,15 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                         } else {
                             item(key = "empty-notes") {
                                 FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text("当前版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
-                                        Text(
-                                            if (state.phase == UpdatePhase.CURRENT) "已是最新版本，暂无待安装更新。点击左侧「检查更新」可重新核对最新发行说明。"
-                                            else "点击左侧「检查更新」获取最新发行说明与历史版本更新日志。",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = colors.onSurfaceVariant,
-                                        )
+                                        if (state.phase == UpdatePhase.CURRENT) {
+                                            Text(
+                                                "已是最新版本",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }

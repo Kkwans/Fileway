@@ -95,7 +95,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     val trash by model.trash.state.collectAsStateWithLifecycle()
     val operations by model.fileOperations.state.collectAsStateWithLifecycle()
     val uploads by model.uploads.state.collectAsStateWithLifecycle()
-    val directoryStats by model.directoryStats.collectAsStateWithLifecycle()
     var browserMenu by remember(state.previewScope, state.wirePath) { mutableStateOf(false) }
     val uploadFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) model.uploads.prepare(files = uris) else model.uploads.cancelSelection()
@@ -162,13 +161,8 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
         }
     }
 
-    // Publish directory overview & multi-select batch summary to the right tablet workspace.
-    LaunchedEffect(workspaceHost, state.connected, state.busy, state.previewScope, state.path, state.wirePath, state.files) {
-        if (workspaceHost != null && state.connected && !state.busy) {
-            model.resolveDirectoryStats(state.previewScope, state.path, state.wirePath, state.files)
-        }
-    }
-    LaunchedEffect(workspaceHost, state.path, state.wirePath, displayed, state.permissions, state.busy, selectionBusy, uploads.busy, uploads.selecting, directoryStats) {
+    // Publish directory overview & multi-select batch summary to the right tablet workspace (zero-I/O category counts only).
+    LaunchedEffect(workspaceHost, state.path, state.wirePath, displayed, state.permissions, state.busy, selectionBusy, uploads.busy, uploads.selecting) {
         if (workspaceHost != null) {
             val dirName = state.path.trimEnd('/').substringAfterLast('/').ifBlank { "根目录" }
             val folderCount = displayed.count { it.directory }
@@ -189,8 +183,8 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
                 documentCount = docCount,
                 audioCount = audioCount,
                 otherCount = otherCount,
-                sizeBytes = directoryStats?.bytes,
-                sizeMeasuring = directoryStats?.measuring == true,
+                sizeBytes = null,
+                sizeMeasuring = false,
                 quickActions = buildList {
                     if (state.permissions.create) {
                         add(TabletQuickAction("上传文件", R.drawable.ic_upload, enabled = canUpload) {

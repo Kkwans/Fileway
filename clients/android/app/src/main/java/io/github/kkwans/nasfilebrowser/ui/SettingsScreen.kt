@@ -134,13 +134,17 @@ import kotlinx.coroutines.launch
     }
     Scaffold(containerColor = MaterialTheme.colorScheme.background,
         bottomBar = { ClientNavigation(model, "settings") },
-        topBar = { Column(Modifier.statusBarsPadding()) {
-            if (state.connected) FilewayPageHeader("我的")
-            else FilewayTopAppBar("本机设置", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回连接页面", onLeadingClick = onBack)
-            if (windowLayout.useDualPane) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        topBar = {
+            if (!windowLayout.useDualPane || !state.connected) {
+                Column(Modifier.statusBarsPadding()) {
+                    if (state.connected) FilewayPageHeader("我的")
+                    else FilewayTopAppBar("本机设置", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回连接页面", onLeadingClick = onBack)
+                    if (windowLayout.useDualPane) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
             }
-        } }) { insets ->
+        }) { insets ->
         if (windowLayout.useDualPane) {
             val splitState = rememberFilewaySplitWorkspaceState(
                 sceneKey = "settings",
@@ -186,9 +190,19 @@ import kotlinx.coroutines.launch
                     ) {
                         LazyColumn(
                             Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            if (state.connected) {
+                                item(key = "sidebar-title") {
+                                    Text(
+                                        "设置",
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = sidebarColors.onSurface,
+                                        modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 10.dp),
+                                    )
+                                }
+                            }
                             categoryGroups.forEachIndexed { groupIdx, (groupTitle, itemsInGroup) ->
                                 item(key = "header/$groupTitle") {
                                     Text(
@@ -245,12 +259,11 @@ import kotlinx.coroutines.launch
                     }
                 },
                 detailPane = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                        LazyColumn(
-                            Modifier.widthIn(max = 680.dp).fillMaxSize().semantics { contentDescription = "设置内容" },
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().semantics { contentDescription = "设置内容" },
+                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
                             when (activeCategory) {
                                 "account" -> if (state.connected) {
                                     item {
@@ -407,7 +420,6 @@ import kotlinx.coroutines.launch
                             }
                             state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                         }
-                    }
                 },
             )
         } else Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
@@ -538,43 +550,48 @@ private fun AboutFilewayCard(
     onOpenLicenses: () -> Unit,
 ) {
     SettingsGroup("关于栖卷 · Fileway") {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SettingsIconBadge(R.drawable.ic_info)
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    FilewayIcon(R.drawable.ic_info, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         "栖卷 · Fileway ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
-                        "构建 ${BuildConfig.VERSION_CODE} · 原生 Android 客户端 · GPL-3.0-or-later",
+                        "构建 ${BuildConfig.VERSION_CODE} · 原生 Android · GPL-3.0",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             SettingsAction(
                 "GitHub 开源仓库",
                 "Kkwans/Fileway",
-                R.drawable.ic_code,
+                R.drawable.ic_github_repo,
                 action = onOpenRepository,
             )
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             SettingsAction(
                 "鸣谢与许可证",
-                "查看开源组件与第三方许可声明",
-                R.drawable.ic_info,
+                "开源组件与第三方许可声明",
+                R.drawable.ic_license_doc,
                 action = onOpenLicenses,
             )
             repositoryError?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
     }
@@ -588,13 +605,6 @@ private fun ModernFileVisibilitySettingsSection() {
     val riskMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsState()
     val colors = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            "内置规则匹配以 . 或 # 开头的文件与常见系统目录（@eaDir、Thumbs.db 等），同时适用于远程服务器与本机文件。",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-        )
-        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.48f))
         Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
             FileVisibilityMode.entries.forEachIndexed { index, option ->
                 FilewayGroupedOptionRow(
@@ -664,15 +674,12 @@ private fun ModernFileVisibilitySettingsSection() {
     }
 }
 
-@Composable private fun SettingsIconBadge(icon: Int, tint: Color = MaterialTheme.colorScheme.primary) {
+@Composable private fun SettingsIconBadge(icon: Int, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(tint.copy(alpha = 0.11f)),
+        modifier = Modifier.size(24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        FilewayIcon(icon, null, Modifier.size(18.dp), tint = tint)
+        FilewayIcon(icon, null, Modifier.size(20.dp), tint = tint)
     }
 }
 
@@ -712,9 +719,13 @@ private fun TabletLayoutCustomizationGroups(
                     ) {
                         TabletSplitMode.entries.forEach { mode ->
                             val selected = config.splitMode == mode
+                            val conciseSummary = when (mode) {
+                                TabletSplitMode.AUTO -> "横屏双栏预览，竖屏自动单栏"
+                                TabletSplitMode.ALWAYS_SINGLE -> "全宽大网格，点击全屏打开"
+                            }
                             TabletOptionTile(
                                 title = mode.label,
-                                subtitle = mode.summary,
+                                subtitle = conciseSummary,
                                 selected = selected,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                 onClick = {
@@ -729,14 +740,7 @@ private fun TabletLayoutCustomizationGroups(
 
                 // 2. Default Split Preset with visual miniature ratio preview bars
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("默认分栏比例预设", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-                        Text(
-                            "点击立即应用并平滑调整",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
+                    Text("默认分栏比例预设", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
                     Row(
                         Modifier.fillMaxWidth().selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -958,42 +962,30 @@ private fun TabletOptionTile(
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(FilewayRadius.medium),
         color = selectionColors.containerColor,
-        border = selectionColors.border ?: BorderStroke(
-            0.5.dp,
-            colors.outlineVariant.copy(alpha = if (selected) 0.35f else 0.5f),
-        ),
+        border = if (selected) {
+            BorderStroke(1.5.dp, colors.primary)
+        } else {
+            selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f))
+        },
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) colors.primary else colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (selected) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary),
-                    )
-                }
-            }
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) colors.primary else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -1043,11 +1035,13 @@ private fun PredictiveBackSettingsGroup(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SettingsIconBadge(R.drawable.ic_arrow_back)
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                FilewayIcon(R.drawable.ic_gesture_back, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("预测性返回手势动画", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "侧滑返回时页面跟手微缩并预览上一页，关闭后使用常规返回",
+                    "侧滑返回时预览上一页",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

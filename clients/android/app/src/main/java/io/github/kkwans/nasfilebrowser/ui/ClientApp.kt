@@ -541,7 +541,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
             if (workspaceHost.inspectedFile == null && workspaceHost.activeViewerKey == null) {
                 if (state.recentSection == RecentSection.PLAYBACK) {
                     recent.firstOrNull()?.let { snap ->
-                        val file = ResourceRef(snap.path, snap.wirePath, snap.name, false, if (mediaKind(snap.name) == MediaKind.AUDIO) "audio" else "video", 0)
+                        val file = recentPlaybackResource(snap)
                         workspaceHost.inspect(
                             file,
                             onOpen = { model.openRecent(snap) },
@@ -608,13 +608,8 @@ private fun MediaCatalogDestination(model: ClientModel) {
                             .heightIn(min = 58.dp)
                             .padding(horizontal = 20.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            "最近",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-                            maxLines = 1,
-                        )
                         FilewayCompactPagerTabs(pager, recentLabels)
                         Spacer(Modifier.weight(1f))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -724,7 +719,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
                                 }
                             }
                             items(recent, key = { it.resourceKey }) { snapshot ->
-                                val file = ResourceRef(snapshot.path, snapshot.wirePath, snapshot.name, false, if (mediaKind(snapshot.name) == MediaKind.AUDIO) "audio" else "video", 0)
+                                val file = recentPlaybackResource(snapshot)
                                 FileEntry(model, file, FileLayout.DETAIL, enabled = recentEnabled,
                                     open = { if (selection.active) selection.toggle(snapshot.resourceKey) else model.openRecent(snapshot) },
                                     details = {
@@ -765,6 +760,16 @@ private fun MediaCatalogDestination(model: ClientModel) {
                                         }
                                     } else null,
                                     metadata = { RecentProgress(snapshot) },
+                                    remoteArtwork = { artModifier, contentScale, _ ->
+                                        io.github.kkwans.nasfilebrowser.ui.adaptive.PlaybackFrameOrPosterThumbnail(
+                                            model = model,
+                                            file = file,
+                                            snapshot = snapshot,
+                                            modifier = artModifier.fileThumbnailFrame(),
+                                            contentScale = contentScale,
+                                            placeholderIconSize = 24.dp,
+                                        )
+                                    },
                                     selected = if (selection.active) snapshot.resourceKey in selection.ids else null,
                                     focused = workspaceHost != null && workspaceHost.focusedFileKey == file.mediaKey,
                                     onSelect = { selection.start(snapshot.resourceKey) })
@@ -785,6 +790,24 @@ private fun MediaCatalogDestination(model: ClientModel) {
                 onLocation = { details = null; model.openContainingDirectory(file) }, onDismiss = { details = null }) }
         }
     }
+}
+
+private fun recentPlaybackResource(snapshot: PlaybackSnapshot): ResourceRef {
+    val wire = snapshot.wirePath.ifBlank {
+        if (snapshot.resourceKey.startsWith("/")) snapshot.resourceKey else ""
+    }
+    val path = snapshot.path.ifBlank {
+        val raw = wire.ifBlank { snapshot.resourceKey }
+        if (raw.isNotBlank()) runCatching { android.net.Uri.decode(raw) }.getOrDefault(raw) else ""
+    }
+    return ResourceRef(
+        path = path,
+        wirePath = wire,
+        name = snapshot.name,
+        directory = false,
+        type = if (mediaKind(snapshot.name) == MediaKind.AUDIO) "audio" else "video",
+        size = 0L,
+    )
 }
 
 @Composable private fun RecentProgress(snapshot: PlaybackSnapshot) {
