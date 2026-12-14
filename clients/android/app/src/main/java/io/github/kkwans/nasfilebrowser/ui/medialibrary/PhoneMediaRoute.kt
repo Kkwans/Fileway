@@ -1035,7 +1035,7 @@ internal fun PhoneMediaRoute(
                         }
                     } else if (collectionDestination != null) {
                         pages.SaveableStateProvider("media-collection/${collectionDestination.libraryId}/${collectionDestination.collectionId}") {
-                            Box(subpage) {
+                            Box(detailCanvas) {
                                 PhoneMediaCollectionWorks(route.collectionName, route.collectionWorks.map(::poster), route.collectionWorksLoading,
                                     route.collectionWorksProblem, route.collectionWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
                             }

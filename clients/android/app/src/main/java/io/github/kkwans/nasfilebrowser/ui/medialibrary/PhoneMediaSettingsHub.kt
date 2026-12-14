@@ -34,7 +34,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayOrderStepButtons
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayGroupedOptionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
@@ -399,6 +399,13 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
                 SettingsSwitch("显示媒体库快捷导航", value.libraryNavigationEnabled) { enabled ->
                     change { it.copy(libraryNavigationEnabled = enabled) }
                 }
+                if (libraries.isNotEmpty()) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                }
                 val byId = libraries.associateBy { it.id }
                 val availableIds = libraries.map { it.id }
                 val order = value.orderedLibraryIds(availableIds)
@@ -435,16 +442,16 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
                 SettingsSwitch("显示影片评分", value.showCardRatings) { enabled -> change { it.copy(showCardRatings = enabled) } }
             }
             SettingsChoiceGroup("内容视图") {
-                SettingsChoice("标准海报", value.catalogView == PhoneMediaView.POSTERS) { change { it.copy(catalogView = PhoneMediaView.POSTERS) } }
-                SettingsChoice("图文列表", value.catalogView == PhoneMediaView.DETAILS) { change { it.copy(catalogView = PhoneMediaView.DETAILS) } }
+                SettingsChoice("标准海报", value.catalogView == PhoneMediaView.POSTERS, showDivider = true) { change { it.copy(catalogView = PhoneMediaView.POSTERS) } }
+                SettingsChoice("图文列表", value.catalogView == PhoneMediaView.DETAILS, showDivider = false) { change { it.copy(catalogView = PhoneMediaView.DETAILS) } }
             }
             SettingsChoiceGroup("卡片密度") {
-                SettingsChoice("舒适", value.density == PhoneMediaDensity.COMFORTABLE) { change { it.copy(density = PhoneMediaDensity.COMFORTABLE) } }
-                SettingsChoice("紧凑", value.density == PhoneMediaDensity.COMPACT) { change { it.copy(density = PhoneMediaDensity.COMPACT) } }
+                SettingsChoice("舒适", value.density == PhoneMediaDensity.COMFORTABLE, showDivider = true) { change { it.copy(density = PhoneMediaDensity.COMFORTABLE) } }
+                SettingsChoice("紧凑", value.density == PhoneMediaDensity.COMPACT, showDivider = false) { change { it.copy(density = PhoneMediaDensity.COMPACT) } }
             }
             SettingsChoiceGroup("影视中心字体") {
-                SettingsChoice("跟随系统", !value.useStandardFont) { change { it.copy(useStandardFont = false) } }
-                SettingsChoice("标准无衬线 (Noto Sans SC)", value.useStandardFont) { change { it.copy(useStandardFont = true) } }
+                SettingsChoice("跟随系统", !value.useStandardFont, showDivider = true) { change { it.copy(useStandardFont = false) } }
+                SettingsChoice("标准无衬线 (Noto Sans SC)", value.useStandardFont, showDivider = false) { change { it.copy(useStandardFont = true) } }
             }
         }
         SettingsPage.DETAILS -> {
@@ -496,15 +503,25 @@ private fun SettingsChoiceGroup(title: String, content: @Composable ColumnScope.
             style = phoneMediaTextStyle(13, 18, FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        FilewaySettingsCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
     }
 }
 
 @Composable
-private fun SettingsChoice(title: String, selected: Boolean, onClick: () -> Unit) {
-    FilewaySelectionRow(
+private fun SettingsChoice(
+    title: String,
+    selected: Boolean,
+    showDivider: Boolean = false,
+    subtitle: String? = null,
+    onClick: () -> Unit,
+) {
+    FilewayGroupedOptionRow(
         title = title,
+        subtitle = subtitle,
         selected = selected,
+        showDivider = showDivider,
         onClick = onClick,
     )
 }
@@ -569,12 +586,12 @@ private fun ProfileStatTile(label: String, value: String, modifier: Modifier = M
 @Composable
 private fun ProfileShortcutButton(label: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
     Surface(
         onClick = onClick,
         modifier = modifier.height(44.dp),
         shape = RoundedCornerShape(12.dp),
-        color = colors.primary.copy(alpha = 0.09f),
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.primary.copy(alpha = 0.28f)),
+        color = colors.primary.copy(alpha = if (isLight) 0.08f else 0.14f),
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),

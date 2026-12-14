@@ -1,8 +1,15 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -99,17 +107,153 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
     return PhoneMediaGridSpec(columns, pageInset)
 }
 
-/** Shares the project's 350ms delayed centered ring and placeholder geometry. Requests and
+internal enum class EditorialArtworkStyle { POSTER, LANDSCAPE, COLLAGE, AVATAR }
+
+private data class EditorialTonePair(val top: Color, val bottom: Color, val glow: Color)
+
+private val lightEditorialPalettes = listOf(
+    EditorialTonePair(Color(0xFFDCE4F0), Color(0xFFC2CEDF), Color(0xFFFFFFFF)),
+    EditorialTonePair(Color(0xFFE4E7EE), Color(0xFFCACFD9), Color(0xFFFFFFFF)),
+    EditorialTonePair(Color(0xFFDEE2F0), Color(0xFFC3C8DF), Color(0xFFF6F7FC)),
+    EditorialTonePair(Color(0xFFDCE7E3), Color(0xFFBFD2CB), Color(0xFFF6FBF9)),
+    EditorialTonePair(Color(0xFFEAE3DA), Color(0xFFD4C9BA), Color(0xFFFCF9F5)),
+    EditorialTonePair(Color(0xFFE6E0EC), Color(0xFFCDC3DA), Color(0xFFFAF7FC)),
+)
+
+private val darkEditorialPalettes = listOf(
+    EditorialTonePair(Color(0xFF1A2538), Color(0xFF0E1420), Color(0xFF3A5278)),
+    EditorialTonePair(Color(0xFF222734), Color(0xFF12151E), Color(0xFF424C63)),
+    EditorialTonePair(Color(0xFF1F233A), Color(0xFF101324), Color(0xFF454E7A)),
+    EditorialTonePair(Color(0xFF1A2827), Color(0xFF0E1616), Color(0xFF385754)),
+    EditorialTonePair(Color(0xFF29231F), Color(0xFF151210), Color(0xFF5A4B40)),
+    EditorialTonePair(Color(0xFF251E30), Color(0xFF130F1B), Color(0xFF51416B)),
+)
+
+@Composable
+internal fun EditorialArtworkPlaceholder(
+    title: String = "",
+    subtitle: String = "",
+    style: EditorialArtworkStyle = EditorialArtworkStyle.POSTER,
+    shimmer: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val palettes = if (light) lightEditorialPalettes else darkEditorialPalettes
+    val idx = (title.hashCode() and 0x7FFFFFFF) % palettes.size
+    val tone = palettes[idx]
+    val ink = if (light) Color(0xFF242B38) else Color.White.copy(alpha = 0.90f)
+    val subInk = if (light) Color(0xFF535E72) else Color.White.copy(alpha = 0.60f)
+
+    Box(
+        modifier
+            .background(Brush.linearGradient(listOf(tone.top, tone.bottom)))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(tone.glow.copy(alpha = if (light) 0.42f else 0.16f), Color.Transparent),
+                    center = Offset(180f, 120f),
+                    radius = 420f,
+                ),
+            ),
+    ) {
+        if (shimmer) {
+            val transition = rememberInfiniteTransition(label = "editorialShimmer")
+            val progress by transition.animateFloat(
+                initialValue = -0.5f,
+                targetValue = 1.5f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1500, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "shimmerOffset",
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(
+                        colorStops = arrayOf(
+                            (progress - 0.35f).coerceIn(0f, 1f) to Color.Transparent,
+                            progress.coerceIn(0f, 1f) to Color.White.copy(alpha = if (light) 0.24f else 0.08f),
+                            (progress + 0.35f).coerceIn(0f, 1f) to Color.Transparent,
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(600f, 600f),
+                    ),
+                ),
+            )
+        }
+
+        val ringSize = when (style) {
+            EditorialArtworkStyle.COLLAGE -> 26.dp
+            EditorialArtworkStyle.LANDSCAPE -> 38.dp
+            EditorialArtworkStyle.AVATAR -> 46.dp
+            EditorialArtworkStyle.POSTER -> 44.dp
+        }
+        val iconSize = when (style) {
+            EditorialArtworkStyle.COLLAGE -> 12.dp
+            EditorialArtworkStyle.LANDSCAPE -> 17.dp
+            EditorialArtworkStyle.AVATAR -> 22.dp
+            EditorialArtworkStyle.POSTER -> 20.dp
+        }
+        Box(
+            Modifier
+                .align(if (style == EditorialArtworkStyle.POSTER && title.isNotBlank()) BiasAlignment(0f, -0.16f) else Alignment.Center)
+                .size(ringSize)
+                .background(ink.copy(alpha = if (light) 0.07f else 0.10f), CircleShape)
+                .border(0.75.dp, ink.copy(alpha = if (light) 0.16f else 0.20f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            FilewayIcon(
+                if (style == EditorialArtworkStyle.AVATAR) R.drawable.ic_person else R.drawable.ic_video,
+                null,
+                Modifier.size(iconSize),
+                tint = ink.copy(alpha = 0.72f),
+            )
+        }
+
+        if (title.isNotBlank() && style != EditorialArtworkStyle.COLLAGE && style != EditorialArtworkStyle.AVATAR) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = if (style == EditorialArtworkStyle.LANDSCAPE) 12.dp else 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    title,
+                    style = phoneMediaTextStyle(if (style == EditorialArtworkStyle.LANDSCAPE) 13 else 12, 16, FontWeight.SemiBold),
+                    color = ink,
+                    maxLines = if (style == EditorialArtworkStyle.LANDSCAPE) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        style = phoneMediaTextStyle(10, 14),
+                        color = subInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Shares the project's editorial placeholder geometry and 260ms crossfade. Requests and
  * loader are supplied by the authorized image pipeline, never built from provider URLs here. */
 @Composable internal fun MediaImage(artwork: MediaArtwork?, loader: ImageLoader, modifier: Modifier,
     description: String? = null, person: Boolean = false, framed: Boolean = true,
     scale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center,
     maxDecodePx: Int = 960,
+    placeholderTitle: String? = null,
+    placeholderSubtitle: String? = null,
+    placeholderStyle: EditorialArtworkStyle = if (person) EditorialArtworkStyle.AVATAR else EditorialArtworkStyle.POSTER,
+    onLoadedChange: ((Boolean) -> Unit)? = null,
     fallback: (@Composable () -> Unit)? = null,
     onBitmapLoaded: ((android.graphics.Bitmap) -> Unit)? = null) {
     val binding = LocalMediaArtworkBinding.current
     val context = LocalContext.current
     val currentOnBitmap by rememberUpdatedState(onBitmapLoaded)
+    val currentOnLoadedChange by rememberUpdatedState(onLoadedChange)
     val needSoftwareBitmap = onBitmapLoaded != null
     val resolvedEndpoint = remember(artwork?.catalog, artwork?.endpoint, binding) {
         val owner = binding ?: return@remember null
@@ -156,7 +300,7 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
                     .diskCachePolicy(CachePolicy.DISABLED)
                     .size(maxDecodePx, maxDecodePx)
                     .precision(Precision.INEXACT)
-                    .crossfade(220)
+                    .crossfade(260)
                     .apply { if (needSoftwareBitmap) allowHardware(false) }
                     .build()
                 awaitCancellation()
@@ -169,7 +313,7 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(maxDecodePx, maxDecodePx)
                 .precision(Precision.INEXACT)
-                .crossfade(220)
+                .crossfade(260)
                 .apply { if (needSoftwareBitmap) allowHardware(false) }
                 .build()
             awaitCancellation()
@@ -187,37 +331,41 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
             rawRequest.newBuilder().allowHardware(false).build()
         } else rawRequest
     }
-    var loaded by remember(request) { mutableStateOf(memoryCachedRequest != null && request === memoryCachedRequest) }
+    var loaded by remember(request) { mutableStateOf(false) }
     var failed by remember(request) { mutableStateOf(false) }
-    var showLoading by remember(request) { mutableStateOf(false) }
-    LaunchedEffect(request, loaded, failed) {
-        showLoading = false
-        if (request != null && !loaded && !failed) { delay(350); showLoading = true }
-    }
+    LaunchedEffect(loaded) { currentOnLoadedChange?.invoke(loaded) }
+    val isLoading = !loaded && !failed && !leaseFailed && (request != null || (binding != null && resolvedEndpoint != null))
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (loaded) 1f else 0f,
+        animationSpec = tween(durationMillis = 260),
+        label = "mediaImageCrossfade",
+    )
     val colors = MaterialTheme.colorScheme
     val shape = if (framed) RoundedCornerShape(PhoneMediaRadius.poster) else RectangleShape
     Box(modifier.clip(shape).then(if (scale == ContentScale.Fit && !framed) Modifier else Modifier.background(colors.surfaceContainerLow)),
         contentAlignment = Alignment.Center) {
-        if (!loaded && !showLoading && (request == null || failed || leaseFailed)) {
-            if (fallback != null) fallback() else Box(Modifier.size(if (person) 52.dp else 60.dp),
-                contentAlignment = Alignment.Center) {
-                FilewayIcon(if (person) R.drawable.ic_person else R.drawable.ic_video, null,
-                    Modifier.size(if (person) 36.dp else 28.dp),
-                    tint = colors.onSurfaceVariant.copy(alpha = .72f))
+        if (!loaded) {
+            if (fallback != null && !isLoading) {
+                fallback()
+            } else {
+                EditorialArtworkPlaceholder(
+                    title = placeholderTitle.orEmpty(),
+                    subtitle = placeholderSubtitle.orEmpty(),
+                    style = placeholderStyle,
+                    shimmer = isLoading,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
         request?.let {
             AsyncImage(model = request, imageLoader = loader, contentDescription = description,
-                modifier = Modifier.fillMaxSize(), contentScale = scale, alignment = alignment,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha }, contentScale = scale, alignment = alignment,
                 onSuccess = { state ->
                     loaded = true; failed = false
                     currentOnBitmap?.let { callback ->
                         (state.result.image as? BitmapImage)?.bitmap?.let(callback)
                     }
-                }, onError = { failed = true })
-        }
-        if (showLoading) {
-            Box(Modifier.fillMaxSize().background(colors.surfaceContainerHigh.copy(alpha = 0.55f)))
+                }, onError = { loaded = false; failed = true })
         }
     }
 }
@@ -347,20 +495,46 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
     progress: Float? = null) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
-    Box(modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(Brush.linearGradient(listOf(
-        colors.surfaceContainerHighest, colors.surfaceContainer, colors.surfaceContainerLow)))) {
+    var artLoaded by remember(item.id, item.backdrop, item.poster) { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape)) {
     if (item.backdrop != null) {
-        MediaImage(item.backdrop, loader, Modifier.fillMaxSize(), maxDecodePx = 960)
+        MediaImage(
+            item.backdrop,
+            loader,
+            Modifier.fillMaxSize(),
+            maxDecodePx = 960,
+            placeholderTitle = item.title,
+            placeholderSubtitle = mediaPosterSubtitle(item),
+            placeholderStyle = EditorialArtworkStyle.LANDSCAPE,
+            onLoadedChange = { artLoaded = it },
+        )
+    } else if (item.poster != null) {
+        EditorialArtworkPlaceholder(
+            title = item.title,
+            subtitle = mediaPosterSubtitle(item).orEmpty(),
+            style = EditorialArtworkStyle.LANDSCAPE,
+            modifier = Modifier.fillMaxSize(),
+        )
+        MediaImage(
+            item.poster,
+            loader,
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp),
+            maxDecodePx = 540,
+            placeholderTitle = item.title,
+            onLoadedChange = { artLoaded = it },
+        )
     } else {
-        item.poster?.let { MediaImage(it, loader, Modifier.align(Alignment.CenterEnd)
-            .fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp), maxDecodePx = 540) }
-            if (item.poster == null) Box(Modifier.align(Alignment.CenterEnd).padding(18.dp).size(48.dp)
-                .background(colors.surface.copy(alpha = .52f), CircleShape), contentAlignment = Alignment.Center) {
-                FilewayIcon(Art.drawable.fileway_ic_play_arrow, null, Modifier.size(26.dp), tint = colors.onSurfaceVariant.copy(alpha = .58f))
-            }
+        EditorialArtworkPlaceholder(
+            title = item.title,
+            subtitle = mediaPosterSubtitle(item).orEmpty(),
+            style = EditorialArtworkStyle.LANDSCAPE,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+        if (artLoaded) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .84f)))))
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
-            Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .84f)))))
         item.primaryRating?.let { rating ->
             Surface(Modifier.align(Alignment.TopEnd).padding(10.dp),
                 color = Color.Black.copy(alpha = .58f), shape = MaterialTheme.shapes.small) {
@@ -368,12 +542,14 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
                     color = Color.White, style = PhoneMediaType.badge, maxLines = 1)
             }
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 16.dp)) {
-            Text(item.title, color = Color.White, style = PhoneMediaType.itemTitle,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            mediaPosterSubtitle(item)?.let { subtitle ->
-                Text(subtitle, color = Color.White.copy(alpha = .78f), style = PhoneMediaType.secondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (artLoaded) {
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 16.dp)) {
+                Text(item.title, color = Color.White, style = PhoneMediaType.itemTitle,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                mediaPosterSubtitle(item)?.let { subtitle ->
+                    Text(subtitle, color = Color.White.copy(alpha = .78f), style = PhoneMediaType.secondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         MediaProgress(progress, Modifier.align(Alignment.BottomStart))
@@ -397,6 +573,7 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "posterPress",
     )
+    var posterLoaded by remember(item.id, item.poster) { mutableStateOf(false) }
     Card(
         onClick = onClick,
         interactionSource = interaction,
@@ -414,16 +591,21 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
             Modifier.fillMaxSize(),
             framed = false,
             maxDecodePx = 540,
-            fallback = { UnidentifiedPosterArt(item.title, item.subtitle) },
+            placeholderTitle = item.title,
+            placeholderSubtitle = item.subtitle,
+            placeholderStyle = EditorialArtworkStyle.POSTER,
+            onLoadedChange = { posterLoaded = it },
         )
             item.primaryRating?.takeIf { showRating }?.let { rating ->
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.44f), Color.Transparent))),
-                )
+                if (posterLoaded) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.44f), Color.Transparent))),
+                    )
+                }
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -443,15 +625,31 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
                 }
             }
             item.cornerBadge?.takeIf(String::isNotBlank)?.let { badge ->
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0.70f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.62f))))
-                Text(
-                    badge,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp),
-                    color = Color.White.copy(alpha = 0.94f),
-                    style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                )
+                if (posterLoaded) {
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                        0.70f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.62f))))
+                    Text(
+                        badge,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp),
+                        color = Color.White.copy(alpha = 0.94f),
+                        style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp),
+                        shape = RoundedCornerShape(PhoneMediaRadius.chip),
+                        color = Color.Black.copy(alpha = 0.48f),
+                    ) {
+                        Text(
+                            badge,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            color = Color.White.copy(alpha = 0.94f),
+                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
         Text(
@@ -477,56 +675,14 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
     }
 }
 
-@Composable
-private fun UnidentifiedPosterArt(title: String, subtitle: String) {
-    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val gradient = if (light) {
-        listOf(Color(0xFFECEFF4), Color(0xFFDCE2EC), Color(0xFFCDD6E4))
-    } else {
-        listOf(Color(0xFF232834), Color(0xFF1A1E28), Color(0xFF13161E))
-    }
-    val ink = if (light) Color(0xFF2B3240) else Color.White.copy(alpha = 0.88f)
-    val subInk = if (light) Color(0xFF5A6475) else Color.White.copy(alpha = 0.56f)
-    Box(
-        Modifier.fillMaxSize().background(Brush.linearGradient(gradient)).padding(10.dp),
-    ) {
-        Box(
-            Modifier.align(Alignment.Center).size(44.dp)
-                .background(ink.copy(alpha = 0.08f), CircleShape)
-                .border(0.75.dp, ink.copy(alpha = 0.14f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            FilewayIcon(R.drawable.ic_video, null, Modifier.size(20.dp), tint = ink.copy(alpha = 0.72f))
-        }
-        Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                title.ifBlank { "未识别影片" },
-                style = phoneMediaTextStyle(12, 16, FontWeight.SemiBold),
-                color = ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotBlank()) {
-                Text(
-                    subtitle,
-                    style = phoneMediaTextStyle(10, 14),
-                    color = subInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
+// UnidentifiedPosterArt replaced by EditorialArtworkPlaceholder
 
 @Composable internal fun MediaPosterListRow(item: MediaPoster, loader: ImageLoader, showRating: Boolean, onClick: () -> Unit) {
     Surface(onClick = onClick, color = Color.Transparent, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            MediaImage(item.poster, loader, Modifier.width(82.dp).aspectRatio(2f / 3f))
+            MediaImage(item.poster, loader, Modifier.width(82.dp).aspectRatio(2f / 3f),
+                placeholderTitle = item.title, placeholderSubtitle = item.subtitle)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(item.title, style = PhoneMediaType.itemTitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (item.subtitle.isNotBlank()) Text(item.subtitle, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)

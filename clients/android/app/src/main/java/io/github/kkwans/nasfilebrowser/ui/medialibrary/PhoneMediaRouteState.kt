@@ -431,19 +431,17 @@ internal class PhoneMediaRouteState(
         val initialCursor = if (reset) null else collectionHubCursor
         val accumulated = linkedMapOf<MediaCatalogCollectionRef, Pair<String, MutableList<MediaCatalogCard>>>()
         if (reset) {
+            localCache?.peekCollections(repository.scope)?.forEach { col ->
+                val bucket = accumulated.getOrPut(col.ref) { col.name to mutableListOf() }
+                col.preview.forEach { card ->
+                    if (bucket.second.none { key(it.ref) == key(card.ref) }) bucket.second.add(card)
+                }
+            }
             (catalog + home?.rows.orEmpty().flatMap { it.items }).forEach { card ->
                 val group = card.officialCollection ?: return@forEach
                 val bucket = accumulated.getOrPut(group.ref) { group.name to mutableListOf() }
                 if (bucket.second.none { key(it.ref) == key(card.ref) }) {
                     bucket.second.add(card)
-                }
-            }
-            if (accumulated.isEmpty()) {
-                localCache?.peekCollections(repository.scope)?.forEach { col ->
-                    val bucket = accumulated.getOrPut(col.ref) { col.name to mutableListOf() }
-                    col.preview.forEach { card ->
-                        if (bucket.second.none { key(it.ref) == key(card.ref) }) bucket.second.add(card)
-                    }
                 }
             }
             if (accumulated.isNotEmpty()) {
@@ -474,19 +472,19 @@ internal class PhoneMediaRouteState(
             limit = 40,
         )
         collectionHubJob = scope.launch {
-            if (reset && accumulated.isEmpty()) {
+            if (reset) {
                 localCache?.getCollections(repository)?.let { diskCols ->
-                    if (libraryFilter == expectedLibrary && collectionHub.isEmpty()) {
+                    if (libraryFilter == expectedLibrary && diskCols.isNotEmpty()) {
                         diskCols.forEach { col ->
                             val bucket = accumulated.getOrPut(col.ref) { col.name to mutableListOf() }
                             col.preview.forEach { card ->
                                 if (bucket.second.none { key(it.ref) == key(card.ref) }) bucket.second.add(card)
                             }
                         }
-                        if (diskCols.isNotEmpty()) {
-                            collectionHub = diskCols
-                            collectionHubLoading = false
-                        }
+                        collectionHub = accumulated.entries.map { (ref, pair) ->
+                            MediaCatalogCollection(ref, pair.first, pair.second)
+                        }.sortedByDescending { it.preview.size }
+                        collectionHubLoading = false
                     }
                 }
             }

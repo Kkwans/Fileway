@@ -167,7 +167,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
         }
         if (page != PhoneMediaPage.HOME) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
             state.catalog.loading, state.catalog.problem != null) { onAction(PhoneMediaAction.LoadMore("catalog")) }
-        BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        val homeCanvas = if (isLightTheme) Color(0xFFF6F8FC) else Color(0xFF0B101B)
+        BoxWithConstraints(modifier.fillMaxSize().background(homeCanvas)) {
             val density = LocalDensity.current
             val fontScale = density.fontScale
             val spec = phoneMediaGridSpec(maxWidth, fontScale)
@@ -192,22 +194,26 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     else (gridState.firstVisibleItemScrollOffset / heroFadePx).coerceIn(0f, 1f)
                 }
             }
-            val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
             val navigation = LocalMediaLandscapeNavigation.current
             val featuredFirst = state.display.homeSectionOrder.firstOrNull(state.display::isHomeSectionVisible) == PhoneMediaHomeSection.FEATURED
-            val immersive = !isLightTheme && navigation != null && hasHeroSection && state.problem == null && featuredFirst
-            val isPhoneImmersive = !isLightTheme && navigation == null && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst
+            val immersive = navigation != null && hasHeroSection && state.problem == null && featuredFirst
+            val isPhoneImmersive = navigation == null && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst
             val overDarkHero = (immersive || isPhoneImmersive) && scrollCollapse < 0.52f
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
             SideEffect {
-                statusIcons(statusOwner, if (overDarkHero || !isLightTheme) true else false)
+                if (navigation == null) {
+                    statusIcons(statusOwner, if (overDarkHero || !isLightTheme) true else false)
+                } else {
+                    statusIcons(statusOwner, null)
+                }
             }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
 
-            val canvas = MaterialTheme.colorScheme.background
+            val canvas = homeCanvas
+            val lightInk = Color(0xFF14181F)
             val headerForeground = if (immersive || isPhoneImmersive) {
-                lerp(Color.White, MaterialTheme.colorScheme.onBackground, scrollCollapse)
+                lerp(Color.White, if (isLightTheme) lightInk else MaterialTheme.colorScheme.onBackground, scrollCollapse)
             } else {
                 MaterialTheme.colorScheme.onBackground
             }
@@ -440,29 +446,49 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
                                     (state.featured.entries.isNotEmpty() || state.featured.loading || state.catalog.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
-                                        Column(if (edgeToEdgeHero) Modifier.requiredWidth(canvasWidth) else Modifier,
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            if (state.featured.entries.isEmpty() && (state.featured.loading || state.catalog.loading)) PhoneFeaturedSkeleton(heroHeight, edgeToEdgeHero)
-                                            else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
-                                                state = state,
-                                                loader = imageLoader,
-                                                heroHeight = heroHeight,
-                                                immersive = immersive,
-                                                phoneImmersive = isPhoneImmersive,
-                                                tone = animatedHeroTone,
-                                                parentScrolling = gridState.isScrollInProgress || continueMenuOpen,
-                                                onActiveId = { activeHeroId = it },
-                                                onArtworkBitmap = { id, bitmap ->
-                                                    if (id !in heroTones) {
-                                                        toneScope.launch {
-                                                            val extracted = withContext(Dispatchers.Default) { extractDominantHeroTone(bitmap) }
-                                                            heroTones[id] = extracted
+                                        val sheetOverlap = if (edgeToEdgeHero && isLightTheme && state.featured.problem == null) 20.dp else 0.dp
+                                        Box(if (edgeToEdgeHero) Modifier.requiredWidth(canvasWidth) else Modifier) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (state.featured.entries.isEmpty() && (state.featured.loading || state.catalog.loading)) PhoneFeaturedSkeleton(heroHeight, edgeToEdgeHero)
+                                                else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
+                                                    state = state,
+                                                    loader = imageLoader,
+                                                    heroHeight = heroHeight,
+                                                    immersive = immersive,
+                                                    phoneImmersive = isPhoneImmersive,
+                                                    tone = animatedHeroTone,
+                                                    parentScrolling = gridState.isScrollInProgress || continueMenuOpen,
+                                                    onActiveId = { activeHeroId = it },
+                                                    onArtworkBitmap = { id, bitmap ->
+                                                        if (id !in heroTones) {
+                                                            toneScope.launch {
+                                                                val extracted = withContext(Dispatchers.Default) { extractDominantHeroTone(bitmap) }
+                                                                heroTones[id] = extracted
+                                                            }
                                                         }
-                                                    }
-                                                },
-                                                onAction = onAction,
-                                            )
-                                            state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
+                                                    },
+                                                    onAction = onAction,
+                                                )
+                                                state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
+                                            }
+                                            if (sheetOverlap > 0.dp) {
+                                                val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                                                Box(
+                                                    Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .fillMaxWidth()
+                                                        .height(sheetOverlap)
+                                                        .shadow(
+                                                            elevation = 12.dp,
+                                                            shape = sheetShape,
+                                                            ambientColor = Color.Black.copy(alpha = 0.14f),
+                                                            spotColor = Color.Black.copy(alpha = 0.18f),
+                                                        )
+                                                        .clip(sheetShape)
+                                                        .background(Color(0xFFF6F8FC))
+                                                        .border(0.5.dp, Color.White.copy(alpha = 0.92f), sheetShape),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -789,8 +815,11 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
         }
     }
     val edgeToEdge = immersive || phoneImmersive
+    val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val heroShape = RoundedCornerShape(if (edgeToEdge) 0.dp else 22.dp)
-    val canvas = MaterialTheme.colorScheme.background
+    val deepCinemaBlue = Color(0xFF0B1220)
+    val blendedTone = lerp(deepCinemaBlue, tone, 0.52f)
+    val darkNightCanvas = Color(0xFF0B101B)
     val cardShadowModifier = if (edgeToEdge) {
         Modifier
     } else {
@@ -814,10 +843,10 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             val entry = entries[index]
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
                 border = if (edgeToEdge) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                colors = CardDefaults.cardColors(containerColor = PhoneMediaInk.defaultHeroTone)) {
+                colors = CardDefaults.cardColors(containerColor = deepCinemaBlue)) {
                 Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (entry.backdrop != null) {
-                        if (edgeToEdge) Box(Modifier.fillMaxSize().background(tone))
+                        if (edgeToEdge) Box(Modifier.fillMaxSize().background(blendedTone))
                         MediaImage(
                             entry.backdrop,
                             loader,
@@ -825,56 +854,59 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                             framed = false,
                             alignment = BiasAlignment(0f, -0.20f),
                             maxDecodePx = 1440,
+                            placeholderTitle = entry.title,
+                            placeholderSubtitle = entry.subtitle,
+                            placeholderStyle = EditorialArtworkStyle.LANDSCAPE,
                             onBitmapLoaded = { onArtworkBitmap(entry.id, it) },
                         )
-                        if (immersive) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-                            0f to tone, .20f to tone, .56f to Color.Transparent)))
-                        val darkGuard = if (edgeToEdge) tone else Color(0xFF0E1218)
+                        if (edgeToEdge) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                            0f to blendedTone, .20f to blendedTone.copy(alpha = 0.94f), .56f to Color.Transparent)))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0.00f to Color.Black.copy(alpha = if (edgeToEdge) 0.34f else 0.06f),
                             0.24f to Color.Transparent,
-                            0.48f to Color.Transparent,
-                            0.68f to darkGuard.copy(alpha = 0.44f),
-                            0.84f to darkGuard.copy(alpha = 0.80f),
-                            1.00f to darkGuard.copy(alpha = 0.92f),
+                            0.50f to Color.Transparent,
+                            0.72f to blendedTone.copy(alpha = 0.48f),
+                            0.88f to blendedTone.copy(alpha = 0.84f),
+                            1.00f to blendedTone.copy(alpha = 0.96f),
                         )))
-                        if (edgeToEdge) Box(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(38.dp)
-                                .background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to canvas.copy(alpha = 0.52f), 1f to canvas))
+                        if (edgeToEdge && !isLightTheme) Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
+                                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to darkNightCanvas))
                         )
                     } else if (entry.poster != null) {
-                        Box(Modifier.fillMaxSize().background(tone))
+                        Box(Modifier.fillMaxSize().background(blendedTone))
                         MediaImage(
                             entry.poster,
                             loader,
                             Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp),
                             alignment = BiasAlignment(0f, -0.20f),
                             maxDecodePx = 960,
+                            placeholderTitle = entry.title,
+                            placeholderSubtitle = entry.subtitle,
                             onBitmapLoaded = { onArtworkBitmap(entry.id, it) },
                         )
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
-                            tone, tone.copy(alpha = 0.88f), Color.Transparent))))
-                        val darkGuard = if (edgeToEdge) tone else Color(0xFF0E1218)
+                            blendedTone, blendedTone.copy(alpha = 0.88f), Color.Transparent))))
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0.00f to Color.Black.copy(alpha = if (edgeToEdge) 0.28f else 0.04f),
                             0.45f to Color.Transparent,
-                            0.78f to darkGuard.copy(alpha = 0.78f),
-                            1.00f to darkGuard.copy(alpha = 0.92f),
+                            0.78f to blendedTone.copy(alpha = 0.80f),
+                            1.00f to blendedTone.copy(alpha = 0.96f),
                         )))
-                        if (edgeToEdge) Box(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(38.dp)
-                                .background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to canvas.copy(alpha = 0.52f), 1f to canvas))
+                        if (edgeToEdge && !isLightTheme) Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
+                                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to darkNightCanvas))
                         )
                     } else {
                         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
-                            PhoneMediaInk.defaultHeroTone, Color(0xFF1D2430)))))
+                            deepCinemaBlue, Color(0xFF162238)))))
                         FilewayIcon(R.drawable.ic_video, null, Modifier.align(Alignment.CenterEnd)
                             .padding(24.dp).size(56.dp), tint = Color.White.copy(alpha = 0.24f))
                     }
                     Column(Modifier.align(Alignment.BottomStart)
                         .padding(start = if (immersive) 32.dp else if (phoneImmersive) 18.dp else 16.dp,
                             end = if (entries.size > 1) 96.dp else 16.dp,
-                            bottom = if (edgeToEdge) 30.dp else 14.dp),
+                            bottom = if (edgeToEdge) (if (isLightTheme) 42.dp else 30.dp) else 14.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(entry.title, color = Color.White, style = if (immersive) phoneMediaTextStyle(36, 44, androidx.compose.ui.text.font.FontWeight.Bold) else PhoneMediaType.heroTitle,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -890,7 +922,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             Surface(
                 Modifier.align(Alignment.BottomEnd).padding(
                     end = if (immersive) 28.dp else if (phoneImmersive) 18.dp else 14.dp,
-                    bottom = if (edgeToEdge) 28.dp else 14.dp,
+                    bottom = if (edgeToEdge) (if (isLightTheme) 40.dp else 28.dp) else 14.dp,
                 ),
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.36f),
@@ -940,9 +972,22 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
         ) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(cardShape)) {
                 val art = entry.item.backdrop ?: entry.item.poster
-                MediaImage(art, loader, Modifier.fillMaxSize(), framed = false, alignment = BiasAlignment(0f, -0.15f))
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0.50f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.68f))))
+                var artLoaded by remember(entry.id, art) { mutableStateOf(false) }
+                MediaImage(
+                    art,
+                    loader,
+                    Modifier.fillMaxSize(),
+                    framed = false,
+                    alignment = BiasAlignment(0f, -0.15f),
+                    placeholderTitle = entry.item.title,
+                    placeholderSubtitle = mediaPosterSubtitle(entry.item),
+                    placeholderStyle = EditorialArtworkStyle.LANDSCAPE,
+                    onLoadedChange = { artLoaded = it },
+                )
+                if (artLoaded) {
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                        0.50f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.68f))))
+                }
                 Box(
                     Modifier
                         .align(Alignment.Center)

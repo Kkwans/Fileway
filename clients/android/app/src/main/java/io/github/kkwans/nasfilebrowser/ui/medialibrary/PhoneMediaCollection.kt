@@ -11,13 +11,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -147,11 +151,10 @@ private fun CollectionPosterCollage(
             .background(colors.surfaceContainer),
     ) {
         if (posters.isEmpty()) {
-            FilewayIcon(
-                Art.drawable.fileway_ic_library,
-                null,
-                Modifier.align(Alignment.Center).size(26.dp),
-                tint = colors.onSurfaceVariant.copy(alpha = 0.6f),
+            EditorialArtworkPlaceholder(
+                title = collection.name,
+                style = EditorialArtworkStyle.COLLAGE,
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Row(
@@ -160,15 +163,28 @@ private fun CollectionPosterCollage(
             ) {
                 for (index in 0 until 3) {
                     val art = posters.getOrNull(index)
+                    val itemTitle = collection.preview.getOrNull(index)?.title.orEmpty()
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(colors.surfaceContainerHigh),
+                            .clip(RoundedCornerShape(7.dp)),
                     ) {
                         if (art != null) {
-                            MediaImage(art, imageLoader, Modifier.fillMaxSize(), framed = false)
+                            MediaImage(
+                                art,
+                                imageLoader,
+                                Modifier.fillMaxSize(),
+                                framed = false,
+                                placeholderTitle = itemTitle,
+                                placeholderStyle = EditorialArtworkStyle.COLLAGE,
+                            )
+                        } else {
+                            EditorialArtworkPlaceholder(
+                                title = collection.name,
+                                style = EditorialArtworkStyle.COLLAGE,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                     }
                 }
@@ -288,80 +304,84 @@ internal fun PhoneMediaCollectionWorks(
                 val boxWidth = maxWidth
                 val grid = phoneMediaGridSpec(boxWidth)
                 val gridState = rememberLazyGridState()
-                val heroHeight = if (boxWidth >= 600.dp) 236.dp else 196.dp
+                val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val heroHeight = if (boxWidth >= 600.dp) 252.dp else 210.dp
                 PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
                     onAction(PhoneMediaAction.LoadMore("collection-works"))
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(grid.columns),
                     state = gridState,
-                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = grid.pageInset,
                         end = grid.pageInset,
-                        top = 12.dp,
+                        top = 0.dp,
                         bottom = FilewaySpace.section,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
                     verticalArrangement = Arrangement.spacedBy(FilewaySpace.page),
                 ) {
                     item(key = "collection-hero", span = { GridItemSpan(maxLineSpan) }) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-                            modifier = Modifier.fillMaxWidth().height(heroHeight),
-                        ) {
-                            Box(Modifier.fillMaxSize()) {
-                                if (heroArt != null) {
-                                    MediaImage(
-                                        heroArt,
-                                        imageLoader,
-                                        Modifier.fillMaxSize(),
-                                        framed = false,
-                                        onBitmapLoaded = { bmp ->
-                                            if (heroTone == null) {
-                                                toneScope.launch {
-                                                    heroTone = withContext(Dispatchers.Default) {
-                                                        extractDominantHeroTone(bmp)
-                                                    }
+                        Box(Modifier.requiredWidth(boxWidth).height(heroHeight + statusBarTop)) {
+                            if (heroArt != null) {
+                                MediaImage(
+                                    heroArt,
+                                    imageLoader,
+                                    Modifier.fillMaxSize(),
+                                    framed = false,
+                                    placeholderTitle = name,
+                                    placeholderStyle = EditorialArtworkStyle.LANDSCAPE,
+                                    onBitmapLoaded = { bmp ->
+                                        if (heroTone == null) {
+                                            toneScope.launch {
+                                                heroTone = withContext(Dispatchers.Default) {
+                                                    extractDominantHeroTone(bmp)
                                                 }
                                             }
-                                        },
-                                    )
-                                } else {
-                                    Box(Modifier.fillMaxSize().background(PhoneMediaInk.defaultHeroTone))
-                                }
-                                Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(
-                                            0.00f to Color.Black.copy(alpha = 0.38f),
-                                            0.45f to canvas.copy(alpha = 0.46f),
-                                            0.85f to canvas.copy(alpha = 0.86f),
-                                            1.00f to canvas.copy(alpha = 0.96f),
-                                        ),
-                                    ),
+                                        }
+                                    },
                                 )
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Surface(
-                                onClick = onBack,
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.36f),
-                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
-                                modifier = Modifier.size(40.dp),
+                            } else {
+                                EditorialArtworkPlaceholder(
+                                    title = name,
+                                    style = EditorialArtworkStyle.LANDSCAPE,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = 0.34f),
+                                        0.38f to Color.Transparent,
+                                        0.78f to canvas.copy(alpha = 0.78f),
+                                        1.00f to canvas,
+                                    ),
+                                ),
+                            )
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = grid.pageInset, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(20.dp), tint = Color.White)
+                                Surface(
+                                    onClick = onBack,
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.36f),
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(20.dp), tint = Color.White)
+                                    }
                                 }
                             }
-                        }
-                        Column(
-                            Modifier.align(Alignment.BottomStart)
-                                .padding(horizontal = 20.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                            Column(
+                                Modifier.align(Alignment.BottomStart)
+                                    .padding(horizontal = grid.pageInset, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -400,10 +420,9 @@ internal fun PhoneMediaCollectionWorks(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                            }
                         }
                     }
-                }
-            }
             if (loading && entries.isEmpty()) {
                 items(List(grid.columns * 2) { it }, key = { "collection-works-skeleton/$it" }) {
                     PhonePosterSkeleton()

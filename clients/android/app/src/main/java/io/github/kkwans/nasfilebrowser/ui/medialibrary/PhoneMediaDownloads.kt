@@ -195,64 +195,100 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
     androidx.activity.compose.BackHandler(enabled = menu == null && deletion == null && !directory && (selecting || openedWork != null)) { leave() }
     val windowLayout = LocalFilewayWindowLayout.current
     val dual = LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
-    Box(modifier.background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize()) {
-            PhoneMediaTopAppBar("我的下载", leadingIcon = R.drawable.media_ic_caret_left, leadingDescription = "返回", onLeadingClick = ::leave) {
-                TextButton({ selecting = !selecting; selection = emptySet() }, enabled = records.isNotEmpty() && !state.busy) {
-                    Text(if (selecting) "完成" else "选择")
-                }
-                IconButton({ directory = true }) { PhoneMediaIcon(R.drawable.media_ic_folder_simple, "下载目录") }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                ) {
-                    Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(false to "下载中", true to "已下载").forEach { (value, label) ->
-                            val active = completed == value
-                            val count = all.count { it.complete == value }
-                            Surface(
-                                onClick = {
-                                    completed = value
-                                    selecting = false
-                                    selection = emptySet()
-                                    openedWork = null
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                shadowElevation = if (active) 1.dp else 0.dp,
-                            ) {
-                                Text(
-                                    text = "$label ($count)",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    style = PhoneMediaType.badge.copy(
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-                if (all.isNotEmpty()) {
+    @Composable
+    fun DownloadsSegmentedCapsule() {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        ) {
+            Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(false to "下载中", true to "已下载").forEach { (value, label) ->
+                    val active = completed == value
+                    val count = all.count { it.complete == value }
                     Surface(
+                        onClick = {
+                            completed = value
+                            selecting = false
+                            selection = emptySet()
+                            openedWork = null
+                        },
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        shadowElevation = if (active) 1.dp else 0.dp,
                     ) {
                         Text(
-                            text = "共 $totalWorksCount 部 · ${readableSize(totalCachedBytes)}",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "$label ($count)",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            style = PhoneMediaType.badge.copy(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+        }
+    }
+    @Composable
+    fun DownloadsStatsPill() {
+        if (all.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Text(
+                    text = "共 $totalWorksCount 部 · ${readableSize(totalCachedBytes)}",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    Box(modifier.background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize()) {
+            if (dual) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(58.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    IconButton(::leave) { PhoneMediaIcon(R.drawable.media_ic_caret_left, "返回") }
+                    Text(
+                        "我的下载",
+                        style = PhoneMediaType.pageTitle,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    DownloadsSegmentedCapsule()
+                    DownloadsStatsPill()
+                    Spacer(Modifier.weight(1f))
+                    TextButton({ selecting = !selecting; selection = emptySet() }, enabled = records.isNotEmpty() && !state.busy) {
+                        Text(if (selecting) "完成" else "选择")
+                    }
+                    IconButton({ directory = true }) { PhoneMediaIcon(R.drawable.media_ic_folder_simple, "下载目录") }
+                }
+            } else {
+                PhoneMediaTopAppBar("我的下载", leadingIcon = R.drawable.media_ic_caret_left, leadingDescription = "返回", onLeadingClick = ::leave) {
+                    TextButton({ selecting = !selecting; selection = emptySet() }, enabled = records.isNotEmpty() && !state.busy) {
+                        Text(if (selecting) "完成" else "选择")
+                    }
+                    IconButton({ directory = true }) { PhoneMediaIcon(R.drawable.media_ic_folder_simple, "下载目录") }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    DownloadsSegmentedCapsule()
+                    DownloadsStatsPill()
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -443,18 +479,17 @@ private fun MediaDownloadStageBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(76.dp, 108.dp).clip(RoundedCornerShape(10.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(colors.primary.copy(alpha = 0.22f), colors.surfaceContainerHighest),
-                        ),
-                    ),
+                Modifier.size(76.dp, 108.dp).clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (poster != null) {
                     AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
-                    PhoneMediaIcon(R.drawable.media_ic_film_reel, null, Modifier.size(30.dp), tint = colors.primary.copy(alpha = 0.85f))
+                    EditorialArtworkPlaceholder(
+                        title = first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },
+                        style = EditorialArtworkStyle.POSTER,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
             Column(
@@ -535,14 +570,19 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy)
                 Box(
-                    Modifier.size(84.dp, 52.dp).clip(RoundedCornerShape(8.dp))
-                        .background(Brush.linearGradient(listOf(colors.primary.copy(alpha = 0.18f), colors.surfaceContainerHighest))),
+                    Modifier.size(84.dp, 52.dp).clip(RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (poster != null) {
                         AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                    } else {
+                        EditorialArtworkPlaceholder(
+                            title = "",
+                            style = EditorialArtworkStyle.LANDSCAPE,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                     Box(
                         Modifier.size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                         contentAlignment = Alignment.Center,
@@ -692,14 +732,17 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
         ) {
             if (selecting) Checkbox(allSelected, onCheckedChange = null, enabled = !busy)
             Box(
-                Modifier.size(64.dp, 94.dp).clip(RoundedCornerShape(10.dp))
-                    .background(Brush.verticalGradient(listOf(colors.primary.copy(alpha = 0.22f), colors.surfaceContainerHighest))),
+                Modifier.size(64.dp, 94.dp).clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (poster != null && File(poster).exists()) {
                     AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
-                    PhoneMediaIcon(R.drawable.media_ic_film_reel, null, Modifier.size(26.dp), tint = colors.primary.copy(alpha = 0.8f))
+                    EditorialArtworkPlaceholder(
+                        title = first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },
+                        style = EditorialArtworkStyle.POSTER,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
