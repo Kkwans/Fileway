@@ -11,3 +11,5 @@
 !/server/backend/frontend/dist/README.txt
 /server/backend/frontend/.embed-*/
 /server/backend/dist_built/
+
+/.codex-attachments/
