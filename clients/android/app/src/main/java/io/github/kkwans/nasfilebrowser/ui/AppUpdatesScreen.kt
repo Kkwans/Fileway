@@ -311,8 +311,10 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
             }
         }
     }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Scaffold(
         containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         topBar = {
             Column(Modifier.statusBarsPadding()) {
                 FilewayTopAppBar("应用更新", null, R.drawable.ic_arrow_back, "返回", back)
@@ -344,7 +346,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                         Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(16.dp)
+                            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 24.dp + navBottom)
                             .semantics { contentDescription = "应用更新控制面板" },
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
@@ -366,7 +368,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                 detailPane = {
                     LazyColumn(
                         Modifier.fillMaxSize().semantics { contentDescription = "应用更新内容" },
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                        contentPadding = PaddingValues(start = 24.dp, top = 16.dp, end = 24.dp, bottom = 24.dp + navBottom),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (update != null) {

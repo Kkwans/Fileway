@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -65,6 +66,8 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletSplitMode
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletSplitPreset
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletVideoTapBehavior
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaCenterThemeMode
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaThemePreference
 import io.github.kkwans.nasfilebrowser.update.UpdatePolicy
 import kotlinx.coroutines.launch
 
@@ -78,23 +81,55 @@ import kotlinx.coroutines.launch
     val active = activeOverride ?: state.destination.main ?: ClientDestination.forRoute(selected)?.main
     val navigationPulse = LocalFilewayNavigationPulse.current
     val labelStyle = MaterialTheme.typography.labelMedium
-    val barHeight = 68.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val canvasColor = MaterialTheme.colorScheme.background
     CompositionLocalProvider(LocalFilewayIconFamily provides FilewayIconFamily.MATERIAL_ROUNDED, LocalRippleConfiguration provides null) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp,
-        modifier = Modifier.height(barHeight)) {
-        listOf(Triple(ClientMainDestination.FILES, "文件", R.drawable.ic_nav_files_077),
-            Triple(ClientMainDestination.RECENT, "最近", R.drawable.ic_nav_history_077),
-            Triple(ClientMainDestination.MEDIA, "影视", R.drawable.ic_video),
-            Triple(ClientMainDestination.LIBRARY, "资料", R.drawable.ic_library),
-            Triple(ClientMainDestination.TASKS, "任务", R.drawable.ic_tasks)).forEach { (tab, label, icon) ->
-            NavigationBarItem(selected = active == tab, onClick = { navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }; model.navigateMain(tab) },
-                modifier = Modifier.semantics { contentDescription = "${label}导航" },
-                icon = { FilewayIcon(icon, null, Modifier.size(24.dp), eventKey = if (active == tab && navigationPulse?.value?.first == tab.name) navigationPulse.value.second else 0) }, label = { Text(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent,
-                    selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
+        Surface(
+            color = canvasColor,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            NavigationBar(
+                containerColor = Color.Transparent,
+                tonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .height(68.dp),
+            ) {
+                listOf(
+                    Triple(ClientMainDestination.FILES, "文件", R.drawable.ic_nav_files_077),
+                    Triple(ClientMainDestination.RECENT, "最近", R.drawable.ic_nav_history_077),
+                    Triple(ClientMainDestination.MEDIA, "影视", R.drawable.ic_video),
+                    Triple(ClientMainDestination.LIBRARY, "资料", R.drawable.ic_library),
+                    Triple(ClientMainDestination.TASKS, "任务", R.drawable.ic_tasks),
+                ).forEach { (tab, label, icon) ->
+                    NavigationBarItem(
+                        selected = active == tab,
+                        onClick = {
+                            navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }
+                            model.navigateMain(tab)
+                        },
+                        modifier = Modifier.semantics { contentDescription = "${label}导航" },
+                        icon = {
+                            FilewayIcon(
+                                icon,
+                                null,
+                                Modifier.size(24.dp),
+                                eventKey = if (active == tab && navigationPulse?.value?.first == tab.name) navigationPulse.value.second else 0,
+                            )
+                        },
+                        label = { Text(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = Color.Transparent,
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    )
+                }
+            }
         }
-    }
     }
 }
 
@@ -104,7 +139,6 @@ import kotlinx.coroutines.launch
     var licenses by remember { mutableStateOf(false) }
     var repositoryError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    var themeSheet by remember { mutableStateOf(false) }
     var networkDetails by remember { mutableStateOf(false) }
     val network by model.networkState.collectAsStateWithLifecycle()
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
@@ -132,7 +166,11 @@ import kotlinx.coroutines.launch
             singlePaneListState.animateScrollToItem(singlePaneListState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1)
         }
     }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background,
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val skipBottomNav = LocalSkipBottomNavigation.current
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         bottomBar = { ClientNavigation(model, "settings") },
         topBar = {
             if (!windowLayout.useDualPane || !state.connected) {
@@ -190,7 +228,7 @@ import kotlinx.coroutines.launch
                     ) {
                         LazyColumn(
                             Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
+                            contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 16.dp + navBottom),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             if (state.connected) {
@@ -261,7 +299,7 @@ import kotlinx.coroutines.launch
                 detailPane = {
                     LazyColumn(
                         Modifier.fillMaxSize().semantics { contentDescription = "设置内容" },
-                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 20.dp),
+                        contentPadding = PaddingValues(start = 28.dp, top = 20.dp, end = 28.dp, bottom = 24.dp + navBottom),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                             when (activeCategory) {
@@ -286,65 +324,13 @@ import kotlinx.coroutines.launch
                                 }
                                 "appearance" -> {
                                     item {
-                                        SettingsGroup("主题模式") {
-                                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                ) {
-                                                    Row(
-                                                        Modifier.fillMaxWidth().padding(4.dp).selectableGroup(),
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                    ) {
-                                                        val themeEnabled = appearance.loaded && !appearance.saving
-                                                        AppTheme.entries.forEach { mode ->
-                                                            val selected = appearance.theme == mode
-                                                            val selectionColors = filewaySelectionColors(
-                                                                selected = false,
-                                                                focused = selected,
-                                                                unselectedColor = Color.Transparent,
-                                                            )
-                                                            Surface(
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .clip(RoundedCornerShape(10.dp))
-                                                                    .selectable(
-                                                                        selected = selected,
-                                                                        enabled = themeEnabled,
-                                                                        role = Role.RadioButton,
-                                                                    ) { model.appearance.save(mode) },
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                color = if (selected) MaterialTheme.colorScheme.surface else selectionColors.containerColor,
-                                                                shadowElevation = if (selected) 1.dp else 0.dp,
-                                                            ) {
-                                                                Box(
-                                                                    Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp),
-                                                                    contentAlignment = Alignment.Center,
-                                                                ) {
-                                                                    Text(
-                                                                        mode.label(),
-                                                                        style = MaterialTheme.typography.labelLarge,
-                                                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                        maxLines = 1,
-                                                                        overflow = TextOverflow.Ellipsis,
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                appearance.error?.let { message ->
-                                                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                                    if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
-                                                }
-                                            }
-                                        }
+                                        AppearanceThemeSettingsGroup(model = model)
                                     }
                                     item {
-                                        SettingsGroup("系统与隐藏文件规则") {
-                                            ModernFileVisibilitySettingsSection()
-                                        }
+                                        FileListDisplaySettingsGroup(context = context)
+                                    }
+                                    item {
+                                        DirectoryRiskSettingsGroup(context = context)
                                     }
                                     item {
                                         PredictiveBackSettingsGroup(context = context, enabled = predictiveBackEnabled)
@@ -425,7 +411,8 @@ import kotlinx.coroutines.launch
         } else Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
             LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize().semantics { contentDescription = "设置内容" },
                 state = singlePaneListState,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp + if (skipBottomNav) navBottom else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.connected) item {
                     SettingsGroup("当前服务器与账户") {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -462,23 +449,17 @@ import kotlinx.coroutines.launch
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
                 } }
                 item {
-                    SettingsGroup("外观与连接") {
-                        SettingsAction("主题", when {
-                            appearance.loading -> "正在读取"
-                            appearance.saving -> "正在保存"
-                            !appearance.loaded -> "读取失败"
-                            else -> appearance.theme.label()
-                        }, R.drawable.ic_visibility, enabled = appearance.loaded && !appearance.saving && !appearance.loading) { themeSheet = true }
-                        appearance.error?.let { message ->
-                            Text(message, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                            if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
-                        }
-                        SettingsAction("应用内 Tailscale", network.label, R.drawable.ic_network) { networkDetails = true }
-                    }
+                    AppearanceThemeSettingsGroup(model = model)
                 }
                 item {
-                    SettingsGroup("系统与隐藏文件规则") {
-                        ModernFileVisibilitySettingsSection()
+                    FileListDisplaySettingsGroup(context = context)
+                }
+                item {
+                    DirectoryRiskSettingsGroup(context = context)
+                }
+                item {
+                    SettingsGroup("网络连接") {
+                        SettingsAction("应用内 Tailscale", network.label, R.drawable.ic_network) { networkDetails = true }
                     }
                 }
                 item {
@@ -517,16 +498,6 @@ import kotlinx.coroutines.launch
                     }
                 }
                 state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-            }
-        }
-    }
-    if (themeSheet) FileOperationSheet("选择主题", { themeSheet = false }, canDismiss = !appearance.saving) {
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
-            AppTheme.entries.forEach { mode ->
-                io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow(mode.label(),
-                    selected = appearance.theme == mode, enabled = !appearance.saving) {
-                    model.appearance.save(mode); themeSheet = false
-                }
             }
         }
     }
@@ -598,62 +569,376 @@ private fun AboutFilewayCard(
 }
 
 @Composable
-private fun ModernFileVisibilitySettingsSection() {
+private fun AppearanceThemeSettingsGroup(model: ClientModel) {
     val context = LocalContext.current
-    val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsState()
-    val folderColor by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsState()
-    val riskMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsState()
     val colors = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
-            FileVisibilityMode.entries.forEachIndexed { index, option ->
-                FilewayGroupedOptionRow(
-                    title = option.title,
-                    subtitle = option.subtitle,
-                    selected = mode == option,
-                    showDivider = index < FileVisibilityMode.entries.lastIndex,
-                    onClick = { FileVisibilityRules.setMode(context, option) },
-                )
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
-        Text(
-            "目录风险标识样式（与网页端一致：中风险黄色，高风险红色）",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.onSurfaceVariant,
-        )
-        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.40f))
-        Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
-            RiskDisplayMode.entries.forEachIndexed { index, option ->
-                FilewayGroupedOptionRow(
-                    title = option.title,
-                    subtitle = option.subtitle,
-                    selected = riskMode == option,
-                    showDivider = index < RiskDisplayMode.entries.lastIndex,
-                    onClick = { FileVisibilityRules.setRiskDisplayMode(context, option) },
-                )
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(
-                    value = folderColor,
-                    role = Role.Switch,
-                    onValueChange = { FileVisibilityRules.setFolderColorEnabled(context, it) },
-                )
-                .heightIn(min = 54.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val appearance by model.appearance.state.collectAsStateWithLifecycle()
+    val mediaThemeMode by remember(context) { MediaThemePreference.observe(context) }.collectAsStateWithLifecycle()
+    val themeEnabled = appearance.loaded && !appearance.saving
+    SettingsGroup("外观主题") {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("文件夹颜色区分", style = MaterialTheme.typography.bodyMedium)
-                Text("按标签颜色与目录语义类型区分普通文件夹图标颜色", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("全局主题", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AppTheme.entries.forEach { mode ->
+                        val selected = appearance.theme == mode
+                        ThemePreviewOptionCard(
+                            mode = mode,
+                            selected = selected,
+                            enabled = themeEnabled,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            onClick = { model.appearance.save(mode) },
+                        )
+                    }
+                }
+                appearance.error?.let { message ->
+                    Text(message, color = colors.error, style = MaterialTheme.typography.bodySmall)
+                    if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
+                }
             }
-            FilewaySwitch(checked = folderColor, onCheckedChange = null)
+
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("影视中心主题", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MediaCenterThemeMode.entries.forEach { mode ->
+                        val selected = mediaThemeMode == mode
+                        TabletOptionTile(
+                            title = mode.label,
+                            subtitle = mode.summary,
+                            selected = selected,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            onClick = { MediaThemePreference.set(context, mode) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreviewOptionCard(
+    mode: AppTheme,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val selectionColors = filewaySelectionColors(
+        selected = false,
+        focused = selected,
+        unselectedColor = colors.surfaceContainer.copy(alpha = 0.55f),
+    )
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(FilewayRadius.medium))
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            ),
+        shape = RoundedCornerShape(FilewayRadius.medium),
+        color = selectionColors.containerColor,
+        border = if (selected) {
+            BorderStroke(1.5.dp, colors.primary)
+        } else {
+            selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f))
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ThemeMiniaturePreview(
+                mode = mode,
+                accent = colors.primary,
+                outline = colors.outlineVariant,
+            )
+            Text(
+                text = when (mode) {
+                    AppTheme.SYSTEM -> "跟随系统"
+                    AppTheme.LIGHT -> "浅色纯净"
+                    AppTheme.DARK -> "深色沉浸"
+                },
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) colors.primary else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeMiniaturePreview(
+    mode: AppTheme,
+    accent: Color,
+    outline: Color,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(shape)
+            .border(0.5.dp, outline.copy(alpha = 0.55f), shape),
+    ) {
+        when (mode) {
+            AppTheme.LIGHT -> ThemeMiniatureHalf(
+                isDark = false,
+                accent = accent,
+                modifier = Modifier.fillMaxSize(),
+            )
+            AppTheme.DARK -> ThemeMiniatureHalf(
+                isDark = true,
+                accent = accent,
+                modifier = Modifier.fillMaxSize(),
+            )
+            AppTheme.SYSTEM -> Row(Modifier.fillMaxSize()) {
+                ThemeMiniatureHalf(
+                    isDark = false,
+                    accent = accent,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                Box(
+                    Modifier
+                        .width(0.5.dp)
+                        .fillMaxHeight()
+                        .background(outline.copy(alpha = 0.55f)),
+                )
+                ThemeMiniatureHalf(
+                    isDark = true,
+                    accent = accent,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeMiniatureHalf(
+    isDark: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val bg = if (isDark) Color(0xFF0E131F) else Color(0xFFF4F7FB)
+    val rail = if (isDark) Color(0xFF151C2C) else Color(0xFFE8EEF6)
+    val card = if (isDark) Color(0xFF1C2538) else Color.White
+    val line = if (isDark) Color(0xFF34425E) else Color(0xFFD5DDE9)
+    Row(
+        modifier = modifier.background(bg).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Box(
+            Modifier
+                .width(10.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(3.dp))
+                .background(rail),
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp)
+                    .size(width = 6.dp, height = 3.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.85f)),
+            )
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(3.dp))
+                .background(card)
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(0.58f)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.78f)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.9f)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(line),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.7f)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(line.copy(alpha = 0.7f)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FileListDisplaySettingsGroup(context: android.content.Context) {
+    val colors = MaterialTheme.colorScheme
+    val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()
+    val folderColor by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsStateWithLifecycle()
+    SettingsGroup("文件列表显示") {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("系统与隐藏文件", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FileVisibilityMode.entries.forEach { option ->
+                    val selected = mode == option
+                    TabletOptionTile(
+                        title = option.shortTitle,
+                        subtitle = option.shortSummary,
+                        selected = selected,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        singleLineSubtitle = true,
+                        onClick = { FileVisibilityRules.setMode(context, option) },
+                    )
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        TabletSwitchRow(
+            title = "文件夹颜色区分",
+            subtitle = "按标签与目录语义区分普通文件夹颜色",
+            checked = folderColor,
+            onCheckedChange = { FileVisibilityRules.setFolderColorEnabled(context, it) },
+        )
+    }
+}
+
+@Composable
+private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
+    val colors = MaterialTheme.colorScheme
+    val riskMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsStateWithLifecycle()
+    SettingsGroup("目录风险提示") {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("风险标识样式", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RiskDisplayMode.entries.forEach { option ->
+                    RiskOptionTile(
+                        option = option,
+                        selected = riskMode == option,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = { FileVisibilityRules.setRiskDisplayMode(context, option) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RiskOptionTile(
+    option: RiskDisplayMode,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val selectionColors = filewaySelectionColors(
+        selected = false,
+        focused = selected,
+        unselectedColor = colors.surfaceContainer.copy(alpha = 0.55f),
+    )
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(FilewayRadius.medium))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        shape = RoundedCornerShape(FilewayRadius.medium),
+        color = selectionColors.containerColor,
+        border = if (selected) {
+            BorderStroke(1.5.dp, colors.primary)
+        } else {
+            selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f))
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    option.shortTitle,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (selected) colors.primary else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (option == RiskDisplayMode.OFF) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .border(1.dp, colors.outlineVariant, CircleShape),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFF59E0B)),
+                        )
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444)),
+                        )
+                    }
+                }
+            }
+            Text(
+                option.shortSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -949,6 +1234,7 @@ private fun TabletOptionTile(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    singleLineSubtitle: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val selectionColors = filewaySelectionColors(
@@ -985,7 +1271,7 @@ private fun TabletOptionTile(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = if (singleLineSubtitle) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

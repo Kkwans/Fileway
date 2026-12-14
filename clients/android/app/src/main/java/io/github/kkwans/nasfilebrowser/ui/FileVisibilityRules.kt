@@ -21,16 +21,26 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
-internal enum class FileVisibilityMode(val title: String, val subtitle: String) {
-    FOLD("折叠显示（默认）", "默认收起系统/隐藏文件，可在列表内一键展开查看"),
-    HIDE("完全隐藏", "在文件列表中不显示，需在此设置中切换后可见"),
-    SHOW_ALL("全部显示", "直接展示所有文件与目录，不做折叠或隐藏"),
+internal enum class FileVisibilityMode(
+    val title: String,
+    val subtitle: String,
+    val shortTitle: String,
+    val shortSummary: String,
+) {
+    FOLD("折叠显示（默认）", "默认收起系统/隐藏文件，可在列表内一键展开查看", "折叠显示", "收起可展开"),
+    HIDE("完全隐藏", "在文件列表中不显示，需在此设置中切换后可见", "完全隐藏", "不显示隐藏"),
+    SHOW_ALL("全部显示", "直接展示所有文件与目录，不做折叠或隐藏", "全部显示", "展示全部项"),
 }
 
-internal enum class RiskDisplayMode(val title: String, val subtitle: String) {
-    ICON_BADGE("图标角标提示（默认）", "在文件夹图标右上角叠加黄色/红色警示圆点，不占列表空间"),
-    FOLDER_COLOR("文件夹颜色区分", "用黄色/红色直接着色风险目录图标（与角标二选一，不重复显示）"),
-    OFF("关闭风险提示", "不在文件列表中额外显示目录风险标识"),
+internal enum class RiskDisplayMode(
+    val title: String,
+    val subtitle: String,
+    val shortTitle: String,
+    val shortSummary: String,
+) {
+    ICON_BADGE("图标角标提示（默认）", "在文件夹图标右上角叠加黄色/红色警示圆点，不占列表空间", "图标角标", "角标圆点提示"),
+    FOLDER_COLOR("文件夹颜色区分", "用黄色/红色直接着色风险目录图标（与角标二选一，不重复显示）", "文件夹着色", "着色风险目录"),
+    OFF("关闭风险提示", "不在文件列表中额外显示目录风险标识", "关闭提示", "不显示标识"),
 }
 
 internal data class FilePartition<T>(val normal: List<T>, val hidden: List<T>)
