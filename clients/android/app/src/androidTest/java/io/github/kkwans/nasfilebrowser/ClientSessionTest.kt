@@ -2,6 +2,7 @@ package io.github.kkwans.nasfilebrowser
 
 import android.app.Application
 import android.util.Base64
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,7 +34,9 @@ class ClientSessionTest {
         val profileA = storage.save(ServerProfile(name = "Fixture A", address = a.url))
         val profileB = storage.save(ServerProfile(name = "Fixture B", address = b.url))
         val holder = ViewModelStore()
-        val model = withContext(Dispatchers.Main) { ClientModel(application).also { holder.put("fixture", it) } }
+        val model = withContext(Dispatchers.Main) {
+            ViewModelProvider(holder, ViewModelProvider.AndroidViewModelFactory(application))["fixture", ClientModel::class.java]
+        }
         suspend fun waitReady(profile: ServerProfile, path: String = "/") = withTimeout(15_000) {
             model.state.first { it.connected && !it.busy && it.profile?.id == profile.id && it.path == path }
         }

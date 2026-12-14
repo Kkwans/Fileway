@@ -2,6 +2,7 @@ package io.github.kkwans.nasfilebrowser
 
 import android.app.Application
 import android.util.Base64
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,7 +47,9 @@ class ClientSearchTest {
             h.main { disconnect() }
             val holder = ViewModelStore()
             val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-            val fresh = withContext(Dispatchers.Main) { ClientModel(app).also { holder.put("layout-restart", it) } }
+            val fresh = withContext(Dispatchers.Main) {
+                ViewModelProvider(holder, ViewModelProvider.AndroidViewModelFactory(app))["layout-restart", ClientModel::class.java]
+            }
             try {
                 withContext(Dispatchers.Main) { fresh.selectProfile(profile); fresh.connectDraft(profile.name, h.fixture.url, BackendKind.NAS, "one", "fixture-only", "direct") }
                 withTimeout(10_000) { fresh.state.first { it.connected && !it.busy } }
@@ -162,7 +165,9 @@ class ClientSearchTest {
         private val store = ProfileStore(ClientDatabase.get(app), CredentialVault(app))
         private val holder = ViewModelStore()
         val fixture = Fixture()
-        val model = runBlocking(Dispatchers.Main) { ClientModel(app).also { holder.put("search", it) } }
+        val model = runBlocking(Dispatchers.Main) {
+            ViewModelProvider(holder, ViewModelProvider.AndroidViewModelFactory(app))["search", ClientModel::class.java]
+        }
         private var profile: ServerProfile? = null
         suspend fun main(action: ClientModel.() -> Unit) = withContext(Dispatchers.Main) { model.action() }
         suspend fun connect() {

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.widget.FrameLayout
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -92,8 +93,9 @@ class DownloadResumeProgressTest {
             source.close()
             val pending = AtomicInteger()
             val actual = main {
-                ClientModel(context.applicationContext as Application).also {
-                    holder.put("owned-resume", it)
+                ViewModelProvider(holder, ViewModelProvider.AndroidViewModelFactory(context.applicationContext as Application))[
+                    "owned-resume", ClientModel::class.java
+                ].also {
                     it.selectProfile(profile) // Cancels automatic restore before it can bind a real account.
                     it.foreground(true)
                 }
