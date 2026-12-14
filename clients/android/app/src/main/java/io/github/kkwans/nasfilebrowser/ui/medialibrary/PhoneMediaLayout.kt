@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -295,19 +297,31 @@ private val suppressBodyStatusIcons: (Any, Boolean?) -> Unit = { _, _ -> }
 @Composable
 private fun PhoneMediaBottomNavigation(selected: String, onSelect: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
+    val barSurface = if (isLight) colors.surface else Color(0xFF14161C)
+    val topHairline = if (isLight) colors.outlineVariant.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
     Surface(
-        color = colors.background,
+        color = barSurface,
         tonalElevation = 0.dp,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
+            HorizontalDivider(thickness = 0.5.dp, color = topHairline)
             Row(
-                modifier = Modifier.fillMaxWidth().height(54.dp),
+                modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 mediaDestinations.forEach { destination ->
                     val isSelected = destination.id == selected
-                    val tint = if (isSelected) colors.primary else colors.onSurfaceVariant
+                    val tint = animateColorAsState(
+                        targetValue = if (isSelected) colors.primary else colors.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "bottomNavTint",
+                    ).value
+                    val pillBg = animateColorAsState(
+                        targetValue = if (isSelected) colors.primary.copy(alpha = if (isLight) 0.11f else 0.16f) else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "bottomNavPill",
+                    ).value
                     val interaction = remember { MutableInteractionSource() }
                     Column(
                         modifier = Modifier
@@ -321,14 +335,23 @@ private fun PhoneMediaBottomNavigation(selected: String, onSelect: (String) -> U
                                 onClick = { onSelect(destination.id) },
                             ),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
-                        FilewayIcon(
-                            if (isSelected) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon,
-                            null,
-                            Modifier.size(21.dp),
-                            tint = tint,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(PhoneMediaRadius.pill))
+                                .background(pillBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FilewayIcon(
+                                if (isSelected) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon,
+                                null,
+                                Modifier.size(20.dp),
+                                tint = tint,
+                            )
+                        }
                         Text(
                             text = destination.label,
                             style = PhoneMediaType.badge.copy(

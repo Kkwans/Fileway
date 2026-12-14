@@ -1,10 +1,19 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -79,10 +88,11 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
         val detailToneScope = rememberCoroutineScope()
         var detailHeroTone by remember(state.id) { mutableStateOf<Color?>(null) }
         val animatedDetailTone by androidx.compose.animation.animateColorAsState(
-            targetValue = detailHeroTone ?: MaterialTheme.colorScheme.background,
-            animationSpec = androidx.compose.animation.core.tween(380),
+            targetValue = detailHeroTone ?: PhoneMediaInk.defaultHeroTone,
+            animationSpec = tween(380),
             label = "detailHeroTone",
         )
+        val detailHazeState = rememberHazeState()
         BoxWithConstraints(modifier.fillMaxSize()) {
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val isTabletCinematic = maxWidth >= 600.dp && maxHeight >= 480.dp
@@ -93,25 +103,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 MaterialTheme.colorScheme.background
             }
             Box(Modifier.matchParentSize().background(canvas))
-            if (!isTabletCinematic && detailHeroTone != null) {
-                Box(
-                    Modifier.fillMaxWidth().height(360.dp).background(
-                        Brush.verticalGradient(
-                            0.0f to animatedDetailTone.copy(alpha = if (isLightCanvas) 0.22f else 0.36f),
-                            0.65f to animatedDetailTone.copy(alpha = if (isLightCanvas) 0.06f else 0.10f),
-                            1.0f to Color.Transparent,
-                        ),
-                    ),
-                )
-            }
             val split = false
             val workWidth = maxWidth
             val heroHeight = if (isTabletCinematic) {
                 if (maxWidth >= 840.dp && maxWidth > maxHeight) (maxHeight * .65f).coerceIn(380.dp, 620.dp)
                 else (maxHeight * 0.56f).coerceIn(360.dp, 500.dp)
             } else if (state.backdrop != null) {
-                (workWidth * 1.12f).coerceAtMost(maxHeight * .72f).coerceAtLeast(240.dp)
-            } else if (state.poster != null) 252.dp else 180.dp
+                (maxHeight * 0.48f).coerceIn(300.dp, 440.dp)
+            } else if (state.poster != null) 300.dp else 180.dp
             val activeWorkScroll = listState
             val collapseThreshold = with(LocalDensity.current) { (heroHeight * .55f).roundToPx() }
             val collapsed by remember(activeWorkScroll, collapseThreshold) { derivedStateOf {
@@ -131,6 +130,22 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val inset = if (isTabletCinematic) 32.dp else PhoneMediaSpace.gutterPhone
             val columns = ((maxWidth - inset * 2) / (56.dp * font)).toInt().coerceIn(1, 6)
 
+            val showFullSkeleton = state.loading && state.title == "正在加载" && state.backdrop == null && state.poster == null
+            Crossfade(
+                targetState = showFullSkeleton,
+                animationSpec = tween(240),
+                label = "detailSkeletonCrossfade",
+                modifier = Modifier.fillMaxSize(),
+            ) { isSkeleton ->
+            if (isSkeleton) {
+                DetailContentSkeleton(
+                    isTabletCinematic = isTabletCinematic,
+                    heroHeight = heroHeight,
+                    inset = inset,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+            Box(Modifier.fillMaxSize()) {
             fun LazyListScope.workItems() {
                 item(key = "hero") {
                     if (isTabletCinematic) {
@@ -162,6 +177,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                             fullTitle = fullTitle,
                             onFullTitle = { fullTitle = !fullTitle },
                             tabletCard = false,
+                            tone = animatedDetailTone,
                             onArtworkBitmap = { bmp ->
                                 if (detailHeroTone == null) {
                                     detailToneScope.launch {
@@ -175,7 +191,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                 }
                 if (state.loading) item(key = "loading") {
-                    DetailContentSkeleton(Modifier.padding(horizontal = inset))
+                    PhoneDetailLoading("正在加载详情…", Modifier.padding(horizontal = inset))
                 }
                 state.problem?.let { issue -> item(key = "problem") { MediaProblemCard(issue,
                     { onAction(PhoneMediaAction.Retry("detail")) }, Modifier.padding(horizontal = inset)) } }
@@ -307,13 +323,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     contentItems()
                 }
-            } else LazyColumn(Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter), state = listState,
+            } else LazyColumn(Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter).hazeSource(detailHazeState), state = listState,
                 contentPadding = PaddingValues(bottom = if (state.canPlay) 88.dp else 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) { workItems(); contentItems() }
 
             DetailAppBar(state, if (split) true else collapsed, menu, { menu = it }, onAction,
-                imageLoader, Modifier.fillMaxWidth(), overArtwork = !split && workWidth == maxWidth && (state.backdrop != null || isTabletCinematic) && !collapsed,
+                imageLoader, Modifier.fillMaxWidth(), overArtwork = !split && workWidth == this@BoxWithConstraints.maxWidth && (state.backdrop != null || isTabletCinematic) && !collapsed,
                 collapsedCanvas = canvas,
+                hazeState = detailHazeState,
                 onTechnical = { technicalOpen = true },
                 onRatings = if (display.showRatings && state.ratings.isNotEmpty()) ({ ratingsOpen = true }) else null)
             if (!split && stickyPlayback && state.canPlay) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -322,6 +339,9 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
                     DetailPlayback(state, onAction, Modifier.padding(horizontal = inset, vertical = 8.dp), showProblem = false)
                 }
+            }
+            }
+            }
             }
             if (episodesOpen) PhoneMediaEpisodePicker(state, imageLoader, onAction,
                 grid = episodesGrid, onGrid = { onAction(PhoneMediaAction.SetEpisodeNumbers(it)) }, anchor = episodeAnchor,
@@ -490,29 +510,83 @@ private fun DetailInfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun DetailContentSkeleton(modifier: Modifier = Modifier) {
-    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "detailSkeleton")
-    val alpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.72f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-        label = "detailSkeletonAlpha",
-    )
-    val tone = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp)).background(tone))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth(0.32f).height(16.dp).clip(RoundedCornerShape(6.dp)).background(tone))
-            Box(Modifier.fillMaxWidth().height(13.dp).clip(RoundedCornerShape(6.dp)).background(tone))
-            Box(Modifier.fillMaxWidth(0.86f).height(13.dp).clip(RoundedCornerShape(6.dp)).background(tone))
-            Box(Modifier.fillMaxWidth(0.62f).height(13.dp).clip(RoundedCornerShape(6.dp)).background(tone))
+private fun DetailContentSkeleton(
+    isTabletCinematic: Boolean,
+    heroHeight: Dp,
+    inset: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val shimmer = rememberMediaShimmerBrush()
+    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val fgBar = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(heroHeight).background(shimmer)) {
+            Column(
+                modifier = Modifier
+                    .align(if (isTabletCinematic) Alignment.BottomStart else Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = inset, vertical = 22.dp),
+                horizontalAlignment = if (isTabletCinematic) Alignment.Start else Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.width(if (isTabletCinematic) 260.dp else 188.dp).height(30.dp).clip(RoundedCornerShape(8.dp)).background(fgBar))
+                Box(Modifier.width(if (isTabletCinematic) 180.dp else 140.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(fgBar))
+                if (isTabletCinematic) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repeat(3) { Box(Modifier.width(68.dp).height(26.dp).clip(CircleShape).background(fgBar)) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(184.dp).height(48.dp).clip(RoundedCornerShape(12.dp)).background(fgBar))
+                        repeat(2) { Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(fgBar)) }
+                    }
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            repeat(2) {
-                Box(Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(tone))
+        if (!isTabletCinematic) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = inset),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            ) {
+                repeat(3) { Box(Modifier.width(74.dp).height(28.dp).clip(CircleShape).background(shimmer)) }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = inset),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(12.dp)).background(shimmer))
+                repeat(2) { Box(Modifier.size(48.dp).clip(CircleShape).background(shimmer)) }
+            }
+        }
+        Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(0.30f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+            Box(Modifier.fillMaxWidth().height(13.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+            Box(Modifier.fillMaxWidth(0.92f).height(13.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+            Box(Modifier.fillMaxWidth(0.68f).height(13.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.padding(horizontal = inset).width(96.dp).height(18.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+            Row(Modifier.padding(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(4) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(62.dp).clip(CircleShape).background(shimmer))
+                        Box(Modifier.width(48.dp).height(11.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
+                    }
+                }
+            }
+        }
+        Column(Modifier.padding(horizontal = inset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.width(72.dp).height(18.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(2) {
+                    Box(Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(shimmer))
+                }
             }
         }
     }
@@ -647,7 +721,8 @@ private fun TabletCinematicDetailHero(
                 imageLoader,
                 Modifier.fillMaxSize(),
                 framed = false,
-                alignment = BiasAlignment(0f, -0.22f),
+                alignment = BiasAlignment(0f, -0.20f),
+                maxDecodePx = 1440,
                 onBitmapLoaded = onArtworkBitmap,
             )
         } else {
@@ -871,6 +946,7 @@ private fun DetailHero(
     fullTitle: Boolean,
     onFullTitle: () -> Unit,
     tabletCard: Boolean = false,
+    tone: Color = PhoneMediaInk.defaultHeroTone,
     onArtworkBitmap: (android.graphics.Bitmap) -> Unit = {},
 ) {
     val canvas = MaterialTheme.colorScheme.background
@@ -924,29 +1000,52 @@ private fun DetailHero(
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(heroHeight)) {
             if (state.backdrop != null) {
-                MediaImage(state.backdrop, imageLoader, Modifier.fillMaxSize(), framed = false, onBitmapLoaded = onArtworkBitmap)
+                MediaImage(
+                    state.backdrop,
+                    imageLoader,
+                    Modifier.fillMaxSize(),
+                    framed = false,
+                    alignment = BiasAlignment(0f, -0.20f),
+                    maxDecodePx = 1440,
+                    onBitmapLoaded = onArtworkBitmap,
+                )
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    0.00f to Color.Black.copy(alpha = .34f),
+                    0.00f to Color.Black.copy(alpha = 0.38f),
                     0.24f to Color.Transparent,
-                    0.48f to Color.Transparent,
-                    0.64f to canvas.copy(alpha = .24f),
-                    0.78f to canvas.copy(alpha = .62f),
-                    0.90f to canvas.copy(alpha = .90f),
-                    1.00f to canvas,
+                    0.46f to Color.Transparent,
+                    0.66f to tone.copy(alpha = 0.48f),
+                    0.84f to tone.copy(alpha = 0.86f),
+                    1.00f to tone.copy(alpha = 0.96f),
                 )))
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(38.dp)
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to canvas.copy(alpha = 0.52f), 1f to canvas))
+                )
             } else if (state.poster != null) {
-                MediaImage(state.poster, imageLoader, Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
-                    .width(96.dp).aspectRatio(2f / 3f), onBitmapLoaded = onArtworkBitmap)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0.0f to tone.copy(alpha = 0.55f),
+                    0.65f to tone.copy(alpha = 0.18f),
+                    1.0f to canvas,
+                )))
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 68.dp).width(114.dp).aspectRatio(2f / 3f),
+                    shape = RoundedCornerShape(PhoneMediaRadius.card),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)),
+                ) {
+                    MediaImage(state.poster, imageLoader, Modifier.fillMaxSize(), framed = false, maxDecodePx = 540, onBitmapLoaded = onArtworkBitmap)
+                }
             }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = inset, vertical = 4.dp),
+            val titleColor = if (state.backdrop != null) Color.White else MaterialTheme.colorScheme.onBackground
+            val subtitleColor = if (state.backdrop != null) Color.White.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = inset, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 var overflows by remember(state.title) { mutableStateOf(false) }
                 if (state.titleArtwork != null) MediaImage(state.titleArtwork, imageLoader,
                     Modifier.fillMaxWidth(if (state.isSeries) .4f else .68f).height(96.dp),
                     description = state.title, framed = false, scale = androidx.compose.ui.layout.ContentScale.Fit,
-                    fallback = { Text(state.title, style = PhoneDetailType.title, modifier = Modifier.semantics { heading() }) })
+                    fallback = { Text(state.title, style = PhoneDetailType.title, color = titleColor, modifier = Modifier.semantics { heading() }) })
                 else {
-                    Text(state.title, style = PhoneDetailType.title, color = MaterialTheme.colorScheme.onBackground,
+                    Text(state.title, style = PhoneDetailType.title, color = titleColor,
                         maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.semantics { heading() }.then(if (overflows || fullTitle)
@@ -954,11 +1053,11 @@ private fun DetailHero(
                         onTextLayout = { if (!fullTitle) overflows = it.hasVisualOverflow })
                 }
                 state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
-                    Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(it, style = PhoneDetailType.metadata, color = subtitleColor)
                 }
             }
         }
-        if (state.metadata.isNotBlank()) Text(state.metadata, style = phoneMediaTextStyle(15, 24),
+        if (state.metadata.isNotBlank()) Text(state.metadata, style = phoneMediaTextStyle(14, 21, FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.padding(horizontal = inset, vertical = 4.dp))
     }
@@ -968,17 +1067,33 @@ private fun DetailHero(
 private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu: Boolean, onMenu: (Boolean) -> Unit,
     onAction: (PhoneMediaAction) -> Unit, imageLoader: ImageLoader, modifier: Modifier, overArtwork: Boolean,
     collapsedCanvas: Color = MaterialTheme.colorScheme.background,
+    hazeState: HazeState? = null,
     onTechnical: (() -> Unit)? = null, onRatings: (() -> Unit)? = null) {
-    val topScrim = if (!collapsed && overArtwork) {
-        Modifier.background(
+    val isLight = collapsedCanvas.luminance() > 0.5f
+    val collapsedStyle = remember(collapsedCanvas, isLight) {
+        val tint = collapsedCanvas.copy(alpha = if (isLight) 0.84f else 0.78f)
+        val fallback = collapsedCanvas.copy(alpha = 0.94f)
+        HazeBlurStyle {
+            blurRadius(26.dp)
+            noiseFactor(if (isLight) 0.02f else 0.03f)
+            backgroundColor(fallback)
+            colorEffects(listOf(HazeColorEffect.tint(tint)))
+            fallbackColorEffect(HazeColorEffect.tint(fallback))
+        }
+    }
+    val topBarBg = when {
+        collapsed && hazeState != null -> Modifier.hazeBlur(HazeInput.Sources(hazeState), collapsedStyle)
+        collapsed -> Modifier.background(collapsedCanvas)
+        overArtwork -> Modifier.background(
             Brush.verticalGradient(
                 0f to Color.Black.copy(alpha = 0.46f),
                 0.7f to Color.Black.copy(alpha = 0.16f),
                 1f to Color.Transparent,
             ),
         )
-    } else Modifier.background(if (collapsed) collapsedCanvas else Color.Transparent)
-    Column(modifier.then(topScrim).statusBarsPadding()) {
+        else -> Modifier
+    }
+    Column(modifier.then(topBarBg).statusBarsPadding()) {
         if (collapsed) {
             FilewayTopAppBar(state.title, leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回",
                 onLeadingClick = { onAction(PhoneMediaAction.Back) }, actions = {
@@ -988,15 +1103,28 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
         } else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val ink = if (overArtwork) Color.White else MaterialTheme.colorScheme.onBackground
-            val buttonBg = if (overArtwork) Color.Black.copy(alpha = 0.46f) else Color.Transparent
-            val buttonBorder = if (overArtwork) androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)) else null
+            val buttonBg = PhoneMediaInk.glassTint(onDarkBackdrop = overArtwork)
+            val buttonBorder = androidx.compose.foundation.BorderStroke(0.5.dp, PhoneMediaInk.glassBorder(onDarkBackdrop = overArtwork))
+            val pillGlassStyle = remember(overArtwork, isLight) {
+                val tint = if (overArtwork) Color.Black.copy(alpha = 0.36f) else if (isLight) Color.White.copy(alpha = 0.76f) else Color(0xFF1F2228).copy(alpha = 0.72f)
+                val fallback = if (overArtwork) Color.Black.copy(alpha = 0.48f) else tint
+                HazeBlurStyle {
+                    blurRadius(20.dp)
+                    backgroundColor(fallback)
+                    colorEffects(listOf(HazeColorEffect.tint(tint)))
+                    fallbackColorEffect(HazeColorEffect.tint(fallback))
+                }
+            }
+            val pillGlassModifier = if (hazeState != null) {
+                Modifier.clip(CircleShape).hazeBlur(HazeInput.Sources(hazeState), pillGlassStyle).border(buttonBorder, CircleShape)
+            } else Modifier
             CompositionLocalProvider(LocalContentColor provides ink) {
                 Surface(
                     onClick = { onAction(PhoneMediaAction.Back) },
-                    modifier = Modifier.size(40.dp),
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    color = buttonBg,
-                    border = buttonBorder,
+                    modifier = Modifier.size(40.dp).then(pillGlassModifier),
+                    shape = CircleShape,
+                    color = if (hazeState != null) Color.Transparent else buttonBg,
+                    border = if (hazeState != null) null else buttonBorder,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(20.dp), tint = ink)
@@ -1005,10 +1133,10 @@ private fun DetailAppBar(state: PhoneMediaDetailState, collapsed: Boolean, menu:
                 Spacer(Modifier.weight(1f))
                 Surface(
                     onClick = { onMenu(true) },
-                    modifier = Modifier.size(40.dp),
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    color = buttonBg,
-                    border = buttonBorder,
+                    modifier = Modifier.size(40.dp).then(pillGlassModifier),
+                    shape = CircleShape,
+                    color = if (hazeState != null) Color.Transparent else buttonBg,
+                    border = if (hazeState != null) null else buttonBorder,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多操作", Modifier.size(20.dp), tint = ink)
@@ -1219,6 +1347,7 @@ private fun CreditColumn(credit: MediaCredit, loader: ImageLoader, onClick: (() 
                     Modifier.fillMaxSize().clip(CircleShape),
                     person = true,
                     alignment = BiasAlignment(0f, -0.20f),
+                    maxDecodePx = 360,
                 )
             }
             Text(
@@ -1388,7 +1517,7 @@ private fun EpisodeRow(episode: MediaEpisode, loader: ImageLoader, onAction: (Ph
             val stack = maxWidth < 300.dp || LocalDensity.current.fontScale > 1.3f
             val artwork: @Composable (Modifier) -> Unit = { imageModifier ->
                 Box(imageModifier.clip(MaterialTheme.shapes.medium)) {
-                    MediaImage(episode.image, loader, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    MediaImage(episode.image, loader, Modifier.fillMaxWidth().aspectRatio(16f / 9f), maxDecodePx = 720)
                     MediaProgress(episode.progress, Modifier.align(Alignment.BottomCenter))
                 }
             }

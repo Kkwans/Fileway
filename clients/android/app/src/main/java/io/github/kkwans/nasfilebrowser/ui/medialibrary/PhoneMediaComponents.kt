@@ -40,6 +40,8 @@ import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.request.crossfade
+import coil3.size.Precision
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
@@ -56,7 +58,11 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.filewayTextStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal data class MediaArtworkBinding(val session: SessionContext, val repository: MediaLibraryRepository)
@@ -98,6 +104,7 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
 @Composable internal fun MediaImage(artwork: MediaArtwork?, loader: ImageLoader, modifier: Modifier,
     description: String? = null, person: Boolean = false, framed: Boolean = true,
     scale: ContentScale = ContentScale.Crop, alignment: Alignment = Alignment.Center,
+    maxDecodePx: Int = 960,
     fallback: (@Composable () -> Unit)? = null,
     onBitmapLoaded: ((android.graphics.Bitmap) -> Unit)? = null) {
     val binding = LocalMediaArtworkBinding.current
@@ -108,49 +115,61 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
         val owner = binding ?: return@remember null
         artwork?.catalog?.let { owner.repository.artworkEndpoint(it) } ?: artwork?.endpoint
     }
-    val cacheKey = remember(resolvedEndpoint, binding, needSoftwareBitmap) {
+    val baseDiskKey = remember(resolvedEndpoint, binding) {
         val owner = binding ?: return@remember null
         val endpoint = resolvedEndpoint ?: return@remember null
-        val suffix = if (needSoftwareBitmap) "|sw" else ""
-        "media-artwork|${owner.session.owner}|$endpoint$suffix"
+        "media-artwork|${owner.session.owner}|$endpoint"
     }
-    val memoryCachedRequest = remember(cacheKey, loader, needSoftwareBitmap, artwork?.request) {
-        if (artwork?.request != null || cacheKey == null) return@remember null
-        if (loader.memoryCache?.get(MemoryCache.Key(cacheKey)) != null) {
-            ImageRequest.Builder(context).data(cacheKey)
-                .memoryCacheKey(cacheKey)
+    val memoryKey = remember(baseDiskKey, needSoftwareBitmap) {
+        baseDiskKey?.let { if (needSoftwareBitmap) "$it|sw" else it }
+    }
+    val memoryCachedRequest = remember(memoryKey, loader, needSoftwareBitmap, artwork?.request, maxDecodePx) {
+        if (artwork?.request != null || memoryKey == null) return@remember null
+        if (loader.memoryCache?.get(MemoryCache.Key(memoryKey)) != null) {
+            ImageRequest.Builder(context).data(memoryKey)
+                .memoryCacheKey(memoryKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.DISABLED)
+                .size(maxDecodePx, maxDecodePx)
+                .precision(Precision.INEXACT)
+                .crossfade(false)
                 .apply { if (needSoftwareBitmap) allowHardware(false) }
                 .build()
         } else null
     }
-    var leasedRequest by remember(cacheKey, binding, needSoftwareBitmap) { mutableStateOf<ImageRequest?>(null) }
-    var leaseFailed by remember(cacheKey, binding) { mutableStateOf(false) }
-    LaunchedEffect(cacheKey, resolvedEndpoint, binding, needSoftwareBitmap, memoryCachedRequest) {
+    var leasedRequest by remember(baseDiskKey, memoryKey, binding, needSoftwareBitmap, maxDecodePx) { mutableStateOf<ImageRequest?>(null) }
+    var leaseFailed by remember(baseDiskKey, binding) { mutableStateOf(false) }
+    LaunchedEffect(baseDiskKey, memoryKey, resolvedEndpoint, binding, needSoftwareBitmap, memoryCachedRequest, maxDecodePx) {
         if (artwork?.request != null || memoryCachedRequest != null) return@LaunchedEffect
         val owner = binding ?: return@LaunchedEffect
         val endpoint = resolvedEndpoint ?: return@LaunchedEffect
-        val key = cacheKey ?: return@LaunchedEffect
+        val diskKey = baseDiskKey ?: return@LaunchedEffect
+        val memKey = memoryKey ?: return@LaunchedEffect
         var lease: PreviewLease? = null
         var snapshot: DiskCache.Snapshot? = null
         try {
-            snapshot = withContext(Dispatchers.IO) { runCatching { loader.diskCache?.openSnapshot(key) }.getOrNull() }
+            snapshot = withContext(Dispatchers.IO) { runCatching { loader.diskCache?.openSnapshot(diskKey) }.getOrNull() }
             if (snapshot != null) {
                 leasedRequest = ImageRequest.Builder(context).data(snapshot.data.toFile())
-                    .memoryCacheKey(key)
+                    .memoryCacheKey(memKey)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.DISABLED)
+                    .size(maxDecodePx, maxDecodePx)
+                    .precision(Precision.INEXACT)
+                    .crossfade(220)
                     .apply { if (needSoftwareBitmap) allowHardware(false) }
                     .build()
                 awaitCancellation()
             }
             lease = owner.session.api.assetLease(endpoint)
             leasedRequest = ImageRequest.Builder(context).data(lease.url)
-                .memoryCacheKey(key)
-                .diskCacheKey(key)
+                .memoryCacheKey(memKey)
+                .diskCacheKey(diskKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
+                .size(maxDecodePx, maxDecodePx)
+                .precision(Precision.INEXACT)
+                .crossfade(220)
                 .apply { if (needSoftwareBitmap) allowHardware(false) }
                 .build()
             awaitCancellation()
@@ -330,11 +349,11 @@ internal fun phoneMediaGridSpec(width: Dp, fontScale: Float = 1f): PhoneMediaGri
     val shape = MaterialTheme.shapes.medium
     Box(modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(Brush.linearGradient(listOf(
         colors.surfaceContainerHighest, colors.surfaceContainer, colors.surfaceContainerLow)))) {
-        if (item.backdrop != null) {
-            MediaImage(item.backdrop, loader, Modifier.fillMaxSize())
-        } else {
-            item.poster?.let { MediaImage(it, loader, Modifier.align(Alignment.CenterEnd)
-                .fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp)) }
+    if (item.backdrop != null) {
+        MediaImage(item.backdrop, loader, Modifier.fillMaxSize(), maxDecodePx = 960)
+    } else {
+        item.poster?.let { MediaImage(it, loader, Modifier.align(Alignment.CenterEnd)
+            .fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp), maxDecodePx = 540) }
             if (item.poster == null) Box(Modifier.align(Alignment.CenterEnd).padding(18.dp).size(48.dp)
                 .background(colors.surface.copy(alpha = .52f), CircleShape), contentAlignment = Alignment.Center) {
                 FilewayIcon(Art.drawable.fileway_ic_play_arrow, null, Modifier.size(26.dp), tint = colors.onSurfaceVariant.copy(alpha = .58f))
@@ -389,13 +408,14 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
             Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(posterShape)
                 .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), posterShape),
         ) {
-            MediaImage(
-                item.poster,
-                loader,
-                Modifier.fillMaxSize(),
-                framed = false,
-                fallback = { UnidentifiedPosterArt(item.title, item.subtitle) },
-            )
+        MediaImage(
+            item.poster,
+            loader,
+            Modifier.fillMaxSize(),
+            framed = false,
+            maxDecodePx = 540,
+            fallback = { UnidentifiedPosterArt(item.title, item.subtitle) },
+        )
             item.primaryRating?.takeIf { showRating }?.let { rating ->
                 Box(
                     Modifier
@@ -536,6 +556,57 @@ internal fun phoneMediaShouldLoadMore(lastVisibleIndex: Int, itemCount: Int, has
     loading: Boolean, problem: Boolean = false): Boolean =
     hasMore && !loading && !problem && itemCount > 0 && lastVisibleIndex >= 0 &&
         lastVisibleIndex >= itemCount - 7
+
+/** Low-priority silent prefetcher for uncached poster/backdrop artworks (concurrency <= 3). */
+internal suspend fun prefetchMediaArtworks(
+    context: android.content.Context,
+    artworks: List<MediaArtwork?>,
+    loader: ImageLoader,
+    binding: MediaArtworkBinding,
+    maxCount: Int = 12,
+    maxDecodePx: Int = 540,
+) {
+    val targets = artworks.asSequence()
+        .mapNotNull { art -> art?.catalog?.let { binding.repository.artworkEndpoint(it) } ?: art?.endpoint }
+        .distinct()
+        .take(maxCount)
+        .toList()
+    if (targets.isEmpty()) return
+    val semaphore = Semaphore(3)
+    withContext(Dispatchers.IO) {
+        coroutineScope {
+            targets.forEach { endpoint ->
+                launch {
+                    semaphore.withPermit {
+                        val diskKey = "media-artwork|${binding.session.owner}|$endpoint"
+                        if (loader.memoryCache?.get(MemoryCache.Key(diskKey)) != null) return@withPermit
+                        val onDisk = runCatching { loader.diskCache?.openSnapshot(diskKey)?.use { true } == true }.getOrDefault(false)
+                        if (onDisk) return@withPermit
+                        var lease: PreviewLease? = null
+                        try {
+                            lease = binding.session.api.assetLease(endpoint)
+                            val request = ImageRequest.Builder(context)
+                                .data(lease.url)
+                                .memoryCacheKey(diskKey)
+                                .diskCacheKey(diskKey)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .size(maxDecodePx, maxDecodePx)
+                                .precision(Precision.INEXACT)
+                                .build()
+                            loader.execute(request)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                        } finally {
+                            runCatching { lease?.release() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable internal fun PhoneMediaGridLoadMore(state: LazyGridState, hasMore: Boolean, loading: Boolean,
     problem: Boolean, enabled: Boolean = true, onLoadMore: () -> Unit) {
