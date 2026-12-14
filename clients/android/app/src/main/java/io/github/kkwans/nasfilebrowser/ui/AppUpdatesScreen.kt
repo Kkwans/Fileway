@@ -58,10 +58,19 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
         modifier = modifier.fillMaxWidth().semantics { contentDescription = "应用更新内容" },
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        UpdateVersionSummary(state)
         FilewaySettingsCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                UpdateVersionComparisonRow(state)
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.45f))
                 UpdateStatusBlock(state = state, select = updates::select)
+                if (update == null && state.error == null && state.status.isEmpty()) {
+                    Text(
+                        if (state.phase == UpdatePhase.CURRENT) "已是最新版本，暂无待安装更新。点击下方按钮可重新核对最新发行说明。"
+                        else "点击下方「检查更新」获取最新发行说明与历史版本更新日志。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
                 UpdateActionButtonsBlock(
                     state = state,
                     check = updates::check,
@@ -93,18 +102,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
             }
             details.releases.forEach { release ->
                 ReleaseNotesCard(release)
-            }
-        } else {
-            FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("当前版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        if (state.phase == UpdatePhase.CURRENT) "已是最新版本，暂无待安装更新。点击上方「检查更新」可重新核对最新发行说明。"
-                        else "点击上方「检查更新」获取最新发行说明与历史版本更新日志。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
             }
         }
         Text(
@@ -458,6 +455,14 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 
 /** One balanced comparison replaces the loose title/version/channel stack. */
 @Composable private fun UpdateVersionSummary(state: UpdateState) {
+    FilewaySettingsCard(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().padding(16.dp)) {
+            UpdateVersionComparisonRow(state)
+        }
+    }
+}
+
+@Composable private fun UpdateVersionComparisonRow(state: UpdateState) {
     val colors = MaterialTheme.colorScheme
     val update = state.update
     val pending = state.phase in setOf(UpdatePhase.RESTORING, UpdatePhase.CHECKING, UpdatePhase.VERIFYING)
@@ -474,25 +479,40 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
         UpdatePhase.READY -> "等待安装"
         UpdatePhase.FAILED -> "更新未完成"
     }
-    FilewaySettingsCard(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("当前版本", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Text(BuildConfig.VERSION_NAME.substringBefore('-'), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
-                Text(if (BuildConfig.VERSION_NAME.contains("preview")) "预览版" else "正式版", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            }
-            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                if (showPending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else FilewayIcon(if (state.phase == UpdatePhase.CURRENT) R.drawable.ic_check else R.drawable.ic_arrow_forward, null,
-                    Modifier.size(22.dp), tint = colors.onSurfaceVariant)
-            }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
-                Text(update?.release?.displayVersion ?: if (state.phase == UpdatePhase.CURRENT) BuildConfig.VERSION_NAME.substringBefore('-') else "—",
-                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), color = if (update != null) colors.primary else colors.onSurface, textAlign = TextAlign.End)
-                if (update != null) Text("${if (update.release.preview) "预览版" else "正式版"} · ${readableSize(update.asset.size)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant, textAlign = TextAlign.End)
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("当前版本", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Text(BuildConfig.VERSION_NAME.substringBefore('-'), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+            Text(if (BuildConfig.VERSION_NAME.contains("preview")) "预览版" else "正式版", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            if (showPending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else FilewayIcon(
+                if (state.phase == UpdatePhase.CURRENT) R.drawable.ic_check else R.drawable.ic_arrow_forward,
+                null,
+                Modifier.size(22.dp),
+                tint = if (state.phase == UpdatePhase.CURRENT) colors.primary else colors.onSurfaceVariant,
+            )
+        }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
+            Text(
+                update?.release?.displayVersion ?: if (state.phase == UpdatePhase.CURRENT) BuildConfig.VERSION_NAME.substringBefore('-') else "—",
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                color = if (update != null) colors.primary else colors.onSurface,
+                textAlign = TextAlign.End,
+            )
+            if (update != null) {
+                Text(
+                    "${if (update.release.preview) "预览版" else "正式版"} · ${readableSize(update.asset.size)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                )
             }
         }
     }

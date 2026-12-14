@@ -1,6 +1,12 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -15,29 +21,42 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.Image as CoilImage
+import coil3.compose.asPainter
+import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.FileLayout
 import io.github.kkwans.nasfilebrowser.app.FileCategory
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
+import io.github.kkwans.nasfilebrowser.app.mediaKey
 import io.github.kkwans.nasfilebrowser.app.mediaKind
 import io.github.kkwans.nasfilebrowser.app.MediaKind
 import io.github.kkwans.nasfilebrowser.data.CompactGridSize
+import io.github.kkwans.nasfilebrowser.data.PreviewLease
 import io.github.kkwans.nasfilebrowser.data.collectionPath
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 
 /** Shared file card for directory and verified search results. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -83,7 +102,17 @@ import java.util.Locale
                 remoteArtwork(modifier, if (layout == FileLayout.UNBOUNDED) ContentScale.Fit else ContentScale.Crop,
                     layout == FileLayout.UNBOUNDED)
             }
-        } else if (model != null && file.mediaKind() in setOf(MediaKind.IMAGE, MediaKind.VIDEO)) {
+        } else if (model != null && file.mediaKind() == MediaKind.VIDEO) {
+            MaterialTheme(colorScheme = colors) {
+                QuietVideoThumbnail(
+                    model = model,
+                    file = file,
+                    modifier = modifier,
+                    contentScale = if (layout == FileLayout.UNBOUNDED) ContentScale.Fit else ContentScale.Crop,
+                    naturalAspect = layout == FileLayout.UNBOUNDED,
+                )
+            }
+        } else if (model != null && file.mediaKind() == MediaKind.IMAGE) {
             // Preview failures are signalled by the existing lease component; black media remains media.
             MaterialTheme(colorScheme = colors) {
                 MediaThumbnail(model, file, modifier,
@@ -220,6 +249,135 @@ import java.util.Locale
 }
 
 private fun fileArtworkIcon(file: ResourceRef): Int = fileArtworkIcon(file.name, file.directory, file.type)
+
+@Composable
+private fun QuietVideoThumbnail(
+    model: ClientModel,
+    file: ResourceRef,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    naturalAspect: Boolean,
+) {
+    if (file.path.startsWith("device-file:")) {
+        val localFile = remember(file.path) { java.io.File(file.path.removePrefix("device-file:")) }
+        LocalVideoThumbnail(localFile, modifier.fileThumbnailFrame(), contentScale)
+        return
+    }
+    val client by model.state.collectAsStateWithLifecycle()
+    val cache by model.cache.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val aspects = LocalNaturalPreviewAspects.current
+    val previewKey = model.thumbnailKey(file)
+    val cacheKey = previewKey + "/contain"
+    val loader = model.previewImageLoader
+    key(cache.revision, client.previewScope, file.mediaKey, file.size, file.modified) {
+        var decoded by remember { mutableStateOf<CoilImage?>(loader.memoryCache?.get(MemoryCache.Key(cacheKey))?.image) }
+        var failed by remember { mutableStateOf(false) }
+        var aspect by remember {
+            mutableFloatStateOf(
+                decoded?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
+                    ?: model.cache.previewAspect(previewKey)
+                    ?: aspects?.get(previewKey)
+                    ?: if (file.previewWidth > 0 && file.previewHeight > 0) file.previewWidth.toFloat() / file.previewHeight else 16f / 9f,
+            )
+        }
+        LaunchedEffect(Unit) {
+            if (decoded != null) return@LaunchedEffect
+            var owned: PreviewLease? = null
+            try {
+                if (client.previewScope.isEmpty() && file.downloadId.isEmpty()) {
+                    failed = true
+                    return@LaunchedEffect
+                }
+                owned = model.thumbnailPreview(file)
+                val request = ImageRequest.Builder(context).data(owned.url).size(512, 512)
+                    .memoryCacheKey(cacheKey).diskCacheKey(cacheKey)
+                    .diskCachePolicy(if (cache.settings.thumbnailMB == 0L || model.isTemporaryContent(file)) CachePolicy.DISABLED else CachePolicy.ENABLED)
+                    .build()
+                val loaded = (loader.execute(request) as? SuccessResult)?.image
+                if (loaded == null || loaded.width <= 0 || loaded.height <= 0) {
+                    failed = true
+                } else {
+                    val ratio = loaded.width.toFloat() / loaded.height
+                    model.cache.rememberPreviewAspect(previewKey, ratio)
+                    aspects?.put(previewKey, ratio)
+                    aspect = ratio
+                    decoded = loaded
+                    failed = false
+                }
+                awaitCancellation()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                runCatching { owned?.release() }
+            }
+        }
+        val frame = if (naturalAspect) modifier.aspectRatio(aspect.coerceIn(.2f, 5f)) else modifier
+        BoxWithConstraints(
+            frame.fileThumbnailFrame().semantics {
+                contentDescription = "${file.name} 预览"
+                stateDescription = if (decoded != null) "预览已加载" else if (failed) "暂无预览" else "预览加载中"
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            val colors = MaterialTheme.colorScheme
+            val compact = minOf(maxWidth, maxHeight) < 48.dp
+            val image = decoded
+            if (image != null) {
+                Image(image.asPainter(context), null, Modifier.fillMaxSize(), contentScale = contentScale)
+            } else {
+                val shimmerAlpha = if (!failed) {
+                    val transition = rememberInfiniteTransition(label = "video_thumb_shimmer")
+                    transition.animateFloat(
+                        initialValue = 0.03f,
+                        targetValue = 0.11f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1500),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "video_thumb_shimmer_alpha",
+                    ).value
+                } else {
+                    0f
+                }
+                if (shimmerAlpha > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        colors.onSurface.copy(alpha = shimmerAlpha * 0.4f),
+                                        colors.onSurface.copy(alpha = shimmerAlpha),
+                                        colors.onSurface.copy(alpha = shimmerAlpha * 0.4f),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surface.copy(alpha = 0.65f),
+                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                ) {
+                    Box(
+                        modifier = Modifier.size(if (compact) 26.dp else 36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FilewayIcon(
+                            R.drawable.ic_video,
+                            null,
+                            Modifier.size(if (compact) 14.dp else 18.dp),
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.62f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 private fun semanticFolderColor(name: String, fallback: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color {
     val n = name.lowercase(Locale.ROOT)

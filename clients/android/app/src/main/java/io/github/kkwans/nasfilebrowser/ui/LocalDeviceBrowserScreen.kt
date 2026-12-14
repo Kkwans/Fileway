@@ -1644,8 +1644,12 @@ private fun LocalDeviceInspectorPane(
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val directoryTitle = when (currentPath.trimEnd('/')) {
+                        "/storage/emulated/0", "" -> "本机内部存储"
+                        else -> File(currentPath).name.ifBlank { "本机内部存储" }
+                    }
                     Text(
-                        File(currentPath).name.ifBlank { "本机存储" },
+                        directoryTitle,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

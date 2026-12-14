@@ -47,6 +47,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -601,34 +602,37 @@ fun FilewayOrderStepButtons(
 ) {
     val colors = FilewayTheme.colors
     val light = colors.surface.luminance() > 0.5f
-    val containerColor = if (light) colors.surface.copy(alpha = 0.72f) else colors.surfaceContainerLow.copy(alpha = 0.50f)
-    val borderColor = colors.outlineVariant.copy(alpha = if (light) 0.42f else 0.34f)
-    val disabledBorderColor = colors.outlineVariant.copy(alpha = if (light) 0.18f else 0.14f)
+    val activeContainer = colors.surfaceContainerHighest.copy(alpha = if (light) 0.72f else 0.58f)
+    val disabledContainer = if (light) colors.surfaceContainerLow.copy(alpha = 0.36f) else Color.Transparent
+    val activeBorder = colors.outlineVariant.copy(alpha = if (light) 0.78f else 0.52f)
+    val disabledBorder = colors.outlineVariant.copy(alpha = if (light) 0.22f else 0.14f)
+    val activeTint = colors.onSurface.copy(alpha = if (light) 0.88f else 0.90f)
+    val disabledTint = colors.onSurfaceVariant.copy(alpha = 0.24f)
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         OrderStepSegment(
             icon = R.drawable.media_ic_caret_up,
             contentDescription = "上移$itemTitle",
             enabled = canMoveUp,
             onClick = onMoveUp,
-            activeTint = colors.onSurfaceVariant,
-            disabledTint = colors.onSurfaceVariant.copy(alpha = 0.28f),
-            containerColor = if (canMoveUp) containerColor else Color.Transparent,
-            borderColor = if (canMoveUp) borderColor else disabledBorderColor,
+            activeTint = activeTint,
+            disabledTint = disabledTint,
+            containerColor = if (canMoveUp) activeContainer else disabledContainer,
+            borderColor = if (canMoveUp) activeBorder else disabledBorder,
         )
         OrderStepSegment(
             icon = R.drawable.media_ic_caret_down,
             contentDescription = "下移$itemTitle",
             enabled = canMoveDown,
             onClick = onMoveDown,
-            activeTint = colors.onSurfaceVariant,
-            disabledTint = colors.onSurfaceVariant.copy(alpha = 0.28f),
-            containerColor = if (canMoveDown) containerColor else Color.Transparent,
-            borderColor = if (canMoveDown) borderColor else disabledBorderColor,
+            activeTint = activeTint,
+            disabledTint = disabledTint,
+            containerColor = if (canMoveDown) activeContainer else disabledContainer,
+            borderColor = if (canMoveDown) activeBorder else disabledBorder,
         )
     }
 }
@@ -653,7 +657,7 @@ private fun OrderStepSegment(
     )
     Surface(
         modifier = Modifier
-            .size(26.dp)
+            .size(28.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
             .clickable(
@@ -673,7 +677,7 @@ private fun OrderStepSegment(
             FilewayIcon(
                 icon,
                 null,
-                Modifier.size(14.dp),
+                Modifier.size(15.dp),
                 tint = if (enabled) activeTint else disabledTint,
             )
         }
@@ -748,5 +752,78 @@ fun FilewaySettingsCard(
                 .padding(contentPadding),
             content = content,
         )
+    }
+}
+
+/** Borderless grouped option row for seamless placement inside [FilewaySettingsCard]. */
+@Composable
+internal fun FilewayGroupedOptionRow(
+    title: String,
+    subtitle: String? = null,
+    selected: Boolean,
+    enabled: Boolean = true,
+    showDivider: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = FilewayTheme.colors
+    val light = colors.surface.luminance() > 0.5f
+    val emphasis = if (enabled) 1f else 0.38f
+    val selectedBackground = if (selected) {
+        colors.primary.copy(alpha = if (light) 0.08f else 0.14f)
+    } else {
+        Color.Transparent
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(selectedBackground)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = FilewaySpace.target)
+                .padding(horizontal = FilewaySpace.page, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = (if (selected) colors.primary else colors.onSurface).copy(alpha = emphasis),
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = FilewayTheme.text.metadata,
+                        color = colors.onSurfaceVariant.copy(alpha = emphasis),
+                    )
+                }
+            }
+            if (selected) {
+                FilewayIcon(
+                    R.drawable.art_check,
+                    null,
+                    Modifier.size(18.dp).clearAndSetSemantics {},
+                    tint = colors.primary.copy(alpha = emphasis),
+                )
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = FilewaySpace.page),
+                thickness = 0.5.dp,
+                color = colors.outlineVariant.copy(alpha = if (light) 0.52f else 0.36f),
+            )
+        }
     }
 }

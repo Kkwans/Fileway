@@ -39,6 +39,7 @@ import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.ClientDestination
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.destination
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayGroupedOptionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
@@ -159,7 +160,7 @@ import kotlinx.coroutines.launch
                     add(
                         "体验与存储" to listOf(
                             Triple("appearance", "外观与平板布局", R.drawable.ic_theme_system),
-                            Triple("playback_cache", "播放与本机缓存", R.drawable.ic_storage),
+                            Triple("playback_cache", "播放与本机缓存", R.drawable.ic_pip),
                         )
                     )
                     add(
@@ -181,8 +182,7 @@ import kotlinx.coroutines.launch
                 listPane = {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
-                        color = if (lightSidebar) sidebarColors.surfaceContainerLow.copy(alpha = 0.72f)
-                        else sidebarColors.surfaceContainer.copy(alpha = 0.45f),
+                        color = if (lightSidebar) Color(0xFFF1F4F9) else Color(0xFF101521),
                     ) {
                         LazyColumn(
                             Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
@@ -587,48 +587,45 @@ private fun ModernFileVisibilitySettingsSection() {
     val folderColor by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsState()
     val riskMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsState()
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             "内置规则匹配以 . 或 # 开头的文件与常见系统目录（@eaDir、Thumbs.db 等），同时适用于远程服务器与本机文件。",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
         )
-        Column(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FileVisibilityMode.entries.forEach { option ->
-                FilewaySelectionRow(
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.48f))
+        Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
+            FileVisibilityMode.entries.forEachIndexed { index, option ->
+                FilewayGroupedOptionRow(
                     title = option.title,
                     subtitle = option.subtitle,
                     selected = mode == option,
+                    showDivider = index < FileVisibilityMode.entries.lastIndex,
                     onClick = { FileVisibilityRules.setMode(context, option) },
                 )
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.outlineVariant.copy(alpha = 0.55f))
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
         Text(
             "目录风险标识样式（与网页端一致：中风险黄色，高风险红色）",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             style = MaterialTheme.typography.labelMedium,
             color = colors.onSurfaceVariant,
         )
-        Column(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RiskDisplayMode.entries.forEach { option ->
-                FilewaySelectionRow(
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.40f))
+        Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
+            RiskDisplayMode.entries.forEachIndexed { index, option ->
+                FilewayGroupedOptionRow(
                     title = option.title,
                     subtitle = option.subtitle,
                     selected = riskMode == option,
+                    showDivider = index < RiskDisplayMode.entries.lastIndex,
                     onClick = { FileVisibilityRules.setRiskDisplayMode(context, option) },
                 )
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.outlineVariant.copy(alpha = 0.55f))
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -638,7 +635,7 @@ private fun ModernFileVisibilitySettingsSection() {
                     onValueChange = { FileVisibilityRules.setFolderColorEnabled(context, it) },
                 )
                 .heightIn(min = 54.dp)
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

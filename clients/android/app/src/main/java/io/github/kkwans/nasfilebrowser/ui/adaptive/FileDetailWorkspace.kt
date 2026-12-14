@@ -1066,21 +1066,31 @@ private fun DirectoryOverviewPane(
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    FilewaySettingsCard(
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(14.dp),
                     ) {
                         if (overview.quickActions.size == 1) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                OverviewActionTile(
-                                    action = overview.quickActions.first(),
-                                    modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth(),
-                                )
+                            Box(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val action = overview.quickActions.first()
+                                FilewayOutlinedButton(
+                                    onClick = action.onClick,
+                                    enabled = action.enabled,
+                                    modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth().heightIn(min = 46.dp),
+                                ) {
+                                    FilewayIcon(action.icon, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         } else {
                             Column(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 overview.quickActions.chunked(2).forEach { rowActions ->
@@ -1089,10 +1099,15 @@ private fun DirectoryOverviewPane(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         rowActions.forEach { action ->
-                                            OverviewActionTile(
-                                                action = action,
-                                                modifier = Modifier.weight(1f),
-                                            )
+                                            FilewayOutlinedButton(
+                                                onClick = action.onClick,
+                                                enabled = action.enabled,
+                                                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                                            ) {
+                                                FilewayIcon(action.icon, null, Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
                                         if (rowActions.size == 1) {
                                             Spacer(Modifier.weight(1f))
@@ -1126,59 +1141,6 @@ private fun DirectoryOverviewPane(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun OverviewActionTile(
-    action: TabletQuickAction,
-    modifier: Modifier = Modifier,
-) {
-    val colors = FilewayTheme.colors
-    val light = colors.background.luminance() > 0.5f
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && action.enabled) 0.975f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "overviewActionScale",
-    )
-    val containerColor = if (light) colors.surfaceContainerLow else colors.surfaceContainerHigh
-    val borderStroke = BorderStroke(
-        width = if (light) 0.75.dp else 0.5.dp,
-        color = if (light) colors.outlineVariant.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.08f),
-    )
-    val iconTint = if (action.enabled) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.38f)
-    val textColor = if (action.enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.38f)
-    Surface(
-        onClick = action.onClick,
-        enabled = action.enabled,
-        interactionSource = interactionSource,
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        border = borderStroke,
-        shadowElevation = if (light) 0.5.dp else 0.dp,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            FilewayIcon(action.icon, null, Modifier.size(18.dp), tint = iconTint)
-            Text(
-                action.label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
