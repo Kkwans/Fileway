@@ -63,6 +63,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.ui.ClientTheme
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayDarkCanvasOwner
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.readableSize
@@ -766,6 +768,20 @@ internal fun PhoneMediaRoute(
     }
     val activeFont = if (display.useStandardFont) standardPhoneMediaFont() else androidx.compose.ui.text.font.FontFamily.Default
     val mediaHazeState = rememberHazeState()
+    val mediaThemeMode by MediaThemePreference.observe(appContext).collectAsStateWithLifecycle()
+    val globalDark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
+    val resolvedMediaDark = when (mediaThemeMode) {
+        MediaCenterThemeMode.FOLLOW_GLOBAL -> globalDark
+        MediaCenterThemeMode.DARK -> true
+        MediaCenterThemeMode.LIGHT -> false
+    }
+    val registerDarkCanvas = LocalFilewayDarkCanvasOwner.current
+    val mediaCanvasOwner = remember { Any() }
+    DisposableEffect(registerDarkCanvas, mediaCanvasOwner, resolvedMediaDark) {
+        registerDarkCanvas(mediaCanvasOwner, resolvedMediaDark)
+        onDispose { registerDarkCanvas(mediaCanvasOwner, false) }
+    }
+    ClientTheme(darkTheme = resolvedMediaDark) {
     CompositionLocalProvider(
         LocalMediaArtworkBinding provides binding,
         LocalPhoneMediaFont provides activeFont,
@@ -785,9 +801,9 @@ internal fun PhoneMediaRoute(
         Box(Modifier.fillMaxSize().hazeSource(mediaHazeState).background(MaterialTheme.colorScheme.background)) {
         val safe = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
         val settingsSafe = Modifier.fillMaxSize().background(settingsCanvas).statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
-        val subpage = safe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
-        val settingsSubpage = settingsSafe.navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
-        val detailCanvas = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding().consumeWindowInsets(WindowInsets.navigationBars)
+        val subpage = safe
+        val settingsSubpage = settingsSafe
+        val detailCanvas = Modifier.fillMaxSize()
 
         // Keep the root Media Center hub mounted underneath overlays so returning is 0ms with preserved scroll state.
         CompositionLocalProvider(LocalFilewayPageActive provides !hasSubpageOverlay) {
@@ -1114,6 +1130,7 @@ internal fun PhoneMediaRoute(
         SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp,
             vertical = if (navigation.current == null && !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) 80.dp else 12.dp))
         } }
+    }
     }
 }
 

@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -320,6 +323,7 @@ internal fun PhoneMediaSearch(
                     PhoneMediaGridLoadMore(gridState, more, busy, issue != null, enabled = searched) {
                         onAction(PhoneMediaAction.LoadMoreSearch)
                     }
+                    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(gridColumns),
                         state = gridState,
@@ -328,7 +332,7 @@ internal fun PhoneMediaSearch(
                             start = pageInset,
                             end = pageInset,
                             top = FilewaySpace.content,
-                            bottom = FilewaySpace.section,
+                            bottom = 24.dp + navBottom,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
                         verticalArrangement = Arrangement.spacedBy(if (mode == MediaSearchMode.WORKS) FilewaySpace.page else 12.dp),

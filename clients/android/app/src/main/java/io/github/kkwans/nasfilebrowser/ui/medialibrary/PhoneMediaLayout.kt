@@ -272,9 +272,7 @@ internal fun PhoneMediaNavigationLayout(
             PhoneMediaTopNavigation(selected, onSelect, onExit, showSourceSwitcher, activeSource, onSelectSource)
         }
         val bodyInsets = when {
-            integrated -> Modifier.navigationBarsPadding()
-            topNavigation -> Modifier.consumeWindowInsets(WindowInsets.statusBars).navigationBarsPadding()
-            !showChrome -> Modifier.navigationBarsPadding()
+            topNavigation && !integrated -> Modifier.consumeWindowInsets(WindowInsets.statusBars)
             else -> Modifier
         }
         // Keep one composition slot when opening an embedded detail or rotating.

@@ -181,8 +181,9 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
             }
         }
     }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     @Composable fun entries(entries: List<DownloadRecord>) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp + navBottom), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             episodeItems(entries, showBanner = true)
         }
     }
@@ -304,7 +305,7 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
             @Composable fun WorksListPane(paneModifier: Modifier) {
                 LazyColumn(
                     modifier = paneModifier,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navBottom),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (works.isEmpty()) item {
@@ -586,28 +587,55 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
         Column(Modifier.fillMaxWidth().then(interaction).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy)
+                val thumbColors = MaterialTheme.colorScheme
+                val isLightThumb = thumbColors.background.luminance() > 0.5f
+                val playableThumb = item.complete || item.downloaded > 0
                 Box(
                     Modifier.size(84.dp, 52.dp).clip(RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (poster != null) {
                         AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
-                    } else {
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f)))
                         Box(
-                            Modifier.fillMaxSize().background(
-                                androidx.compose.ui.graphics.Brush.linearGradient(
-                                    listOf(Color(0xFF28354E), Color(0xFF151D2E)),
-                                ),
+                            Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PhoneMediaIcon(
+                                if (playableThumb) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
+                                null,
+                                Modifier.size(13.dp).then(if (playableThumb) Modifier.offset(x = 0.5.dp) else Modifier),
+                                tint = Color.White.copy(alpha = 0.92f),
+                            )
+                        }
+                    } else {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isLightThumb) thumbColors.surfaceContainerHigh else thumbColors.surfaceContainerHighest,
+                            border = BorderStroke(
+                                0.5.dp,
+                                thumbColors.outlineVariant.copy(alpha = if (isLightThumb) 0.55f else 0.35f),
                             ),
-                        )
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape).background(
+                                        if (playableThumb) thumbColors.primary.copy(alpha = if (isLightThumb) 0.12f else 0.18f)
+                                        else thumbColors.onSurface.copy(alpha = 0.08f),
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PhoneMediaIcon(
+                                        if (playableThumb) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
+                                        null,
+                                        Modifier.size(14.dp).then(if (playableThumb) Modifier.offset(x = 0.5.dp) else Modifier),
+                                        tint = if (playableThumb) thumbColors.primary else thumbColors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
-                    PhoneMediaIcon(
-                        if (item.complete || item.downloaded > 0) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
-                        null,
-                        Modifier.size(18.dp).then(if (item.complete || item.downloaded > 0) Modifier.offset(x = 1.dp) else Modifier),
-                        tint = Color.White.copy(alpha = 0.94f),
-                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -23,6 +23,42 @@ internal enum class PhoneMediaServiceSource(val label: String, val fullLabel: St
     UGREEN("绿联云", "绿联云影视中心"),
 }
 
+internal enum class MediaCenterThemeMode(val label: String, val summary: String) {
+    FOLLOW_GLOBAL("跟随全局", "与软件主题保持一致"),
+    DARK("深色沉浸", "始终呈现影院暗调"),
+    LIGHT("浅色画廊", "始终呈现清透浅底"),
+}
+
+internal object MediaThemePreference {
+    private const val PREF_FILE = "phone_media_theme_preferences"
+    private const val KEY_MODE = "media_center_theme_mode"
+    private val lock = Any()
+    @Volatile private var flow: MutableStateFlow<MediaCenterThemeMode>? = null
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+
+    private fun readMode(context: Context): MediaCenterThemeMode {
+        val raw = prefs(context).getString(KEY_MODE, null)
+        return MediaCenterThemeMode.entries.firstOrNull { it.name == raw }
+            ?: MediaCenterThemeMode.FOLLOW_GLOBAL
+    }
+
+    private fun ensureFlow(context: Context): MutableStateFlow<MediaCenterThemeMode> {
+        flow?.let { return it }
+        return synchronized(lock) {
+            flow ?: MutableStateFlow(readMode(context)).also { flow = it }
+        }
+    }
+
+    fun observe(context: Context): StateFlow<MediaCenterThemeMode> = ensureFlow(context).asStateFlow()
+
+    fun set(context: Context, mode: MediaCenterThemeMode) {
+        prefs(context).edit().putString(KEY_MODE, mode.name).apply()
+        ensureFlow(context).value = mode
+    }
+}
+
 internal enum class PhoneMediaHomeSection(val label: String) {
     FEATURED("精选"),
     CONTINUE("继续观看"),

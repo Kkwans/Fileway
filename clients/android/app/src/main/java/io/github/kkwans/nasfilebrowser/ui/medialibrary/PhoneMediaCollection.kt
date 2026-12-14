@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayDarkCanvasOwner
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySpace
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
@@ -210,6 +212,7 @@ internal fun PhoneMediaCollectionGrid(
         val boxWidth = maxWidth
         val grid = phoneMediaGridSpec(boxWidth)
         val gridState = rememberLazyGridState()
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
             onAction(PhoneMediaAction.LoadMore("collection-hub"))
         }
@@ -221,7 +224,7 @@ internal fun PhoneMediaCollectionGrid(
                 start = grid.pageInset,
                 end = grid.pageInset,
                 top = FilewaySpace.content,
-                bottom = FilewaySpace.section,
+                bottom = 24.dp + navBottom,
             ),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -299,6 +302,12 @@ internal fun PhoneMediaCollectionWorks(
     val statusOwner = remember { Any() }
     SideEffect { statusIcons(statusOwner, true) }
     DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
+    val registerDarkCanvas = LocalFilewayDarkCanvasOwner.current
+    val canvasOwner = remember { Any() }
+    DisposableEffect(registerDarkCanvas, canvasOwner) {
+        registerDarkCanvas(canvasOwner, true)
+        onDispose { registerDarkCanvas(canvasOwner, false) }
+    }
 
     MaterialTheme(colorScheme = darkScheme) {
         CompositionLocalProvider(LocalContentColor provides darkScheme.onBackground) {
@@ -307,6 +316,7 @@ internal fun PhoneMediaCollectionWorks(
                 val grid = phoneMediaGridSpec(boxWidth)
                 val gridState = rememberLazyGridState()
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val heroHeight = (maxHeight * 0.50f).coerceIn(280.dp, 460.dp)
                 PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
                     onAction(PhoneMediaAction.LoadMore("collection-works"))
@@ -319,7 +329,7 @@ internal fun PhoneMediaCollectionWorks(
                         start = grid.pageInset,
                         end = grid.pageInset,
                         top = 0.dp,
-                        bottom = FilewaySpace.section,
+                        bottom = 24.dp + navBottom,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
                     verticalArrangement = Arrangement.spacedBy(FilewaySpace.page),

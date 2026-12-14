@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,12 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRole
@@ -99,6 +102,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
     BackHandler(enabled = !wide && selected != null) { selectedName = "" }
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val hubCanvas = if (isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val useRail = LocalFilewayWindowLayout.current.useNavigationRail
     Column(Modifier.fillMaxSize().background(hubCanvas).imePadding()) {
         if (!useRail || (!wide && selected != null)) {
@@ -130,7 +134,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                 listPane = {
                     Column(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navBottom),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         FilewaySettingsCard(modifier = Modifier.fillMaxWidth()) {
@@ -180,7 +184,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                             savedStates.SaveableStateProvider(page.name) {
                                 Column(
                                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                                        .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 24.dp + navBottom),
                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     SettingsPageContent(page, preferences, libraries, managed, onMembers, onScanHistory, showTitle = true)
@@ -194,7 +198,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 if (selected == null) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp + navBottom), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         // Personal Hub Overview & Primary Shortcuts (My Favorites, My Downloads, Watch Stats)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -229,7 +233,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                     }
                 } else savedStates.SaveableStateProvider(selected.name) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp + navBottom), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         SettingsPageContent(selected, preferences, libraries, managed, onMembers, onScanHistory, showTitle = false)
                     }
                 }
@@ -405,6 +409,9 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
             }
         }
         SettingsPage.HOME -> {
+            SettingsSection("外观与显示") {
+                MediaThemeModeSegmentedRow()
+            }
             SettingsSection("轮播图") {
                 SettingsSwitch("自动切换", value.carouselAutoAdvance, "操作时和后台会暂停") { enabled ->
                     change { it.copy(carouselAutoAdvance = enabled) }
@@ -581,6 +588,71 @@ private fun ProfileShortcutButton(label: String, icon: Int, modifier: Modifier =
         ) {
             PhoneMediaIcon(icon, null, Modifier.size(18.dp), tint = colors.primary)
             Text(label, style = PhoneMediaType.action, color = colors.primary, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun MediaThemeModeSegmentedRow() {
+    val context = LocalContext.current
+    val mode by MediaThemePreference.observe(context).collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("影视中心主题", style = PhoneMediaType.body, color = colors.onSurface)
+                Text(mode.summary, style = PhoneMediaType.secondary, color = colors.onSurfaceVariant)
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.55f else 0.35f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                MediaCenterThemeMode.entries.forEach { option ->
+                    val selected = option == mode
+                    Surface(
+                        onClick = { MediaThemePreference.set(context, option) },
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (selected) {
+                            if (isLight) colors.surface else colors.primary.copy(alpha = 0.22f)
+                        } else {
+                            Color.Transparent
+                        },
+                        shadowElevation = if (selected && isLight) 1.dp else 0.dp,
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            Text(
+                                option.label,
+                                style = PhoneMediaType.secondary.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (selected) {
+                                    if (isLight) colors.onSurface else colors.primary
+                                } else {
+                                    colors.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

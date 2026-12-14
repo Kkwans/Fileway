@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayDarkCanvasOwner
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.data.MediaTechnicalFormatter
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
@@ -123,7 +124,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 statusIcons(statusOwner, true)
             }
             DisposableEffect(statusIcons, statusOwner) { onDispose { statusIcons(statusOwner, null) } }
+            val registerDarkCanvas = LocalFilewayDarkCanvasOwner.current
+            val canvasOwner = remember { Any() }
+            DisposableEffect(registerDarkCanvas, canvasOwner) {
+                registerDarkCanvas(canvasOwner, true)
+                onDispose { registerDarkCanvas(canvasOwner, false) }
+            }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val inset = if (isTabletCinematic) 32.dp else PhoneMediaSpace.gutterPhone
             val columns = ((maxWidth - inset * 2) / (56.dp * font)).toInt().coerceIn(1, 6)
 
@@ -332,14 +340,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
 
             if (split) Row(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.width(workWidth).fillMaxHeight(), state = workScroll,
-                    contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { workItems() }
+                    contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp + navBottom), verticalArrangement = Arrangement.spacedBy(18.dp)) { workItems() }
                 VerticalDivider(Modifier.padding(top = 64.dp + statusTop), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState,
-                    contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp + navBottom), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     contentItems()
                 }
             } else LazyColumn(Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter).hazeSource(detailHazeState), state = listState,
-                contentPadding = PaddingValues(bottom = if (state.canPlay) 88.dp else 24.dp),
+                contentPadding = PaddingValues(bottom = (if (state.canPlay) 88.dp else 24.dp) + navBottom),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) { workItems(); contentItems() }
 
             DetailAppBar(state, if (split) true else collapsed, menu, { menu = it }, onAction,
@@ -350,7 +358,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 onRatings = if (display.showRatings && state.ratings.isNotEmpty()) ({ ratingsOpen = true }) else null)
             if (!split && stickyPlayback && state.canPlay) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 color = canvas, tonalElevation = 0.dp) {
-                Column {
+                Column(Modifier.navigationBarsPadding()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
                     DetailPlayback(state, onAction, Modifier.padding(horizontal = inset, vertical = 8.dp), showProblem = false)
                 }
@@ -461,25 +469,23 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 }
             }
             val play: @Composable (Modifier) -> Unit = { actionModifier ->
-                Button({ onAction(PhoneMediaAction.Play(state.id)) }, actionModifier.heightIn(min = 50.dp),
-                    enabled = state.canPlay && !state.busy, shape = RoundedCornerShape(PhoneMediaRadius.card),
-                    contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 13.dp, bottom = 13.dp)) {
-                    FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(22.dp).offset(x = 1.5.dp)); Spacer(Modifier.width(8.dp))
-                    Text(state.playLabel, style = phoneMediaTextStyle(16, 22, androidx.compose.ui.text.font.FontWeight.SemiBold))
-                }
+                DetailPlayPrimaryButton(
+                    label = formatDetailPlayButtonLabel(state.playLabel, state.resumeProgress),
+                    progress = state.resumeProgress,
+                    enabled = state.canPlay && !state.busy,
+                    onClick = { onAction(PhoneMediaAction.Play(state.id)) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.24f),
+                    progressColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = actionModifier.height(50.dp),
+                )
             }
             if (largeText) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 play(Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), content = states)
             } else Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                 states(); play(Modifier.weight(1f))
-            }
-        }
-        state.resumeProgress?.takeIf { it > 0f && it < 1f }?.let { progress ->
-            Text(listOfNotNull(state.resumeLabel, "${(progress * 100).toInt()}%").joinToString("  "),
-                style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary))
             }
         }
         if (!state.canPlay && !state.loading && state.problem == null) Text("暂无可播放片源", style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -886,18 +892,20 @@ private fun TabletCinematicDetailHero(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
-                    onClick = { onAction(PhoneMediaAction.Play(state.id)) },
+                DetailPlayPrimaryButton(
+                    label = formatDetailPlayButtonLabel(state.playLabel, state.resumeProgress),
+                    progress = state.resumeProgress,
                     enabled = state.canPlay && !state.busy,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF141519)),
-                    shape = RoundedCornerShape(12.dp),
+                    onClick = { onAction(PhoneMediaAction.Play(state.id)) },
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF141519),
+                    trackColor = Color(0xFF141519).copy(alpha = 0.14f),
+                    progressColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.height(48.dp).widthIn(min = 184.dp),
-                    contentPadding = PaddingValues(start = 18.dp, end = 22.dp),
-                ) {
-                    FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(20.dp).offset(x = 1.5.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(state.playLabel, style = phoneMediaTextStyle(15, 20, FontWeight.SemiBold))
-                }
+                    horizontalPadding = 20.dp,
+                    iconSize = 20.dp,
+                    textStyle = phoneMediaTextStyle(15, 20, FontWeight.SemiBold),
+                )
                 if (state.canHandoff) {
                     FilledTonalButton(
                         onClick = { onAction(PhoneMediaAction.Handoff(state.id)) },
@@ -939,17 +947,58 @@ private fun TabletCinematicDetailHero(
                     }
                 }
             }
-            state.resumeProgress?.takeIf { it > 0f && it < 1f }?.let { progress ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.width(184.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.28f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary))
-                    }
-                    Text(
-                        listOfNotNull(state.resumeLabel, "${(progress * 100).toInt()}%").joinToString(" · "),
-                        style = phoneMediaTextStyle(12, 16, FontWeight.Medium),
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                }
+        }
+    }
+}
+
+private fun formatDetailPlayButtonLabel(playLabel: String, resumeProgress: Float?): String {
+    val progress = resumeProgress?.takeIf { it > 0f && it < 1f } ?: return playLabel
+    return if ("·" in playLabel) playLabel else "$playLabel · ${(progress * 100).toInt()}%"
+}
+
+@Composable
+private fun DetailPlayPrimaryButton(
+    label: String,
+    progress: Float?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    trackColor: Color,
+    progressColor: Color,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 18.dp,
+    iconSize: Dp = 21.dp,
+    textStyle: androidx.compose.ui.text.TextStyle = phoneMediaTextStyle(16, 22, FontWeight.SemiBold),
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val clampedProgress = progress?.takeIf { it > 0f && it < 1f }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        color = if (enabled) containerColor else containerColor.copy(alpha = 0.42f),
+        contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.56f),
+        modifier = modifier.clip(shape),
+    ) {
+        Box(Modifier.fillMaxHeight().clip(shape)) {
+            Row(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                FilewayIcon(
+                    R.drawable.media_ic_play_fill,
+                    null,
+                    Modifier.size(iconSize).offset(x = 1.dp),
+                    tint = if (enabled) contentColor else contentColor.copy(alpha = 0.56f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(label, style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (clampedProgress != null) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(trackColor))
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(clampedProgress).height(3.dp).background(progressColor))
             }
         }
     }
@@ -1409,12 +1458,13 @@ internal fun PhoneMediaCredits(title: String, credits: List<MediaCredit>, loadin
             }
         }
         Column(Modifier.fillMaxSize()) {
+            val creditsNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             FilewayTopAppBar("演职人员", subtitle = title.takeIf { it.isNotBlank() },
                 leadingIcon = Art.drawable.fileway_ic_arrow_back, leadingDescription = "返回", onLeadingClick = onBack)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = pageInset, end = pageInset, top = 8.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(start = pageInset, end = pageInset, top = 8.dp, bottom = 32.dp + creditsNavBottom),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (credits.isNotEmpty()) {

@@ -196,8 +196,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             }
             val navigation = LocalMediaLandscapeNavigation.current
             val featuredFirst = state.display.homeSectionOrder.firstOrNull(state.display::isHomeSectionVisible) == PhoneMediaHomeSection.FEATURED
-            val immersive = navigation != null && hasHeroSection && state.problem == null && featuredFirst
-            val isPhoneImmersive = navigation == null && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst
+            val immersive = !isLightTheme && navigation != null && hasHeroSection && state.problem == null && featuredFirst
+            val isPhoneImmersive = !isLightTheme && navigation == null && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst
             val overDarkHero = (immersive || isPhoneImmersive) && scrollCollapse < 0.52f
             val statusIcons = LocalFilewayLightStatusIconsOwner.current
             val statusOwner = remember { Any() }
@@ -223,11 +223,15 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 canvas.copy(alpha = 0.96f)
             }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navBottom = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact) 0.dp
+                else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val canvasWidth = maxWidth
             val shortLandscape = maxHeight < 480.dp
+            val lightGalleryHero = isLightTheme && page == PhoneMediaPage.HOME && hasHeroSection && featuredFirst && !shortLandscape
             val heroHeight = when {
                 immersive -> (maxHeight * 0.61f).coerceIn(336.dp, 560.dp)
                 isPhoneImmersive -> (maxHeight * 0.56f).coerceIn(350.dp, 500.dp)
+                lightGalleryHero -> (maxHeight * 0.54f).coerceIn(if (maxWidth >= 600.dp) 320.dp else 280.dp, if (maxWidth >= 600.dp) 520.dp else 460.dp)
                 shortLandscape -> 168.dp
                 maxWidth >= 840.dp -> (maxHeight * 0.44f).coerceIn(260.dp, 380.dp)
                 maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(220.dp, 310.dp)
@@ -426,11 +430,16 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     )
                 } else {
                 val edgeToEdgeHero = immersive || isPhoneImmersive
+                val horizontalInset = if (page == PhoneMediaPage.HOME && isLightTheme) {
+                    if (canvasWidth >= 600.dp) 24.dp else 16.dp
+                } else {
+                    spec.pageInset
+                }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(swipeTabsModifier)) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                     modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
-                    contentPadding = PaddingValues(start = spec.pageInset, end = spec.pageInset,
-                        top = if (edgeToEdgeHero) 0.dp else if (page == PhoneMediaPage.HOME) 8.dp else 14.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = horizontalInset, end = horizontalInset,
+                        top = if (edgeToEdgeHero) 0.dp else if (page == PhoneMediaPage.HOME) 10.dp else 14.dp, bottom = 24.dp + navBottom),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
@@ -469,6 +478,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                                     onAction = onAction,
                                                 )
                                                 state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
+                                                if (!edgeToEdgeHero && isLightTheme) {
+                                                    Spacer(Modifier.height(6.dp))
+                                                }
                                             }
                                         }
                                     }
@@ -797,7 +809,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     }
     val edgeToEdge = immersive || phoneImmersive
     val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val heroShape = RoundedCornerShape(if (edgeToEdge) 0.dp else 22.dp)
+    val heroShape = RoundedCornerShape(if (edgeToEdge) 0.dp else 24.dp)
     val deepCinemaBlue = Color(0xFF0B1220)
     val blendedTone = lerp(deepCinemaBlue, tone, 0.52f)
     val darkNightCanvas = Color(0xFF0B101B)
@@ -809,10 +821,10 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
         Modifier
     } else {
         Modifier.shadow(
-            elevation = 8.dp,
+            elevation = if (isLightTheme) 16.dp else 8.dp,
             shape = heroShape,
-            ambientColor = Color.Black.copy(alpha = 0.12f),
-            spotColor = Color.Black.copy(alpha = 0.16f),
+            ambientColor = tone.copy(alpha = if (isLightTheme) 0.28f else 0.16f),
+            spotColor = tone.copy(alpha = if (isLightTheme) 0.36f else 0.20f),
         )
     }
     Box(Modifier.fillMaxWidth().then(cardShadowModifier).clip(heroShape)) {
@@ -846,8 +858,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         )
                         if (edgeToEdge) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
                             0f to blendedTone, .24f to blendedTone.copy(alpha = 0.92f), .58f to Color.Transparent)))
-                        Box(Modifier.fillMaxSize().background(
-                            if (edgeToEdge) {
+                        if (edgeToEdge) {
+                            Box(Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
                                     0.00f to Color.Black.copy(alpha = 0.34f),
                                     0.22f to Color.Transparent,
@@ -856,16 +868,26 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                                     0.80f to midMelt.copy(alpha = 0.78f),
                                     0.92f to lateMelt.copy(alpha = 0.94f),
                                     1.00f to bottomCanvas,
-                                )
-                            } else {
+                                ),
+                            ))
+                        } else {
+                            val scrimAnchor = Color(0xFF090D16)
+                            Box(Modifier.fillMaxSize().background(
+                                Brush.horizontalGradient(
+                                    0.00f to scrimAnchor.copy(alpha = 0.86f),
+                                    0.34f to scrimAnchor.copy(alpha = 0.58f),
+                                    0.66f to Color.Transparent,
+                                ),
+                            ))
+                            Box(Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = 0.06f),
-                                    0.45f to Color.Transparent,
-                                    0.74f to blendedTone.copy(alpha = 0.56f),
-                                    1.00f to blendedTone.copy(alpha = 0.94f),
-                                )
-                            }
-                        ))
+                                    0.00f to Color.Transparent,
+                                    0.52f to Color.Transparent,
+                                    0.80f to scrimAnchor.copy(alpha = 0.42f),
+                                    1.00f to scrimAnchor.copy(alpha = 0.72f),
+                                ),
+                            ))
+                        }
                     } else if (entry.poster != null) {
                         Box(Modifier.fillMaxSize().background(blendedTone))
                         MediaImage(
@@ -913,20 +935,22 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                     }
                     // Cinema-grade left-aligned hero typography + metadata + glass action capsules
                     val metaText = entry.metaLine?.takeIf(String::isNotBlank) ?: mediaPosterSubtitle(entry)
+                    val isLargeFloatingHero = !edgeToEdge && heroHeight >= 300.dp
                     Column(
                         Modifier.align(Alignment.BottomStart)
-                            .widthIn(max = if (immersive) 540.dp else 440.dp)
+                            .widthIn(max = if (immersive || isLargeFloatingHero) 540.dp else 440.dp)
                             .padding(
-                                start = if (immersive) 36.dp else if (phoneImmersive) 18.dp else 16.dp,
+                                start = if (immersive) 36.dp else if (isLargeFloatingHero) 28.dp else if (phoneImmersive) 18.dp else 18.dp,
                                 end = if (entries.size > 1) 112.dp else 18.dp,
-                                bottom = if (edgeToEdge) 28.dp else 16.dp,
+                                bottom = if (edgeToEdge) 28.dp else 22.dp,
                             ),
-                        verticalArrangement = Arrangement.spacedBy(if (immersive) 10.dp else 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (immersive || isLargeFloatingHero) 10.dp else 7.dp),
                     ) {
                         Text(
                             entry.title,
                             color = Color.White,
                             style = if (immersive) phoneMediaTextStyle(36, 44, androidx.compose.ui.text.font.FontWeight.Bold)
+                                else if (isLargeFloatingHero) phoneMediaTextStyle(32, 40, androidx.compose.ui.text.font.FontWeight.Bold)
                                 else phoneMediaTextStyle(24, 30, androidx.compose.ui.text.font.FontWeight.Bold),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
