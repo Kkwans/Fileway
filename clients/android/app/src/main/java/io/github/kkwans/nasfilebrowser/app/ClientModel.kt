@@ -138,6 +138,13 @@ private fun samePictureLocalIdentity(first: DownloadRecord, second: DownloadReco
         first.mediaBindingId == second.mediaBindingId && first.mediaFileRevision == second.mediaFileRevision &&
         first.mediaIdentityEpoch == second.mediaIdentityEpoch
 
+internal data class DirectoryStatsSnapshot(
+    val key: String,
+    val bytes: Long?,
+    val measuring: Boolean,
+    val failed: Boolean = false,
+)
+
 class ClientModel(application: Application) : AndroidViewModel(application) {
     private val presentationPreferences = FilePresentationPreferences(application)
     private val mutable = MutableStateFlow(ClientState(startupPending = true,
@@ -147,6 +154,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val playbackPreferences = PlaybackPreferences(application)
     val cache = CacheController(application, viewModelScope)
     val mediaCatalogCache = MediaCatalogLocalCache(application, viewModelScope)
+    internal val directoryStatsCache = DirectoryStatsCache(application.filesDir)
+    private val mutableDirectoryStats = MutableStateFlow<DirectoryStatsSnapshot?>(null)
+    internal val directoryStats = mutableDirectoryStats.asStateFlow()
+    private var directoryStatsJob: Job? = null
     private val directoryCache = android.util.LruCache<String, List<ResourceRef>>(64)
     val videoStreamCache get() = cache.playbackStreams
     val downloads = DownloadController(application, viewModelScope)
@@ -451,6 +462,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var automaticSubtitleEpoch: Long? = null
     private var serverSubtitleSelectionRequest = 0L
     init {
+        viewModelScope.launch(Dispatchers.IO) { directoryStatsCache.warmUp() }
         player.picturePipelineFailure = ::recoverPicturePipeline
         player.sdrToneMappingFallback = ::fallbackSdrToneMapping
         player.externalSubtitleReady = { key, url, name ->
@@ -1961,6 +1973,61 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         return file.copy(wirePath=file.wirePath.ifEmpty{row.getString("wirePath")},name = row.getString("name"), directory = row.getBoolean("isDir"), type = row.optString("type"),
             size = row.getLong("size"), modified = row.optString("modified"), created = row.optString("created"))
     }
+    internal fun resolveDirectoryStats(scope: String, path: String, wirePath: String, items: List<ResourceRef>) {
+        if (scope.isBlank() || path.isBlank()) {
+            directoryStatsJob?.cancel()
+            directoryStatsJob = null
+            mutableDirectoryStats.value = null
+            return
+        }
+        val key = DirectoryStatsCache.buildKey(scope, path, items)
+        val current = mutableDirectoryStats.value
+        if (current?.key == key && (current.bytes != null || current.measuring || current.failed)) return
+        directoryStatsJob?.cancel()
+        directoryStatsJob = null
+
+        val hasSubdirs = items.any { it.directory }
+        if (!hasSubdirs) {
+            val totalBytes = items.sumOf { it.size.coerceAtLeast(0L) }
+            mutableDirectoryStats.value = DirectoryStatsSnapshot(key, totalBytes, measuring = false)
+            viewModelScope.launch(Dispatchers.IO) {
+                directoryStatsCache.put(key, totalBytes, items.size, 0)
+            }
+            return
+        }
+
+        directoryStatsCache.getMemory(key)?.let { cached ->
+            mutableDirectoryStats.value = DirectoryStatsSnapshot(key, cached.bytes, measuring = false)
+            return
+        }
+
+        mutableDirectoryStats.value = DirectoryStatsSnapshot(key, bytes = null, measuring = true)
+        directoryStatsJob = viewModelScope.launch {
+            val diskHit = withContext(Dispatchers.IO) { directoryStatsCache.getDisk(key) }
+            if (diskHit != null) {
+                mutableDirectoryStats.value = DirectoryStatsSnapshot(key, diskHit.bytes, measuring = false)
+                return@launch
+            }
+            try {
+                val dirRef = ResourceRef(
+                    path = path,
+                    wirePath = wirePath.ifEmpty { SearchResult.encodePath(path) },
+                    name = path.trimEnd('/').substringAfterLast('/').ifBlank { "根目录" },
+                    directory = true,
+                    type = "directory",
+                    size = 0L,
+                )
+                val measured = directorySize(dirRef) { }
+                directoryStatsCache.put(key, measured.bytes, measured.files, measured.skippedLinks)
+                mutableDirectoryStats.value = DirectoryStatsSnapshot(key, measured.bytes, measuring = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableDirectoryStats.value = DirectoryStatsSnapshot(key, bytes = null, measuring = false, failed = true)
+            }
+        }
+    }
+
     internal suspend fun directorySize(file: ResourceRef, progress: (Int) -> Unit): DirectorySize {
         val bound = context ?: error("请先连接服务器")
         check(file.directory && file.downloadId.isEmpty() && !isTemporaryContent(file))

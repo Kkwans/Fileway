@@ -35,6 +35,185 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 
+@Composable internal fun EmbeddedAppUpdatesSection(model: ClientModel, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val updates = model.updates
+    val state by updates.state.collectAsStateWithLifecycle()
+    val history by updates.history.collectAsStateWithLifecycle()
+    LaunchedEffect(state.update?.release?.tag) { updates.loadHistory() }
+    val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    fun install() = updates.install { installer.launch(it) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (context.packageManager.canRequestPackageInstalls()) install() else updates.installPermissionDenied()
+    }
+    val onInstall = {
+        if (context.packageManager.canRequestPackageInstalls()) install()
+        else try { permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }
+        catch (_: Exception) { updates.installPermissionDenied() }
+    }
+    val colors = MaterialTheme.colorScheme
+    val update = state.update
+
+    Column(
+        modifier = modifier.fillMaxWidth().semantics { contentDescription = "应用更新内容" },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        UpdateVersionSummary(state)
+        FilewaySettingsCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                UpdateStatusBlock(state = state, select = updates::select)
+                UpdateActionButtonsBlock(
+                    state = state,
+                    check = updates::check,
+                    download = updates::download,
+                    cancel = updates::cancel,
+                    install = onInstall,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (update != null) {
+            val details = if (history.targetTag == update.release.tag) history else ReleaseHistoryState(update.release.tag, listOf(update.release))
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("更新说明", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                var showLoading by remember(details.targetTag) { mutableStateOf(false) }
+                LaunchedEffect(details.loading) { showLoading = false; if (details.loading) { kotlinx.coroutines.delay(350); showLoading = true } }
+                if (showLoading && details.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+            if (details.incomplete || details.message != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        details.message ?: "历史说明尚未全部读取，当前显示已获取内容。",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    FilewayTextButton({ updates.loadHistory(force = true) }, enabled = !details.loading) { Text("重试读取说明") }
+                }
+            }
+            details.releases.forEach { release ->
+                ReleaseNotesCard(release)
+            }
+        } else {
+            FilewaySettingsCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("当前版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (state.phase == UpdatePhase.CURRENT) "已是最新版本，暂无待安装更新。点击上方「检查更新」可重新核对最新发行说明。"
+                        else "点击上方「检查更新」获取最新发行说明与历史版本更新日志。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Text(
+            "更新来源：Fileway 官方 GitHub Releases",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable private fun UpdateActionButtonsBlock(
+    state: UpdateState,
+    check: () -> Unit,
+    download: () -> Unit,
+    cancel: () -> Unit,
+    install: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val update = state.update
+    Column(
+        modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when (state.phase) {
+            UpdatePhase.AVAILABLE -> {
+                FilewayButton(onClick = download, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    FilewayIcon(R.drawable.ic_download, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("下载更新 · ${readableSize(update?.asset?.size ?: 0)}")
+                }
+                FilewayTextButton(onClick = check) { Text("重新检查更新") }
+            }
+            UpdatePhase.READY -> {
+                FilewayButton(onClick = install, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("安装更新") }
+                FilewayTextButton(onClick = cancel) { Text("删除安装包") }
+            }
+            UpdatePhase.FAILED -> {
+                if (update != null) {
+                    FilewayButton(onClick = download, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("重新下载") }
+                    FilewayTextButton(onClick = check) { Text("重新检查更新") }
+                } else {
+                    FilewayButton(onClick = check, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("重试检查") }
+                }
+            }
+            UpdatePhase.DOWNLOADING -> FilewayTextButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消下载") }
+            UpdatePhase.IDLE, UpdatePhase.CURRENT -> FilewayButton(onClick = check, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("检查更新") }
+            else -> Unit
+        }
+    }
+}
+
+@Composable private fun UpdateStatusBlock(
+    state: UpdateState,
+    select: (Long) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val update = state.update
+    when (state.phase) {
+        UpdatePhase.VERIFYING -> Text("正在核对版本、包名和签名", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        UpdatePhase.DOWNLOADING -> {
+            val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 1f) else 0f
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    if (state.total > 0) "${readableSize(state.bytes)} / ${readableSize(state.total)}" else "已下载 ${readableSize(state.bytes)}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                )
+                if (state.total > 0) {
+                    Text(
+                        "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = colors.primary,
+                    )
+                }
+            }
+            if (state.total > 0) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "更新下载进度" },
+                    trackColor = colors.outlineVariant,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "更新下载进度" })
+            }
+            Text(state.status, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+        UpdatePhase.READY -> Text("将通过系统覆盖安装，已有账号、文件与设置保留。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        else -> Unit
+    }
+    state.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
+    if (state.phase == UpdatePhase.IDLE || state.phase == UpdatePhase.CURRENT) {
+        if (state.status.isNotEmpty()) Text(state.status, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    }
+    if (update != null && state.phase == UpdatePhase.AVAILABLE && state.choices.size > 1) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.choices.forEachIndexed { index, choice ->
+                io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow(
+                    choice.release.displayVersion,
+                    subtitle = "${if (choice.release.preview) "预览版" else "正式版"} · ${readableSize(choice.asset.size)}${if (index == 0) " · 推荐" else ""}",
+                    selected = update.asset.id == choice.asset.id,
+                ) { select(choice.asset.id) }
+            }
+        }
+    }
+}
+
 @Composable internal fun AppUpdatesScreen(model: ClientModel) {
     val context = LocalContext.current
     val updates = model.updates

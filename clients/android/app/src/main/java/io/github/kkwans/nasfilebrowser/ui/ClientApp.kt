@@ -163,7 +163,6 @@ import java.util.Locale
     val isAuxiliaryOverlayTab = (state.tab == "account" && state.connected) ||
         (state.tab == "admin-users" && state.connected) ||
         (state.tab == "server-settings" && state.connected) ||
-        state.tab == "updates" ||
         state.tab == "cache-images" ||
         state.tab == "local-files" ||
         (!state.connected && state.tab == "downloads")
@@ -182,7 +181,6 @@ import java.util.Locale
         state.tab == "admin-users" && state.connected -> ClientOverlayKind.ADMIN_USERS
         state.tab == "server-settings" && state.connected -> ClientOverlayKind.SERVER_SETTINGS
         shell.open && state.connected -> ClientOverlayKind.SHELL
-        state.tab == "updates" -> ClientOverlayKind.UPDATES
         state.tab == "cache-images" -> ClientOverlayKind.CACHE_IMAGES
         state.tab == "local-files" -> ClientOverlayKind.LOCAL_FILES
         !state.connected && state.tab == "downloads" -> ClientOverlayKind.LOCAL_DOWNLOADS
@@ -219,7 +217,7 @@ import java.util.Locale
                 }
             }
         }
-    } else if (!state.connected && state.tab !in setOf("recent", "settings", "about")) {
+    } else if (!state.connected && state.tab !in setOf("recent", "settings", "about", "updates")) {
         Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
             FilewayPageHeader("连接服务器") {
                 FilewayTextButton(onClick = ::selectLocalVideo) { Text("播放本机视频") }
@@ -287,7 +285,7 @@ import java.util.Locale
                     state.tab == "media" -> MediaCatalogDestination(model)
                     state.tab == "cache-images" -> CacheGalleryScreen(model)
                     state.tab == "settings" -> SettingsScreen(model, state, onBack = ::requestBack)
-                    state.tab == "about" -> SettingsScreen(model, state, openAbout = true, onBack = ::requestBack)
+                    state.tab == "about" || state.tab == "updates" -> SettingsScreen(model, state, openAbout = true, onBack = ::requestBack)
                     state.tab == "library" -> LibraryPagerContent(model, state) { section -> when (section) {
                         io.github.kkwans.nasfilebrowser.app.LibrarySection.FAVORITES -> FavoritesScreen(model, state)
                         io.github.kkwans.nasfilebrowser.app.LibrarySection.TAGS -> TagsScreen(model, state)
@@ -420,11 +418,6 @@ import java.util.Locale
                                 LibraryTheme { ShellScreen(model.shell, model::finishShellNavigation) }
                             }
                         }
-                        ClientOverlayKind.UPDATES -> FilewayHazeContainer {
-                            CompositionLocalProvider(LocalFilewaySessionModel provides model) {
-                                LibraryTheme { AppUpdatesScreen(model) }
-                            }
-                        }
                         ClientOverlayKind.CACHE_IMAGES -> FilewayHazeContainer { CacheGalleryScreen(model) }
                         ClientOverlayKind.LOCAL_FILES -> FilewayHazeContainer {
                             localPageState.SaveableStateProvider("local-files") {
@@ -483,7 +476,6 @@ private enum class ClientOverlayKind {
     ADMIN_USERS,
     SERVER_SETTINGS,
     SHELL,
-    UPDATES,
     CACHE_IMAGES,
     LOCAL_FILES,
     LOCAL_DOWNLOADS,
@@ -573,17 +565,19 @@ private fun MediaCatalogDestination(model: ClientModel) {
         if (workspaceHost != null) {
             workspaceHost.batchSummary = null
             val isPlayback = state.recentSection == RecentSection.PLAYBACK
+            val imageCount = if (isPlayback) 0 else accessState.items.count { it.resource().mediaKind() == MediaKind.IMAGE }
+            val videoCount = if (isPlayback) recent.size else accessState.items.count { it.resource().mediaKind() == MediaKind.VIDEO }
+            val audioCount = if (isPlayback) 0 else accessState.items.count { it.resource().mediaKind() == MediaKind.AUDIO }
+            val totalCount = if (isPlayback) recent.size else accessState.items.size
             workspaceHost.directoryOverview = io.github.kkwans.nasfilebrowser.ui.adaptive.TabletDirectoryOverview(
                 title = state.recentSection.label,
                 path = "",
-                totalCount = if (isPlayback) recent.size else accessState.items.size,
+                totalCount = totalCount,
                 folderCount = 0,
-                imageCount = if (isPlayback) 0 else accessState.items.count { it.resource().mediaKind() == MediaKind.IMAGE },
-                videoCount = if (isPlayback) recent.size else accessState.items.count { it.resource().mediaKind() == MediaKind.VIDEO },
-                documentCount = if (isPlayback) 0 else accessState.items.count {
-                    val res = it.resource()
-                    res.mediaKind() == null && io.github.kkwans.nasfilebrowser.data.documentPreviewKind(res) != io.github.kkwans.nasfilebrowser.data.DocumentPreviewKind.OTHER
-                },
+                imageCount = imageCount,
+                videoCount = videoCount,
+                audioCount = audioCount,
+                otherCount = (totalCount - imageCount - videoCount - audioCount).coerceAtLeast(0),
                 quickActions = listOf(
                     io.github.kkwans.nasfilebrowser.ui.adaptive.TabletQuickAction(
                         label = "浏览全部文件",

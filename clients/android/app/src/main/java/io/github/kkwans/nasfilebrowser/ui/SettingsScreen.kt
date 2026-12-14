@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -20,9 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +40,7 @@ import io.github.kkwans.nasfilebrowser.app.ClientDestination
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.destination
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySwitch
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
@@ -97,8 +101,6 @@ import kotlinx.coroutines.launch
 @Composable internal fun SettingsScreen(model: ClientModel, state: ClientState, openAbout: Boolean = false, onBack: () -> Unit = { model.back() }) {
     var profileDetails by remember { mutableStateOf(false) }
     var licenses by remember { mutableStateOf(false) }
-    var about by remember(openAbout) { mutableStateOf(openAbout) }
-    fun closeAbout() { about = false; if (openAbout) model.back() }
     var repositoryError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     var themeSheet by remember { mutableStateOf(false) }
@@ -111,8 +113,23 @@ import kotlinx.coroutines.launch
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = LocalTabletLayoutConfig.current
     val predictiveBackEnabled = LocalPredictiveBackEnabled.current
-    var activeCategory by remember(state.connected) {
-        mutableStateOf(if (state.connected) "account" else "appearance")
+    var activeCategory by remember(state.connected, openAbout) {
+        mutableStateOf(
+            when {
+                openAbout -> "about"
+                state.connected -> "account"
+                else -> "appearance"
+            }
+        )
+    }
+    LaunchedEffect(openAbout) {
+        if (openAbout) activeCategory = "about"
+    }
+    val singlePaneListState = rememberLazyListState()
+    LaunchedEffect(openAbout, windowLayout.useDualPane) {
+        if (openAbout && !windowLayout.useDualPane) {
+            singlePaneListState.animateScrollToItem(singlePaneListState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1)
+        }
     }
     Scaffold(containerColor = MaterialTheme.colorScheme.background,
         bottomBar = { ClientNavigation(model, "settings") },
@@ -128,76 +145,100 @@ import kotlinx.coroutines.launch
                 sceneKey = "settings",
                 spec = SplitPaneSpec(defaultRatio = 0.27f, minLeftDp = 248f, minRightDp = 400f),
             )
-            val categories = remember(state.connected, state.permissions.admin, state.permissions.execute) {
+            val categoryGroups = remember(state.connected, state.permissions.admin, state.permissions.execute) {
                 buildList {
-                    if (state.connected) add(Triple("account", "服务器与账户", R.drawable.ic_server))
-                    add(Triple("appearance", "外观与平板布局", R.drawable.ic_visibility))
-                    add(Triple("playback_cache", "播放与本机缓存", R.drawable.ic_storage))
-                    add(Triple("network", "应用内 Tailscale", R.drawable.ic_network))
-                    if (state.connected && (state.permissions.admin || state.permissions.execute)) {
-                        add(Triple("admin", "服务器管理", R.drawable.ic_settings))
-                    }
-                    add(Triple("about", "更新与关于", R.drawable.ic_info))
+                    add(
+                        "连接与管理" to buildList {
+                            if (state.connected) add(Triple("account", "服务器与账户", R.drawable.ic_server))
+                            add(Triple("network", "应用内 Tailscale", R.drawable.ic_network))
+                            if (state.connected && (state.permissions.admin || state.permissions.execute)) {
+                                add(Triple("admin", "服务器管理", R.drawable.ic_config))
+                            }
+                        }
+                    )
+                    add(
+                        "体验与存储" to listOf(
+                            Triple("appearance", "外观与平板布局", R.drawable.ic_theme_system),
+                            Triple("playback_cache", "播放与本机缓存", R.drawable.ic_storage),
+                        )
+                    )
+                    add(
+                        "应用" to listOf(
+                            Triple("about", "更新与关于", R.drawable.ic_update),
+                        )
+                    )
                 }
             }
+            val categories = categoryGroups.flatMap { it.second }
             if (categories.none { it.first == activeCategory }) {
                 activeCategory = categories.first().first
             }
+            val sidebarColors = MaterialTheme.colorScheme
+            val lightSidebar = sidebarColors.surface.luminance() > 0.5f
             FilewaySplitWorkspace(
                 state = splitState,
                 modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
                 listPane = {
-                    LazyColumn(
-                        Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = if (lightSidebar) sidebarColors.surfaceContainerLow.copy(alpha = 0.72f)
+                        else sidebarColors.surfaceContainer.copy(alpha = 0.45f),
                     ) {
-                        items(categories.size) { idx ->
-                            val (key, title, icon) = categories[idx]
-                            val selected = activeCategory == key
-                            val selectionColors = filewaySelectionColors(
-                                selected = false,
-                                focused = selected,
-                                unselectedColor = Color.Transparent,
-                            )
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(FilewayRadius.medium))
-                                    .selectable(selected = selected, role = Role.Tab) { activeCategory = key },
-                                shape = RoundedCornerShape(FilewayRadius.medium),
-                                color = selectionColors.containerColor,
-                                border = selectionColors.border,
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(
-                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        FilewayIcon(
-                                            icon,
-                                            null,
-                                            Modifier.size(18.dp),
-                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                        LazyColumn(
+                            Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            categoryGroups.forEachIndexed { groupIdx, (groupTitle, itemsInGroup) ->
+                                item(key = "header/$groupTitle") {
                                     Text(
-                                        title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        groupTitle,
+                                        modifier = Modifier.padding(
+                                            start = 12.dp,
+                                            top = if (groupIdx == 0) 2.dp else 12.dp,
+                                            bottom = 4.dp,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = sidebarColors.onSurfaceVariant.copy(alpha = 0.80f),
                                     )
+                                }
+                                items(itemsInGroup.size, key = { itemsInGroup[it].first }) { idx ->
+                                    val (key, title, icon) = itemsInGroup[idx]
+                                    val selected = activeCategory == key
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .selectable(selected = selected, role = Role.Tab) { activeCategory = key },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) {
+                                            sidebarColors.primary.copy(alpha = if (lightSidebar) 0.12f else 0.18f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                        ) {
+                                            FilewayIcon(
+                                                icon,
+                                                null,
+                                                Modifier.size(20.dp),
+                                                tint = if (selected) sidebarColors.primary else sidebarColors.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                title,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                                color = if (selected) sidebarColors.primary else sidebarColors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -289,7 +330,7 @@ import kotlinx.coroutines.launch
                                     }
                                     item {
                                         SettingsGroup("系统与隐藏文件规则") {
-                                            FileVisibilitySettingsSection()
+                                            ModernFileVisibilitySettingsSection()
                                         }
                                     }
                                     item {
@@ -340,11 +381,27 @@ import kotlinx.coroutines.launch
                                     }
                                 }
                                 else -> {
-                                    item {
-                                        SettingsGroup("关于应用") {
-                                            SettingsAction("检查更新", "当前版本 ${BuildConfig.VERSION_NAME}", R.drawable.ic_download, action = model::openUpdates)
-                                            SettingsAction("关于栖卷 · Fileway", "版本、来源、鸣谢与许可证", R.drawable.ic_info) { repositoryError = null; about = true }
-                                        }
+                                    item(key = "embedded-updates") {
+                                        EmbeddedAppUpdatesSection(model)
+                                    }
+                                    item(key = "about-card") {
+                                        AboutFilewayCard(
+                                            repositoryError = repositoryError,
+                                            onOpenRepository = {
+                                                try {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))
+                                                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                                                    )
+                                                    repositoryError = null
+                                                } catch (_: ActivityNotFoundException) {
+                                                    repositoryError = "没有可打开链接的浏览器"
+                                                } catch (_: SecurityException) {
+                                                    repositoryError = "系统未允许打开浏览器，请稍后重试"
+                                                }
+                                            },
+                                            onOpenLicenses = { licenses = true },
+                                        )
                                     }
                                 }
                             }
@@ -355,6 +412,7 @@ import kotlinx.coroutines.launch
             )
         } else Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
             LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize().semantics { contentDescription = "设置内容" },
+                state = singlePaneListState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.connected) item {
                     SettingsGroup("当前服务器与账户") {
@@ -408,7 +466,7 @@ import kotlinx.coroutines.launch
                 }
                 item {
                     SettingsGroup("系统与隐藏文件规则") {
-                        FileVisibilitySettingsSection()
+                        ModernFileVisibilitySettingsSection()
                     }
                 }
                 item {
@@ -424,10 +482,26 @@ import kotlinx.coroutines.launch
                         if (state.permissions.execute) SettingsAction("服务器命令", "在当前目录运行允许的单条命令", R.drawable.ic_code, action = model::openShell)
                     }
                 }
-                item {
-                    SettingsGroup("关于应用") {
-                        SettingsAction("检查更新", "当前版本 ${BuildConfig.VERSION_NAME}", R.drawable.ic_download, action = model::openUpdates)
-                        SettingsAction("关于栖卷 · Fileway", "版本、来源、鸣谢与许可证", R.drawable.ic_info) { repositoryError = null; about = true }
+                item(key = "about_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        EmbeddedAppUpdatesSection(model)
+                        AboutFilewayCard(
+                            repositoryError = repositoryError,
+                            onOpenRepository = {
+                                try {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))
+                                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                                    )
+                                    repositoryError = null
+                                } catch (_: ActivityNotFoundException) {
+                                    repositoryError = "没有可打开链接的浏览器"
+                                } catch (_: SecurityException) {
+                                    repositoryError = "系统未允许打开浏览器，请稍后重试"
+                                }
+                            },
+                            onOpenLicenses = { licenses = true },
+                        )
                     }
                 }
                 state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
@@ -453,8 +527,128 @@ import kotlinx.coroutines.launch
             Text(if (state.profile?.network == ConnectionMode.TAILNET) "连接方式：内嵌 Tailscale" else "连接方式：直接连接")
         }
     }
-    if (about) FilewayAboutDialog(::closeAbout)
+    if (licenses) FilewayLicensesSheet { licenses = false }
 
+}
+
+@Composable
+private fun AboutFilewayCard(
+    repositoryError: String?,
+    onOpenRepository: () -> Unit,
+    onOpenLicenses: () -> Unit,
+) {
+    SettingsGroup("关于栖卷 · Fileway") {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SettingsIconBadge(R.drawable.ic_info)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "栖卷 · Fileway ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        "构建 ${BuildConfig.VERSION_CODE} · 原生 Android 客户端 · GPL-3.0-or-later",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            SettingsAction(
+                "GitHub 开源仓库",
+                "Kkwans/Fileway",
+                R.drawable.ic_code,
+                action = onOpenRepository,
+            )
+            SettingsAction(
+                "鸣谢与许可证",
+                "查看开源组件与第三方许可声明",
+                R.drawable.ic_info,
+                action = onOpenLicenses,
+            )
+            repositoryError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModernFileVisibilitySettingsSection() {
+    val context = LocalContext.current
+    val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsState()
+    val folderColor by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsState()
+    val riskMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "内置规则匹配以 . 或 # 开头的文件与常见系统目录（@eaDir、Thumbs.db 等），同时适用于远程服务器与本机文件。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FileVisibilityMode.entries.forEach { option ->
+                FilewaySelectionRow(
+                    title = option.title,
+                    subtitle = option.subtitle,
+                    selected = mode == option,
+                    onClick = { FileVisibilityRules.setMode(context, option) },
+                )
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.outlineVariant.copy(alpha = 0.55f))
+        Text(
+            "目录风险标识样式（与网页端一致：中风险黄色，高风险红色）",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RiskDisplayMode.entries.forEach { option ->
+                FilewaySelectionRow(
+                    title = option.title,
+                    subtitle = option.subtitle,
+                    selected = riskMode == option,
+                    onClick = { FileVisibilityRules.setRiskDisplayMode(context, option) },
+                )
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.outlineVariant.copy(alpha = 0.55f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = folderColor,
+                    role = Role.Switch,
+                    onValueChange = { FileVisibilityRules.setFolderColorEnabled(context, it) },
+                )
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("文件夹颜色区分", style = MaterialTheme.typography.bodyMedium)
+                Text("按标签颜色与目录语义类型区分普通文件夹图标颜色", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            FilewaySwitch(checked = folderColor, onCheckedChange = null)
+        }
+    }
 }
 
 /** One category per card; its actions remain full-width selectable rows. */

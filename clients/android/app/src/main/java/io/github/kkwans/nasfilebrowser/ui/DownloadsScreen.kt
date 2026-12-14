@@ -295,7 +295,7 @@ Column(Modifier.fillMaxSize()) {
                     progressFraction = if (!item.complete && !(unknownZip && item.active)) fraction else null,
                     progressIndeterminate = !item.complete && unknownZip && item.active,
                     progressLabel = progressLine,
-                    errorText = item.error.takeIf { it.isNotEmpty() },
+                    errorText = item.error.takeIf { it.isNotEmpty() }?.let(::formatFriendlyDownloadError),
                     trailing = {
                         if (!selection.active) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -376,7 +376,7 @@ Column(Modifier.fillMaxSize()) {
                         progressFraction = if (!unknownZip) fraction else null,
                         progressIndeterminate = unknownZip && activeItem.active,
                         progressHeadline = listOfNotNull(headline, speed).joinToString(" · "),
-                        errorText = activeItem.error.takeIf { it.isNotEmpty() } ?: state.error?.takeIf { it != activeItem.error },
+                        errorText = (activeItem.error.takeIf { it.isNotEmpty() } ?: state.error?.takeIf { it != activeItem.error })?.let(::formatFriendlyDownloadError),
                         extraContent = {
                             FilewaySettingsCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -569,8 +569,8 @@ Column(Modifier.fillMaxSize()) {
                         Text(if (item.zipExport && !item.complete) "已接收 ${readableSize(item.downloaded)} · ZIP 总量待生成" else "${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)}", style = MaterialTheme.typography.bodySmall)
                         if (item.zipExport && !item.complete) Text("ZIP总大小生成中；恢复时从零重新打包，旧的未完成输出会被截断。", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (item.error.isNotEmpty()) Text(item.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        state.error?.takeIf { it != item.error }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                        if (item.error.isNotEmpty()) Text(formatFriendlyDownloadError(item.error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        state.error?.takeIf { it != item.error }?.let { Text(formatFriendlyDownloadError(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -587,6 +587,9 @@ Column(Modifier.fillMaxSize()) {
                             style = MaterialTheme.typography.titleSmall)
                         Text("${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)} · ${if (item.complete) "已完成" else item.status}",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (item.error.isNotEmpty()) {
+                            Text(formatFriendlyDownloadError(item.error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                         if (!item.complete) LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
                         FilewayTaskActionStrip(actionsFor(item), alwaysMenu = false, onAction = { action -> perform(item, action) },
                             moreLabel = "下载操作：${item.name}")
@@ -816,6 +819,32 @@ private fun downloadStatusPresentation(item: DownloadRecord, unknownZip: Boolean
     "paused" -> "已暂停" to TaskStatusTone.WARNING
     "interrupted" -> "下载中断" to TaskStatusTone.WARNING
     else -> "下载失败" to TaskStatusTone.ERROR
+}
+
+internal fun formatFriendlyDownloadError(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "下载失败，请稍后重试"
+    val lower = trimmed.lowercase(Locale.ROOT)
+    return when {
+        lower.contains("sockettimeoutexception") || lower.contains("timeout") || lower.contains("timed out") ->
+            "连接超时，请检查网络后重试"
+        lower.contains("unknownhostexception") || lower.contains("unable to resolve host") ->
+            "无法连接服务器，请检查网络或 Tailscale"
+        lower.contains("connectexception") || lower.contains("econnrefused") || lower.contains("connection refused") ->
+            "服务器连接被拒绝，请确认服务是否在线"
+        lower.contains("enospc") || lower.contains("no space left") ->
+            "设备存储空间不足"
+        Regex("\\b(401|403)\\b").containsMatchIn(lower) ->
+            "访问权限已失效，请重新登录"
+        Regex("\\b404\\b").containsMatchIn(lower) ->
+            "源文件不存在或已被移动"
+        trimmed.any { it in '\u4e00'..'\u9fff' } &&
+            !lower.contains("exception") &&
+            !lower.contains("java.") &&
+            !lower.contains("okhttp") &&
+            !lower.contains("errno") -> trimmed
+        else -> "下载失败，请稍后重试"
+    }
 }
 
 internal fun sortMediaDownloadEntries(entries: List<DownloadRecord>): List<DownloadRecord> =

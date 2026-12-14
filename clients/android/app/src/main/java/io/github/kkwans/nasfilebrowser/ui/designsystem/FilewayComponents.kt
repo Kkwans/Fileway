@@ -51,7 +51,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -590,7 +589,7 @@ fun FilewaySwitch(
     }
 }
 
-/** Compact fused capsule stepper for reordering items up and down. */
+/** Lightweight micro-bordered stepper for reordering items up and down. */
 @Composable
 fun FilewayOrderStepButtons(
     canMoveUp: Boolean,
@@ -602,41 +601,35 @@ fun FilewayOrderStepButtons(
 ) {
     val colors = FilewayTheme.colors
     val light = colors.surface.luminance() > 0.5f
-    val containerColor = if (light) colors.surfaceContainerHigh.copy(alpha = 0.85f) else colors.surfaceContainerHigh
-    val borderColor = colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.40f)
-    val dividerColor = colors.outlineVariant.copy(alpha = if (light) 0.65f else 0.45f)
+    val containerColor = if (light) colors.surface.copy(alpha = 0.72f) else colors.surfaceContainerLow.copy(alpha = 0.50f)
+    val borderColor = colors.outlineVariant.copy(alpha = if (light) 0.42f else 0.34f)
+    val disabledBorderColor = colors.outlineVariant.copy(alpha = if (light) 0.18f else 0.14f)
 
-    Surface(
-        modifier = modifier.height(32.dp),
-        shape = CircleShape,
-        color = containerColor,
-        border = BorderStroke(0.5.dp, borderColor),
-        tonalElevation = 0.dp,
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OrderStepSegment(
-                icon = R.drawable.media_ic_caret_up,
-                contentDescription = "上移$itemTitle",
-                enabled = canMoveUp,
-                onClick = onMoveUp,
-                activeTint = colors.onSurface,
-                disabledTint = colors.onSurfaceVariant.copy(alpha = 0.32f),
-            )
-            Box(
-                Modifier
-                    .width(0.5.dp)
-                    .height(16.dp)
-                    .background(dividerColor),
-            )
-            OrderStepSegment(
-                icon = R.drawable.media_ic_caret_down,
-                contentDescription = "下移$itemTitle",
-                enabled = canMoveDown,
-                onClick = onMoveDown,
-                activeTint = colors.onSurface,
-                disabledTint = colors.onSurfaceVariant.copy(alpha = 0.32f),
-            )
-        }
+        OrderStepSegment(
+            icon = R.drawable.media_ic_caret_up,
+            contentDescription = "上移$itemTitle",
+            enabled = canMoveUp,
+            onClick = onMoveUp,
+            activeTint = colors.onSurfaceVariant,
+            disabledTint = colors.onSurfaceVariant.copy(alpha = 0.28f),
+            containerColor = if (canMoveUp) containerColor else Color.Transparent,
+            borderColor = if (canMoveUp) borderColor else disabledBorderColor,
+        )
+        OrderStepSegment(
+            icon = R.drawable.media_ic_caret_down,
+            contentDescription = "下移$itemTitle",
+            enabled = canMoveDown,
+            onClick = onMoveDown,
+            activeTint = colors.onSurfaceVariant,
+            disabledTint = colors.onSurfaceVariant.copy(alpha = 0.28f),
+            containerColor = if (canMoveDown) containerColor else Color.Transparent,
+            borderColor = if (canMoveDown) borderColor else disabledBorderColor,
+        )
     }
 }
 
@@ -648,6 +641,8 @@ private fun OrderStepSegment(
     onClick: () -> Unit,
     activeTint: Color,
     disabledTint: Color,
+    containerColor: Color,
+    borderColor: Color,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -656,10 +651,11 @@ private fun OrderStepSegment(
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 620f),
         label = "order_step_scale",
     )
-    Box(
+    Surface(
         modifier = Modifier
-            .width(34.dp)
-            .fillMaxHeight()
+            .size(26.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -668,16 +664,19 @@ private fun OrderStepSegment(
                 onClick = onClick,
             )
             .semantics { this.contentDescription = contentDescription },
-        contentAlignment = Alignment.Center,
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(0.5.dp, borderColor),
+        tonalElevation = 0.dp,
     ) {
-        FilewayIcon(
-            icon,
-            null,
-            Modifier
-                .size(16.dp)
-                .graphicsLayer { scaleX = scale; scaleY = scale },
-            tint = if (enabled) activeTint else disabledTint,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            FilewayIcon(
+                icon,
+                null,
+                Modifier.size(14.dp),
+                tint = if (enabled) activeTint else disabledTint,
+            )
+        }
     }
 }
 

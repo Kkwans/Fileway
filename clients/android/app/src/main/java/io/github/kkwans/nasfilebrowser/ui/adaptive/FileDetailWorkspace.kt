@@ -1,8 +1,12 @@
 package io.github.kkwans.nasfilebrowser.ui.adaptive
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -98,11 +103,13 @@ import io.github.kkwans.nasfilebrowser.ui.LocalFileOperationForeground
 import io.github.kkwans.nasfilebrowser.ui.MediaThumbnail
 import io.github.kkwans.nasfilebrowser.ui.PlayerScreen
 import io.github.kkwans.nasfilebrowser.ui.clock
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.fileArtworkIcon
 import io.github.kkwans.nasfilebrowser.ui.fileTypeLabel
 import io.github.kkwans.nasfilebrowser.ui.readableSize
+import java.util.Locale
 
 /**
  * Pure policy for deciding how a single tap in a tablet dual-pane file list behaves.
@@ -185,7 +192,11 @@ data class TabletDirectoryOverview(
     val folderCount: Int,
     val imageCount: Int,
     val videoCount: Int,
-    val documentCount: Int,
+    val documentCount: Int = 0,
+    val audioCount: Int = 0,
+    val otherCount: Int = 0,
+    val sizeBytes: Long? = null,
+    val sizeMeasuring: Boolean = false,
     val quickActions: List<TabletQuickAction>,
 )
 
@@ -1022,44 +1033,70 @@ private fun DirectoryOverviewPane(
                         )
                     }
                 }
-                if (overview != null && overview.totalCount > 0) {
+                if (overview != null && (overview.totalCount > 0 || overview.sizeMeasuring || overview.sizeBytes != null)) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OverviewStatChip("共 ${overview.totalCount} 项")
-                        if (overview.folderCount > 0) OverviewStatChip("文件夹 ${overview.folderCount}")
-                        if (overview.imageCount > 0) OverviewStatChip("图片 ${overview.imageCount}")
-                        if (overview.videoCount > 0) OverviewStatChip("视频 ${overview.videoCount}")
-                        if (overview.documentCount > 0) OverviewStatChip("文档 ${overview.documentCount}")
+                        if (overview.totalCount > 0) {
+                            OverviewStatChip("共 ${overview.totalCount} 项")
+                            if (overview.folderCount > 0) OverviewStatChip("文件夹 ${overview.folderCount}")
+                            if (overview.videoCount > 0) OverviewStatChip("视频 ${overview.videoCount}")
+                            if (overview.imageCount > 0) OverviewStatChip("图片 ${overview.imageCount}")
+                            if (overview.audioCount > 0) OverviewStatChip("音频 ${overview.audioCount}")
+                            if (overview.otherCount > 0) {
+                                OverviewStatChip("其他 ${overview.otherCount}")
+                            } else if (overview.documentCount > 0) {
+                                OverviewStatChip("文档 ${overview.documentCount}")
+                            }
+                        }
+                        if (overview.sizeMeasuring || overview.sizeBytes != null) {
+                            AnimatedContent(
+                                targetState = overview.sizeMeasuring to overview.sizeBytes,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "overviewSizeBadge",
+                            ) { (measuring, bytes) ->
+                                if (measuring) {
+                                    OverviewStatChip("计算中…", loading = true)
+                                } else if (bytes != null) {
+                                    OverviewStatChip("占用 ${formatDirectorySize(bytes)}")
+                                }
+                            }
+                        }
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    if (overview.quickActions.size == 1) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            OverviewActionTile(
-                                action = overview.quickActions.first(),
-                                modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth(),
-                            )
-                        }
-                    } else {
-                        Column(
-                            Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            overview.quickActions.chunked(2).forEach { rowActions ->
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    rowActions.forEach { action ->
-                                        OverviewActionTile(
-                                            action = action,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                    if (rowActions.size == 1) {
-                                        Spacer(Modifier.weight(1f))
+                    FilewaySettingsCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(14.dp),
+                    ) {
+                        if (overview.quickActions.size == 1) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                OverviewActionTile(
+                                    action = overview.quickActions.first(),
+                                    modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth(),
+                                )
+                            }
+                        } else {
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                overview.quickActions.chunked(2).forEach { rowActions ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        rowActions.forEach { action ->
+                                            OverviewActionTile(
+                                                action = action,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        if (rowActions.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -1107,10 +1144,10 @@ private fun OverviewActionTile(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "overviewActionScale",
     )
-    val containerColor = if (light) colors.surface else colors.surfaceContainerHigh
+    val containerColor = if (light) colors.surfaceContainerLow else colors.surfaceContainerHigh
     val borderStroke = BorderStroke(
         width = if (light) 0.75.dp else 0.5.dp,
-        color = if (light) colors.outlineVariant.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f),
+        color = if (light) colors.outlineVariant.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.08f),
     )
     val iconTint = if (action.enabled) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.38f)
     val textColor = if (action.enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.38f)
@@ -1175,16 +1212,34 @@ private fun WorkspaceShortcutChip(keyLabel: String, actionLabel: String) {
 }
 
 @Composable
-private fun OverviewStatChip(label: String) {
+private fun OverviewStatChip(label: String, loading: Boolean = false) {
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = FilewayTheme.colors.surfaceContainer,
     ) {
-        Text(
-            label,
+        Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = FilewayTheme.colors.onSurfaceVariant,
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.5.dp,
+                    color = FilewayTheme.colors.primary,
+                )
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = FilewayTheme.colors.onSurfaceVariant,
+            )
+        }
     }
+}
+
+private fun formatDirectorySize(size: Long): String = when {
+    size < 0L -> "大小未知"
+    size >= 1L shl 40 -> String.format(Locale.ROOT, "%.2f TB", size.toDouble() / (1L shl 40))
+    else -> readableSize(size)
 }
