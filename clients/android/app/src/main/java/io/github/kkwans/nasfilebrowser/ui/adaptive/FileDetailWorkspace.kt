@@ -1,8 +1,13 @@
 package io.github.kkwans.nasfilebrowser.ui.adaptive
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,11 +56,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1027,47 +1035,32 @@ private fun DirectoryOverviewPane(
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        overview.quickActions.chunked(2).forEach { rowActions ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                rowActions.forEach { action ->
-                                    Surface(
-                                        onClick = action.onClick,
-                                        enabled = action.enabled,
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = colors.surfaceContainerLow,
-                                    ) {
-                                        Row(
-                                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                        ) {
-                                            FilewayIcon(
-                                                action.icon,
-                                                null,
-                                                Modifier.size(18.dp),
-                                                tint = if (action.enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f),
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                action.label,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (action.enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.5f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                    if (overview.quickActions.size == 1) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            OverviewActionTile(
+                                action = overview.quickActions.first(),
+                                modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            overview.quickActions.chunked(2).forEach { rowActions ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    rowActions.forEach { action ->
+                                        OverviewActionTile(
+                                            action = action,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     }
-                                }
-                                if (rowActions.size == 1) {
-                                    Spacer(Modifier.weight(1f))
+                                    if (rowActions.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -1096,6 +1089,59 @@ private fun DirectoryOverviewPane(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OverviewActionTile(
+    action: TabletQuickAction,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FilewayTheme.colors
+    val light = colors.background.luminance() > 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && action.enabled) 0.975f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "overviewActionScale",
+    )
+    val containerColor = if (light) colors.surface else colors.surfaceContainerHigh
+    val borderStroke = BorderStroke(
+        width = if (light) 0.75.dp else 0.5.dp,
+        color = if (light) colors.outlineVariant.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f),
+    )
+    val iconTint = if (action.enabled) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.38f)
+    val textColor = if (action.enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.38f)
+    Surface(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = borderStroke,
+        shadowElevation = if (light) 0.5.dp else 0.dp,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            FilewayIcon(action.icon, null, Modifier.size(18.dp), tint = iconTint)
+            Text(
+                action.label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
