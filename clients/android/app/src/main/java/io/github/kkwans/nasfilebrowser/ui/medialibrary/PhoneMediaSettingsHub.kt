@@ -109,9 +109,11 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                 onLeadingClick = if (!wide && selected != null) ::back else null,
                 actions = {
                     if (selected == null && onExit != null) {
-                        IconButton(onClick = onExit) {
-                            PhoneMediaIcon(R.drawable.media_ic_sign_out, "退出影视中心")
-                        }
+                        MediaRingExitButton(
+                            onClick = onExit,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            overDarkBackdrop = false,
+                        )
                     }
                 },
             )
@@ -173,12 +175,12 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                     }
                 },
                 detailPane = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                         active?.let { page ->
                             savedStates.SaveableStateProvider(page.name) {
                                 Column(
-                                    Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 24.dp, vertical = 16.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     SettingsPageContent(page, preferences, libraries, managed, onMembers, onScanHistory, showTitle = true)
@@ -191,7 +193,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
         } else {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 if (selected == null) {
-                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         // Personal Hub Overview & Primary Shortcuts (My Favorites, My Downloads, Watch Stats)
                         Surface(
@@ -226,7 +228,7 @@ internal fun PhoneMediaSettingsHub(onBack: () -> Unit, onLibraries: () -> Unit, 
                         }
                     }
                 } else savedStates.SaveableStateProvider(selected.name) {
-                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         SettingsPageContent(selected, preferences, libraries, managed, onMembers, onScanHistory, showTitle = false)
                     }
@@ -269,20 +271,12 @@ private fun SidebarNavRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                PhoneMediaIcon(
-                    icon,
-                    null,
-                    Modifier.size(18.dp),
-                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                )
-            }
+            PhoneMediaIcon(
+                icon,
+                null,
+                Modifier.size(20.dp),
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+            )
             Text(
                 title,
                 modifier = Modifier.weight(1f),
@@ -324,20 +318,12 @@ private fun SettingsTextRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (icon != null) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                PhoneMediaIcon(
-                    icon,
-                    null,
-                    Modifier.size(17.dp),
-                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                )
-            }
+            PhoneMediaIcon(
+                icon,
+                null,
+                Modifier.size(20.dp),
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+            )
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -362,8 +348,6 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
             Text(page.title, style = PhoneMediaType.pageTitle, modifier = Modifier.semantics { heading() })
         }
         val action = if (page == SettingsPage.MEMBERS) onMembers else onScanHistory
-        Text(if (page == SettingsPage.MEMBERS) "选择要管理成员权限的媒体库。" else "选择媒体库，查看扫描和资料任务。",
-            style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SettingsSection("我的媒体库") {
             managed.forEach { library -> SettingsTextRow(library.name) { action?.invoke(library.id) } }
         }
@@ -393,8 +377,6 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
         onAction = { scope.launch { preferences.retry() } }, actionLabel = "重试", onDismiss = preferences::dismissFailure)
     when (page) {
         SettingsPage.NAVIGATION -> {
-            Text("设置媒体库快捷导航的显示和排序，仅影响当前账号在本机的显示，不改变媒体库权限。",
-                style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SettingsSection("媒体库") {
                 SettingsSwitch("显示媒体库快捷导航", value.libraryNavigationEnabled) { enabled ->
                     change { it.copy(libraryNavigationEnabled = enabled) }
@@ -455,7 +437,6 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
             }
         }
         SettingsPage.DETAILS -> {
-            Text("片名、返回、播放和必要的季集选择始终可用。", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SettingsSection("详情信息") {
                 SettingsSwitch("简介", value.showOverview) { enabled -> change { it.copy(showOverview = enabled) } }
                 SettingsSwitch("演职人员", value.showCredits) { enabled -> change { it.copy(showCredits = enabled) } }

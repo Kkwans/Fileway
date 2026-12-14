@@ -168,7 +168,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
         if (page != PhoneMediaPage.HOME) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
             state.catalog.loading, state.catalog.problem != null) { onAction(PhoneMediaAction.LoadMore("catalog")) }
         val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
-        val homeCanvas = if (isLightTheme) Color(0xFFF6F8FC) else Color(0xFF0B101B)
+        val homeCanvas = if (isLightTheme) Color(0xFFF4F6FA) else Color(0xFF0B101B)
         BoxWithConstraints(modifier.fillMaxSize().background(homeCanvas)) {
             val density = LocalDensity.current
             val fontScale = density.fontScale
@@ -226,8 +226,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val canvasWidth = maxWidth
             val shortLandscape = maxHeight < 480.dp
             val heroHeight = when {
-                immersive -> (maxHeight * .58f).coerceIn(306.dp, 520.dp)
-                isPhoneImmersive -> (maxHeight * 0.48f).coerceIn(330.dp, 460.dp)
+                immersive -> (maxHeight * 0.61f).coerceIn(336.dp, 560.dp)
+                isPhoneImmersive -> (maxHeight * 0.56f).coerceIn(350.dp, 500.dp)
                 shortLandscape -> 168.dp
                 maxWidth >= 840.dp -> (maxHeight * 0.44f).coerceIn(260.dp, 380.dp)
                 maxWidth >= 600.dp -> (maxHeight * 0.36f).coerceIn(220.dp, 310.dp)
@@ -335,7 +335,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             { sortOpen = true }, tint = headerForeground)
                         if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                             { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
-                        onExit?.let { MediaIconAction(R.drawable.media_ic_sign_out, "退出影视中心", it, tint = headerForeground) }
+                        onExit?.let { MediaRingExitButton(it, tint = headerForeground, overDarkBackdrop = overDarkHero) }
                     }
                     if (scrollCollapse > 0.12f) {
                         HorizontalDivider(
@@ -446,7 +446,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
                                     (state.featured.entries.isNotEmpty() || state.featured.loading || state.catalog.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
-                                        val sheetOverlap = if (edgeToEdgeHero && isLightTheme && state.featured.problem == null) 20.dp else 0.dp
                                         Box(if (edgeToEdgeHero) Modifier.requiredWidth(canvasWidth) else Modifier) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (state.featured.entries.isEmpty() && (state.featured.loading || state.catalog.loading)) PhoneFeaturedSkeleton(heroHeight, edgeToEdgeHero)
@@ -470,24 +469,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                                     onAction = onAction,
                                                 )
                                                 state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
-                                            }
-                                            if (sheetOverlap > 0.dp) {
-                                                val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                                                Box(
-                                                    Modifier
-                                                        .align(Alignment.BottomCenter)
-                                                        .fillMaxWidth()
-                                                        .height(sheetOverlap)
-                                                        .shadow(
-                                                            elevation = 12.dp,
-                                                            shape = sheetShape,
-                                                            ambientColor = Color.Black.copy(alpha = 0.14f),
-                                                            spotColor = Color.Black.copy(alpha = 0.18f),
-                                                        )
-                                                        .clip(sheetShape)
-                                                        .background(Color(0xFFF6F8FC))
-                                                        .border(0.5.dp, Color.White.copy(alpha = 0.92f), sheetShape),
-                                                )
                                             }
                                         }
                                     }
@@ -820,6 +801,10 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val deepCinemaBlue = Color(0xFF0B1220)
     val blendedTone = lerp(deepCinemaBlue, tone, 0.52f)
     val darkNightCanvas = Color(0xFF0B101B)
+    val lightGalleryCanvas = Color(0xFFF4F6FA)
+    val bottomCanvas = if (isLightTheme) lightGalleryCanvas else darkNightCanvas
+    val midMelt = lerp(blendedTone, bottomCanvas, 0.42f)
+    val lateMelt = lerp(blendedTone, bottomCanvas, 0.80f)
     val cardShadowModifier = if (edgeToEdge) {
         Modifier
     } else {
@@ -852,7 +837,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                             loader,
                             Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(if (immersive) .79f else 1f),
                             framed = false,
-                            alignment = BiasAlignment(0f, -0.20f),
+                            alignment = BiasAlignment(0f, -0.22f),
                             maxDecodePx = 1440,
                             placeholderTitle = entry.title,
                             placeholderSubtitle = entry.subtitle,
@@ -860,26 +845,34 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                             onBitmapLoaded = { onArtworkBitmap(entry.id, it) },
                         )
                         if (edgeToEdge) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-                            0f to blendedTone, .20f to blendedTone.copy(alpha = 0.94f), .56f to Color.Transparent)))
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = if (edgeToEdge) 0.34f else 0.06f),
-                            0.24f to Color.Transparent,
-                            0.50f to Color.Transparent,
-                            0.72f to blendedTone.copy(alpha = 0.48f),
-                            0.88f to blendedTone.copy(alpha = 0.84f),
-                            1.00f to blendedTone.copy(alpha = 0.96f),
-                        )))
-                        if (edgeToEdge && !isLightTheme) Box(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
-                                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to darkNightCanvas))
-                        )
+                            0f to blendedTone, .24f to blendedTone.copy(alpha = 0.92f), .58f to Color.Transparent)))
+                        Box(Modifier.fillMaxSize().background(
+                            if (edgeToEdge) {
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.34f),
+                                    0.22f to Color.Transparent,
+                                    0.48f to Color.Transparent,
+                                    0.66f to blendedTone.copy(alpha = 0.42f),
+                                    0.80f to midMelt.copy(alpha = 0.78f),
+                                    0.92f to lateMelt.copy(alpha = 0.94f),
+                                    1.00f to bottomCanvas,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.06f),
+                                    0.45f to Color.Transparent,
+                                    0.74f to blendedTone.copy(alpha = 0.56f),
+                                    1.00f to blendedTone.copy(alpha = 0.94f),
+                                )
+                            }
+                        ))
                     } else if (entry.poster != null) {
                         Box(Modifier.fillMaxSize().background(blendedTone))
                         MediaImage(
                             entry.poster,
                             loader,
                             Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(2f / 3f).padding(12.dp),
-                            alignment = BiasAlignment(0f, -0.20f),
+                            alignment = BiasAlignment(0f, -0.22f),
                             maxDecodePx = 960,
                             placeholderTitle = entry.title,
                             placeholderSubtitle = entry.subtitle,
@@ -887,32 +880,148 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         )
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
                             blendedTone, blendedTone.copy(alpha = 0.88f), Color.Transparent))))
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = if (edgeToEdge) 0.28f else 0.04f),
-                            0.45f to Color.Transparent,
-                            0.78f to blendedTone.copy(alpha = 0.80f),
-                            1.00f to blendedTone.copy(alpha = 0.96f),
-                        )))
-                        if (edgeToEdge && !isLightTheme) Box(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
-                                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to darkNightCanvas))
-                        )
+                        Box(Modifier.fillMaxSize().background(
+                            if (edgeToEdge) {
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.28f),
+                                    0.46f to Color.Transparent,
+                                    0.72f to midMelt.copy(alpha = 0.72f),
+                                    0.90f to lateMelt.copy(alpha = 0.94f),
+                                    1.00f to bottomCanvas,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.04f),
+                                    0.45f to Color.Transparent,
+                                    0.78f to blendedTone.copy(alpha = 0.80f),
+                                    1.00f to blendedTone.copy(alpha = 0.96f),
+                                )
+                            }
+                        ))
                     } else {
                         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
                             deepCinemaBlue, Color(0xFF162238)))))
                         FilewayIcon(R.drawable.ic_video, null, Modifier.align(Alignment.CenterEnd)
                             .padding(24.dp).size(56.dp), tint = Color.White.copy(alpha = 0.24f))
+                        if (edgeToEdge) {
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                0.55f to Color.Transparent,
+                                0.85f to midMelt.copy(alpha = 0.72f),
+                                1.00f to bottomCanvas,
+                            )))
+                        }
                     }
-                    Column(Modifier.align(Alignment.BottomStart)
-                        .padding(start = if (immersive) 32.dp else if (phoneImmersive) 18.dp else 16.dp,
-                            end = if (entries.size > 1) 96.dp else 16.dp,
-                            bottom = if (edgeToEdge) (if (isLightTheme) 42.dp else 30.dp) else 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(entry.title, color = Color.White, style = if (immersive) phoneMediaTextStyle(36, 44, androidx.compose.ui.text.font.FontWeight.Bold) else PhoneMediaType.heroTitle,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (entry.subtitle.isNotBlank() && entry.subtitle != entry.title) {
-                            Text(entry.subtitle, color = Color.White.copy(alpha = 0.82f), style = PhoneMediaType.secondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Cinema-grade left-aligned hero typography + metadata + glass action capsules
+                    val metaText = entry.metaLine?.takeIf(String::isNotBlank) ?: mediaPosterSubtitle(entry)
+                    Column(
+                        Modifier.align(Alignment.BottomStart)
+                            .widthIn(max = if (immersive) 540.dp else 440.dp)
+                            .padding(
+                                start = if (immersive) 36.dp else if (phoneImmersive) 18.dp else 16.dp,
+                                end = if (entries.size > 1) 112.dp else 18.dp,
+                                bottom = if (edgeToEdge) 28.dp else 16.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(if (immersive) 10.dp else 7.dp),
+                    ) {
+                        Text(
+                            entry.title,
+                            color = Color.White,
+                            style = if (immersive) phoneMediaTextStyle(36, 44, androidx.compose.ui.text.font.FontWeight.Bold)
+                                else phoneMediaTextStyle(24, 30, androidx.compose.ui.text.font.FontWeight.Bold),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (entry.primaryRating != null || !metaText.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                entry.primaryRating?.let { rating ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.42f),
+                                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                "${rating.source} ${mediaPosterRatingLabel(rating)}",
+                                                color = PhoneMediaInk.ratingAmber,
+                                                style = PhoneMediaType.badge.copy(
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!metaText.isNullOrBlank()) {
+                                    Text(
+                                        metaText,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        style = PhoneMediaType.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        entry.summaryLine?.takeIf(String::isNotBlank)?.let { summary ->
+                            Text(
+                                summary,
+                                color = Color.White.copy(alpha = 0.76f),
+                                style = PhoneMediaType.secondary,
+                                maxLines = if (immersive) 2 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (edgeToEdge) {
+                            Row(
+                                modifier = Modifier.padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    onClick = { onAction(PhoneMediaAction.Play(entry.id, kind = MediaTargetKind.ITEM)) },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    contentColor = Color(0xFF14181F),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.height(38.dp).padding(start = 14.dp, end = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        FilewayIcon(R.drawable.media_ic_play_fill, null, Modifier.size(15.dp).offset(x = 1.dp), tint = Color(0xFF14181F))
+                                        Text(
+                                            "立即播放",
+                                            style = phoneMediaTextStyle(13, 18, androidx.compose.ui.text.font.FontWeight.SemiBold),
+                                            color = Color(0xFF14181F),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.30f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.height(38.dp).padding(horizontal = 15.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "查看详情",
+                                            style = phoneMediaTextStyle(13, 18, androidx.compose.ui.text.font.FontWeight.Medium),
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -922,7 +1031,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             Surface(
                 Modifier.align(Alignment.BottomEnd).padding(
                     end = if (immersive) 28.dp else if (phoneImmersive) 18.dp else 14.dp,
-                    bottom = if (edgeToEdge) (if (isLightTheme) 40.dp else 28.dp) else 14.dp,
+                    bottom = if (edgeToEdge) 28.dp else 14.dp,
                 ),
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.36f),

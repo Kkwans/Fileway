@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -50,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -305,7 +307,7 @@ internal fun PhoneMediaCollectionWorks(
                 val grid = phoneMediaGridSpec(boxWidth)
                 val gridState = rememberLazyGridState()
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                val heroHeight = if (boxWidth >= 600.dp) 252.dp else 210.dp
+                val heroHeight = (maxHeight * 0.50f).coerceIn(280.dp, 460.dp)
                 PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
                     onAction(PhoneMediaAction.LoadMore("collection-works"))
                 }
@@ -330,6 +332,7 @@ internal fun PhoneMediaCollectionWorks(
                                     imageLoader,
                                     Modifier.fillMaxSize(),
                                     framed = false,
+                                    alignment = BiasAlignment(0f, -0.35f),
                                     placeholderTitle = name,
                                     placeholderStyle = EditorialArtworkStyle.LANDSCAPE,
                                     onBitmapLoaded = { bmp ->
@@ -351,10 +354,21 @@ internal fun PhoneMediaCollectionWorks(
                             }
                             Box(
                                 Modifier.fillMaxSize().background(
+                                    Brush.horizontalGradient(
+                                        0.00f to canvas.copy(alpha = 0.72f),
+                                        0.38f to canvas.copy(alpha = 0.28f),
+                                        0.72f to Color.Transparent,
+                                    ),
+                                ),
+                            )
+                            Box(
+                                Modifier.fillMaxSize().background(
                                     Brush.verticalGradient(
                                         0.00f to Color.Black.copy(alpha = 0.34f),
-                                        0.38f to Color.Transparent,
-                                        0.78f to canvas.copy(alpha = 0.78f),
+                                        0.28f to Color.Transparent,
+                                        0.56f to Color.Transparent,
+                                        0.76f to canvas.copy(alpha = 0.58f),
+                                        0.90f to canvas.copy(alpha = 0.88f),
                                         1.00f to canvas,
                                     ),
                                 ),
@@ -379,7 +393,8 @@ internal fun PhoneMediaCollectionWorks(
                             }
                             Column(
                                 Modifier.align(Alignment.BottomStart)
-                                    .padding(horizontal = grid.pageInset, vertical = 18.dp),
+                                    .widthIn(max = 560.dp)
+                                    .padding(horizontal = grid.pageInset, vertical = 22.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                         Row(

@@ -208,12 +208,30 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             }
             fun LazyListScope.contentItems() {
                 if (hasEpisodes) item(key = "episodes-paging") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PhoneDetailHeading("选集", Modifier.padding(horizontal = inset)) {
-                            PhoneDetailAction(if (!state.episodes.hasMore && state.episodes.entries.isNotEmpty())
-                                "${state.episodes.entries.size}集" else "全部", Art.drawable.fileway_ic_arrow_forward, { episodesOpen = true })
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val hasSeasons = state.seasons.isNotEmpty() || state.seasonsHasMore || state.seasonsLoading || state.seasonsProblem != null
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = inset),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (hasSeasons) {
+                                PhoneMediaSeasonTabs(state, onAction, Modifier.weight(1f))
+                            } else {
+                                Text(
+                                    "剧集",
+                                    style = PhoneDetailType.section,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.weight(1f).semantics { heading() },
+                                )
+                            }
+                            PhoneDetailAction(
+                                if (!state.episodes.hasMore && state.episodes.entries.isNotEmpty())
+                                    "${state.episodes.entries.size} 集" else "全部",
+                                Art.drawable.fileway_ic_arrow_forward,
+                                { episodesOpen = true },
+                            )
                         }
-                        PhoneMediaSeasonTabs(state, onAction, Modifier.padding(horizontal = inset))
                         PhoneMediaEpisodeRail(state, imageLoader, onAction, inset, numbers = episodesGrid)
                     }
                 }
@@ -762,17 +780,18 @@ private fun TabletCinematicDetailHero(
                 .align(Alignment.BottomStart)
                 .widthIn(max = 660.dp)
                 .fillMaxWidth()
-                .padding(start = inset, end = inset, bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = inset, end = inset, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.titleArtwork != null) {
                 MediaImage(
                     state.titleArtwork,
                     imageLoader,
-                    Modifier.widthIn(max = 360.dp).height(84.dp),
+                    Modifier.fillMaxWidth().widthIn(max = 360.dp).height(84.dp),
                     description = state.title,
                     framed = false,
                     scale = androidx.compose.ui.layout.ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
                     fallback = {
                         Text(
                             state.title,

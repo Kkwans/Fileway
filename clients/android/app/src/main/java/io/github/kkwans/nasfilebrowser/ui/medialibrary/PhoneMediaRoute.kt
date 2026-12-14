@@ -1334,6 +1334,23 @@ internal fun poster(card: MediaCatalogCard): MediaPoster {
         else -> card.duration?.seconds?.takeIf { it >= 60 }?.let { "${(it / 60).toInt()}分钟" }
             ?: card.size?.takeIf { it > 0L }?.let { io.github.kkwans.nasfilebrowser.ui.readableSize(it) }
     }
+    val countriesLabel = card.countries.filter(String::isNotBlank).take(2).joinToString("/")
+    val categoryLabels = phoneMediaGenreLabels(card.contentCategories).take(2).joinToString(" · ")
+    val kindLabel = when (card.structureKind) {
+        MediaItemKind.SERIES -> "剧集"
+        MediaItemKind.MOVIE -> "电影"
+        else -> null
+    }
+    val metaLine = listOfNotNull(
+        card.year?.toString(),
+        countriesLabel.takeIf(String::isNotBlank),
+        categoryLabels.takeIf(String::isNotBlank) ?: kindLabel,
+        badge,
+    ).distinct().joinToString(" · ")
+    val summaryLine = listOfNotNull(
+        card.originalTitle?.takeIf { it.isNotBlank() && !it.equals(card.title, ignoreCase = true) },
+        card.officialCollection?.name?.takeIf(String::isNotBlank)?.let { "收录于「$it」" },
+    ).joinToString(" · ").takeIf(String::isNotBlank)
     return MediaPoster(
         id = key(card.ref), title = phoneMediaPosterTitle(card.title, card.structureKind, card.matchState == MediaCatalogMatchState.UNMATCHED),
         subtitle = listOfNotNull(card.year?.toString(), card.episodes?.collected?.let { "收录${it}集" },
@@ -1343,6 +1360,8 @@ internal fun poster(card: MediaCatalogCard): MediaPoster {
         primaryRating = card.primaryRating?.let { rating(it.provider, it.provider, it.metric, it.value, it.scale, null) },
         availability = availability(card),
         cornerBadge = badge,
+        metaLine = metaLine.takeIf(String::isNotBlank),
+        summaryLine = summaryLine,
     )
 }
 

@@ -175,7 +175,7 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
                 }
             }
             actions(foreground)
-            IconButton(nav.onExit) { FilewayIcon(Art.drawable.fileway_ic_close, "退出影视中心", Modifier.size(20.dp), foreground) }
+            MediaRingExitButton(nav.onExit, tint = foreground, overDarkBackdrop = overDarkBackdrop)
         }
         if (!overlay || collapse > 0.08f) {
             HorizontalDivider(
@@ -239,9 +239,7 @@ private fun PhoneMediaTopNavigation(
                     }
                 }
             }
-            IconButton(onClick = onExit, modifier = Modifier.size(48.dp)) {
-                FilewayIcon(Art.drawable.fileway_ic_close, "退出影视中心", Modifier.size(21.dp), colors.onSurfaceVariant)
-            }
+            MediaRingExitButton(onExit, tint = colors.onSurfaceVariant, overDarkBackdrop = false)
         }
         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
     }

@@ -167,6 +167,7 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
             items(sorted, key = { "entry/${it.id}" }) { item ->
                 MediaDownloadEntry(
                     item = item,
+                    fallbackPoster = resolveDownloadPosterModel(entries),
                     selecting = selecting,
                     selected = item.id in selection,
                     busy = state.busy,
@@ -450,6 +451,20 @@ private fun MediaSeasonFilterPill(label: String, selected: Boolean, onClick: () 
     }
 }
 
+private fun resolveDownloadPosterModel(entries: List<DownloadRecord>): Any? {
+    for (entry in entries) {
+        val raw = entry.mediaPosterPath.trim()
+        if (raw.isEmpty()) continue
+        if (raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true) ||
+            raw.startsWith("content://", ignoreCase = true)
+        ) return raw
+        val file = File(raw.removePrefix("file://"))
+        if (file.exists()) return file
+    }
+    return null
+}
+
 @Composable
 private fun MediaDownloadStageBanner(
     entries: List<DownloadRecord>,
@@ -460,7 +475,7 @@ private fun MediaDownloadStageBanner(
 ) {
     val colors = MaterialTheme.colorScheme
     val first = entries.first()
-    val poster = entries.firstOrNull { it.mediaPosterPath.isNotBlank() && File(it.mediaPosterPath).exists() }?.mediaPosterPath
+    val poster = remember(entries) { resolveDownloadPosterModel(entries) }
     val completedCount = entries.count { it.complete }
     val totalBytes = entries.sumOf { it.expectedSize.coerceAtLeast(0L) }
     val downloadedBytes = entries.sumOf { it.downloaded.coerceAtLeast(0L) }
@@ -483,7 +498,7 @@ private fun MediaDownloadStageBanner(
                 contentAlignment = Alignment.Center,
             ) {
                 if (poster != null) {
-                    AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
                     EditorialArtworkPlaceholder(
                         title = first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },
@@ -547,7 +562,7 @@ private fun MediaDownloadStageBanner(
 }
 
 @Composable
-private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selected: Boolean, busy: Boolean, speed: Long?,
+private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selecting: Boolean, selected: Boolean, busy: Boolean, speed: Long?,
     onSelect: () -> Unit, onOpen: () -> Unit, onMenu: () -> Unit, onPause: () -> Unit, onResume: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val interaction = if (selecting) Modifier.toggleable(selected, enabled = !busy, role = Role.Checkbox) { onSelect() }
@@ -557,7 +572,9 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
     val displayTitle = if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集"
         else item.mediaWorkTitle.ifBlank { item.name.substringBeforeLast('.') }
     val resolution = remember(item.name) { extractMediaResolution(item.name) }
-    val poster = item.mediaPosterPath.takeIf { it.isNotBlank() && File(it).exists() }
+    val poster = remember(item.mediaPosterPath, fallbackPoster) {
+        resolveDownloadPosterModel(listOf(item)) ?: fallbackPoster
+    }
     val selectionColors = filewaySelectionColors(selected = selecting && selected, focused = false, unselectedColor = colors.surfaceContainerLow)
     val border = selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (colors.background.luminance() > 0.5f) 0.55f else 0.32f))
     Surface(
@@ -574,7 +591,7 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
                     contentAlignment = Alignment.Center,
                 ) {
                     if (poster != null) {
-                        AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                     } else {
                         EditorialArtworkPlaceholder(
@@ -696,7 +713,7 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
 ) {
     val colors = MaterialTheme.colorScheme
     val first = entries.first()
-    val poster = entries.firstOrNull { it.mediaPosterPath.isNotBlank() }?.mediaPosterPath
+    val poster = remember(entries) { resolveDownloadPosterModel(entries) }
     val allSelected = entries.all { it.id in selection }
     val interaction = if (selecting) Modifier.toggleable(allSelected, enabled = !busy, role = Role.Checkbox) { onSelect() }
         else Modifier.clickable(enabled = !busy, onClick = onClick).semantics { stateDescription = if (expanded || focused) "已选中" else "未选中" }
@@ -735,8 +752,8 @@ private fun MediaDownloadEntry(item: DownloadRecord, selecting: Boolean, selecte
                 Modifier.size(64.dp, 94.dp).clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (poster != null && File(poster).exists()) {
-                    AsyncImage(File(poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (poster != null) {
+                    AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
                     EditorialArtworkPlaceholder(
                         title = first.mediaWorkTitle.ifBlank { first.name.substringBeforeLast('.') },

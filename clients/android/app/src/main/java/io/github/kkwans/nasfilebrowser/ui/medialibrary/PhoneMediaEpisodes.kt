@@ -57,9 +57,11 @@ private fun shortEpisodeNumber(label: String): String {
             items(state.seasons, key = { it.id }) { season ->
                 val selected = state.selectedSeason == season.id
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    TextButton({ if (!selected) action(PhoneMediaAction.SelectSeason(season.id)) },
-                        Modifier.heightIn(min = 44.dp).semantics { this.selected = selected },
-                        contentPadding = PaddingValues(horizontal = 2.dp)) {
+                    TextButton(
+                        { if (!selected) action(PhoneMediaAction.SelectSeason(season.id)) },
+                        Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 40.dp).semantics { this.selected = selected },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                    ) {
                         Text(season.label, style = phoneMediaTextStyle(15, 22, if (selected) FontWeight.SemiBold else FontWeight.Medium),
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                     }

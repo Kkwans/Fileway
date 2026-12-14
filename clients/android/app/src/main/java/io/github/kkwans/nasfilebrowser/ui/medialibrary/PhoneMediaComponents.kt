@@ -195,7 +195,7 @@ internal fun EditorialArtworkPlaceholder(
         }
         Box(
             Modifier
-                .align(if (style == EditorialArtworkStyle.POSTER && title.isNotBlank()) BiasAlignment(0f, -0.16f) else Alignment.Center)
+                .align(Alignment.Center)
                 .size(ringSize)
                 .background(ink.copy(alpha = if (light) 0.07f else 0.10f), CircleShape)
                 .border(0.75.dp, ink.copy(alpha = if (light) 0.16f else 0.20f), CircleShape),
@@ -207,33 +207,6 @@ internal fun EditorialArtworkPlaceholder(
                 Modifier.size(iconSize),
                 tint = ink.copy(alpha = 0.72f),
             )
-        }
-
-        if (title.isNotBlank() && style != EditorialArtworkStyle.COLLAGE && style != EditorialArtworkStyle.AVATAR) {
-            Column(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(horizontal = if (style == EditorialArtworkStyle.LANDSCAPE) 12.dp else 10.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    title,
-                    style = phoneMediaTextStyle(if (style == EditorialArtworkStyle.LANDSCAPE) 13 else 12, 16, FontWeight.SemiBold),
-                    color = ink,
-                    maxLines = if (style == EditorialArtworkStyle.LANDSCAPE) 1 else 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        subtitle,
-                        style = phoneMediaTextStyle(10, 14),
-                        color = subInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }
@@ -343,7 +316,7 @@ internal fun EditorialArtworkPlaceholder(
     val colors = MaterialTheme.colorScheme
     val shape = if (framed) RoundedCornerShape(PhoneMediaRadius.poster) else RectangleShape
     Box(modifier.clip(shape).then(if (scale == ContentScale.Fit && !framed) Modifier else Modifier.background(colors.surfaceContainerLow)),
-        contentAlignment = Alignment.Center) {
+        contentAlignment = alignment) {
         if (!loaded) {
             if (fallback != null && !isLoading) {
                 fallback()
@@ -561,8 +534,52 @@ internal fun EditorialArtworkPlaceholder(
     FilewayIconButton(onClick, Modifier.size(48.dp), enabled = enabled) { FilewayIcon(icon, label, tint = tint) }
 }
 
-internal fun mediaPosterSubtitle(item: MediaPoster): String? =
-    item.subtitle.takeIf { it.isNotBlank() && it != item.title }
+@Composable internal fun MediaRingExitButton(
+    onClick: () -> Unit,
+    tint: Color,
+    overDarkBackdrop: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val ringFill = when {
+        overDarkBackdrop -> Color.Black.copy(alpha = 0.28f)
+        isLight -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val ringBorder = when {
+        overDarkBackdrop -> Color.White.copy(alpha = 0.28f)
+        isLight -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+        else -> Color.White.copy(alpha = 0.18f)
+    }
+    Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = ringFill,
+            border = BorderStroke(0.75.dp, ringBorder),
+            modifier = Modifier.size(34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                FilewayIcon(R.drawable.media_ic_sign_out, "退出影视中心", Modifier.size(17.dp), tint = tint)
+            }
+        }
+    }
+}
+
+internal fun mediaPosterSubtitle(item: MediaPoster): String? {
+    val raw = item.subtitle.takeIf { it.isNotBlank() && it != item.title } ?: return null
+    val badge = item.cornerBadge?.trim().orEmpty()
+    if (badge.isBlank()) return raw
+    val episodeCountFromBadge = Regex("^共(\\d+)集$").matchEntire(badge)?.groupValues?.getOrNull(1)
+    val filtered = raw.split(" · ")
+        .map { it.trim() }
+        .filter { part ->
+            if (part.isBlank() || part == badge) return@filter false
+            if (episodeCountFromBadge != null && part == "收录${episodeCountFromBadge}集") return@filter false
+            true
+        }
+    return filtered.joinToString(" · ").takeIf { it.isNotBlank() && it != item.title }
+}
 
 @Composable internal fun MediaPosterCard(item: MediaPoster, loader: ImageLoader, showRating: Boolean = true, onClick: () -> Unit) {
     val posterShape = RoundedCornerShape(PhoneMediaRadius.poster)
@@ -654,21 +671,22 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? =
         }
         Text(
             item.title,
-            Modifier.padding(top = 7.dp).fillMaxWidth(),
+            Modifier.padding(top = 6.dp).fillMaxWidth(),
             style = PhoneMediaType.action,
             color = MaterialTheme.colorScheme.onBackground,
-            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (item.subtitle.isNotBlank()) Text(
-            item.subtitle,
-            Modifier.padding(top = 2.dp),
-            style = PhoneMediaType.badge.copy(fontWeight = FontWeight.Normal),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        mediaPosterSubtitle(item)?.let { subtitle ->
+            Text(
+                subtitle,
+                Modifier.padding(top = 2.dp),
+                style = PhoneMediaType.badge.copy(fontWeight = FontWeight.Normal),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         item.availability?.takeIf(String::isNotBlank)?.let {
             Text(it, style = PhoneMediaType.badge, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
