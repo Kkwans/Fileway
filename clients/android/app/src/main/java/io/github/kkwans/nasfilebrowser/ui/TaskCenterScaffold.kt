@@ -402,6 +402,7 @@ internal fun TaskDetailStage(
     progressHeadline: String? = null,
     errorText: String? = null,
     iconTint: Color? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
     extraContent: @Composable ColumnScope.() -> Unit = {},
     footerActions: List<FilewayMenuEntry> = emptyList(),
     onAction: (String) -> Unit = {},
@@ -434,7 +435,11 @@ internal fun TaskDetailStage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            TaskIconTray(icon = icon, tint = iconTint ?: toneColor, size = 56.dp, iconSize = 28.dp)
+                            if (leadingContent != null) {
+                                leadingContent()
+                            } else {
+                                TaskIconTray(icon = icon, tint = iconTint ?: toneColor, size = 56.dp, iconSize = 28.dp)
+                            }
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),

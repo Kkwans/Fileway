@@ -156,7 +156,11 @@ Column(Modifier.fillMaxSize()) {
                                 if (item.active) model.uploads.pause(item) else model.uploads.resume(item)
                             }
                         } else {
-                            TaskIconTray(fileArtworkIcon(item.name, false))
+                            FileTypeIcon(
+                                name = item.name,
+                                directory = false,
+                                modifier = Modifier.size(40.dp),
+                            )
                         }
                     },
                     selected = item.id in selection.ids,
@@ -218,6 +222,13 @@ Column(Modifier.fillMaxSize()) {
                         statusLabel = statusLabel,
                         statusTone = statusTone,
                         icon = fileArtworkIcon(activeRow.name, false),
+                        leadingContent = {
+                            FileTypeIcon(
+                                name = activeRow.name,
+                                directory = false,
+                                modifier = Modifier.size(48.dp),
+                            )
+                        },
                         onClose = { infoId = null },
                         metrics = metrics,
                         progressFraction = fraction,

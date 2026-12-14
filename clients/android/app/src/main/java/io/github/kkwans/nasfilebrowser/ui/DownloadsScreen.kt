@@ -294,9 +294,11 @@ Column(Modifier.fillMaxSize()) {
                                 play = completionObserved && LocalFilewayPageActive.current,
                             )
                         } else {
-                            TaskIconTray(
-                                icon = fileArtworkIcon(item.name, false, item.type),
-                                tint = fileArtworkTint(item.name, false, item.type),
+                            FileTypeIcon(
+                                name = item.name,
+                                directory = false,
+                                type = item.type,
+                                modifier = Modifier.size(40.dp),
                             )
                         }
                     },
@@ -388,6 +390,14 @@ Column(Modifier.fillMaxSize()) {
                         statusTone = statusTone,
                         icon = fileArtworkIcon(activeItem.name, false, activeItem.type),
                         iconTint = fileArtworkTint(activeItem.name, false, activeItem.type),
+                        leadingContent = {
+                            FileTypeIcon(
+                                name = activeItem.name,
+                                directory = false,
+                                type = activeItem.type,
+                                modifier = Modifier.size(48.dp),
+                            )
+                        },
                         onClose = { detailsId = null },
                         metrics = metrics,
                         progressFraction = if (!unknownZip) fraction else null,
@@ -469,7 +479,12 @@ Column(Modifier.fillMaxSize()) {
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentScale = ContentScale.Crop,
                                                 onError = { detailPosterFailed = true },
-                                            ) else FilewayIcon(R.drawable.ic_file_video_clean, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                                            ) else VideoPlaceholderFrame(
+                                                modifier = Modifier.fillMaxSize(),
+                                                compact = false,
+                                                loading = false,
+                                                showPlayGlyph = true,
+                                            )
                                         }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(firstMedia.mediaWorkTitle.ifBlank { "影视下载" }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -777,7 +792,12 @@ private fun MediaDownloadWorkCard(entries: List<DownloadRecord>, activeSpeed: Lo
                     contentScale = ContentScale.Crop,
                     onError = { posterFailed = true },
                 ) else {
-                    FilewayIcon(R.drawable.ic_file_video_clean, null, Modifier.size(28.dp), tint = colors.primary.copy(alpha = 0.85f))
+                    VideoPlaceholderFrame(
+                        modifier = Modifier.fillMaxSize(),
+                        compact = false,
+                        loading = false,
+                        showPlayGlyph = true,
+                    )
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

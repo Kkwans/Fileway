@@ -89,6 +89,13 @@ Column(Modifier.fillMaxSize()) {
                             name = entry.name,
                             location = libraryLocation(entry.path),
                             icon = fileArtworkIcon(entry.name, entry.isDir),
+                            artwork = {
+                                FileTypeIcon(
+                                    name = entry.name,
+                                    directory = entry.isDir,
+                                    modifier = Modifier.size(38.dp),
+                                )
+                            },
                             summary = serverTime(entry.accessedAt),
                             modifier = Modifier.secondaryClick { if (entry.openable) menu = true },
                             enabled = enabled,

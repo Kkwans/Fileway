@@ -194,7 +194,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
                         add(TabletQuickAction("新建文件夹", R.drawable.ic_folder, enabled = canCreate) {
                             model.startDirectoryCreation(state.previewScope)
                         })
-                        add(TabletQuickAction("新建文件", R.drawable.ic_file, enabled = canCreate) {
+                        add(TabletQuickAction("新建文件", io.github.kkwans.fileway.design.R.drawable.fileway_ic_create_file, enabled = canCreate) {
                             model.startFileCreation(state.previewScope)
                         })
                     }
@@ -266,7 +266,7 @@ Column(Modifier.fillMaxSize()) {
                             FilewayIcon(R.drawable.ic_add, "新建文件或文件夹", Modifier.size(24.dp), tint = colors.onSurfaceVariant)
                         }
                         FilewayMenu(createMenu, { createMenu = false }, items = listOf(
-                            FilewayMenuEntry("file", "新建文件", R.drawable.ic_file),
+                            FilewayMenuEntry("file", "新建文件", io.github.kkwans.fileway.design.R.drawable.fileway_ic_create_file),
                             FilewayMenuEntry("directory", "新建文件夹", R.drawable.ic_folder),
                         ), onItemClick = { item ->
                             createMenu = false

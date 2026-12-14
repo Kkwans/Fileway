@@ -120,26 +120,23 @@ import kotlinx.coroutines.awaitCancellation
                     contentScale = if (layout == FileLayout.UNBOUNDED) ContentScale.Fit else ContentScale.Crop,
                     naturalAspect = layout == FileLayout.UNBOUNDED)
             }
-        } else Box((if (layout == FileLayout.UNBOUNDED) modifier.height(if (file.directory) 80.dp else 64.dp) else modifier)
-            .background(
-                if (file.directory && (folderColorEnabled || tintFolderByRisk)) folderAccent.copy(alpha = 0.11f) else colors.surfaceContainer,
-                MaterialTheme.shapes.medium,
-            ), contentAlignment = Alignment.Center) {
+        } else Box(
+            modifier = if (layout == FileLayout.UNBOUNDED) modifier.height(if (file.directory) 80.dp else 68.dp) else modifier,
+            contentAlignment = Alignment.Center,
+        ) {
             val iconSize = when (layout) {
-                FileLayout.COMPACT -> (compactGridSize.previewSizeDp * .66f).dp
-                FileLayout.COVER, FileLayout.UNBOUNDED -> 52.dp
-                FileLayout.DETAIL -> 44.dp
-                FileLayout.LIST -> 28.dp
+                FileLayout.COMPACT -> (compactGridSize.previewSizeDp * .72f).dp
+                FileLayout.COVER, FileLayout.UNBOUNDED -> 60.dp
+                FileLayout.DETAIL -> 52.dp
+                FileLayout.LIST -> 40.dp
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                FilewayIcon(fileArtworkIcon(file), null,
-                    Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 32.dp else iconSize),
-                    tint = if (file.directory) folderAccent else fileArtworkTint(file.name, false, file.type))
-                if (layout == FileLayout.UNBOUNDED && !file.directory && fileArtworkIcon(file) == R.drawable.ic_file) {
-                    val extension = file.name.substringAfterLast('.', "").uppercase(Locale.ROOT).take(6)
-                    if (extension.isNotEmpty()) Text(extension, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-            }
+            FileTypeIcon(
+                name = file.name,
+                directory = file.directory,
+                type = file.type,
+                modifier = Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 48.dp else iconSize),
+                folderTint = if (file.directory && (folderColorEnabled || tintFolderByRisk)) folderAccent else null,
+            )
             if (showRiskIconBadge && riskColor != null) {
                 val badgeSize = if (layout == FileLayout.LIST) 11.dp else 16.dp
                 Surface(
@@ -322,58 +319,17 @@ private fun QuietVideoThumbnail(
             },
             contentAlignment = Alignment.Center,
         ) {
-            val colors = MaterialTheme.colorScheme
             val compact = minOf(maxWidth, maxHeight) < 48.dp
             val image = decoded
             if (image != null) {
                 Image(image.asPainter(context), null, Modifier.fillMaxSize(), contentScale = contentScale)
             } else {
-                val shimmerAlpha = if (!failed) {
-                    val transition = rememberInfiniteTransition(label = "video_thumb_shimmer")
-                    transition.animateFloat(
-                        initialValue = 0.03f,
-                        targetValue = 0.11f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1500),
-                            repeatMode = RepeatMode.Reverse,
-                        ),
-                        label = "video_thumb_shimmer_alpha",
-                    ).value
-                } else {
-                    0f
-                }
-                if (shimmerAlpha > 0f) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        colors.onSurface.copy(alpha = shimmerAlpha * 0.4f),
-                                        colors.onSurface.copy(alpha = shimmerAlpha),
-                                        colors.onSurface.copy(alpha = shimmerAlpha * 0.4f),
-                                    ),
-                                ),
-                            ),
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surface.copy(alpha = 0.72f),
-                    border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.35f)),
-                ) {
-                    Box(
-                        modifier = Modifier.size(if (compact) 26.dp else 36.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        FilewayIcon(
-                            R.drawable.ic_file_video_clean,
-                            null,
-                            Modifier.size(if (compact) 14.dp else 18.dp),
-                            tint = colors.onSurfaceVariant.copy(alpha = 0.75f),
-                        )
-                    }
-                }
+                VideoPlaceholderFrame(
+                    modifier = Modifier.fillMaxSize(),
+                    compact = compact,
+                    loading = !failed,
+                    showPlayGlyph = true,
+                )
             }
         }
     }

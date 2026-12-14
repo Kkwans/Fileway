@@ -107,6 +107,7 @@ import coil3.request.SuccessResult
 import io.github.kkwans.nasfilebrowser.data.DirectorySize
 import io.github.kkwans.nasfilebrowser.data.PreviewLease
 import io.github.kkwans.nasfilebrowser.ui.FileOperationLocation
+import io.github.kkwans.nasfilebrowser.ui.FileTypeIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayButton
 import io.github.kkwans.nasfilebrowser.ui.LocalTvHandoff
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
@@ -130,6 +131,7 @@ import io.github.kkwans.nasfilebrowser.ui.ImageScreen
 import io.github.kkwans.nasfilebrowser.ui.LocalFileOperationForeground
 import io.github.kkwans.nasfilebrowser.ui.MediaThumbnail
 import io.github.kkwans.nasfilebrowser.ui.PlayerScreen
+import io.github.kkwans.nasfilebrowser.ui.VideoPlaceholderFrame
 import io.github.kkwans.nasfilebrowser.ui.clock
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
@@ -608,7 +610,7 @@ private fun VideoPosterStageCard(
                 snapshot = snapshot,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                placeholderIconSize = 44.dp,
+                showFallbackGlyph = false,
             )
             Box(
                 Modifier
@@ -782,23 +784,23 @@ private fun FileHeroHeaderCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(
-                    Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surfaceContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (kind == MediaKind.IMAGE) {
+                if (kind == MediaKind.IMAGE) {
+                    Box(
+                        Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         MediaThumbnail(model, file, Modifier.fillMaxSize(), showStatusText = false, contentScale = ContentScale.Crop)
-                    } else {
-                        FilewayIcon(
-                            fileArtworkIcon(file.name, file.directory, file.type),
-                            null,
-                            Modifier.size(30.dp),
-                            tint = if (file.directory) colors.primary else colors.onSurfaceVariant,
-                        )
                     }
+                } else {
+                    FileTypeIcon(
+                        name = file.name,
+                        directory = file.directory,
+                        type = file.type,
+                        modifier = Modifier.size(48.dp),
+                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -959,11 +961,11 @@ private fun BatchSelectionPane(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    FilewayIcon(
-                                        fileArtworkIcon(item.name, item.directory, item.type),
-                                        null,
-                                        Modifier.size(20.dp),
-                                        tint = if (item.directory) colors.primary else colors.onSurfaceVariant,
+                                    FileTypeIcon(
+                                        name = item.name,
+                                        directory = item.directory,
+                                        type = item.type,
+                                        modifier = Modifier.size(28.dp),
                                     )
                                     Text(
                                         item.name,
@@ -1030,15 +1032,12 @@ private fun DirectoryOverviewPane(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Surface(
-                    modifier = Modifier.size(64.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.primary.copy(alpha = 0.10f),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        FilewayIcon(R.drawable.ic_folder, null, Modifier.size(32.dp), tint = colors.primary)
-                    }
-                }
+                FileTypeIcon(
+                    name = overview?.title ?: "根目录",
+                    directory = true,
+                    type = "directory",
+                    modifier = Modifier.size(56.dp),
+                )
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         overview?.title?.ifBlank { "根目录" } ?: "快速预览工作台",
@@ -1288,7 +1287,16 @@ private fun TabletFileInspectorDetails(
     val sourceScope = remember(file.mediaKey, model) { model.state.value.previewScope }
     val hasTvCast = tvHandoff != null && resolved && metadata.mediaKind() != null &&
         metadata.downloadId.isEmpty() && !model.isTemporaryContent(metadata)
-    val locationPath = metadata.path.ifBlank { file.path }.ifBlank { metadata.wirePath.ifBlank { file.wirePath } }
+    val rawLocation = metadata.path.ifBlank { file.path }.ifBlank { metadata.wirePath.ifBlank { file.wirePath } }
+    val locationPath = remember(rawLocation, metadata.name) {
+        val trimmed = rawLocation.trimEnd('/')
+        val suffix = "/${metadata.name}"
+        if (metadata.name.isNotBlank() && trimmed.endsWith("$suffix$suffix")) {
+            trimmed.removeSuffix(suffix)
+        } else {
+            rawLocation
+        }
+    }
     val modifiedText = displayModified(metadata.modified) ?: if (fetching) "读取中…" else null
     val createdText = displayModified(metadata.created) ?: if (fetching) "读取中…" else null
     val sizeText = when {
@@ -1421,6 +1429,7 @@ internal fun PlaybackFrameOrPosterThumbnail(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     placeholderIconSize: androidx.compose.ui.unit.Dp = 28.dp,
+    showFallbackGlyph: Boolean = true,
 ) {
     val colors = FilewayTheme.colors
     val context = LocalContext.current
@@ -1501,10 +1510,11 @@ internal fun PlaybackFrameOrPosterThumbnail(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
             )
-            else -> Image(
-                painter = painterResource(R.drawable.ic_file_video_clean),
-                contentDescription = null,
-                modifier = Modifier.size(placeholderIconSize),
+            else -> VideoPlaceholderFrame(
+                modifier = Modifier.fillMaxSize(),
+                compact = false,
+                loading = false,
+                showPlayGlyph = showFallbackGlyph,
             )
         }
     }

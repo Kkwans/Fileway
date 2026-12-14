@@ -118,6 +118,13 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
             items(displayed, key = { it.id }) { item ->
                 LibraryObjectCard(item.name, libraryLocation(item.path), fileArtworkIcon(item.name, item.directory),
                     summary = "${trashSize(item)} · ${serverTime(item.deletedAt)}",
+                    artwork = {
+                        FileTypeIcon(
+                            name = item.name,
+                            directory = item.directory,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    },
                     onOpen = { if (selecting) { if (enabled && item.status != "restoring") selected = if (item.id in selected) selected - item.id else selected + item.id } else details = item },
                     enabled = enabled && (!selecting || item.status != "restoring"),
                     selected = item.id in selected || (useDual && details?.id == item.id), selectionMode = selecting,

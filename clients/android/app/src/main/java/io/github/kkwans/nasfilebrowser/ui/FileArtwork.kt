@@ -7,7 +7,7 @@ import io.github.kkwans.nasfilebrowser.app.MediaKind
 import io.github.kkwans.nasfilebrowser.app.mediaKind
 import java.util.Locale
 
-private enum class ArtworkCategory(val icon: Int, val tint: Color) {
+internal enum class FileArtworkCategory(val icon: Int, val tint: Color) {
     FOLDER(R.drawable.ic_folder, Color(0xFF2563EB)),
     IMAGE(R.drawable.ic_image, Color(0xFF10B981)),
     VIDEO(R.drawable.ic_file_video_clean, Color(0xFF6366F1)),
@@ -34,35 +34,55 @@ private val apkExtensions = setOf("apk", "aab", "exe", "msi", "dmg", "deb", "rpm
 private val extraVideoExtensions = setOf("rmvb", "rm", "flv", "f4v", "vob", "mpg", "mpeg", "3gp", "ogv", "mts", "m2ts")
 private val textExtensions = setOf("txt", "log", "nfo")
 
-private fun classifyArtwork(name: String, directory: Boolean, type: String): ArtworkCategory {
-    if (directory) return ArtworkCategory.FOLDER
+internal fun classifyFileArtwork(name: String, directory: Boolean, type: String = ""): FileArtworkCategory {
+    if (directory) return FileArtworkCategory.FOLDER
     when (mediaKind(name, false, type)) {
-        MediaKind.IMAGE -> return ArtworkCategory.IMAGE
-        MediaKind.VIDEO -> return ArtworkCategory.VIDEO
-        MediaKind.AUDIO -> return ArtworkCategory.AUDIO
+        MediaKind.IMAGE -> return FileArtworkCategory.IMAGE
+        MediaKind.VIDEO -> return FileArtworkCategory.VIDEO
+        MediaKind.AUDIO -> return FileArtworkCategory.AUDIO
         null -> Unit
     }
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when {
-        ext in extraVideoExtensions -> ArtworkCategory.VIDEO
-        ext in subtitleExtensions -> ArtworkCategory.SUBTITLE
-        ext in archiveExtensions || FileCategory.ARCHIVE.matches(name, false) -> ArtworkCategory.ARCHIVE
-        ext == "pdf" || FileCategory.PDF.matches(name, false) -> ArtworkCategory.PDF
-        ext in setOf("md", "markdown", "mdown", "mkd") || FileCategory.MARKDOWN.matches(name, false) -> ArtworkCategory.MARKDOWN
-        ext in docExtensions -> ArtworkCategory.DOC
-        ext in sheetExtensions -> ArtworkCategory.SHEET
-        ext in slideExtensions -> ArtworkCategory.SLIDE
-        ext in apkExtensions -> ArtworkCategory.APK
-        FileCategory.CODE.matches(name, false) || FileCategory.CONFIG.matches(name, false) -> ArtworkCategory.CODE
-        ext in textExtensions || type == "text" -> ArtworkCategory.TEXT
-        else -> ArtworkCategory.OTHER
+        ext in extraVideoExtensions -> FileArtworkCategory.VIDEO
+        ext in subtitleExtensions -> FileArtworkCategory.SUBTITLE
+        ext in archiveExtensions || FileCategory.ARCHIVE.matches(name, false) -> FileArtworkCategory.ARCHIVE
+        ext == "pdf" || FileCategory.PDF.matches(name, false) -> FileArtworkCategory.PDF
+        ext in setOf("md", "markdown", "mdown", "mkd") || FileCategory.MARKDOWN.matches(name, false) -> FileArtworkCategory.MARKDOWN
+        ext in docExtensions -> FileArtworkCategory.DOC
+        ext in sheetExtensions -> FileArtworkCategory.SHEET
+        ext in slideExtensions -> FileArtworkCategory.SLIDE
+        ext in apkExtensions -> FileArtworkCategory.APK
+        FileCategory.CODE.matches(name, false) || FileCategory.CONFIG.matches(name, false) -> FileArtworkCategory.CODE
+        ext in textExtensions || type == "text" -> FileArtworkCategory.TEXT
+        else -> FileArtworkCategory.OTHER
+    }
+}
+
+internal fun fileArtworkBadge(name: String, category: FileArtworkCategory): String {
+    val dot = name.lastIndexOf('.')
+    val ext = if (dot >= 0 && dot < name.length - 1) {
+        name.substring(dot + 1).trim().uppercase(Locale.ROOT)
+    } else {
+        ""
+    }
+    return when (category) {
+        FileArtworkCategory.PDF -> "PDF"
+        FileArtworkCategory.MARKDOWN -> "MD"
+        FileArtworkCategory.SUBTITLE -> ext.ifEmpty { "SUB" }.take(4)
+        FileArtworkCategory.DOC -> ext.ifEmpty { "DOC" }.take(4)
+        FileArtworkCategory.SHEET -> ext.ifEmpty { "XLS" }.take(4)
+        FileArtworkCategory.SLIDE -> ext.ifEmpty { "PPT" }.take(4)
+        FileArtworkCategory.TEXT -> ext.ifEmpty { "TXT" }.take(4)
+        FileArtworkCategory.OTHER -> if (ext.length in 1..4) ext else ""
+        else -> ext.take(4)
     }
 }
 
 /** Display fields suffice; callers must never fabricate resource identities to choose an icon. */
 internal fun fileArtworkIcon(name: String, directory: Boolean, type: String = ""): Int =
-    classifyArtwork(name, directory, type).icon
+    classifyFileArtwork(name, directory, type).icon
 
 /** Restrained, high-distinction category tint for file icons across lists, grids, and task trays. */
 internal fun fileArtworkTint(name: String, directory: Boolean, type: String = ""): Color =
-    classifyArtwork(name, directory, type).tint
+    classifyFileArtwork(name, directory, type).tint

@@ -1634,15 +1634,11 @@ private fun LocalDeviceInspectorPane(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Surface(
-                    modifier = Modifier.size(60.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.primary.copy(alpha = 0.12f),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        FilewayIcon(R.drawable.ic_folder, null, Modifier.size(28.dp), tint = colors.primary)
-                    }
-                }
+                FileTypeIcon(
+                    name = "本机内部存储",
+                    directory = true,
+                    modifier = Modifier.size(56.dp),
+                )
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val directoryTitle = when (currentPath.trimEnd('/')) {
                         "/storage/emulated/0", "" -> "本机内部存储"
@@ -1674,11 +1670,6 @@ private fun LocalDeviceInspectorPane(
                         }
                     }
                 }
-                Text(
-                    "点选左侧文件“更多”或长按多选，即可在此预览缩略图、属性与管理本地标签。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
             }
         }
         return
