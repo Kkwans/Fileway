@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -2283,26 +2284,36 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         1.0f to Color.Transparent,
                     )
                 } else {
-                    val ambientGlow = if (ambientTint != Color.Unspecified) {
-                        ambientTint.copy(alpha = 0.08f)
+                    val topSheen = if (ambientTint != Color.Unspecified) {
+                        lerp(Color.White, ambientTint, 0.20f).copy(alpha = 0.12f)
                     } else {
-                        Color.White.copy(alpha = 0.03f)
+                        Color.White.copy(alpha = 0.11f)
+                    }
+                    val ambientGlow = if (ambientTint != Color.Unspecified) {
+                        ambientTint.copy(alpha = 0.10f)
+                    } else {
+                        Color.White.copy(alpha = 0.035f)
                     }
                     Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.11f),
-                        0.16f to ambientGlow,
-                        0.46f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.16f),
+                        0.0f to topSheen,
+                        0.18f to ambientGlow,
+                        0.50f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.11f),
                     )
                 }
             }
-            val borderBrush = remember(lightPanel) {
+            val borderBrush = remember(lightPanel, ambientTint) {
                 if (lightPanel) {
                     Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color(0xFF8292A6).copy(alpha = 0.22f)))
                 } else {
+                    val topRim = if (ambientTint != Color.Unspecified) {
+                        lerp(Color.White, ambientTint, 0.18f).copy(alpha = 0.34f)
+                    } else {
+                        Color.White.copy(alpha = 0.31f)
+                    }
                     Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.30f),
-                        0.35f to Color.White.copy(alpha = 0.13f),
+                        0.0f to topRim,
+                        0.35f to Color.White.copy(alpha = 0.14f),
                         1.0f to Color.White.copy(alpha = 0.06f),
                     )
                 }
@@ -2334,15 +2345,40 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     drawPath(outlinePath, borderBrush, style = Stroke(width = strokePx))
                 }
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() }), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = if (back != null) 4.dp else 20.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() })) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = if (back != null) 6.dp else 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (back != null) PlayerIcon(R.drawable.ic_arrow_back, backLabel, back)
-                    Text(title, style = FilewayTheme.text.appBar, modifier = Modifier.weight(1f))
+                    Text(
+                        title,
+                        style = FilewayTheme.text.appBar,
+                        color = FilewayTheme.status.mediaContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     headerDetail?.let { Text(it, Modifier.padding(horizontal = 8.dp), style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"),
                         fontFamily = FontFamily.Monospace, color = FilewayTheme.status.mediaSecondary, maxLines = 1) }
                     PlayerIcon(R.drawable.art_close, "关闭播放设置", dismiss)
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .height(0.75.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    if (lightPanel) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f),
+                                    if (lightPanel) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
                 Box(Modifier.weight(1f, fill = false).fillMaxWidth()) { content() }
             }
             }
@@ -2357,28 +2393,37 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
 }
 @Composable private fun Choice(title: String, detail: String, selected: Boolean, enabled: Boolean = true, choose: () -> Unit) {
+    val primary = FilewayTheme.colors.primary
+    val shape = RoundedCornerShape(14.dp)
+    val borderBrush = if (selected) {
+        Brush.verticalGradient(listOf(lerp(primary, Color.White, 0.48f).copy(alpha = 0.90f), primary.copy(alpha = 0.46f)))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.05f)))
+    }
     Surface(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp).fillMaxWidth()
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.5.dp).fillMaxWidth()
             .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = choose)
             .alpha(if (enabled) 1f else .38f),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f),
-        border = BorderStroke(
-            width = if (selected) 1.dp else 0.5.dp,
-            color = if (selected) FilewayTheme.colors.primary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-        ),
+        shape = shape,
+        color = if (selected) primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.045f),
+        border = BorderStroke(if (selected) 1.1.dp else 0.75.dp, borderBrush),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) Color.White else FilewayTheme.status.mediaContent)
                 if (detail.isNotBlank()) Text(detail, style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
             }
-            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                if (selected) FilewayIcon(R.drawable.art_check, null, Modifier.size(18.dp), tint = FilewayTheme.colors.primary)
+            Box(
+                Modifier.size(22.dp).then(
+                    if (selected) Modifier.background(Brush.radialGradient(listOf(primary.copy(alpha = 0.28f), Color.Transparent))) else Modifier,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) FilewayIcon(R.drawable.art_check, null, Modifier.size(19.dp), tint = lerp(primary, Color.White, 0.25f))
             }
         }
     }

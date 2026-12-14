@@ -245,19 +245,19 @@ object FilewayMotion {
         else {
             val charcoalBase = Color(0xFF0E1117)
             val tintedBase = if (ambientTint != Color.Unspecified) {
-                lerp(charcoalBase, ambientTint.copy(alpha = 1f), 0.14f)
+                lerp(charcoalBase, ambientTint.copy(alpha = 1f), 0.18f)
             } else {
                 charcoalBase
             }
             if (blurred) FilewayPlayerColors.copy(
-                surface = tintedBase.copy(alpha = if (sheltered) .84f else .72f),
-                surfaceContainerLow = Color.White.copy(alpha = .05f),
-                surfaceContainer = Color.White.copy(alpha = .065f),
-                surfaceContainerHigh = Color.White.copy(alpha = .095f),
+                surface = tintedBase.copy(alpha = if (sheltered) .77f else .65f),
+                surfaceContainerLow = Color.White.copy(alpha = .045f),
+                surfaceContainer = Color.White.copy(alpha = .06f),
+                surfaceContainerHigh = Color.White.copy(alpha = .09f),
                 surfaceContainerHighest = Color.White.copy(alpha = .13f),
                 surfaceVariant = Color.White.copy(alpha = .08f),
                 primaryContainer = FilewayPlayerColors.primary.copy(alpha = .20f),
-            ) else FilewayPlayerColors.copy(surface = tintedBase.copy(alpha = .94f))
+            ) else FilewayPlayerColors.copy(surface = tintedBase.copy(alpha = .93f))
         }
     }
     val parent = FilewayTheme.status

@@ -48,8 +48,8 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
     onEditPresets: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (rate !in presets) {
             Text(
@@ -74,30 +74,30 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                     val bgBrush = if (chosen) {
                         Brush.radialGradient(
                             colors = listOf(
-                                primary.copy(alpha = if (pressed) 0.40f else 0.32f),
-                                primary.copy(alpha = if (pressed) 0.22f else 0.15f),
+                                lerp(primary, Color.White, 0.18f).copy(alpha = if (pressed) 0.44f else 0.34f),
+                                primary.copy(alpha = if (pressed) 0.24f else 0.16f),
                             ),
                         )
                     } else {
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (pressed) 0.17f else 0.10f),
-                                Color.White.copy(alpha = if (pressed) 0.09f else 0.04f),
+                                Color.White.copy(alpha = if (pressed) 0.16f else 0.09f),
+                                Color.White.copy(alpha = if (pressed) 0.08f else 0.035f),
                             ),
                         )
                     }
                     val borderBrush = if (chosen) {
                         Brush.verticalGradient(
                             listOf(
-                                lerp(primary, Color.White, 0.42f).copy(alpha = 0.88f),
-                                primary.copy(alpha = 0.52f),
+                                lerp(primary, Color.White, 0.55f).copy(alpha = 0.95f),
+                                primary.copy(alpha = 0.48f),
                             ),
                         )
                     } else {
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.07f),
+                                Color.White.copy(alpha = 0.19f),
+                                Color.White.copy(alpha = 0.06f),
                             ),
                         )
                     }
@@ -105,7 +105,7 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 46.dp)
                             .graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
@@ -115,12 +115,13 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                             .then(
                                 if (chosen) Modifier.background(
                                     Brush.verticalGradient(
-                                        listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                                        0.0f to Color.White.copy(alpha = 0.22f),
+                                        0.55f to Color.Transparent,
                                     ),
                                     chipShape,
                                 ) else Modifier,
                             )
-                            .border(BorderStroke(if (chosen) 1.dp else 0.8.dp, borderBrush), chipShape)
+                            .border(BorderStroke(if (chosen) 1.1.dp else 0.75.dp, borderBrush), chipShape)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null,
@@ -152,9 +153,26 @@ import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
                 FilewayIcon(R.drawable.ic_edit, "编辑倍速预设", Modifier.size(20.dp))
             }
         }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-        Text("长按倍速 · ${holdRate}×", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-        Text("松手立即恢复长按前的速度", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+                .height(0.75.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.14f),
+                            Color.White.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("长按倍速 · ${holdRate}×", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+            Text("松手立即恢复长按前的速度", style = FilewayTheme.text.metadata, color = FilewayTheme.status.mediaSecondary)
+        }
         PlayerGlassCapsuleButton(
             onClick = { onEdit(true) },
             modifier = Modifier.fillMaxWidth(),

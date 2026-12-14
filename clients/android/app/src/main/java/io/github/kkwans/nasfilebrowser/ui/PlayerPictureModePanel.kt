@@ -28,8 +28,8 @@ internal object PlayerGlassInk {
     val textPrimary = Color.White
     val textSecondary = Color.White.copy(alpha = 0.72f)
     val accent = Color(0xFF66ACFF)
-    val accentBg = Color(0xFF4C9AFF).copy(alpha = 0.24f)
-    val accentBorder = Color(0xFF66ACFF).copy(alpha = 0.76f)
+    val accentBg = Color(0xFF4C9AFF).copy(alpha = 0.22f)
+    val accentBorder = Color(0xFF8CC2FF).copy(alpha = 0.85f)
     val gold = Color(0xFFF0C58E)
     val goldBg = Color(0xFFF0C58E).copy(alpha = 0.18f)
     val error = Color(0xFFFF7B72)
@@ -41,7 +41,7 @@ internal object PlayerGlassInk {
     val switching = mapping.phase == SdrToneMappingPhase.SWITCHING
     val sdrActive = requested && mapping.phase == SdrToneMappingPhase.ACTIVE
     val hdrSource = source.startsWith("HDR") || source == "杜比视界"
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),

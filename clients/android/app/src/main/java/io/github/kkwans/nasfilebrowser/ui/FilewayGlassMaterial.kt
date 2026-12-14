@@ -131,14 +131,14 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
     )
     val fillBrush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = if (pressed && enabled) 0.23f else 0.14f),
-            Color.White.copy(alpha = if (pressed && enabled) 0.14f else 0.08f),
+            Color.White.copy(alpha = if (pressed && enabled) 0.21f else 0.12f),
+            Color.White.copy(alpha = if (pressed && enabled) 0.13f else 0.06f),
         ),
     )
     val borderBrush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = if (pressed && enabled) 0.42f else 0.32f),
-            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = if (pressed && enabled) 0.40f else 0.28f),
+            Color.White.copy(alpha = 0.09f),
         ),
     )
     val contentColor = Color.White.copy(alpha = if (enabled) 0.96f else 0.38f)
@@ -188,14 +188,14 @@ internal val LocalFilewayHazeState = staticCompositionLocalOf<HazeState?> { null
     )
     val fillBrush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = if (pressed && enabled) 0.22f else 0.13f),
-            Color.White.copy(alpha = if (pressed && enabled) 0.13f else 0.07f),
+            Color.White.copy(alpha = if (pressed && enabled) 0.20f else 0.12f),
+            Color.White.copy(alpha = if (pressed && enabled) 0.12f else 0.06f),
         ),
     )
     val borderBrush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.30f),
-            Color.White.copy(alpha = 0.11f),
+            Color.White.copy(alpha = 0.28f),
+            Color.White.copy(alpha = 0.09f),
         ),
     )
     Box(

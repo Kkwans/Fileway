@@ -106,7 +106,7 @@ internal fun PlayerTrackList(
                 if (track.id == -1) "" else playerTrackDetails(track.language, track.codec, title))
         }
     }
-    LazyColumn(modifier.fillMaxWidth().selectableGroup(), contentPadding = PaddingValues(bottom = 20.dp)) {
+    LazyColumn(modifier.fillMaxWidth().selectableGroup(), contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp)) {
         if (header != null) item(key = "actions") { header() }
         playerTrackChoices(rows, selected.toString(), pending?.toString()) { choose(it.toInt()) }
         if (choices.none { it.id != -1 }) item(key = "empty") {
@@ -146,21 +146,33 @@ internal fun PlayerTrackRow(
         else Modifier.selectable(selected, enabled = enabled, role = rowRole, onClick = choose)
     val rowShape = RoundedCornerShape(14.dp)
     val primary = FilewayTheme.colors.primary
-    Row(Modifier.padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 3.dp).fillMaxWidth()
+    val selectedFill = Brush.horizontalGradient(
+        listOf(
+            primary.copy(alpha = 0.24f),
+            lerp(primary, Color.White, 0.12f).copy(alpha = 0.13f),
+        ),
+    )
+    Row(Modifier.padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 2.5.dp).fillMaxWidth()
         .clip(rowShape)
-        .background(
+        .then(
             when {
-                checked -> primary.copy(alpha = .18f)
-                mediaSurface -> Color.White.copy(alpha = .05f)
-                else -> Color.Transparent
+                checked && mediaSurface -> Modifier
+                    .background(selectedFill, rowShape)
+                    .background(
+                        Brush.verticalGradient(0.0f to Color.White.copy(alpha = 0.10f), 0.5f to Color.Transparent),
+                        rowShape,
+                    )
+                checked -> Modifier.background(primary.copy(alpha = .18f), rowShape)
+                mediaSurface -> Modifier.background(Color.White.copy(alpha = .045f), rowShape)
+                else -> Modifier
             },
         )
         .then(
             if (checked || mediaSurface) Modifier.border(
                 BorderStroke(
-                    if (checked) 1.dp else 0.75.dp,
-                    if (checked) Brush.verticalGradient(listOf(lerp(primary, Color.White, 0.30f).copy(alpha = .75f), primary.copy(alpha = .48f)))
-                    else Brush.verticalGradient(listOf(Color.White.copy(alpha = .17f), Color.White.copy(alpha = .06f))),
+                    if (checked) 1.1.dp else 0.75.dp,
+                    if (checked) Brush.verticalGradient(listOf(lerp(primary, Color.White, 0.50f).copy(alpha = .92f), primary.copy(alpha = .46f)))
+                    else Brush.verticalGradient(listOf(Color.White.copy(alpha = .15f), Color.White.copy(alpha = .05f))),
                 ),
                 rowShape,
             ) else Modifier,
@@ -180,20 +192,27 @@ internal fun PlayerTrackRow(
             val description = listOf(status, detail).filter { it.isNotBlank() }.joinToString("，")
             if (description.isNotEmpty()) stateDescription = description
             if (enabled) onClick { choose(); true } else disabled()
-        }.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 12.dp),
+        }.heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = if (checked) FilewayTheme.colors.primary else content, fontSize = 15.sp, lineHeight = 22.sp,
-                fontFamily = fontFamily, fontWeight = if (fontFamily == null && checked) FontWeight.Medium else FontWeight.Normal,
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = if (checked && mediaSurface) Color.White else if (checked) primary else content, fontSize = 15.sp, lineHeight = 21.sp,
+                fontFamily = fontFamily, fontWeight = if (fontFamily == null && checked) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = if (mediaSurface) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
             if (sample != null) Text(sample, fontFamily = fontFamily, fontSize = 16.sp, lineHeight = 24.sp, color = content)
-            if (detail.isNotBlank()) Text(detail, color = secondary, fontSize = 12.sp, lineHeight = 18.sp,
+            if (detail.isNotBlank()) Text(detail, color = secondary, fontSize = 12.sp, lineHeight = 17.sp,
                 maxLines = if (mediaSurface) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-            if (pending) Text("正在切换", color = secondary, fontSize = 12.sp, lineHeight = 18.sp)
+            if (pending) Text("正在切换", color = secondary, fontSize = 12.sp, lineHeight = 17.sp)
         }
         if (pending) CircularProgressIndicator(Modifier.size(16.dp), color = secondary, strokeWidth = 2.dp)
-        if (selected != null) Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-            if (checked) FilewayIcon(R.drawable.art_check, null, Modifier.size(20.dp), tint = FilewayTheme.colors.primary)
+        if (selected != null) Box(
+            Modifier.size(22.dp).then(
+                if (checked) Modifier.background(
+                    Brush.radialGradient(listOf(primary.copy(alpha = 0.28f), Color.Transparent)),
+                ) else Modifier,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) FilewayIcon(R.drawable.art_check, null, Modifier.size(19.dp), tint = lerp(primary, Color.White, 0.25f))
         }
     }
 }
@@ -234,14 +253,14 @@ internal data class PlayerSubtitleAction(val icon: Int, val title: String, val c
 @Composable
 internal fun PlayerSubtitleActions(actions: List<PlayerSubtitleAction>, mediaSurface: Boolean = true) {
     val content = if (mediaSurface) FilewayTheme.status.mediaContent else MaterialTheme.colorScheme.onSurface
-    Row(Modifier.fillMaxWidth().padding(horizontal = if (mediaSurface) 12.dp else 0.dp, vertical = 8.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 6.dp)
         .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         actions.forEach { (icon, title, click, enabled) ->
-            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
-                .background(filewayGlassLayerColor()).then(Modifier.filewayGlassFrame())
+            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                .background(filewayGlassLayerColor()).then(Modifier.filewayGlassFrame(RoundedCornerShape(14.dp)))
                 .clickable(enabled = enabled, role = Role.Button, onClick = click)
-                .heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+                .heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val tint = content.copy(alpha = if (enabled) 1f else .38f)
                 FilewayIcon(icon, null, Modifier.size(22.dp), tint = tint)
