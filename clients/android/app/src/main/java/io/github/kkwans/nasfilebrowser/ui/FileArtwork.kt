@@ -10,10 +10,10 @@ import java.util.Locale
 internal enum class FileArtworkCategory(val icon: Int, val tint: Color) {
     FOLDER(R.drawable.ic_folder, Color(0xFF3B82F6)),
     IMAGE(R.drawable.ic_image, Color(0xFF10B981)),
-    VIDEO(R.drawable.ic_video, Color(0xFF6366F1)),
-    AUDIO(R.drawable.ic_audio, Color(0xFF8B5CF6)),
+    VIDEO(R.drawable.ic_file_video_clean, Color(0xFF5B6CF6)),
+    AUDIO(R.drawable.ic_audio_track, Color(0xFF8B5CF6)),
     SUBTITLE(R.drawable.ic_subtitles, Color(0xFF0EA5E9)),
-    ARCHIVE(R.drawable.ic_archive, Color(0xFFD97706)),
+    ARCHIVE(R.drawable.ic_archive, Color(0xFFF59E0B)),
     PDF(R.drawable.ic_pdf, Color(0xFFEF4444)),
     MARKDOWN(R.drawable.ic_markdown, Color(0xFF475569)),
     DOC(R.drawable.ic_file_doc, Color(0xFF2563EB)),

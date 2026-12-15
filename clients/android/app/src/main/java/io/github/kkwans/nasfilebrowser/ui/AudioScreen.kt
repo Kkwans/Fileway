@@ -186,7 +186,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            FilewayIcon(R.drawable.ic_audio, null, Modifier.size(84.dp), tint = accentColor)
+                            FilewayIcon(R.drawable.ic_audio_track, null, Modifier.size(84.dp), tint = accentColor)
                             MediaThumbnail(model, file, Modifier.matchParentSize(), showStatusText = false)
                         }
                         Spacer(Modifier.height(20.dp))
@@ -286,7 +286,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
                                         Text("${state.rate}× 倍速", style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
                                     }
                                     FilewayOutlinedButton({ menu = "audio" }, Modifier.weight(1f), enabled = state.audio.any { it.id >= 0 }) {
-                                        FilewayIcon(R.drawable.ic_audio, null, Modifier.size(20.dp))
+                                        FilewayIcon(R.drawable.ic_audio_track, null, Modifier.size(20.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text("音轨")
                                     }
@@ -349,7 +349,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
                                                     color = if (selected) accentColor else secondaryFg,
                                                 )
                                                 FilewayIcon(
-                                                    if (selected) R.drawable.art_play else R.drawable.ic_audio,
+                                                    if (selected) R.drawable.art_play else R.drawable.ic_audio_track,
                                                     null,
                                                     Modifier.size(18.dp),
                                                     tint = if (selected) accentColor else secondaryFg,
@@ -387,7 +387,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
                             Column(Modifier.fillMaxWidth().padding(if (embedded) 20.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Surface(Modifier.size(64.dp), shape = RoundedCornerShape(14.dp), color = accentColor.copy(alpha = if (embedded) 0.12f else 0.22f)) {
-                                        Box(contentAlignment = Alignment.Center) { FilewayIcon(R.drawable.ic_audio, null, Modifier.size(32.dp), tint = accentColor) }
+                                        Box(contentAlignment = Alignment.Center) { FilewayIcon(R.drawable.ic_audio_track, null, Modifier.size(32.dp), tint = accentColor) }
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(file.name, color = contentFg, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -430,7 +430,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     FilewayOutlinedButton({ menu = "speed" }, Modifier.weight(1f)) { Text("${state.rate}× 倍速") }
                                     FilewayOutlinedButton({ menu = "audio" }, Modifier.weight(1f), enabled = state.audio.any { it.id >= 0 }) {
-                                        FilewayIcon(R.drawable.ic_audio, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("音轨")
+                                        FilewayIcon(R.drawable.ic_audio_track, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("音轨")
                                     }
                                 }
                             }
@@ -461,7 +461,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             FilewayIcon(
-                                                if (selected) R.drawable.art_play else R.drawable.ic_audio,
+                                                if (selected) R.drawable.art_play else R.drawable.ic_audio_track,
                                                 null,
                                                 Modifier.size(18.dp),
                                                 tint = if (selected) colors.primary else colors.onSurfaceVariant,

@@ -24,6 +24,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
@@ -112,21 +116,90 @@ private fun FilewayDocumentGraphic(
     category: FileArtworkCategory,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val containerColor = category.tint.copy(alpha = if (isDark) 0.17f else 0.11f)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(containerColor),
+            .background(category.tint),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(category.icon),
-            contentDescription = null,
-            tint = category.tint,
-            modifier = Modifier.fillMaxSize(0.56f),
-        )
+        when (category) {
+            FileArtworkCategory.PDF -> Canvas(Modifier.fillMaxSize(0.56f)) { drawPdfRibbonGlyph() }
+            FileArtworkCategory.MARKDOWN -> Canvas(Modifier.fillMaxSize(0.58f)) { drawMarkdownGlyph() }
+            FileArtworkCategory.DOC -> Canvas(Modifier.fillMaxSize(0.54f)) { drawDocumentLinesGlyph(lineCount = 3) }
+            FileArtworkCategory.TEXT -> Canvas(Modifier.fillMaxSize(0.54f)) { drawDocumentLinesGlyph(lineCount = 2) }
+            FileArtworkCategory.OTHER -> Canvas(Modifier.fillMaxSize(0.50f)) { drawGenericFileGlyph() }
+            else -> Icon(
+                painter = painterResource(category.icon),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.fillMaxSize(0.56f),
+            )
+        }
     }
+}
+
+private fun DrawScope.drawDocumentLinesGlyph(lineCount: Int) {
+    val ink = Color.White
+    val stroke = (size.minDimension * 0.14f).coerceAtLeast(1.8.dp.toPx())
+    val w = size.width
+    val h = size.height
+    if (lineCount >= 3) {
+        drawLine(ink, Offset(w * 0.08f, h * 0.20f), Offset(w * 0.62f, h * 0.20f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(ink, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.92f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(ink, Offset(w * 0.08f, h * 0.80f), Offset(w * 0.74f, h * 0.80f), strokeWidth = stroke, cap = StrokeCap.Round)
+    } else {
+        drawLine(ink, Offset(w * 0.08f, h * 0.33f), Offset(w * 0.92f, h * 0.33f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(ink, Offset(w * 0.08f, h * 0.67f), Offset(w * 0.64f, h * 0.67f), strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+}
+
+private fun DrawScope.drawGenericFileGlyph() {
+    val ink = Color.White
+    val stroke = (size.minDimension * 0.14f).coerceAtLeast(1.8.dp.toPx())
+    val w = size.width
+    val h = size.height
+    drawLine(ink, Offset(w * 0.12f, h * 0.34f), Offset(w * 0.88f, h * 0.34f), strokeWidth = stroke, cap = StrokeCap.Round)
+    drawLine(ink, Offset(w * 0.12f, h * 0.66f), Offset(w * 0.68f, h * 0.66f), strokeWidth = stroke, cap = StrokeCap.Round)
+}
+
+private fun DrawScope.drawMarkdownGlyph() {
+    val ink = Color.White
+    val stroke = (size.minDimension * 0.12f).coerceAtLeast(1.6.dp.toPx())
+    val w = size.width
+    val h = size.height
+    val mPath = Path().apply {
+        moveTo(w * 0.06f, h * 0.76f)
+        lineTo(w * 0.06f, h * 0.24f)
+        lineTo(w * 0.29f, h * 0.54f)
+        lineTo(w * 0.52f, h * 0.24f)
+        lineTo(w * 0.52f, h * 0.76f)
+    }
+    drawPath(mPath, color = ink, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+    val arrowX = w * 0.80f
+    drawLine(ink, Offset(arrowX, h * 0.24f), Offset(arrowX, h * 0.74f), strokeWidth = stroke, cap = StrokeCap.Round)
+    val headPath = Path().apply {
+        moveTo(arrowX - w * 0.14f, h * 0.56f)
+        lineTo(arrowX, h * 0.76f)
+        lineTo(arrowX + w * 0.14f, h * 0.56f)
+    }
+    drawPath(headPath, color = ink, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.drawPdfRibbonGlyph() {
+    val ink = Color.White
+    val stroke = (size.minDimension * 0.125f).coerceAtLeast(1.7.dp.toPx())
+    val w = size.width
+    val h = size.height
+    val path = Path().apply {
+        moveTo(w * 0.48f, h * 0.14f)
+        cubicTo(w * 0.48f, h * 0.44f, w * 0.22f, h * 0.78f, w * 0.16f, h * 0.78f)
+        cubicTo(w * 0.10f, h * 0.78f, w * 0.14f, h * 0.60f, w * 0.52f, h * 0.56f)
+        cubicTo(w * 0.84f, h * 0.52f, w * 0.90f, h * 0.68f, w * 0.82f, h * 0.74f)
+        cubicTo(w * 0.72f, h * 0.80f, w * 0.54f, h * 0.56f, w * 0.48f, h * 0.14f)
+        close()
+    }
+    drawPath(path, color = ink, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 @Composable
@@ -229,7 +302,7 @@ internal fun VideoPlaceholderFrame(
                 )
             }
             Icon(
-                painter = painterResource(R.drawable.ic_video),
+                painter = painterResource(R.drawable.ic_file_video_clean),
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
                 tint = Color(0xFF637096).copy(alpha = 0.45f),

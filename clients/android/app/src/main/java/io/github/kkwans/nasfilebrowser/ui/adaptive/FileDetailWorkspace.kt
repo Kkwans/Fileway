@@ -43,6 +43,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -1081,13 +1082,19 @@ private fun DirectoryOverviewPane(
                     }
                 }
                 if (overview != null && overview.quickActions.isNotEmpty()) {
-                    FilewaySettingsCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(14.dp),
-                    ) {
-                        Column(
+                    if (overview.quickActions.size == 1) {
+                        Box(
                             Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            QuickActionCard(
+                                action = overview.quickActions.first(),
+                                modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.widthIn(max = 420.dp).fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             overview.quickActions.chunked(2).forEach { rowActions ->
@@ -1186,48 +1193,35 @@ private fun QuickActionCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = FilewayTheme.colors
-    val light = colors.surface.luminance() > 0.5f
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && action.enabled) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "quickActionScale",
-    )
-    Surface(
+    FilewayOutlinedButton(
         onClick = action.onClick,
         enabled = action.enabled,
-        interactionSource = interactionSource,
+        modifier = modifier.heightIn(min = 46.dp),
         shape = RoundedCornerShape(12.dp),
-        color = if (light) colors.surfaceContainerLow else colors.surfaceContainerHigh,
-        border = null,
-        modifier = modifier
-            .heightIn(min = 52.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = if (action.enabled) 1f else 0.5f
-            },
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = colors.surface,
+            contentColor = colors.onSurface,
+        ),
+        border = BorderStroke(
+            1.dp,
+            colors.outlineVariant.copy(alpha = if (action.enabled) 0.65f else 0.30f),
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            FilewayIcon(
-                action.icon,
-                null,
-                Modifier.size(18.dp),
-                tint = colors.primary,
-            )
-            Text(
-                action.label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        FilewayIcon(
+            action.icon,
+            null,
+            Modifier.size(18.dp),
+            tint = if (action.enabled) colors.primary else colors.onSurface.copy(alpha = 0.38f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            action.label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            color = if (action.enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
