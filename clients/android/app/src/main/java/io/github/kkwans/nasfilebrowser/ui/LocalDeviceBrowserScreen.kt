@@ -13,12 +13,16 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,6 +36,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -51,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -71,7 +79,11 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPill
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -132,7 +144,7 @@ private fun classifyLocalFile(file: File): LocalFileType {
 
 private fun localFileIcon(type: LocalFileType): Int = when (type) {
     LocalFileType.DIRECTORY -> R.drawable.ic_folder
-    LocalFileType.VIDEO -> R.drawable.ic_video
+    LocalFileType.VIDEO -> R.drawable.ic_file_video_clean
     LocalFileType.AUDIO -> R.drawable.ic_audio
     LocalFileType.IMAGE -> R.drawable.ic_image
     LocalFileType.TEXT, LocalFileType.OTHER -> R.drawable.ic_file
@@ -193,7 +205,7 @@ internal fun LocalVideoThumbnail(
                 contentScale = contentScale,
             )
         } else {
-            FilewayIcon(R.drawable.ic_video, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            FilewayIcon(R.drawable.ic_file_video_clean, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -426,11 +438,17 @@ internal fun LocalDeviceBrowserScreen(
         }
     }
 
-    val storageSummary = remember(currentRootPath, hasAccess) {
-        runCatching {
+    val storageStats = remember(currentRootPath, hasAccess) {
+        if (!hasAccess) null
+        else runCatching {
             val stat = StatFs(currentRootPath)
-            "可用 ${readableSize(stat.availableBytes)} / 共 ${readableSize(stat.totalBytes)}"
+            stat.availableBytes to stat.totalBytes
         }.getOrNull()
+    }
+    val storageSummary = remember(storageStats) {
+        storageStats?.let { (avail, total) ->
+            "可用 ${readableSize(avail)} / 共 ${readableSize(total)}"
+        }
     }
 
     LaunchedEffect(currentPath, hasAccess, sortOrder, refreshTick) {
@@ -675,11 +693,13 @@ internal fun LocalDeviceBrowserScreen(
                                     "切换布局方式",
                                 )
                             }
-                            FilewayIconButton(onClick = onBack) {
-                                FilewayIcon(
-                                    R.drawable.media_ic_sign_out,
-                                    if (connected) "返回服务器" else "退出本机文件",
-                                )
+                            if (!useRail) {
+                                FilewayIconButton(onClick = onBack) {
+                                    FilewayIcon(
+                                        R.drawable.media_ic_sign_out,
+                                        if (connected) "返回服务器" else "退出本机文件",
+                                    )
+                                }
                             }
                         }
                     }
@@ -707,27 +727,17 @@ internal fun LocalDeviceBrowserScreen(
             when (activeTab) {
                 LocalWorkspaceTab.FILES -> {
                     if (storageRoots.size > 1) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            storageRoots.forEach { root ->
-                                FilterChip(
-                                    selected = root.path == currentRootPath,
-                                    onClick = {
-                                        currentRootPath = root.path
-                                        currentPath = root.path
-                                        searchQuery = ""
-                                        recursiveSearch = false
-                                    },
-                                    label = { Text(root.label) },
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                            }
-                        }
+                        FilewayFilterPillBar(
+                            items = storageRoots.map { FilewayFilterPillItem(it.path, it.label) },
+                            selected = currentRootPath,
+                            onSelect = { path ->
+                                currentRootPath = path
+                                currentPath = path
+                                searchQuery = ""
+                                recursiveSearch = false
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        )
                     }
 
                     if (searchOpen) {
@@ -740,23 +750,20 @@ internal fun LocalDeviceBrowserScreen(
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                FilterChip(
-                                    selected = !recursiveSearch,
-                                    onClick = { recursiveSearch = false },
-                                    label = { Text("当前目录") },
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                FilterChip(
-                                    selected = recursiveSearch,
-                                    onClick = { recursiveSearch = true },
-                                    label = { Text("递归搜索子目录") },
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                if (searchingRecursive) {
-                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                }
-                            }
+                            FilewayFilterPillBar(
+                                items = listOf(
+                                    FilewayFilterPillItem(false, "当前目录"),
+                                    FilewayFilterPillItem(true, "递归搜索子目录"),
+                                ),
+                                selected = recursiveSearch,
+                                onSelect = { recursiveSearch = it },
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                trailing = {
+                                    if (searchingRecursive) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    }
+                                },
+                            )
                         }
                     }
 
@@ -773,22 +780,12 @@ internal fun LocalDeviceBrowserScreen(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        LocalCategoryFilter.entries.forEach { cat ->
-                            FilterChip(
-                                selected = categoryFilter == cat,
-                                onClick = { categoryFilter = cat },
-                                label = { Text(cat.label) },
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                        }
-                    }
+                    FilewayFilterPillBar(
+                        items = LocalCategoryFilter.entries.map { FilewayFilterPillItem(it, it.label) },
+                        selected = categoryFilter,
+                        onSelect = { categoryFilter = it },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    )
 
                     Row(
                         modifier = Modifier
@@ -900,29 +897,18 @@ internal fun LocalDeviceBrowserScreen(
 
                 LocalWorkspaceTab.TAGS -> {
                     Column(Modifier.weight(1f).fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = selectedTag == null,
-                                onClick = { selectedTag = null },
-                                label = { Text("全部已打标") },
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                            workspace.tags.forEach { tag ->
-                                val count = workspace.fileTags.values.count { tag in it }
-                                FilterChip(
-                                    selected = selectedTag == tag,
-                                    onClick = { selectedTag = tag },
-                                    label = { Text("$tag ($count)") },
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                            }
-                        }
+                        FilewayFilterPillBar(
+                            items = buildList {
+                                add(FilewayFilterPillItem<String?>(null, "全部已打标"))
+                                workspace.tags.forEach { tag ->
+                                    val count = workspace.fileTags.values.count { tag in it }
+                                    add(FilewayFilterPillItem(tag, "$tag ($count)"))
+                                }
+                            },
+                            selected = selectedTag,
+                            onSelect = { selectedTag = it },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        )
                         val taggedFiles = remember(workspace.fileTags, selectedTag) {
                             workspace.fileTags.entries
                                 .filter { (_, tags) -> selectedTag == null || selectedTag in tags }
@@ -952,28 +938,94 @@ internal fun LocalDeviceBrowserScreen(
     }
 
     if (useRail) {
-        val isLightCanvas = MaterialTheme.colorScheme.background.luminance() > 0.5f
-        val railSurface = if (isLightCanvas) Color(0xFFEDF1F7) else Color(0xFF12141A)
-        Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val colors = MaterialTheme.colorScheme
+        val isLightCanvas = colors.surface.luminance() > 0.5f
+        val railSurface = if (isLightCanvas) Color(0xFFF6F8FC) else Color(0xFF0E131D)
+        Row(Modifier.fillMaxSize().background(colors.background)) {
             NavigationRail(
-                modifier = Modifier.fillMaxHeight()
-                    .background(railSurface)
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                modifier = Modifier
+                    .width(80.dp)
+                    .fillMaxHeight(),
                 containerColor = railSurface,
-                windowInsets = WindowInsets(0, 0, 0, 0),
+                windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start),
+                header = {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
+                    ) {
+                        FilewayIconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                            FilewayIcon(
+                                R.drawable.media_ic_sign_out,
+                                if (connected) "返回服务器" else "退出本机文件",
+                                Modifier.size(22.dp),
+                                tint = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
             ) {
-                Spacer(Modifier.height(14.dp))
-                LocalWorkspaceTab.entries.forEach { tab ->
-                    NavigationRailItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        icon = { FilewayIcon(tab.icon, tab.label, Modifier.size(22.dp)) },
-                        label = { Text(tab.label) },
-                    )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .selectableGroup(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LocalWorkspaceTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val pressed by interactionSource.collectIsPressedAsState()
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (pressed) 0.95f else 1f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 600f),
+                            label = "local_rail_pill_scale",
+                        )
+                        val shape = RoundedCornerShape(14.dp)
+                        Surface(
+                            modifier = Modifier
+                                .size(width = 56.dp, height = 50.dp)
+                                .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                                .clip(shape)
+                                .selectable(
+                                    selected = selected,
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = Role.Tab,
+                                    onClick = { activeTab = tab },
+                                ),
+                            shape = shape,
+                            color = if (selected) colors.primary.copy(alpha = if (isLightCanvas) 0.12f else 0.18f) else Color.Transparent,
+                            border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (isLightCanvas) 0.35f else 0.45f)) else null,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            ) {
+                                FilewayIcon(
+                                    tab.icon,
+                                    tab.label,
+                                    Modifier.size(21.dp),
+                                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            VerticalDivider(
+                thickness = 0.5.dp,
+                color = colors.outlineVariant.copy(alpha = if (isLightCanvas) 0.55f else 0.40f),
+            )
             if (useDual) {
                 val splitState = rememberFilewaySplitWorkspaceState(
                     sceneKey = "local_device_browser",
@@ -992,9 +1044,15 @@ internal fun LocalDeviceBrowserScreen(
                             file = inspectedFile?.takeIf { it.exists() },
                             siblings = inspectedSiblings,
                             currentPath = currentPath,
-                            storageSummary = storageSummary,
+                            storageStats = storageStats,
                             entryCount = entries.size,
                             workspace = workspace,
+                            onSearchClick = {
+                                activeTab = LocalWorkspaceTab.FILES
+                                searchOpen = !searchOpen
+                                if (!searchOpen) { searchQuery = ""; recursiveSearch = false }
+                            },
+                            onLayoutClick = { layoutMenuOpen = true },
                             onOpen = { f, sibs -> openEntry(f, sibs, useDefault = false) },
                             onOpenWith = { f, sibs -> openRequest = LocalOpenRequest(f, sibs) },
                             onToggleFavorite = { f -> LocalWorkspaceStore.toggleFavorite(context, f.absolutePath) },
@@ -1128,18 +1186,16 @@ internal fun LocalDeviceBrowserScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     workspace.tags.forEach { tag ->
-                        FilterChip(
+                        FilewayFilterPill(
+                            label = tag,
                             selected = tag in currentTags,
                             onClick = { LocalWorkspaceStore.toggleFileTag(context, file.absolutePath, tag) },
-                            label = { Text(tag) },
-                            shape = RoundedCornerShape(10.dp),
                         )
                     }
-                    FilterChip(
+                    FilewayFilterPill(
+                        label = "+ 新标签",
                         selected = false,
                         onClick = { newTagName = ""; newTagDialogOpen = true },
-                        label = { Text("+ 新标签") },
-                        shape = RoundedCornerShape(10.dp),
                     )
                 }
             }
@@ -1628,9 +1684,11 @@ private fun LocalDeviceInspectorPane(
     file: File?,
     siblings: List<File>,
     currentPath: String,
-    storageSummary: String?,
+    storageStats: Pair<Long, Long>?,
     entryCount: Int,
     workspace: LocalWorkspaceSnapshot,
+    onSearchClick: () -> Unit,
+    onLayoutClick: () -> Unit,
     onOpen: (File, List<File>) -> Unit,
     onOpenWith: (File, List<File>) -> Unit,
     onToggleFavorite: (File) -> Unit,
@@ -1659,7 +1717,8 @@ private fun LocalDeviceInspectorPane(
                     }
                     Text(
                         directoryTitle,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1667,20 +1726,62 @@ private fun LocalDeviceInspectorPane(
                         currentPath,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("当前目录共有 $entryCount 项", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
-                        if (!storageSummary.isNullOrBlank()) {
-                            Text(storageSummary, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                FilewaySettingsCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (storageStats != null && storageStats.second > 0L) {
+                            val (avail, total) = storageStats
+                            val usedFraction = ((total - avail).toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { usedFraction },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                gapSize = 0.dp,
+                                drawStopIndicator = {},
+                            )
                         }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("项目数", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                                Text("$entryCount 项", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = colors.onSurface)
+                            }
+                            if (storageStats != null) {
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("可用", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                                    Text(readableSize(storageStats.first), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = colors.primary)
+                                }
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("总容量", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                                    Text(readableSize(storageStats.second), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = colors.onSurface)
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                ) {
+                    FilewayOutlinedButton(onClick = onSearchClick, modifier = Modifier.weight(1f)) {
+                        FilewayIcon(R.drawable.ic_search, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("搜索本机", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    FilewayOutlinedButton(onClick = onLayoutClick, modifier = Modifier.weight(1f)) {
+                        FilewayIcon(R.drawable.media_ic_grid_four, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("切换视图", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1808,18 +1909,16 @@ private fun LocalDeviceInspectorPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     workspace.tags.forEach { tag ->
-                        FilterChip(
+                        FilewayFilterPill(
+                            label = tag,
                             selected = tag in currentTags,
                             onClick = { onToggleTag(file, tag) },
-                            label = { Text(tag) },
-                            shape = RoundedCornerShape(10.dp),
                         )
                     }
-                    FilterChip(
+                    FilewayFilterPill(
+                        label = "+ 新建标签",
                         selected = false,
                         onClick = onCreateTag,
-                        label = { Text("+ 新建标签") },
-                        shape = RoundedCornerShape(10.dp),
                     )
                 }
             }

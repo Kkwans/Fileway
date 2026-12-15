@@ -36,9 +36,10 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillBar
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillItem
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySubTabBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySubTabItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import org.json.JSONArray
@@ -80,12 +81,13 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
         }
         if (useDual || state.reportId == null) FilewayIconButton({ scan = true }, enabled = enabled && state.permissions.download) { FilewayIcon(R.drawable.ic_add, "新建扫描", Modifier.size(24.dp)) }
     }) {
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         @Composable fun ToolsOverviewList(modifier: Modifier) {
             Column(modifier) {
-                FilewayFilterPillBar(
+                FilewaySubTabBar(
                     items = listOf(
-                        FilewayFilterPillItem("storage", "存储占用"),
-                        FilewayFilterPillItem("duplicates", "重复文件"),
+                        FilewaySubTabItem("storage", "存储占用"),
+                        FilewaySubTabItem("duplicates", "重复文件"),
                     ),
                     selected = state.tool,
                     onSelect = { model.storageTools.tool(it) },
@@ -95,7 +97,7 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 320.dp),
                     modifier = Modifier.weight(1f).semantics { contentDescription = "存储工具内容" },
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + navBottom),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -216,7 +218,15 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
                                         Text("任务详情", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     FilewayButton({ model.storageTools.openReport(rowId, row.getString("tool")) }, Modifier.weight(1f)) {
-                                        Text(if (row.optBoolean("resultReady")) "查看报告" else "查看进度", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            when {
+                                                useDual && state.reportId == rowId -> "正在查看"
+                                                row.optBoolean("resultReady") -> "查看报告"
+                                                else -> "查看进度"
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
                             }
@@ -227,7 +237,11 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
             }
         }
         @Composable fun ToolsReportList(modifier: Modifier) {
-            LazyColumn(modifier.semantics { contentDescription = "存储工具报告内容" }, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(
+                modifier.semantics { contentDescription = "存储工具报告内容" },
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + navBottom),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 if (useDual && state.reportId != null) {
                     item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -319,303 +333,38 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
                 }
             }
         }
-        if (useDual && state.reportId != null) {
-            val splitState = rememberFilewaySplitWorkspaceState(
-                sceneKey = "library_tools",
-                spec = SplitPaneSpec(defaultRatio = 0.38f, minLeftDp = 280f, minRightDp = 380f),
-            )
-            val report = state.report
-            val dirs = remember(report) { report?.let { jsonRows(it, "largestDirectories") }.orEmpty() }
-            val files = remember(report) { report?.let { jsonRows(it, "largestFiles") }.orEmpty() }
-            val groups = remember(report) { report?.let { jsonRows(it, "groups") }.orEmpty() }
-            LaunchedEffect(state.reportId, state.tool, dirs, files, groups) {
-                if (state.tool == "storage") {
-                    if (selectedStorageItem == null) {
-                        dirs.firstOrNull()?.let { selectedStorageItem = true to it }
-                            ?: files.firstOrNull()?.let { selectedStorageItem = false to it }
-                    }
-                } else {
-                    if (selectedDuplicateHash == null || groups.none { it.optString("sha256") == selectedDuplicateHash }) {
-                        selectedDuplicateHash = groups.firstOrNull()?.optString("sha256")
-                    }
+        var autoSelectedForScope by remember(state.scope, state.tool) { mutableStateOf(false) }
+        LaunchedEffect(useDual, state.scope, state.tool, state.recent, state.reportId) {
+            if (useDual && !autoSelectedForScope && state.reportId == null && state.recent.isNotEmpty()) {
+                val preferred = state.recent.firstOrNull { it.optBoolean("resultReady") } ?: state.recent.firstOrNull()
+                if (preferred != null) {
+                    autoSelectedForScope = true
+                    model.storageTools.openReport(preferred.getString("id"), preferred.optString("tool").ifBlank { state.tool })
                 }
             }
+        }
+        if (useDual) {
+            val splitState = rememberFilewaySplitWorkspaceState(
+                sceneKey = "library_tools",
+                spec = SplitPaneSpec(defaultRatio = 0.44f, minLeftDp = 300f, minRightDp = 380f),
+            )
             FilewaySplitWorkspace(
                 state = splitState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                listPane = {
-                    LazyColumn(
-                        Modifier.fillMaxSize().semantics { contentDescription = "存储工具报告内容" },
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilewayIconButton({ model.storageTools.closeReport() }) {
-                                    FilewayIcon(R.drawable.ic_arrow_back, "返回存储工具概览")
-                                }
-                                Text(
-                                    if (state.tool == "storage") "存储分析报告" else "重复文件报告",
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if (state.reportLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                        state.reportError?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-                        state.task?.takeIf { state.report == null }?.let { task ->
-                            item {
-                                FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("${task.title} · ${task.statusLabel}", style = MaterialTheme.typography.titleMedium)
-                                        if (task.active) TaskProgress(task)
-                                        else Text("完成时间 · ${serverTime(task.finishedAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        FilewayOutlinedButton({ model.showServerTask(task.id) }) { Text("查看分析任务") }
-                                    }
-                                }
-                            }
-                        }
-                        if (report != null) {
-                            item { AnalysisSummary(report, state.tool, state.task) { state.reportId?.let(model::showServerTask) } }
-                            if (state.tool == "storage") {
-                                if (dirs.isNotEmpty()) {
-                                    item { Text("最大的文件夹", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    val maxDir = dirs.maxOfOrNull { it.optLong("bytes") } ?: 0
-                                    items(dirs, key = { "dir/" + it.getString("path") }) { value ->
-                                        val path = value.getString("path")
-                                        val active = selectedStorageItem?.first == true && selectedStorageItem?.second?.optString("path") == path
-                                        val rowColors = filewaySelectionColors(selected = false, focused = active)
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(FilewayRadius.medium)).selectable(selected = active, role = Role.Tab) {
-                                                selectedStorageItem = true to value
-                                            },
-                                            shape = RoundedCornerShape(FilewayRadius.medium),
-                                            color = rowColors.containerColor,
-                                            border = rowColors.border,
-                                        ) {
-                                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text(libraryBasename(path), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${readableSize(value.optLong("bytes"))} · ${value.optLong("files")} 个文件", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                if (maxDir > 0) LinearProgressIndicator(progress = { (value.optLong("bytes").toDouble() / maxDir).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), gapSize = 0.dp, drawStopIndicator = {})
-                                            }
-                                        }
-                                    }
-                                }
-                                if (files.isNotEmpty()) {
-                                    item { Text("最大的文件", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    val maxFile = files.maxOfOrNull { it.optLong("size") } ?: 0
-                                    items(files, key = { "file/" + it.getString("path") }) { value ->
-                                        val path = value.getString("path")
-                                        val active = selectedStorageItem?.first == false && selectedStorageItem?.second?.optString("path") == path
-                                        val rowColors = filewaySelectionColors(selected = false, focused = active)
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(FilewayRadius.medium)).selectable(selected = active, role = Role.Tab) {
-                                                selectedStorageItem = false to value
-                                            },
-                                            shape = RoundedCornerShape(FilewayRadius.medium),
-                                            color = rowColors.containerColor,
-                                            border = rowColors.border,
-                                        ) {
-                                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text(libraryBasename(path), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${readableSize(value.optLong("size"))} · ${serverTime(value.optLong("modified"))}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                if (maxFile > 0) LinearProgressIndicator(progress = { (value.optLong("size").toDouble() / maxFile).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(3.dp), gapSize = 0.dp, drawStopIndicator = {})
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                items(groups.take(visibleGroups), key = { it.getString("sha256") }) { group ->
-                                    val hash = group.getString("sha256")
-                                    val keep = keepers[hash] ?: recordedKeepers[hash]
-                                    val active = selectedDuplicateHash == hash
-                                    val rowColors = filewaySelectionColors(selected = false, focused = active)
-                                    val members = jsonRows(group, "files")
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(FilewayRadius.medium)).selectable(selected = active, role = Role.Tab) {
-                                            selectedDuplicateHash = hash
-                                        },
-                                        shape = RoundedCornerShape(FilewayRadius.medium),
-                                        color = rowColors.containerColor,
-                                        border = rowColors.border,
-                                    ) {
-                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text(members.firstOrNull()?.optString("path")?.let(::libraryBasename) ?: "重复文件组", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                if (keep != null) {
-                                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)) {
-                                                        Text("已选保留", Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                                    }
-                                                }
-                                            }
-                                            Text("${group.optInt("totalFiles")} 份 · 可回收 ${readableSize(group.optLong("reclaimableBytes"))}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                                if (visibleGroups < groups.size) item {
-                                    FilewayOutlinedButton({ visibleGroups += 20 }, Modifier.fillMaxWidth()) { Text("显示更多重复组") }
-                                }
-                            }
-                        }
-                    }
-                },
+                listPane = { ToolsOverviewList(Modifier.fillMaxSize()) },
                 detailPane = {
-                    LazyColumn(
-                        Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (report == null) {
-                            item {
-                                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                    Text("正在加载报告详情…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        } else if (state.tool == "storage") {
-                            val selected = selectedStorageItem
-                            if (selected != null) {
-                                val isDir = selected.first
-                                val obj = selected.second
-                                val path = obj.getString("path")
-                                val size = if (isDir) obj.optLong("bytes") else obj.optLong("size")
-                                val safe = !client.busy && favoritePathIdentity(path, null, null).openable
-                                item {
-                                    FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                Box(
-                                                    Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    FilewayIcon(fileArtworkIcon(libraryBasename(path), isDir), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-                                                }
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text(libraryBasename(path), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                    Text(if (isDir) "文件夹 · ${obj.optLong("files")} 个文件" else "文件 · ${serverTime(obj.optLong("modified"))}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                            }
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                            Text("占用空间：${readableSize(size)}", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
-                                            FileOperationLocation("完整路径", path, showBasename = false)
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                FilewayOutlinedButton({ model.openRemotePath(libraryParent(path)) }, Modifier.weight(1f), enabled = safe) {
-                                                    Text("打开所在目录")
-                                                }
-                                                FilewayButton({ model.openRemotePath(path) }, Modifier.weight(1f), enabled = safe) {
-                                                    Text(if (isDir) "进入目录" else "打开文件")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                item {
-                                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                        Text("点击左侧文件夹或文件即可查看占用详情与快捷操作。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        } else {
-                            val activeGroup = groups.firstOrNull { it.optString("sha256") == selectedDuplicateHash }
-                            if (activeGroup != null) {
-                                val hash = activeGroup.getString("sha256")
-                                val keep = keepers[hash]
-                                val safe = cleanable(report, activeGroup)
-                                val members = jsonRows(activeGroup, "files")
-                                item {
-                                    FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Text(members.firstOrNull()?.optString("path")?.let(::libraryBasename) ?: "重复文件组", style = MaterialTheme.typography.titleMedium)
-                                            Text("${activeGroup.optInt("totalFiles")} 份副本 · 每份 ${readableSize(activeGroup.optLong("size"))} · 可回收 ${readableSize(activeGroup.optLong("reclaimableBytes"))}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            activeGroup.optString("suggestedKeepPath").takeIf { it.isNotEmpty() }?.let {
-                                                Text("服务端建议保留：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                                            }
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                            members.forEach { file ->
-                                                val path = file.getString("path")
-                                                val isKept = (keep ?: recordedKeepers[hash]) == path
-                                                val itemColors = filewaySelectionColors(selected = false, focused = isKept)
-                                                Surface(
-                                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(FilewayRadius.medium)).selectable(selected = isKept, enabled = safe && state.cleanup == null, role = Role.RadioButton) {
-                                                        keepers = keepers + (hash to path)
-                                                    },
-                                                    shape = RoundedCornerShape(FilewayRadius.medium),
-                                                    color = itemColors.containerColor,
-                                                    border = itemColors.border,
-                                                ) {
-                                                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                        RadioButton(selected = isKept, onClick = null, enabled = safe && state.cleanup == null)
-                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                            Text(libraryBasename(path), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                            Text(path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                        }
-                                                        FilewayOutlinedButton({ model.openRemotePath(path) }, enabled = !client.busy && favoritePathIdentity(path, null, null).openable) {
-                                                            Text("打开")
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (!safe) Text("这组缺少完整、安全的文件身份信息，可查看但不能清理。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                            if (keepers.containsKey(hash) && state.cleanup == null) {
-                                                FilewayOutlinedButton({ keepers = keepers - hash }, Modifier.fillMaxWidth()) { Text("取消此组清理选择") }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (keepers.isNotEmpty() && state.cleanup == null && state.permissions.delete && state.task?.userId == state.userId) {
-                                item {
-                                    FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Text("一键清理待处理队列", style = MaterialTheme.typography.titleSmall)
-                                            Text("已选择 ${keepers.size} 组保留文件，其余副本将移入回收站。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            FilewayButton({ confirmCleanup = true }, Modifier.fillMaxWidth(), enabled = enabled && state.cleanupLookupKnown && !state.cleanupLoading) {
-                                                Text("一键清理已选择的 ${keepers.size} 组")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        state.cleanup?.let { task ->
-                            item {
-                                FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text("清理记录", style = MaterialTheme.typography.titleSmall)
-                                                Text("${task.statusLabel} · ${serverTime(if (task.finishedAt > 0) task.finishedAt else task.createdAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                            FilewayIconButton({ model.showServerTask(task.id) }) { FilewayIcon(R.drawable.ic_info, "查看清理任务", Modifier.size(24.dp)) }
-                                        }
-                                        if (task.active) TaskProgress(task)
-                                    }
-                                }
-                            }
-                        }
-                        state.cleanupError?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) } }
-                        state.cleanupResult?.let { raw ->
-                            val result = DuplicateCleanupPresentation.from(raw)
-                            if (result == null) item { Text("清理结果无法确认，请刷新报告核对。", color = MaterialTheme.colorScheme.error) }
-                            else {
-                                item { val count = result.counts; Text("已移入回收站 ${count.success} · 跳过 ${count.skipped} · 失败 ${count.failed} · 待确认 ${count.unknown}", style = MaterialTheme.typography.bodyMedium) }
-                                items(result.groups.sortedBy { if (it.counts.failed > 0) 0 else if (it.counts.unknown > 0) 1 else 2 }, key = { "cleanup/" + it.sha256 }) { group ->
-                                    FilewaySettingsCard(Modifier.fillMaxWidth()) {
-                                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            SelectionContainer { Text("保留：${group.keepPath}", style = MaterialTheme.typography.bodyMedium) }
-                                            group.filesForDisplay.forEach { file ->
-                                                Text(libraryBasename(file.path) + " · " + when (file.outcome) {
-                                                    DuplicateCleanupOutcome.SUCCESS -> "已移入回收站"; DuplicateCleanupOutcome.SKIPPED -> "已跳过"
-                                                    DuplicateCleanupOutcome.FAILED -> "失败"; DuplicateCleanupOutcome.UNKNOWN -> "结果待确认"
-                                                }, style = MaterialTheme.typography.bodySmall, color = if (file.outcome == DuplicateCleanupOutcome.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if (state.reportId != null) {
+                        ToolsReportList(Modifier.fillMaxSize())
+                    } else {
+                        FilewayCenteredEmptyStage(
+                            icon = R.drawable.ic_storage,
+                            title = if (state.tool == "storage") "存储分析概览" else "重复文件概览",
+                            description = if (state.recent.isEmpty()) "发起一次扫描后，详细分析报告会实时呈现在这里。" else "点击左侧最近分析卡片即可在此切换查看详细报告。",
+                            actionLabel = if (state.permissions.download) "新建扫描" else null,
+                            onAction = if (state.permissions.download) ({ scan = true }) else null,
+                            actionEnabled = enabled,
+                            modifier = Modifier.fillMaxSize().padding(bottom = navBottom),
+                        )
                     }
                 },
             )

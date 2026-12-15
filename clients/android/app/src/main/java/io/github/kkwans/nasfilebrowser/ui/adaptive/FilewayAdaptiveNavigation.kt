@@ -1,7 +1,12 @@
 package io.github.kkwans.nasfilebrowser.ui.adaptive
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,22 +35,22 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -56,6 +61,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,11 +71,8 @@ import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.LibrarySection
-import io.github.kkwans.nasfilebrowser.app.RecentSection
-import io.github.kkwans.nasfilebrowser.app.TaskCenterSection
 import io.github.kkwans.nasfilebrowser.app.destination
 import io.github.kkwans.nasfilebrowser.data.AppTheme
-import io.github.kkwans.nasfilebrowser.ui.FilewayDrawerAccount
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconFamily
@@ -89,10 +92,117 @@ internal val LocalFilewayDetailFullscreenOwner = staticCompositionLocalOf<(Any, 
 private val MainNavEntries = listOf(
     Triple(ClientMainDestination.FILES, "文件", R.drawable.ic_nav_files_077),
     Triple(ClientMainDestination.RECENT, "最近", R.drawable.ic_nav_history_077),
-    Triple(ClientMainDestination.MEDIA, "影视", R.drawable.ic_video),
+    Triple(ClientMainDestination.MEDIA, "影视", R.drawable.ic_file_video_clean),
     Triple(ClientMainDestination.LIBRARY, "资料", R.drawable.ic_library),
     Triple(ClientMainDestination.TASKS, "任务", R.drawable.ic_tasks),
 )
+
+private fun railAccountInitial(state: ClientState): String {
+    val raw = state.accountName.trim().ifBlank { state.profile?.name?.trim().orEmpty() }
+    return raw.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+}
+
+@Composable
+private fun RailUserAvatar(
+    initial: String,
+    online: Boolean,
+    active: Boolean,
+    surfaceColor: Color,
+    size: androidx.compose.ui.unit.Dp = 40.dp,
+) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    Box(Modifier.size(size)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+            shape = CircleShape,
+            color = if (active) colors.primary.copy(alpha = 0.18f) else colors.primary.copy(alpha = if (light) 0.11f else 0.18f),
+            border = BorderStroke(
+                0.5.dp,
+                colors.primary.copy(alpha = if (active) 0.55f else if (light) 0.24f else 0.34f),
+            ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.primary,
+                )
+            }
+        }
+        if (online) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(surfaceColor)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RailNavPill(
+    label: String,
+    icon: Int,
+    selected: Boolean,
+    eventKey: Int,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 600f),
+        label = "rail_pill_scale",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier = Modifier
+            .size(width = 56.dp, height = 50.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(shape)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = "${label}导航" },
+        shape = shape,
+        color = if (selected) colors.primary.copy(alpha = if (light) 0.12f else 0.18f) else Color.Transparent,
+        border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (light) 0.35f else 0.45f)) else null,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            FilewayIcon(
+                icon,
+                null,
+                Modifier.size(21.dp),
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                eventKey = eventKey,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
 
 /**
  * 80dp side navigation rail for MEDIUM (600-839dp), EXPANDED (840-1199dp), and collapsed LARGE windows.
@@ -112,6 +222,8 @@ internal fun FilewayNavigationRail(
     val navigationPulse = LocalFilewayNavigationPulse.current
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val railSurface = if (light) Color(0xFFF6F8FC) else Color(0xFF0E131D)
 
     Row(modifier.fillMaxHeight()) {
         CompositionLocalProvider(
@@ -122,13 +234,13 @@ internal fun FilewayNavigationRail(
                 modifier = Modifier
                     .width(80.dp)
                     .fillMaxHeight(),
-                containerColor = colors.background,
+                containerColor = railSurface,
                 windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start),
                 header = {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
                     ) {
                         FilewayIconButton(
                             onClick = onMenuOrExpandClick,
@@ -137,27 +249,22 @@ internal fun FilewayNavigationRail(
                             FilewayIcon(
                                 R.drawable.ic_menu,
                                 if (canToggleExpand) "展开侧边栏" else "打开导航菜单",
-                                Modifier.size(24.dp),
+                                Modifier.size(22.dp),
                                 tint = colors.onSurfaceVariant,
                             )
                         }
                         if (state.connected) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (state.tab == "settings") colors.primary.copy(alpha = 0.16f)
-                                        else colors.surfaceContainerHighest,
-                                    )
                                     .clickable(role = Role.Button, onClickLabel = "打开我的设置", onClick = onOpenSettings),
-                                contentAlignment = Alignment.Center,
                             ) {
-                                FilewayIcon(
-                                    R.drawable.ic_person,
-                                    null,
-                                    Modifier.size(20.dp),
-                                    tint = if (state.tab == "settings") colors.primary else colors.onSurfaceVariant,
+                                RailUserAvatar(
+                                    initial = railAccountInitial(state),
+                                    online = true,
+                                    active = state.tab == "settings",
+                                    surfaceColor = railSurface,
+                                    size = 38.dp,
                                 )
                             }
                         }
@@ -167,15 +274,23 @@ internal fun FilewayNavigationRail(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .selectableGroup(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (state.connected) {
                         MainNavEntries.forEach { (tab, label, icon) ->
                             val selected = active == tab && !state.searchDisplayed && state.tab != "settings"
-                            NavigationRailItem(
+                            RailNavPill(
+                                label = label,
+                                icon = icon,
                                 selected = selected,
+                                eventKey = if (selected && navigationPulse?.value?.first == tab.name) {
+                                    navigationPulse.value.second
+                                } else {
+                                    0
+                                },
                                 onClick = {
                                     navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }
                                     if (active != tab || state.searchDisplayed || state.tab == "settings") {
@@ -183,34 +298,6 @@ internal fun FilewayNavigationRail(
                                     }
                                     model.navigateMain(tab)
                                 },
-                                modifier = Modifier.semantics { contentDescription = "${label}导航" },
-                                icon = {
-                                    FilewayIcon(
-                                        icon,
-                                        null,
-                                        Modifier.size(24.dp),
-                                        eventKey = if (selected && navigationPulse?.value?.first == tab.name) {
-                                            navigationPulse.value.second
-                                        } else {
-                                            0
-                                        },
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    indicatorColor = colors.primary.copy(alpha = 0.12f),
-                                    selectedIconColor = colors.primary,
-                                    selectedTextColor = colors.primary,
-                                    unselectedIconColor = colors.onSurfaceVariant,
-                                    unselectedTextColor = colors.onSurfaceVariant,
-                                ),
                             )
                         }
                     }
@@ -259,7 +346,10 @@ internal fun FilewayNavigationRail(
                 }
             }
         }
-        VerticalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+        VerticalDivider(
+            thickness = 0.5.dp,
+            color = colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.40f),
+        )
     }
 }
 
@@ -277,6 +367,8 @@ internal fun FilewayExpandedRail(
 ) {
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val railSurface = if (light) Color(0xFFF6F8FC) else Color(0xFF0E131D)
     val activeMain = state.destination.main
 
     Row(modifier.fillMaxHeight()) {
@@ -284,7 +376,7 @@ internal fun FilewayExpandedRail(
             modifier = Modifier
                 .width(232.dp)
                 .fillMaxHeight(),
-            color = colors.background,
+            color = railSurface,
             tonalElevation = 0.dp,
         ) {
             Column(
@@ -317,14 +409,14 @@ internal fun FilewayExpandedRail(
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 4.dp),
                 ) {
-                    FilewayDrawerAccount(
+                    ExpandedRailAccountCard(
                         state = state,
-                        enabled = true,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    ) {
-                        dismissEmbeddedViewersForSwitch(model)
-                        model.tab("settings")
-                    }
+                        railSurface = railSurface,
+                        onClick = {
+                            dismissEmbeddedViewersForSwitch(model)
+                            model.tab("settings")
+                        },
+                    )
 
                     if (state.connected) {
                         MainNavEntries.forEach { (tab, label, icon) ->
@@ -414,13 +506,19 @@ internal fun FilewayExpandedRail(
                     }
                     SidebarItem("关于栖卷 · Fileway", R.drawable.ic_info, false, onOpenAbout)
                 }
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
+                val segTrackColor = if (light) Color(0xFFEAEFF5) else Color(0xFF1A2230)
+                val segThumbColor = if (light) Color.White else Color(0xFF283347)
+                val segThumbBorder = if (light) BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.06f)) else BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f))
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(segTrackColor)
+                        .padding(3.dp)
                         .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     AppTheme.entries.forEach { mode ->
                         val label = when (mode) {
@@ -437,8 +535,13 @@ internal fun FilewayExpandedRail(
                         Surface(
                             Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(MaterialTheme.shapes.medium)
+                                .heightIn(min = 36.dp)
+                                .then(
+                                    if (chosen && light) {
+                                        Modifier.shadow(1.dp, RoundedCornerShape(9.dp), ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.14f))
+                                    } else Modifier,
+                                )
+                                .clip(RoundedCornerShape(9.dp))
                                 .selectable(
                                     chosen,
                                     enabled = appearance.loaded && !appearance.saving,
@@ -447,24 +550,28 @@ internal fun FilewayExpandedRail(
                                 .semantics {
                                     contentDescription = if (mode == AppTheme.SYSTEM) "跟随系统主题" else "${label}主题"
                                 },
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (chosen) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (chosen) segThumbColor else Color.Transparent,
+                            border = if (chosen) segThumbBorder else null,
                         ) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 FilewayIcon(
                                     icon,
                                     null,
-                                    Modifier.size(18.dp),
-                                    tint = if (chosen) colors.primary else colors.onSurfaceVariant,
+                                    Modifier.size(15.dp),
+                                    tint = if (chosen) colors.onSurface else colors.onSurfaceVariant,
                                 )
                                 Text(
                                     label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (chosen) colors.primary else colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (chosen) colors.onSurface else colors.onSurfaceVariant,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -472,7 +579,73 @@ internal fun FilewayExpandedRail(
                 }
             }
         }
-        VerticalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+        VerticalDivider(
+            thickness = 0.5.dp,
+            color = colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.40f),
+        )
+    }
+}
+
+@Composable
+private fun ExpandedRailAccountCard(
+    state: ClientState,
+    railSurface: Color,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val cardColor = if (light) Color.White.copy(alpha = 0.88f) else Color(0xFF161D2B)
+    val title = state.accountName.ifBlank { state.profile?.name?.ifBlank { "未登录" } ?: "未登录" }
+    val subtitle = when {
+        state.connected && state.profile != null && state.profile.name.isNotBlank() && state.profile.name != title -> state.profile.name
+        state.connected -> "已连接服务器"
+        else -> "点击管理账户"
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = cardColor,
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (light) 0.55f else 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RailUserAvatar(
+                initial = railAccountInitial(state),
+                online = state.connected,
+                active = state.tab == "settings",
+                surfaceColor = cardColor,
+                size = 36.dp,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FilewayIcon(
+                R.drawable.ic_arrow_forward,
+                null,
+                Modifier.size(16.dp),
+                tint = colors.onSurfaceVariant.copy(alpha = 0.7f),
+            )
+        }
     }
 }
 
@@ -493,20 +666,56 @@ private fun SidebarItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    NavigationDrawerItem(
-        colors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-            unselectedContainerColor = Color.Transparent,
-            selectedIconColor = MaterialTheme.colorScheme.primary,
-            selectedTextColor = MaterialTheme.colorScheme.primary,
-        ),
-        label = { Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        selected = selected,
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        icon = { FilewayIcon(icon, null, Modifier.size(20.dp)) },
-        modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 42.dp),
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+        label = "sidebar_item_scale",
     )
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .heightIn(min = 44.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(shape)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
+        shape = shape,
+        color = if (selected) colors.primary.copy(alpha = if (light) 0.12f else 0.18f) else Color.Transparent,
+        border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (light) 0.32f else 0.42f)) else null,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FilewayIcon(
+                icon,
+                null,
+                Modifier.size(20.dp),
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) colors.primary else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /**

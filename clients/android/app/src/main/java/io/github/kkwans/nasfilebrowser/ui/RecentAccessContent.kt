@@ -21,6 +21,7 @@ import io.github.kkwans.nasfilebrowser.app.RecentAccessController
 import io.github.kkwans.nasfilebrowser.app.MediaKind
 import io.github.kkwans.nasfilebrowser.app.mediaKind
 import io.github.kkwans.nasfilebrowser.data.RecentAccessEntry
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 
 @Composable internal fun RecentAccessContent(
     controller: RecentAccessController, connected: Boolean, onConnect: () -> Unit,
@@ -80,8 +81,9 @@ Column(Modifier.fillMaxSize()) {
                 }
             }
             key(state.scope) {
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "服务端最近访问列表" },
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(entries, key = { it.id }) { entry ->
                         var menu by remember(entry.id) { mutableStateOf(false) }
                         fun valid() = controller.state.value.scope == state.scope && controller.state.value.items.any { it == entry }
@@ -149,12 +151,13 @@ Column(Modifier.fillMaxSize()) {
 }
 
 @Composable private fun ColumnScope.RecentAccessMessage(title: String, message: String, action: String, onAction: () -> Unit) {
-    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilewayIcon(R.drawable.ic_history, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilewayTextButton(onAction) { Text(action) }
-        }
-    }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    FilewayCenteredEmptyStage(
+        icon = R.drawable.ic_history,
+        title = title,
+        description = message,
+        actionLabel = action,
+        onAction = onAction,
+        modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+    )
 }

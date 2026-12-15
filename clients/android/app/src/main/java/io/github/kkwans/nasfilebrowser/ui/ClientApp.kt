@@ -642,7 +642,20 @@ private fun MediaCatalogDestination(model: ClientModel) {
                         val sourceScope = access.scope
                         Column(Modifier.fillMaxSize()) {
                             state.error?.let { message ->
-                                Text(message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = colors.error)
+                                Surface(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    color = colors.errorContainer.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        FilewayIcon(R.drawable.ic_info, null, Modifier.size(18.dp), tint = colors.error)
+                                        Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onErrorContainer)
+                                    }
+                                }
                             }
                             if (state.busy) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -707,8 +720,20 @@ private fun MediaCatalogDestination(model: ClientModel) {
 
                         FilewayToast(state.recentPlaybackError)
                         state.error?.let { message ->
-                            Surface(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = colors.errorContainer, shape = RoundedCornerShape(12.dp)) {
-                                Column(Modifier.fillMaxWidth().padding(12.dp)) { Text(message, color = colors.onErrorContainer); if (state.connected) FilewayTextButton(onClick = model::retry) { Text("重试") } }
+                            Surface(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                color = colors.errorContainer.copy(alpha = 0.88f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    FilewayIcon(R.drawable.ic_info, null, Modifier.size(18.dp), tint = colors.error)
+                                    Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onErrorContainer)
+                                    if (state.connected) FilewayTextButton(onClick = model::retry) { Text("重试") }
+                                }
                             }
                         }
                         if (state.busy) {

@@ -816,18 +816,21 @@ fun FilewayFilterPill(
     val colors = MaterialTheme.colorScheme
     val light = colors.surface.luminance() > 0.5f
     val containerColor = when {
-        selected -> colors.primary.copy(alpha = if (light) 0.12f else 0.20f)
-        light -> colors.surfaceContainerLow
-        else -> colors.surfaceContainer
+        selected -> colors.primary
+        light -> colors.surface
+        else -> colors.surfaceContainerHigh
     }
-    val borderColor = when {
-        selected -> colors.primary.copy(alpha = if (light) 0.36f else 0.48f)
-        light -> colors.outlineVariant.copy(alpha = 0.52f)
-        else -> colors.outlineVariant.copy(alpha = 0.38f)
+    val border = if (selected) {
+        null
+    } else {
+        BorderStroke(
+            0.5.dp,
+            if (light) colors.outlineVariant.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+        )
     }
     val contentColor = when {
         !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
-        selected -> colors.primary
+        selected -> if (light) Color.White else colors.onPrimary
         else -> colors.onSurfaceVariant
     }
     Surface(
@@ -836,10 +839,10 @@ fun FilewayFilterPill(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
-        border = BorderStroke(if (selected) 1.dp else 0.5.dp, borderColor),
+        border = border,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -848,6 +851,10 @@ fun FilewayFilterPill(
                     Modifier
                         .size(8.dp)
                         .clip(CircleShape)
+                        .then(
+                            if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                            else Modifier,
+                        )
                         .background(leadingDotColor),
                 )
             }
@@ -900,6 +907,83 @@ fun <T> FilewayFilterPillBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             content = trailing,
+        )
+    }
+}
+
+@Immutable
+data class FilewaySubTabItem<T>(
+    val value: T,
+    val label: String,
+)
+
+/** Clean underline sub-tab bar, visually distinct from capsule filter pills. */
+@Composable
+fun <T> FilewaySubTabBar(
+    items: List<FilewaySubTabItem<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEach { item ->
+                val active = item.value == selected
+                val indicatorColor by animateColorAsState(
+                    targetValue = if (active) colors.primary else Color.Transparent,
+                    animationSpec = spring(stiffness = 520f),
+                    label = "sub_tab_indicator",
+                )
+                val textColor by animateColorAsState(
+                    targetValue = when {
+                        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
+                        active -> colors.primary
+                        else -> colors.onSurfaceVariant
+                    },
+                    label = "sub_tab_text",
+                )
+                Column(
+                    modifier = Modifier
+                        .selectable(
+                            selected = active,
+                            enabled = enabled,
+                            role = Role.Tab,
+                            onClick = { onSelect(item.value) },
+                        )
+                        .padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(7.dp))
+                    Box(
+                        Modifier
+                            .width(24.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(indicatorColor),
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = colors.outlineVariant.copy(alpha = 0.45f),
         )
     }
 }
