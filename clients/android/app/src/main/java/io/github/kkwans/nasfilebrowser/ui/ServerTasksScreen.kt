@@ -98,7 +98,7 @@ Column(Modifier.fillMaxSize()) {
                 FilewayIcon(R.drawable.ic_trash, "删除所选已结束任务记录")
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilewaySearchField(search, { search = it }, "查找任务", Modifier.weight(1f), enabled) {
                 model.tasks.filter(state.filter.copy(text = search.trim())); keyboard?.hide()
             }
@@ -125,7 +125,7 @@ Column(Modifier.fillMaxSize()) {
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
             )
         } else {
-        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端任务列表" }, state = list, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端任务列表" }, state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val groups = listOf(true to "文件任务", false to "其他任务")
             for ((fileGroup, label) in groups) {
             val rows = state.items.filter { it.fileCategory == fileGroup }

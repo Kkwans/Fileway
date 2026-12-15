@@ -31,6 +31,8 @@ import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TaskCenterSection
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCompactPagerTabs
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import java.time.Instant
@@ -79,7 +81,7 @@ internal val LocalTaskHeaderSection = staticCompositionLocalOf<Any> { TaskCenter
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -190,44 +192,13 @@ internal fun TaskFilterPillBar(
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { option ->
-                val active = option == selected
-                Surface(
-                    onClick = { onSelect(option) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
-                    border = if (active) BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
-                    else BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
-                ) {
-                    Text(
-                        text = option,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            content = trailing,
-        )
-    }
+    FilewayFilterPillBar(
+        items = options.map { FilewayFilterPillItem(it, it) },
+        selected = selected,
+        onSelect = onSelect,
+        modifier = modifier,
+        trailing = trailing,
+    )
 }
 
 @Composable

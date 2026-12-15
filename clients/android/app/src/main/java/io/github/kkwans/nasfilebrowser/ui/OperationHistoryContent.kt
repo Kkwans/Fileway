@@ -77,7 +77,7 @@ Column(Modifier.fillMaxSize()) {
             FilewayIconButton({ if (selection.ids.size == state.total) deleteSelection = true else controller.deleteSelected(selection.ids) },
                 enabled = enabled && !state.showingPreviousFilter && selection.ids.isNotEmpty()) { FilewayIcon(R.drawable.ic_trash, "删除所选操作记录") }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilewaySearchField(search, { search = it }, "查找操作、文件或详情", Modifier.weight(1f), enabled) {
                 controller.filter(state.filter.copy(text = search.trim())); keyboard?.hide()
             }
@@ -121,7 +121,7 @@ Column(Modifier.fillMaxSize()) {
             )
         } else {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "操作历史列表" },
-            contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.items, key = { it.id }) { entry ->
                 val target = operationHistoryTarget(entry.target)
                 val tone = when (entry.status) {

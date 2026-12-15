@@ -119,7 +119,7 @@ Column(Modifier.fillMaxSize()) {
                 icon = R.drawable.ic_upload,
                 title = if (accountItems.isEmpty()) "把本机文件带回文件库" else "这里还没有${filter}的上传",
                 description = if (accountItems.isEmpty()) {
-                    "在服务器文件页选择上传文件或文件夹，确认目标后开始。本机原文件不会被删除。"
+                    "在文件页选择目录即可发起上传，本机原文件保持不变。"
                 } else {
                     "试试切换上方的筛选条件，或在文件页发起新的上传。"
                 },
@@ -128,7 +128,7 @@ Column(Modifier.fillMaxSize()) {
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
             )
         } else {
-        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机上传列表" }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机上传列表" }, contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items, key = { it.id }) { item ->
                 val transferred = maxOf(item.uploaded, state.sent[item.id] ?: 0).coerceAtMost(item.expectedSize)
                 val fraction = if (item.expectedSize > 0) (transferred.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) else if (item.complete) 1f else 0f

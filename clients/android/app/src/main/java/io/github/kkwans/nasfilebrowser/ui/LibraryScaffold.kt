@@ -54,7 +54,7 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .heightIn(min = 56.dp)
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -122,7 +122,7 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .heightIn(min = 56.dp)
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {

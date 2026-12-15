@@ -617,7 +617,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
                             .fillMaxWidth()
                             .statusBarsPadding()
                             .heightIn(min = 58.dp)
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -725,7 +725,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
                                 modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
                             )
                         } else {
-                        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "最近播放列表" }, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "最近播放列表" }, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(recent, key = { it.resourceKey }) { snapshot ->
                                 val file = recentPlaybackResource(snapshot)
                                 FileEntry(model, file, FileLayout.DETAIL, enabled = recentEnabled,

@@ -32,6 +32,8 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillItem
 
 private fun favoriteColor(value: String, fallback: Color): Color = try { Color(android.graphics.Color.parseColor(value)) } catch (_: Exception) { fallback }
 
@@ -66,15 +68,18 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
                     FilewayIcon(R.drawable.ic_bookmark, "取消所选收藏")
                 }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val chipColors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .10f),
-                    selectedLabelColor = MaterialTheme.colorScheme.primary, selectedLeadingIconColor = MaterialTheme.colorScheme.primary)
-                FilterChip(filter == null, { filter = null }, { Text("全部 ${state.items.size}") }, colors = chipColors)
-                FilterChip(filter == "", { filter = "" }, { Text("未分组") }, colors = chipColors)
-                state.groups.forEach { group -> FilterChip(filter == group.id, { filter = group.id }, { Text(group.name) },
-                    colors = chipColors,
-                    leadingIcon = { Box(Modifier.size(8.dp).background(favoriteColor(group.color, MaterialTheme.colorScheme.primary), CircleShape)) }) }
-            }
+            val primaryColor = MaterialTheme.colorScheme.primary
+            FilewayFilterPillBar(
+                items = buildList {
+                    add(FilewayFilterPillItem<String?>(null, "全部 ${state.items.size}"))
+                    add(FilewayFilterPillItem("", "未分组"))
+                    state.groups.forEach { group ->
+                        add(FilewayFilterPillItem(group.id, group.name, leadingDotColor = favoriteColor(group.color, primaryColor)))
+                    }
+                },
+                selected = filter,
+                onSelect = { filter = it },
+            )
             if (state.loading || state.changing || client.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             (state.error ?: client.error)?.let { message -> Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
@@ -99,7 +104,7 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
                         )
                     }) else null,
                 )
-            } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端收藏列表" }, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端收藏列表" }, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(items, key = { it.id }) { favorite ->
                     var menu by remember(favorite.id) { mutableStateOf(false) }
                     val basename = libraryBasename(favorite.path)

@@ -27,6 +27,8 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 
 @Composable internal fun TrashScreen(model: ClientModel, client: ClientState) {
@@ -82,11 +84,17 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .10f), selectedLabelColor = MaterialTheme.colorScheme.primary)
-            listOf("all" to "全部", "available" to "可恢复", "working" to "处理中", "failed" to "异常").forEach { (id, label) -> FilterChip(status == id, { status = id }, { Text(label) }, colors = colors) }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilewayFilterPillBar(
+            items = listOf(
+                FilewayFilterPillItem("all", "全部"),
+                FilewayFilterPillItem("available", "可恢复"),
+                FilewayFilterPillItem("working", "处理中"),
+                FilewayFilterPillItem("failed", "异常"),
+            ),
+            selected = status,
+            onSelect = { status = it },
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${displayed.size} / ${state.items.size} 项", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             var orders by remember { mutableStateOf(false) }
             Box {
@@ -120,7 +128,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
                 onAction = if (state.items.isEmpty()) null else ({ status = "all" }),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
             )
-        } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端回收站列表" }, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "服务端回收站列表" }, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(displayed, key = { it.id }) { item ->
                 LibraryObjectCard(item.name, libraryLocation(item.path), fileArtworkIcon(item.name, item.directory),
                     summary = "${trashSize(item)} · ${serverTime(item.deletedAt)}",

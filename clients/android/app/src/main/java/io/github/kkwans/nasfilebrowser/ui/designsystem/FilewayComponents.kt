@@ -12,9 +12,11 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -790,6 +792,114 @@ fun filewaySelectionColors(
         else -> FilewaySelectionColors(
             containerColor = unselectedColor,
             border = null,
+        )
+    }
+}
+
+@Immutable
+data class FilewayFilterPillItem<T>(
+    val value: T,
+    val label: String,
+    val leadingDotColor: Color? = null,
+)
+
+/** High-craft capsule filter pill matching iPadOS/Files segmented pill aesthetics. */
+@Composable
+fun FilewayFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingDotColor: Color? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val containerColor = when {
+        selected -> colors.primary.copy(alpha = if (light) 0.12f else 0.20f)
+        light -> colors.surfaceContainerLow
+        else -> colors.surfaceContainer
+    }
+    val borderColor = when {
+        selected -> colors.primary.copy(alpha = if (light) 0.36f else 0.48f)
+        light -> colors.outlineVariant.copy(alpha = 0.52f)
+        else -> colors.outlineVariant.copy(alpha = 0.38f)
+    }
+    val contentColor = when {
+        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
+        selected -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 1.dp else 0.5.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingDotColor != null) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(leadingDotColor),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** Horizontally scrollable filter pill bar with 16.dp optical alignment and optional trailing slot. */
+@Composable
+fun <T> FilewayFilterPillBar(
+    items: List<FilewayFilterPillItem<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEach { item ->
+                FilewayFilterPill(
+                    label = item.label,
+                    selected = item.value == selected,
+                    onClick = { onSelect(item.value) },
+                    enabled = enabled,
+                    leadingDotColor = item.leadingDotColor,
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            content = trailing,
         )
     }
 }

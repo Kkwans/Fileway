@@ -36,6 +36,8 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillBar
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayFilterPillItem
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
@@ -80,10 +82,15 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
     }) {
         @Composable fun ToolsOverviewList(modifier: Modifier) {
             Column(modifier) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(state.tool == "storage", { model.storageTools.tool("storage") }, { Text("存储占用") }, enabled = enabled, colors = libraryChipColors())
-                    FilterChip(state.tool == "duplicates", { model.storageTools.tool("duplicates") }, { Text("重复文件") }, enabled = enabled, colors = libraryChipColors())
-                }
+                FilewayFilterPillBar(
+                    items = listOf(
+                        FilewayFilterPillItem("storage", "存储占用"),
+                        FilewayFilterPillItem("duplicates", "重复文件"),
+                    ),
+                    selected = state.tool,
+                    onSelect = { model.storageTools.tool(it) },
+                    enabled = enabled,
+                )
                 LibraryMessage(state.error, state.notice, state.loading || state.changing) { model.storageTools.refresh() }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 320.dp),
