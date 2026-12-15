@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -251,10 +252,11 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             }
 
             val homeHazeState = rememberHazeState()
-            val phoneBarStyle = remember(scrollCollapse, isLightTheme, canvas) {
+            val phoneBarAlphaFactor = if (!isPhoneImmersive) 1f else scrollCollapse
+            val phoneBarStyle = remember(phoneBarAlphaFactor, isLightTheme, canvas) {
                 val targetAlpha = if (isLightTheme) 0.84f else 0.78f
-                val tint = canvas.copy(alpha = (targetAlpha * scrollCollapse).coerceIn(0f, targetAlpha))
-                val fallback = canvas.copy(alpha = (0.94f * scrollCollapse).coerceIn(0f, 0.96f))
+                val tint = canvas.copy(alpha = (targetAlpha * phoneBarAlphaFactor).coerceIn(0f, targetAlpha))
+                val fallback = canvas.copy(alpha = (0.94f * phoneBarAlphaFactor).coerceIn(0f, 0.96f))
                 HazeBlurStyle {
                     blurRadius(26.dp)
                     noiseFactor(if (isLightTheme) 0.02f else 0.03f)
@@ -263,11 +265,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     fallbackColorEffect(HazeColorEffect.tint(fallback))
                 }
             }
-            val phoneTopBar: @Composable () -> Unit = {
+            var topBarHeightPx by remember { mutableIntStateOf(0) }
+            val topBarHeight = with(density) { topBarHeightPx.toDp() }
+            val phoneTopBar: @Composable (Modifier) -> Unit = { barModifier ->
                 val isPhone = !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail
                 val showTopSourceCapsule = showSourceSwitcher && isPhone && (page == PhoneMediaPage.HOME || page == PhoneMediaPage.LIBRARIES)
                 val topBarModifier = when {
-                    !isPhoneImmersive -> Modifier.fillMaxWidth().background(headerBarBg)
+                    !isPhoneImmersive -> Modifier.fillMaxWidth().hazeBlur(HazeInput.Sources(homeHazeState), phoneBarStyle)
                     scrollCollapse > 0.08f -> Modifier.fillMaxWidth().hazeBlur(HazeInput.Sources(homeHazeState), phoneBarStyle)
                     else -> Modifier.fillMaxWidth().background(
                         Brush.verticalGradient(
@@ -276,7 +280,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         )
                     )
                 }
-                Column(topBarModifier) {
+                Column(barModifier.then(topBarModifier)) {
                     Row(
                         Modifier.fillMaxWidth()
                             .statusBarsPadding()
@@ -341,33 +345,23 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
                         onExit?.let { MediaRingExitButton(it, tint = headerForeground, overDarkBackdrop = overDarkHero) }
                     }
-                    if (scrollCollapse > 0.12f) {
+                    if (!isPhoneImmersive || scrollCollapse > 0.12f) {
+                        val dividerAlpha = if (!isPhoneImmersive) 0.45f else (scrollCollapse * 0.55f).coerceIn(0f, 0.55f)
                         HorizontalDivider(
                             thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = (scrollCollapse * 0.55f).coerceIn(0f, 0.55f)),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
                         )
                     }
                 }
             }
 
-            Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize()) {
                 val actions: @Composable RowScope.(Color) -> Unit = { tint ->
                     if (state.canSearch) MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
                         { onAction(PhoneMediaAction.Search) }, tint = tint)
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                         { onAction(PhoneMediaAction.Downloads) }, tint = tint)
                     else MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序", { sortOpen = true }, tint = tint)
-                }
-                if (navigation != null && !immersive) LandscapeMediaBar(navigation, false, actions = actions)
-                if (navigation == null && !isPhoneImmersive) phoneTopBar()
-                if (page != PhoneMediaPage.HOME) {
-                    MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
-                    androidx.compose.animation.AnimatedVisibility(state.filtersExpanded && !state.collectionsSelected) {
-                        PhoneMediaInlineFilters(state.selection, state.queryCapabilities, state.facets,
-                            state.facetsLoading, state.facetsProblem,
-                            onRetry = { onAction(PhoneMediaAction.Retry("facets")) },
-                            onChange = { onAction(PhoneMediaAction.BrowseSelection(it)) })
-                    }
                 }
                 val dedupedContinue = remember(state.continuing.entries) {
                     val seenKeys = LinkedHashSet<String>()
@@ -419,15 +413,18 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     }
                 } else Modifier
                 if (page != PhoneMediaPage.HOME && state.collectionsSelected) {
-                    PhoneMediaCollectionGrid(
-                        collections = state.collectionsSection.entries,
-                        loading = state.collectionsSection.loading,
-                        problem = state.collectionsSection.problem,
-                        hasMore = state.collectionsSection.hasMore,
-                        imageLoader = imageLoader,
-                        onAction = onAction,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
+                    Column(Modifier.fillMaxSize().hazeSource(homeHazeState).padding(top = topBarHeight)) {
+                        MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
+                        PhoneMediaCollectionGrid(
+                            collections = state.collectionsSection.entries,
+                            loading = state.collectionsSection.loading,
+                            problem = state.collectionsSection.problem,
+                            hasMore = state.collectionsSection.hasMore,
+                            imageLoader = imageLoader,
+                            onAction = onAction,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
                 } else {
                 val edgeToEdgeHero = immersive || isPhoneImmersive
                 val horizontalInset = if (page == PhoneMediaPage.HOME && isLightTheme) {
@@ -435,12 +432,25 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 } else {
                     spec.pageInset
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(swipeTabsModifier)) {
+                Box(Modifier.fillMaxSize().clipToBounds().then(swipeTabsModifier)) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                     modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
                     contentPadding = PaddingValues(start = horizontalInset, end = horizontalInset,
-                        top = if (edgeToEdgeHero) 0.dp else if (page == PhoneMediaPage.HOME) 10.dp else 14.dp, bottom = 24.dp + navBottom),
+                        top = if (edgeToEdgeHero) 0.dp else topBarHeight + (if (page == PhoneMediaPage.HOME) 10.dp else 4.dp), bottom = 24.dp + navBottom),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (page != PhoneMediaPage.HOME) {
+                        item(key = "browse-toolbar", span = { GridItemSpan(maxLineSpan) }) {
+                            Column(Modifier.requiredWidth(canvasWidth)) {
+                                MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
+                                androidx.compose.animation.AnimatedVisibility(state.filtersExpanded && !state.collectionsSelected) {
+                                    PhoneMediaInlineFilters(state.selection, state.queryCapabilities, state.facets,
+                                        state.facetsLoading, state.facetsProblem,
+                                        onRetry = { onAction(PhoneMediaAction.Retry("facets")) },
+                                        onChange = { onAction(PhoneMediaAction.BrowseSelection(it)) })
+                                }
+                            }
+                        }
+                    }
                     state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
                     } }
@@ -582,9 +592,20 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         }
                     }
                 }
-                if (immersive && navigation != null) LandscapeMediaBar(navigation, true, scrollCollapse, homeHazeState, actions)
-                if (isPhoneImmersive) phoneTopBar()
                 }
+                }
+                if (navigation != null) {
+                    LandscapeMediaBar(
+                        nav = navigation,
+                        overlay = immersive,
+                        collapse = scrollCollapse,
+                        hazeState = homeHazeState,
+                        actions = actions,
+                        frostedAlways = !immersive,
+                        modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeightPx = it.height },
+                    )
+                } else {
+                    phoneTopBar(Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeightPx = it.height })
                 }
             }
             if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)

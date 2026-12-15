@@ -100,7 +100,9 @@ internal val LocalMediaLandscapeNavigation = androidx.compose.runtime.staticComp
 @Composable
 internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, collapse: Float = 0f,
     hazeState: HazeState? = LocalFilewayHazeState.current,
-    actions: @Composable RowScope.(Color) -> Unit = {}) {
+    actions: @Composable RowScope.(Color) -> Unit = {},
+    frostedAlways: Boolean = false,
+    modifier: Modifier = Modifier) {
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val overDarkBackdrop = isDarkTheme || (overlay && collapse < 0.52f)
     val statusIcons = LocalFilewayLightStatusIconsOwner.current
@@ -114,11 +116,12 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
         else -> lightInk
     }
     val base = if (isDarkTheme) Color(0xFF101218) else Color(0xFFF9FAFC)
-    val useGlass = overlay && collapse > 0.08f && hazeState != null
-    val barStyle = remember(collapse, isDarkTheme) {
+    val useGlass = (frostedAlways || (overlay && collapse > 0.08f)) && hazeState != null
+    val barAlphaFactor = if (frostedAlways && !overlay) 1f else collapse.coerceIn(0f, 1f)
+    val barStyle = remember(barAlphaFactor, isDarkTheme) {
         val targetAlpha = if (isDarkTheme) 0.76f else 0.84f
-        val tint = base.copy(alpha = (targetAlpha * collapse).coerceIn(0f, if (isDarkTheme) 0.80f else 0.84f))
-        val fallback = base.copy(alpha = (0.94f * collapse).coerceIn(0f, 0.96f))
+        val tint = base.copy(alpha = (targetAlpha * barAlphaFactor).coerceIn(0f, if (isDarkTheme) 0.80f else 0.84f))
+        val fallback = base.copy(alpha = (0.94f * barAlphaFactor).coerceIn(0f, 0.96f))
         HazeBlurStyle {
             blurRadius(28.dp)
             noiseFactor(if (isDarkTheme) 0.03f else 0.02f)
@@ -132,8 +135,8 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
         Color.Transparent,
     ))
     val barModifier = when {
-        !overlay -> Modifier.background(base)
         useGlass -> Modifier.hazeBlur(HazeInput.Sources(hazeState!!), barStyle)
+        !overlay -> Modifier.background(base)
         else -> Modifier.background(
             androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
                 base.copy(alpha = 0.78f * collapse),
@@ -142,11 +145,11 @@ internal fun LandscapeMediaBar(nav: MediaLandscapeNavigation, overlay: Boolean, 
         ).background(scrim)
     }
     val dividerColor = if (isDarkTheme) {
-        Color.White.copy(alpha = if (overlay) 0.14f * collapse else 0.10f)
+        Color.White.copy(alpha = if (frostedAlways || !overlay) 0.10f else 0.14f * collapse)
     } else {
-        Color(0xFF14181F).copy(alpha = if (overlay) 0.10f * collapse else 0.08f)
+        Color(0xFF14181F).copy(alpha = if (frostedAlways || !overlay) 0.08f else 0.10f * collapse)
     }
-    Column(Modifier.fillMaxWidth().then(barModifier)) {
+    Column(modifier.fillMaxWidth().then(barModifier)) {
         Row(
             Modifier.fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))

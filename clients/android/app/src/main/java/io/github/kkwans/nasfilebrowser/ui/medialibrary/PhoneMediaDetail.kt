@@ -30,6 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -49,7 +52,9 @@ import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
 import io.github.kkwans.nasfilebrowser.data.MediaTechnicalFormatter
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaMenuItem as FilewayMenuItem
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCustomColorTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaTechnicalPanel
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCustomColorTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaTechnicalPanelStyle
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
@@ -96,7 +101,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
         val detailHazeState = rememberHazeState()
         val canvas = lerp(Color(0xFF0E1015), animatedDetailTone, 0.36f)
         val darkScheme = immersiveCinemaDarkColorScheme(canvas, MaterialTheme.colorScheme)
-        MaterialTheme(colorScheme = darkScheme) {
+        FilewayCustomColorTheme(colorScheme = darkScheme, dark = true) {
         CompositionLocalProvider(LocalContentColor provides darkScheme.onBackground) {
         BoxWithConstraints(modifier.fillMaxSize()) {
             val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -364,8 +369,6 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                 }
             }
             }
-            }
-            }
             if (episodesOpen) PhoneMediaEpisodePicker(state, imageLoader, onAction,
                 grid = episodesGrid, onGrid = { onAction(PhoneMediaAction.SetEpisodeNumbers(it)) }, anchor = episodeAnchor,
                 onAnchor = { episodeAnchor = it }, onDismiss = { episodesOpen = false })
@@ -446,6 +449,8 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     }
                 }
             }
+        }
+        }
         }
         }
         }
@@ -901,7 +906,7 @@ private fun TabletCinematicDetailHero(
                     contentColor = Color(0xFF141519),
                     trackColor = Color(0xFF141519).copy(alpha = 0.14f),
                     progressColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.height(48.dp).widthIn(min = 184.dp),
+                    modifier = Modifier.height(48.dp).widthIn(min = 168.dp, max = 256.dp),
                     horizontalPadding = 20.dp,
                     iconSize = 20.dp,
                     textStyle = phoneMediaTextStyle(15, 20, FontWeight.SemiBold),
@@ -981,25 +986,38 @@ private fun DetailPlayPrimaryButton(
         contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.56f),
         modifier = modifier.clip(shape),
     ) {
-        Box(Modifier.fillMaxHeight().clip(shape)) {
-            Row(
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                FilewayIcon(
-                    R.drawable.media_ic_play_fill,
-                    null,
-                    Modifier.size(iconSize).offset(x = 1.dp),
-                    tint = if (enabled) contentColor else contentColor.copy(alpha = 0.56f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(label, style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (clampedProgress != null) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(trackColor))
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(clampedProgress).height(3.dp).background(progressColor))
-            }
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .drawWithContent {
+                    drawContent()
+                    if (clampedProgress != null) {
+                        val barHeight = 3.dp.toPx()
+                        val top = size.height - barHeight
+                        drawRect(
+                            color = trackColor,
+                            topLeft = Offset(0f, top),
+                            size = Size(size.width, barHeight),
+                        )
+                        drawRect(
+                            color = progressColor,
+                            topLeft = Offset(0f, top),
+                            size = Size(size.width * clampedProgress, barHeight),
+                        )
+                    }
+                }
+                .padding(horizontal = horizontalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            FilewayIcon(
+                R.drawable.media_ic_play_fill,
+                null,
+                Modifier.size(iconSize).offset(x = 1.dp),
+                tint = if (enabled) contentColor else contentColor.copy(alpha = 0.56f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(label, style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

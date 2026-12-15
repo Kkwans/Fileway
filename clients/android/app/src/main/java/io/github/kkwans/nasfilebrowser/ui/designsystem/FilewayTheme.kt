@@ -191,6 +191,27 @@ object FilewayMotion {
     }
 }
 
+@Composable fun FilewayCustomColorTheme(
+    colorScheme: ColorScheme,
+    dark: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val paletteColors = if (dark) BlueDarkColors else BlueLightColors
+    CompositionLocalProvider(
+        LocalFilewayColors provides paletteColors,
+        LocalFilewayText provides FilewayTextRoles(),
+        LocalFilewayStatus provides if (dark) DarkStatus else LightStatus,
+        LocalTextSelectionColors provides TextSelectionColors(colorScheme.primary, colorScheme.primary.copy(alpha = .22f)),
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = FilewayTypography,
+            shapes = FilewayShapes,
+            content = content,
+        )
+    }
+}
+
 /** Player content uses one graphite scheme unless harmonized with the tablet host theme. */
 @Composable fun FilewayMediaTheme(
     colors: ColorScheme,

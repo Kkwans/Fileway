@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -190,15 +191,16 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
     val progress = episode.progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val inProgress = progress != null && progress > 0.02f && progress < 0.92f
     val watched = progress != null && progress >= 0.92f
+    val isDark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
     val containerColor = when {
-        inProgress -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-        watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
-        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+        inProgress -> MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
+        watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.05f else 0.04f)
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.09f else 0.06f)
     }
     val borderColor = if (inProgress) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.55f else 0.45f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     }
     val textColor = when {
         inProgress -> MaterialTheme.colorScheme.primary
@@ -347,7 +349,7 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
             headerActions = {
                 listOf(false to R.drawable.media_ic_list, true to R.drawable.media_ic_squares_four).forEach { (value, icon) ->
                     IconButton({ mode(value) }, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
-                        .background(if (grid == value) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
+                        .background(if (grid == value) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
                         .semantics { selected = grid == value }) {
                         PhoneMediaIcon(icon, if (value) "数字选集" else "详细列表", Modifier.size(20.dp),
                             tint = if (grid == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)

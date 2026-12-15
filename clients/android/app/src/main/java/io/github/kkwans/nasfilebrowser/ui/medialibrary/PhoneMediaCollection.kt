@@ -66,6 +66,7 @@ import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayDarkCanvasOwner
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCustomColorTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySpace
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaEmptyState as FilewayEmptyState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
@@ -309,7 +310,7 @@ internal fun PhoneMediaCollectionWorks(
         onDispose { registerDarkCanvas(canvasOwner, false) }
     }
 
-    MaterialTheme(colorScheme = darkScheme) {
+    FilewayCustomColorTheme(colorScheme = darkScheme, dark = true) {
         CompositionLocalProvider(LocalContentColor provides darkScheme.onBackground) {
             BoxWithConstraints(Modifier.fillMaxSize().background(canvas)) {
                 val boxWidth = maxWidth
