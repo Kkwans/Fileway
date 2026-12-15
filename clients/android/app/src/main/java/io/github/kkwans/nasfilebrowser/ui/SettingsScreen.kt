@@ -51,6 +51,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.data.AppTheme
 import io.github.kkwans.nasfilebrowser.data.BackendKind
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
+import io.github.kkwans.nasfilebrowser.data.PlayerHudCorner
+import io.github.kkwans.nasfilebrowser.data.PlayerHudMode
+import io.github.kkwans.nasfilebrowser.data.PlayerHudSettings
+import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalPredictiveBackEnabled
@@ -141,10 +145,7 @@ import kotlinx.coroutines.launch
     val context = LocalContext.current
     var networkDetails by remember { mutableStateOf(false) }
     val network by model.networkState.collectAsStateWithLifecycle()
-    val appearance by model.appearance.state.collectAsStateWithLifecycle()
-    val autoPip by model.playbackPreferences.autoPictureInPicture.collectAsStateWithLifecycle()
     val supportsPictureInPicture = LocalPlayerPictureInPicture.current?.supported == true
-    val preferenceScope = rememberCoroutineScope()
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = LocalTabletLayoutConfig.current
     val predictiveBackEnabled = LocalPredictiveBackEnabled.current
@@ -305,21 +306,7 @@ import kotlinx.coroutines.launch
                             when (activeCategory) {
                                 "account" -> if (state.connected) {
                                     item {
-                                        SettingsGroup("当前服务器与账户") {
-                                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                FilewayIcon(R.drawable.ic_server, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text(state.accountName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                    Text(state.profile?.name.orEmpty(), style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                            SettingsAction("切换登录", "切换服务器或账号", R.drawable.ic_server, action = model::disconnect)
-                                            SettingsAction("退出登录", "清除当前登录凭据，保留服务器档案", R.drawable.ic_logout, navigation = false, action = model::signOut)
-                                            SettingsAction("账户安全", "当前账号与密码", R.drawable.ic_lock) { model.tab("account") }
-                                            SettingsAction("服务器档案", "${if (state.profile?.backend == BackendKind.WINDOWS) "Windows" else "NAS"} · ${if (state.profile?.network == ConnectionMode.TAILNET) "内嵌 Tailscale" else "直接连接"}", R.drawable.ic_storage) { profileDetails = true }
-                                        }
+                                        AccountSettingsGroup(model = model, state = state) { profileDetails = true }
                                     }
                                 }
                                 "appearance" -> {
@@ -340,22 +327,12 @@ import kotlinx.coroutines.launch
                                     }
                                 }
                                 "playback_cache" -> {
-                                    if (supportsPictureInPicture) item {
-                                        SettingsGroup("视频播放") {
-                                            Row(Modifier.fillMaxWidth().toggleable(value = autoPip, role = Role.Switch, onValueChange = { enabled ->
-                                                preferenceScope.launch { try { model.playbackPreferences.saveAutoPictureInPicture(enabled) }
-                                                    catch (error: Exception) { if (error is kotlinx.coroutines.CancellationException) throw error
-                                                        android.widget.Toast.makeText(context, "无法保存画中画设置，请重试", android.widget.Toast.LENGTH_SHORT).show() } }
-                                            }).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                SettingsIconBadge(R.drawable.ic_pip)
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text("离开应用时自动画中画", style = MaterialTheme.typography.bodyMedium)
-                                                    Text("仅在视频正在播放时开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                FilewaySwitch(checked = autoPip, onCheckedChange = null)
-                                            }
-                                        }
+                                    item {
+                                        VideoPlaybackSettingsGroup(
+                                            model = model,
+                                            context = context,
+                                            supportsPictureInPicture = supportsPictureInPicture,
+                                        )
                                     }
                                     item { CacheSettingsPanel(model) { message ->
                                         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
@@ -363,20 +340,12 @@ import kotlinx.coroutines.launch
                                 }
                                 "network" -> {
                                     item {
-                                        SettingsGroup("应用内 Tailscale · ${network.label}") {
-                                            Box(Modifier.fillMaxWidth().padding(12.dp)) {
-                                                NetworkSection(model)
-                                            }
-                                        }
+                                        TailscaleSettingsGroup(model = model, network = network)
                                     }
                                 }
                                 "admin" -> if (state.permissions.admin || state.permissions.execute) {
                                     item {
-                                        SettingsGroup("服务器管理") {
-                                            if (state.permissions.admin) SettingsAction("用户管理", "账号、权限与访问规则", R.drawable.ic_person) { model.tab("admin-users") }
-                                            if (state.permissions.admin) SettingsAction("服务器全局设置", "影响所有用户的配置与默认策略", R.drawable.ic_storage) { model.tab("server-settings") }
-                                            if (state.permissions.execute) SettingsAction("服务器命令", "在当前目录运行允许的单条命令", R.drawable.ic_code, action = model::openShell)
-                                        }
+                                        AdminSettingsGroup(model = model, state = state, compact = false)
                                     }
                                 }
                                 else -> {
@@ -414,37 +383,15 @@ import kotlinx.coroutines.launch
                 contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp + if (skipBottomNav) navBottom else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.connected) item {
-                    SettingsGroup("当前服务器与账户") {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            FilewayIcon(R.drawable.ic_server, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(state.accountName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(state.profile?.name.orEmpty(), style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        SettingsAction("切换登录", "切换服务器或账号", R.drawable.ic_server, action = model::disconnect)
-                        SettingsAction("退出登录", "清除当前登录凭据，保留服务器档案", R.drawable.ic_logout, navigation = false, action = model::signOut)
-                        SettingsAction("账户安全", "当前账号与密码", R.drawable.ic_lock) { model.tab("account") }
-                        SettingsAction("服务器档案", "${if (state.profile?.backend == BackendKind.WINDOWS) "Windows" else "NAS"} · ${if (state.profile?.network == ConnectionMode.TAILNET) "内嵌 Tailscale" else "直接连接"}", R.drawable.ic_storage) { profileDetails = true }
-                    }
+                    AccountSettingsGroup(model = model, state = state) { profileDetails = true }
                 }
-                if (supportsPictureInPicture) item { SettingsGroup("视频播放") {
-                    Row(Modifier.fillMaxWidth().toggleable(value = autoPip, role = Role.Switch, onValueChange = { enabled ->
-                        preferenceScope.launch { try { model.playbackPreferences.saveAutoPictureInPicture(enabled) }
-                            catch (error: Exception) { if (error is kotlinx.coroutines.CancellationException) throw error
-                                android.widget.Toast.makeText(context, "无法保存画中画设置，请重试", android.widget.Toast.LENGTH_SHORT).show() } }
-                    }).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SettingsIconBadge(R.drawable.ic_pip)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("离开应用时自动画中画", style = MaterialTheme.typography.bodyMedium)
-                            Text("仅在视频正在播放时开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        FilewaySwitch(checked = autoPip, onCheckedChange = null)
-                    }
-                } }
+                item {
+                    VideoPlaybackSettingsGroup(
+                        model = model,
+                        context = context,
+                        supportsPictureInPicture = supportsPictureInPicture,
+                    )
+                }
                 item { CacheSettingsPanel(model) { message ->
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
                 } }
@@ -469,11 +416,7 @@ import kotlinx.coroutines.launch
                     TabletLayoutCustomizationGroups(context = context, config = tabletConfig)
                 }
                 if (state.permissions.admin || state.permissions.execute) item {
-                    SettingsGroup("服务器管理") {
-                        if (state.permissions.admin) SettingsAction("用户管理", "账号、权限与访问规则", R.drawable.ic_person) { model.tab("admin-users") }
-                        if (state.permissions.admin) SettingsAction("服务器全局设置", "影响所有用户的配置与默认策略", R.drawable.ic_storage) { model.tab("server-settings") }
-                        if (state.permissions.execute) SettingsAction("服务器命令", "在当前目录运行允许的单条命令", R.drawable.ic_code, action = model::openShell)
-                    }
+                    AdminSettingsGroup(model = model, state = state, compact = windowLayout.isCompact)
                 }
                 item(key = "about_section") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -564,6 +507,498 @@ private fun AboutFilewayCard(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun VideoPlaybackSettingsGroup(
+    model: ClientModel,
+    context: android.content.Context,
+    supportsPictureInPicture: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val autoPip by model.playbackPreferences.autoPictureInPicture.collectAsStateWithLifecycle()
+    val hudSettings by model.playbackPreferences.hudSettings.collectAsStateWithLifecycle()
+    val preferenceScope = rememberCoroutineScope()
+
+    fun saveHud(next: PlayerHudSettings) {
+        preferenceScope.launch {
+            try {
+                model.playbackPreferences.saveHudSettings(next)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                android.widget.Toast.makeText(context, "无法保存画面信息设置，请重试", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    SettingsGroup("视频播放") {
+        if (supportsPictureInPicture) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = autoPip,
+                        role = Role.Switch,
+                        onValueChange = { enabled ->
+                            preferenceScope.launch {
+                                try {
+                                    model.playbackPreferences.saveAutoPictureInPicture(enabled)
+                                } catch (error: Exception) {
+                                    if (error is kotlinx.coroutines.CancellationException) throw error
+                                    android.widget.Toast.makeText(context, "无法保存画中画设置，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                    )
+                    .heightIn(min = 58.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SettingsIconBadge(R.drawable.ic_pip)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("离开应用时自动画中画", style = MaterialTheme.typography.bodyMedium)
+                    Text("仅在视频正在播放时开启", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                FilewaySwitch(checked = autoPip, onCheckedChange = null)
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        }
+
+        HudModeSelectorBlock(
+            title = "实时加载速度",
+            mode = hudSettings.speedMode,
+            corner = hudSettings.speedCorner,
+            summaryOf = { mode ->
+                when (mode) {
+                    PlayerHudMode.OFF -> "不显示速率"
+                    PlayerHudMode.WITH_CONTROLS -> "随顶栏显示"
+                    PlayerHudMode.ALWAYS -> "角落常驻显示"
+                }
+            },
+            onSelectMode = { mode ->
+                saveHud(hudSettings.copy(speedMode = mode))
+            },
+            onSelectCorner = { corner ->
+                val adjustedClockCorner = if (hudSettings.clockCorner == corner) {
+                    if (corner == PlayerHudCorner.TOP_START) PlayerHudCorner.TOP_END else PlayerHudCorner.TOP_START
+                } else {
+                    hudSettings.clockCorner
+                }
+                saveHud(hudSettings.copy(speedCorner = corner, clockCorner = adjustedClockCorner))
+            },
+        )
+
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+
+        HudModeSelectorBlock(
+            title = "画面时间显示",
+            mode = hudSettings.clockMode,
+            corner = hudSettings.clockCorner,
+            summaryOf = { mode ->
+                when (mode) {
+                    PlayerHudMode.OFF -> "不显示时间"
+                    PlayerHudMode.WITH_CONTROLS -> "随顶栏显示"
+                    PlayerHudMode.ALWAYS -> "角落常驻显示"
+                }
+            },
+            onSelectMode = { mode ->
+                saveHud(hudSettings.copy(clockMode = mode))
+            },
+            onSelectCorner = { corner ->
+                val adjustedSpeedCorner = if (hudSettings.speedCorner == corner) {
+                    if (corner == PlayerHudCorner.TOP_START) PlayerHudCorner.TOP_END else PlayerHudCorner.TOP_START
+                } else {
+                    hudSettings.speedCorner
+                }
+                saveHud(hudSettings.copy(clockCorner = corner, speedCorner = adjustedSpeedCorner))
+            },
+        )
+    }
+}
+
+@Composable
+private fun HudModeSelectorBlock(
+    title: String,
+    mode: PlayerHudMode,
+    corner: PlayerHudCorner,
+    summaryOf: (PlayerHudMode) -> String,
+    onSelectMode: (PlayerHudMode) -> Unit,
+    onSelectCorner: (PlayerHudCorner) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlayerHudMode.entries.forEach { option ->
+                val selected = mode == option
+                TabletOptionTile(
+                    title = option.label,
+                    subtitle = summaryOf(option),
+                    selected = selected,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    singleLineSubtitle = true,
+                    onClick = { onSelectMode(option) },
+                )
+            }
+        }
+        if (mode == PlayerHudMode.ALWAYS) {
+            HudCornerSelectorRow(
+                selectedCorner = corner,
+                onSelectCorner = onSelectCorner,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudCornerSelectorRow(
+    selectedCorner: PlayerHudCorner,
+    onSelectCorner: (PlayerHudCorner) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "常驻位置",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+        )
+        Row(
+            Modifier.weight(1f).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlayerHudCorner.entries.forEach { corner ->
+                val selected = selectedCorner == corner
+                val selectionColors = filewaySelectionColors(
+                    selected = false,
+                    focused = selected,
+                    unselectedColor = colors.surfaceContainer.copy(alpha = 0.55f),
+                )
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(FilewayRadius.medium))
+                        .selectable(selected = selected, role = Role.RadioButton) { onSelectCorner(corner) },
+                    shape = RoundedCornerShape(FilewayRadius.medium),
+                    color = selectionColors.containerColor,
+                    border = if (selected) {
+                        BorderStroke(1.5.dp, colors.primary)
+                    } else {
+                        selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f))
+                    },
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            corner.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (selected) colors.primary else colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountSettingsGroup(
+    model: ClientModel,
+    state: ClientState,
+    onOpenProfile: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val initial = state.accountName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+    val backendLabel = if (state.profile?.backend == BackendKind.WINDOWS) "Windows" else "NAS"
+    val networkLabel = if (state.profile?.network == ConnectionMode.TAILNET) "内嵌 Tailscale" else "直接连接"
+    SettingsGroup("当前服务器与账户") {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(Modifier.size(44.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(colors.primary.copy(alpha = 0.14f))
+                        .border(0.5.dp, colors.primary.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        initial,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.primary,
+                    )
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10B981))
+                        .border(1.5.dp, colors.surface, CircleShape),
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    state.accountName,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    state.profile?.name.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(backendLabel, networkLabel).forEach { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = colors.surfaceContainerHigh,
+                            border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+                        ) {
+                            Text(
+                                tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AccountActionTile(
+                title = "切换登录",
+                subtitle = "切换服务器或账号",
+                icon = R.drawable.ic_server,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                onClick = model::disconnect,
+            )
+            AccountActionTile(
+                title = "退出登录",
+                subtitle = "清除凭据，保留档案",
+                icon = R.drawable.ic_logout,
+                tint = colors.error,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                onClick = model::signOut,
+            )
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        SettingsAction("账户安全", "当前账号与密码", R.drawable.ic_lock) { model.tab("account") }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        SettingsAction("服务器档案", "$backendLabel · $networkLabel", R.drawable.ic_storage, action = onOpenProfile)
+    }
+}
+
+@Composable
+private fun AccountActionTile(
+    title: String,
+    subtitle: String,
+    icon: Int,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(FilewayRadius.medium))
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(FilewayRadius.medium),
+        color = colors.surfaceContainer.copy(alpha = 0.55f),
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilewayIcon(icon, null, Modifier.size(20.dp), tint = tint)
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TailscaleSettingsGroup(
+    model: ClientModel,
+    network: NetworkState,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dotColor = when {
+        network.connected -> Color(0xFF10B981)
+        network.state == "Error" -> colors.error
+        network.state == "Starting" || network.state.startsWith("Needs") -> Color(0xFFF59E0B)
+        else -> colors.outlineVariant
+    }
+    SettingsGroup("应用内 Tailscale") {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "连接状态 · ${network.label}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                )
+                Text(
+                    if (network.ips.isNotEmpty()) "虚拟 IP：${network.ips.joinToString(" · ")}"
+                    else "无需系统 VPN，直接穿透访问内网服务器",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        Box(Modifier.fillMaxWidth().padding(12.dp)) {
+            NetworkSection(model)
+        }
+    }
+}
+
+@Composable
+private fun AdminSettingsGroup(
+    model: ClientModel,
+    state: ClientState,
+    compact: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    SettingsGroup("服务器管理") {
+        if (compact) {
+            if (state.permissions.admin) {
+                SettingsAction("用户管理", "账号、权限与访问规则", R.drawable.ic_person) { model.tab("admin-users") }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+                SettingsAction("服务器全局设置", "影响所有用户的配置与默认策略", R.drawable.ic_storage) { model.tab("server-settings") }
+            }
+            if (state.permissions.execute) {
+                if (state.permissions.admin) {
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+                }
+                SettingsAction("服务器命令", "在当前目录运行允许的单条命令", R.drawable.ic_code, action = model::openShell)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (state.permissions.admin) {
+                    AdminActionTile(
+                        title = "用户管理",
+                        subtitle = "账号、权限与访问规则",
+                        icon = R.drawable.ic_person,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = { model.tab("admin-users") },
+                    )
+                    AdminActionTile(
+                        title = "服务器全局设置",
+                        subtitle = "配置与默认策略",
+                        icon = R.drawable.ic_storage,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = { model.tab("server-settings") },
+                    )
+                }
+                if (state.permissions.execute) {
+                    AdminActionTile(
+                        title = "服务器命令",
+                        subtitle = "运行允许的单条命令",
+                        icon = R.drawable.ic_code,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = model::openShell,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminActionTile(
+    title: String,
+    subtitle: String,
+    icon: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(FilewayRadius.medium))
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(FilewayRadius.medium),
+        color = colors.surfaceContainer.copy(alpha = 0.55f),
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilewayIcon(icon, null, Modifier.size(20.dp), tint = colors.primary)
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

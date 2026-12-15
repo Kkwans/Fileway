@@ -58,11 +58,12 @@ internal class ReleaseClient(
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    suspend fun catalog(): ReleaseCatalog = withContext(Dispatchers.IO) {
+    suspend fun catalog(onProgress: (String) -> Unit = {}): ReleaseCatalog = withContext(Dispatchers.IO) {
         var lastFailure: Exception? = null
 
         try {
-            return@withContext fetchGitHubApi()
+            onProgress("正在从 GitHub Releases 获取最新版本…")
+            return@withContext fetchGitHubApi(onProgress)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -70,6 +71,7 @@ internal class ReleaseClient(
         }
 
         try {
+            onProgress("正在从 GitHub Releases 获取最新版本…")
             return@withContext fetchGitHubAtom()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -80,6 +82,7 @@ internal class ReleaseClient(
         val base = serverBaseUrl?.trimEnd('/')?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (base != null) {
             try {
+                onProgress("GitHub 暂不可达，正在从 NAS 兜底源获取…")
                 return@withContext fetchProxy(base)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -91,7 +94,7 @@ internal class ReleaseClient(
         throw IOException("检查更新失败，请检查网络连接后重试", lastFailure)
     }
 
-    private suspend fun fetchGitHubApi(): ReleaseCatalog {
+    private suspend fun fetchGitHubApi(onProgress: (String) -> Unit = {}): ReleaseCatalog {
         val cached = cache?.load()
         val builder = Request.Builder()
             .url(apiReleasesUrl)
@@ -107,6 +110,7 @@ internal class ReleaseClient(
             if (response.code == 304) {
                 val cachedReleases = cached?.let { runCatching { parseReleases(it.json) }.getOrNull() }.orEmpty()
                 if (cachedReleases.isEmpty()) throw IOException("缓存的更新目录为空")
+                onProgress("已通过本地缓存校验版本")
                 return@use ReleaseCatalog(cachedReleases.distinctBy { it.tag }, true)
             }
             check(response.code != 429 && !(response.code == 403 && response.header("X-RateLimit-Remaining") == "0")) {

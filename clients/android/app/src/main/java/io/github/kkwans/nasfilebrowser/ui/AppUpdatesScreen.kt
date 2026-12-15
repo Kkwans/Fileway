@@ -11,11 +11,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -96,12 +98,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                 ReleaseNotesCard(release)
             }
         }
-        Text(
-            "更新来源：Fileway 官方 GitHub Releases",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
     }
 }
 
@@ -154,6 +150,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
     val colors = MaterialTheme.colorScheme
     val update = state.update
     when (state.phase) {
+        UpdatePhase.CHECKING -> UpdateCheckingProgress(state.status)
         UpdatePhase.VERIFYING -> Text("正在核对版本、包名和签名", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         UpdatePhase.DOWNLOADING -> {
             val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 1f) else 0f
@@ -263,6 +260,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
     }
     @Composable fun UpdateStatusSection() {
         when (state.phase) {
+            UpdatePhase.CHECKING -> UpdateCheckingProgress(state.status)
             UpdatePhase.VERIFYING -> Text("正在核对版本、包名和签名", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             UpdatePhase.DOWNLOADING -> {
                 val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 1f) else 0f
@@ -357,12 +355,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                                 UpdateActionButtons(Modifier.fillMaxWidth())
                             }
                         }
-                        Text(
-                            "更新来源：Fileway 官方 GitHub Releases",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
                     }
                 },
                 detailPane = {
@@ -439,10 +431,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                     }
                     items(details.releases, key = { "release/${it.tag}" }) { release -> ReleaseNotesCard(release) }
                 }
-                item(key = "source") {
-                    Text("更新来源：Fileway 官方 GitHub Releases", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp))
-                }
             }
         }
     }
@@ -510,5 +498,39 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateCheckingProgress(status: String) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = colors.primary,
+            )
+            Text(
+                text = status.ifBlank { "正在检查更新…" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(CircleShape)
+                .semantics { contentDescription = "检查更新进度" },
+            color = colors.primary,
+            trackColor = colors.outlineVariant.copy(alpha = 0.45f),
+        )
     }
 }

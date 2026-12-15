@@ -178,10 +178,14 @@ internal class AppUpdates(
         if (task?.isActive == true || mutable.value.phase == UpdatePhase.READY) return
         task = scope.launch {
             historyTask?.cancel(); historyRevision++; historyMutable.value = ReleaseHistoryState()
-            mutable.value = UpdateState(UpdatePhase.CHECKING)
+            mutable.value = UpdateState(UpdatePhase.CHECKING, status = "正在从 GitHub Releases 获取最新版本…")
             try {
                 withContext(Dispatchers.IO) { if (owned != null) clearDownload() }
-                val snapshot = ReleaseClient(serverBaseUrl(), catalogCache).catalog()
+                val snapshot = ReleaseClient(serverBaseUrl(), catalogCache).catalog { status ->
+                    if (mutable.value.phase == UpdatePhase.CHECKING) {
+                        mutable.value = mutable.value.copy(status = status)
+                    }
+                }
                 catalog = snapshot
                 val releases = snapshot.releases
                 check(releases.any { UpdatePolicy.compatible(it, Build.SUPPORTED_ABIS.toList()) != null }) {
