@@ -27,6 +27,21 @@ enum class VideoDecodePolicy(val label: String) {
     AUTO("自动：硬件优先"), HARDWARE("仅硬件"), SOFTWARE("软件")
 }
 
+enum class PlayerHudMode(val label: String) {
+    OFF("关闭"), WITH_CONTROLS("跟随控件"), ALWAYS("常驻画面")
+}
+
+enum class PlayerHudCorner(val label: String) {
+    TOP_START("左上角"), TOP_END("右上角")
+}
+
+data class PlayerHudSettings(
+    val speedMode: PlayerHudMode = PlayerHudMode.WITH_CONTROLS,
+    val speedCorner: PlayerHudCorner = PlayerHudCorner.TOP_END,
+    val clockMode: PlayerHudMode = PlayerHudMode.OFF,
+    val clockCorner: PlayerHudCorner = PlayerHudCorner.TOP_START,
+)
+
 /** Device preference; no account, token or playback snapshot is stored here. */
 class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecodePolicy = VideoDecodePolicy.AUTO) {
     private val prefs = context.getSharedPreferences("playback_preferences", Context.MODE_PRIVATE)
@@ -91,6 +106,29 @@ class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecod
     suspend fun saveAutoPictureInPicture(value: Boolean) = withContext(Dispatchers.IO) {
         check(prefs.edit().putBoolean("auto_picture_in_picture", value).commit()) { "无法保存画中画设置" }
         autoPipMutable.value = value
+    }
+    private val hudWrites = Mutex()
+    private val hudMutable = MutableStateFlow(
+        PlayerHudSettings(
+            speedMode = PlayerHudMode.entries.firstOrNull { it.name == prefs.getString("hud_speed_mode", null) } ?: PlayerHudMode.WITH_CONTROLS,
+            speedCorner = PlayerHudCorner.entries.firstOrNull { it.name == prefs.getString("hud_speed_corner", null) } ?: PlayerHudCorner.TOP_END,
+            clockMode = PlayerHudMode.entries.firstOrNull { it.name == prefs.getString("hud_clock_mode", null) } ?: PlayerHudMode.OFF,
+            clockCorner = PlayerHudCorner.entries.firstOrNull { it.name == prefs.getString("hud_clock_corner", null) } ?: PlayerHudCorner.TOP_START,
+        ),
+    )
+    val hudSettings = hudMutable.asStateFlow()
+    suspend fun saveHudSettings(value: PlayerHudSettings) = hudWrites.withLock {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            check(
+                prefs.edit()
+                    .putString("hud_speed_mode", value.speedMode.name)
+                    .putString("hud_speed_corner", value.speedCorner.name)
+                    .putString("hud_clock_mode", value.clockMode.name)
+                    .putString("hud_clock_corner", value.clockCorner.name)
+                    .commit(),
+            ) { "无法保存画面信息显示设置" }
+            hudMutable.value = value
+        }
     }
     private val presetWrites = Mutex()
     private val presetMutable = MutableStateFlow(readPlaybackRatePresets(prefs.getString("rate_presets", null)))

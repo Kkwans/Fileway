@@ -42,6 +42,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
 import io.github.kkwans.nasfilebrowser.data.TextSubtitleAppearance
 import io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy
+import io.github.kkwans.nasfilebrowser.data.PlayerHudCorner
+import io.github.kkwans.nasfilebrowser.data.PlayerHudMode
+import io.github.kkwans.nasfilebrowser.data.PlayerHudSettings
 import io.github.kkwans.nasfilebrowser.data.PlayerLevelLayout
 import io.github.kkwans.nasfilebrowser.data.VideoPictureAdjustments
 import io.github.kkwans.nasfilebrowser.data.VideoPicturePhase
@@ -280,13 +283,15 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     var showBuffering by remember(file) { mutableStateOf(false) }
     // Transfer statistics describe actual upstream reads, including prebuffering
     // while playback is smooth. Buffering state must not hide real activity.
-    val networkStatus = client.downloadBytesPerSecond?.takeIf { it > 0 }?.let { speed ->
-        when {
-            speed >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1f MB/s", speed / 1_000_000.0)
-            speed >= 1000 -> String.format(java.util.Locale.ROOT, "%.1f KB/s", speed / 1000.0)
-            else -> "$speed B/s"
-        }
+    val isRemoteStream = !deviceVideo && file.downloadId.isEmpty()
+    val activeTransferBps = maxOf(client.downloadBytesPerSecond ?: 0L, streamCache.bytesPerSecond)
+    val networkStatus = when {
+        activeTransferBps > 0L -> formatTransferSpeed(activeTransferBps)
+        isRemoteStream && (client.busy || state.waitingForBuffer) -> "0 KB/s"
+        else -> null
     }
+    val hudSettings by model.playbackPreferences.hudSettings.collectAsStateWithLifecycle()
+    val deviceTime = rememberPlayerClock()
     val feedback = remember { SnackbarHostState() }
     var subtitleFooterHeight by remember { mutableIntStateOf(0) }
     var documentGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -548,6 +553,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             val latestShowBuffering by rememberUpdatedState(showBuffering)
             val latestDownload by rememberUpdatedState(download)
             val latestNetworkStatus by rememberUpdatedState(networkStatus)
+            val latestIsRemoteStream by rememberUpdatedState(isRemoteStream)
+            val latestHudSettings by rememberUpdatedState(hudSettings)
+            val latestDeviceTime by rememberUpdatedState(deviceTime)
             val latestLandscapeOrientation by rememberUpdatedState(landscapeOrientation)
             val latestHoldMarginPx = with(LocalDensity.current) { 12.dp.roundToPx() }
             val latestTopControlInsetPx = if (fullscreen) {
@@ -756,32 +764,135 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     .padding(8.dp),
                             )
                         } else if (failure != null) {
-                            Column(
-                                Modifier
+                            val errorSubtitle = if (failure.trim() == "无法打开片源") {
+                                "请检查网络连接或片源地址是否可用后重试"
+                            } else {
+                                failure
+                            }
+                            Surface(
+                                modifier = Modifier
                                     .align(Alignment.Center)
-                                    .widthIn(max = 360.dp)
-                                    .padding(20.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.Black.copy(alpha = .68f))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(horizontal = 24.dp)
+                                    .widthIn(max = 380.dp)
+                                    .fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0xFF141822).copy(alpha = 0.88f),
+                                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
                             ) {
-                                Text(failure, style = MaterialTheme.typography.bodyMedium, color = FilewayTheme.status.mediaContent)
-                                if (isFullscreen) FilewaySessionNotice(model)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    PlayerLabel("重试", "重试播放") { model.retryPlayback() }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(44.dp).background(Color(0xFFEF4444).copy(alpha = 0.16f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        FilewayIcon(
+                                            R.drawable.media_ic_info,
+                                            null,
+                                            Modifier.size(22.dp),
+                                            tint = Color(0xFFFCA5A5),
+                                        )
+                                    }
+                                    Text(
+                                        "无法打开片源",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                    Text(
+                                        errorSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                    if (isFullscreen) FilewaySessionNotice(model)
+                                    Spacer(Modifier.height(2.dp))
+                                    Button(
+                                        onClick = { model.retryPlayback() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color.White,
+                                            contentColor = Color(0xFF141519),
+                                        ),
+                                        modifier = Modifier.height(42.dp).widthIn(min = 136.dp),
+                                    ) {
+                                        Text(
+                                            "重新加载",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                    }
                                 }
                             }
                         } else if (client.busy && latestShowRequest || !client.busy && state.waitingForBuffer && latestShowBuffering) {
-                            Box(
-                                Modifier
+                            val bufferPct = if (client.busy) 0 else state.buffering.toInt().coerceIn(0, 99)
+                            val bufferLabel = if (client.busy) "加载中" else "缓冲中 ${bufferPct}%"
+                            Surface(
+                                modifier = Modifier
                                     .align(Alignment.Center)
-                                    .size(48.dp)
-                                    .background(Color.Black.copy(alpha = .35f), CircleShape)
-                                    .semantics { contentDescription = if (client.busy) "正在加载视频" else "正在缓冲" },
-                                contentAlignment = Alignment.Center,
+                                    .padding(horizontal = 24.dp)
+                                    .semantics { contentDescription = bufferLabel },
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF10141C).copy(alpha = 0.80f),
+                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
                             ) {
-                                CircularProgressIndicator(Modifier.size(28.dp), color = FilewayTheme.status.mediaContent, strokeWidth = 2.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        Modifier.size(26.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.5.dp,
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            bufferLabel,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = Color.White,
+                                        )
+                                        latestNetworkStatus?.takeIf { latestIsRemoteStream }?.let { speedText ->
+                                            Text(
+                                                speedText,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = Color.White.copy(alpha = 0.76f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val topBarCoveringCorners = isFullscreen && controlsVisibleNow
+                        if (!isPip && !topBarCoveringCorners) {
+                            val cornerInsets = if (isFullscreen) {
+                                Modifier.windowInsetsPadding(tapControlInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            } else {
+                                Modifier
+                            }
+                            if (latestHudSettings.speedMode == PlayerHudMode.ALWAYS && latestIsRemoteStream) {
+                                latestNetworkStatus?.let { speedText ->
+                                    PlayerCornerHudPill(
+                                        text = speedText,
+                                        modifier = Modifier
+                                            .align(if (latestHudSettings.speedCorner == PlayerHudCorner.TOP_START) Alignment.TopStart else Alignment.TopEnd)
+                                            .then(cornerInsets)
+                                            .padding(12.dp),
+                                    )
+                                }
+                            }
+                            if (latestHudSettings.clockMode == PlayerHudMode.ALWAYS) {
+                                PlayerCornerHudPill(
+                                    text = latestDeviceTime,
+                                    modifier = Modifier
+                                        .align(if (latestHudSettings.clockCorner == PlayerHudCorner.TOP_START) Alignment.TopStart else Alignment.TopEnd)
+                                        .then(cornerInsets)
+                                        .padding(12.dp),
+                                )
                             }
                         }
                         if (!isPip && (isFullscreen || !isTabletStage) && (controlsVisibleNow || touchLocked)) {
@@ -962,7 +1073,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     val subtitleTitle = state.subtitles.firstOrNull { it.id == state.selectedSubtitle }?.title ?: "关闭"
                                     PlayerLabel("${state.rate}×", "播放速度", iconAlphaEnabled) { touch(); sheet = PlayerSheet.SPEED }
                                     PlayerIcon(
-                                        R.drawable.ic_audio,
+                                        R.drawable.ic_audio_track,
                                         "选择音轨",
                                         { touch(); sheet = PlayerSheet.AUDIO },
                                         iconAlphaEnabled && state.audio.isNotEmpty(),
@@ -1119,18 +1230,21 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(topSides))) {
                                 FilewayTopAppBar(
                                     title = file.name,
-                                    subtitle = buildString {
-                                        if (state.width > 0 && state.height > 0) append("${state.width} × ${state.height}")
-                                        latestNetworkStatus?.let {
-                                            if (isNotEmpty()) append(" · ")
-                                            append(it)
-                                        }
-                                    }.ifEmpty { null },
+                                    subtitle = if (state.width > 0 && state.height > 0) "${state.width} × ${state.height}" else null,
                                     leadingIcon = if (onExpandLeftPane != null) R.drawable.ic_menu else if (embedded) R.drawable.ic_close else R.drawable.ic_arrow_back,
                                     leadingDescription = if (onExpandLeftPane != null) "展开文件列表" else if (embedded) "关闭视频播放" else "返回文件",
                                     onLeadingClick = if (onExpandLeftPane != null) onExpandLeftPane else model::leavePlayer,
                                     containerColor = if (useHostChrome) hostColors.background else Color.Transparent,
                                     actions = {
+                                        if (hudSettings.speedMode == PlayerHudMode.WITH_CONTROLS) {
+                                            networkStatus?.let { PlayerNetworkStatus(it) }
+                                        }
+                                        if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS) {
+                                            PlayerHudClockText(
+                                                time = deviceTime,
+                                                color = if (useHostChrome) hostColors.onSurfaceVariant else Color.White.copy(alpha = 0.88f),
+                                            )
+                                        }
                                         if (onExpandLeftPane != null) {
                                             PlayerIcon(R.drawable.ic_close, "关闭视频播放", model::leavePlayer)
                                         }
@@ -1587,7 +1701,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     PlayerIcon(R.drawable.ic_arrow_back, "返回文件", model::leavePlayer)
                                     Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                                    networkStatus?.let { PlayerNetworkStatus(it) }
+                                    if (hudSettings.speedMode == PlayerHudMode.WITH_CONTROLS) {
+                                        networkStatus?.let { PlayerNetworkStatus(it) }
+                                    }
+                                    if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS) {
+                                        PlayerHudClockText(deviceTime, color = Color.White.copy(alpha = 0.88f))
+                                    }
                                     PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
                                         PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
                                 }
@@ -1625,23 +1744,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                val deviceTime = rememberPlayerClock()
                                                 PlayerIcon(R.drawable.ic_arrow_back, "退出全屏并返回详情", { changeDisplay(PlayerDisplayMode.AUTOMATIC) })
                                                 Text(file.name, style = FilewayTheme.text.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                                                networkStatus?.let { PlayerNetworkStatus(it) }
-                                                Text(
-                                                    deviceTime,
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 16.sp,
-                                                    maxLines = 1,
-                                                    modifier = Modifier
-                                                        .padding(horizontal = 8.dp)
-                                                        .clearAndSetSemantics {
-                                                            contentDescription = "设备时间"
-                                                            stateDescription = deviceTime
-                                                        },
-                                                )
+                                                if (hudSettings.speedMode == PlayerHudMode.WITH_CONTROLS || hudSettings.speedMode == PlayerHudMode.ALWAYS) {
+                                                    networkStatus?.let { PlayerNetworkStatus(it) }
+                                                }
+                                                if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS || hudSettings.clockMode == PlayerHudMode.ALWAYS) {
+                                                    PlayerHudClockText(deviceTime, color = Color.White)
+                                                }
                                                 PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
                                                 PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
                                             }
@@ -1999,6 +2109,16 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     },
                                 )
                             }
+                            PlayerHudPictureCard(
+                                settings = hudSettings,
+                                onUpdate = { next ->
+                                    uiScope.launch {
+                                        try { model.playbackPreferences.saveHudSettings(next) }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { feedback.showSnackbar("画面信息设置未能保存，请重试") }
+                                    }
+                                },
+                            )
                             Surface(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                                 shape = RoundedCornerShape(14.dp),
@@ -2231,6 +2351,181 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     Text(value, Modifier.padding(horizontal = 8.dp).semantics { contentDescription = "实际网络读取速度 $value" },
         style = FilewayTheme.text.metadata.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace,
         color = FilewayTheme.status.mediaSecondary, maxLines = 1)
+}
+
+private fun formatTransferSpeed(bps: Long): String = when {
+    bps >= 1_000_000L -> String.format(java.util.Locale.ROOT, "%.1f MB/s", bps / 1_000_000.0)
+    bps >= 1_000L -> String.format(java.util.Locale.ROOT, "%.1f KB/s", bps / 1_000.0)
+    else -> "$bps B/s"
+}
+
+@Composable private fun PlayerHudClockText(time: String, color: Color) {
+    Text(
+        text = time,
+        color = color,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        modifier = Modifier
+            .padding(horizontal = 8.dp)
+            .clearAndSetSemantics {
+                contentDescription = "设备时间"
+                stateDescription = time
+            },
+    )
+}
+
+@Composable private fun PlayerCornerHudPill(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.45f),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+    ) {
+        Text(
+            text = text,
+            color = Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable private fun PlayerHudPictureCard(
+    settings: PlayerHudSettings,
+    onUpdate: (PlayerHudSettings) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.045f),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "画面信息显示",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White.copy(alpha = 0.94f),
+            )
+            PlayerHudOptionBlock(
+                title = "实时网速与预缓冲",
+                mode = settings.speedMode,
+                corner = settings.speedCorner,
+                onMode = { onUpdate(settings.copy(speedMode = it)) },
+                onCorner = { corner ->
+                    val other = if (corner == PlayerHudCorner.TOP_START) PlayerHudCorner.TOP_END else PlayerHudCorner.TOP_START
+                    onUpdate(
+                        settings.copy(
+                            speedCorner = corner,
+                            clockCorner = if (settings.clockCorner == corner) other else settings.clockCorner,
+                        ),
+                    )
+                },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+            PlayerHudOptionBlock(
+                title = "当前时间",
+                mode = settings.clockMode,
+                corner = settings.clockCorner,
+                onMode = { onUpdate(settings.copy(clockMode = it)) },
+                onCorner = { corner ->
+                    val other = if (corner == PlayerHudCorner.TOP_START) PlayerHudCorner.TOP_END else PlayerHudCorner.TOP_START
+                    onUpdate(
+                        settings.copy(
+                            clockCorner = corner,
+                            speedCorner = if (settings.speedCorner == corner) other else settings.speedCorner,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable private fun PlayerHudOptionBlock(
+    title: String,
+    mode: PlayerHudMode,
+    corner: PlayerHudCorner,
+    onMode: (PlayerHudMode) -> Unit,
+    onCorner: (PlayerHudCorner) -> Unit,
+) {
+    val primary = FilewayTheme.colors.primary
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.64f),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PlayerHudMode.entries.forEach { option ->
+                val selected = option == mode
+                Surface(
+                    onClick = { onMode(option) },
+                    modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(0.5.dp, if (selected) primary.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.10f)),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
+                        Text(
+                            option.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        if (mode == PlayerHudMode.ALWAYS) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "常驻位置",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.56f),
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+                PlayerHudCorner.entries.forEach { option ->
+                    val selected = option == corner
+                    Surface(
+                        onClick = { onCorner(option) },
+                        modifier = Modifier.weight(1f).heightIn(min = 34.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f),
+                        border = BorderStroke(0.5.dp, if (selected) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f)),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Text(
+                                option.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun PlayerPanel(landscape: Boolean, immersive: Boolean, title: String, dismiss: () -> Unit, back: (() -> Unit)? = null, feedback: SnackbarHostState, backLabel: String = "返回字幕轨道", headerDetail: String? = null, feedbackBottomInset: Dp = 0.dp, floating: Boolean = false, lightPanel: Boolean = false, ambientTint: Color = Color.Unspecified, content: @Composable () -> Unit) {

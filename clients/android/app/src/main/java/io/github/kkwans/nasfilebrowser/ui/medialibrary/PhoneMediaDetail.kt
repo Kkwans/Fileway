@@ -832,15 +832,6 @@ private fun TabletCinematicDetailHero(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (state.metadata.isNotBlank()) {
-                Text(
-                    text = state.metadata,
-                    style = phoneMediaTextStyle(14, 20, FontWeight.Medium),
-                    color = Color.White.copy(alpha = 0.90f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             val techBadges = if (showTechnical) state.technical?.let(MediaTechnicalFormatter::badges).orEmpty().take(4) else emptyList()
             val ratings = if (showRatings) {
                 phoneMediaDetailRatings(state.ratings).ifEmpty {
@@ -851,6 +842,7 @@ private fun TabletCinematicDetailHero(
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     ratings.forEach { rating ->
                         val dot = when (rating.source) {
@@ -860,18 +852,26 @@ private fun TabletCinematicDetailHero(
                             else -> MaterialTheme.colorScheme.primary
                         }
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.44f),
-                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.42f),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f)),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
-                                Text(rating.source, style = phoneMediaTextStyle(12, 16, FontWeight.Medium), color = Color.White.copy(alpha = 0.86f))
-                                Text(rating.value, style = phoneMediaTextStyle(13, 17, FontWeight.Bold, tabularNumerals = true), color = Color.White)
+                                Text(
+                                    rating.source,
+                                    style = phoneMediaTextStyle(12, 16, FontWeight.Medium),
+                                    color = Color.White.copy(alpha = 0.86f),
+                                )
+                                Text(
+                                    rating.value,
+                                    style = phoneMediaTextStyle(13, 17, FontWeight.Bold, tabularNumerals = true),
+                                    color = Color.White,
+                                )
                             }
                         }
                     }
@@ -879,11 +879,11 @@ private fun TabletCinematicDetailHero(
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = Color.White.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)),
                         ) {
                             Text(
                                 badge,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 style = phoneMediaTextStyle(11, 16, FontWeight.SemiBold, tabularNumerals = true),
                                 color = Color.White.copy(alpha = 0.92f),
                                 maxLines = 1,
@@ -891,6 +891,15 @@ private fun TabletCinematicDetailHero(
                         }
                     }
                 }
+            }
+            if (state.metadata.isNotBlank()) {
+                Text(
+                    text = state.metadata,
+                    style = phoneMediaTextStyle(14, 20, FontWeight.Medium),
+                    color = Color.White.copy(alpha = 0.90f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Row(
                 modifier = Modifier.padding(top = 4.dp),

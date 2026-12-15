@@ -91,7 +91,7 @@ import kotlinx.coroutines.CancellationException
 ) {
     PlayerInformationCard(modifier = modifier, harmoniousSurface = harmoniousSurface) {
         Text(if (picture != null) "音轨、字幕与画质" else "音轨与字幕", style = MaterialTheme.typography.titleSmall)
-        PlayerTrackInformationRow(R.drawable.ic_audio, "音轨",
+        PlayerTrackInformationRow(R.drawable.ic_audio_track, "音轨",
             state.audio.firstOrNull { it.id == state.selectedAudio }?.let { it.title.ifBlank { it.language } }
                 ?: if (state.audio.isEmpty()) "无音轨" else "默认音轨",
             enabled && state.audio.isNotEmpty(), audio, harmoniousSurface = harmoniousSurface)

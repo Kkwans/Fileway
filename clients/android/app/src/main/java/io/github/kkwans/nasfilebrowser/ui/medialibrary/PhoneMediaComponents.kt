@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -188,7 +189,7 @@ internal fun EditorialArtworkPlaceholder(
             EditorialArtworkStyle.POSTER -> 28.dp
         }
         FilewayIcon(
-            if (style == EditorialArtworkStyle.AVATAR) R.drawable.ic_person else R.drawable.ic_video,
+            if (style == EditorialArtworkStyle.AVATAR) R.drawable.ic_person else R.drawable.ic_file_video_clean,
             null,
             Modifier.align(Alignment.Center).size(iconSize),
             tint = ink.copy(alpha = if (light) 0.42f else 0.48f),
@@ -522,32 +523,11 @@ internal fun EditorialArtworkPlaceholder(
 @Composable internal fun MediaRingExitButton(
     onClick: () -> Unit,
     tint: Color,
-    overDarkBackdrop: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") overDarkBackdrop: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val ringFill = when {
-        overDarkBackdrop -> Color.Black.copy(alpha = 0.28f)
-        isLight -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f)
-        else -> Color.White.copy(alpha = 0.08f)
-    }
-    val ringBorder = when {
-        overDarkBackdrop -> Color.White.copy(alpha = 0.28f)
-        isLight -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-        else -> Color.White.copy(alpha = 0.18f)
-    }
-    Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = ringFill,
-            border = BorderStroke(0.75.dp, ringBorder),
-            modifier = Modifier.size(34.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                FilewayIcon(R.drawable.media_ic_sign_out, "退出影视中心", Modifier.size(17.dp), tint = tint)
-            }
-        }
+    FilewayIconButton(onClick, modifier.size(48.dp)) {
+        FilewayIcon(R.drawable.media_ic_sign_out, "退出影视中心", Modifier.size(22.dp), tint = tint)
     }
 }
 
@@ -599,29 +579,23 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? {
             onLoadedChange = { posterLoaded = it },
         )
             item.primaryRating?.takeIf { showRating }?.let { rating ->
-                if (posterLoaded) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.44f), Color.Transparent))),
-                    )
-                }
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 6.dp, end = 6.dp)
                         .semantics { contentDescription = listOfNotNull(rating.source, rating.metric, rating.value).joinToString(" ") },
-                    shape = RoundedCornerShape(PhoneMediaRadius.chip),
-                    color = Color.Black.copy(alpha = 0.56f),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF0E121A).copy(alpha = 0.72f),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f)),
                 ) {
                     Text(
                         mediaPosterRatingLabel(rating),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         color = PhoneMediaInk.ratingAmber,
-                        style = PhoneMediaType.badge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        style = PhoneMediaType.badge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
                         maxLines = 1,
                     )
                 }

@@ -200,11 +200,11 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
     @Composable
     fun DownloadsSegmentedCapsule() {
         Surface(
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         ) {
-            Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 listOf(false to "下载中", true to "已下载").forEach { (value, label) ->
                     val active = completed == value
                     val count = all.count { it.complete == value }
@@ -215,13 +215,13 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                             selection = emptySet()
                             openedWork = null
                         },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
                         shadowElevation = if (active) 1.dp else 0.dp,
                     ) {
                         Text(
                             text = "$label ($count)",
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = PhoneMediaType.badge.copy(
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 fontFeatureSettings = "tnum",
@@ -270,8 +270,8 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                     )
                     Spacer(Modifier.width(4.dp))
                     DownloadsSegmentedCapsule()
-                    DownloadsStatsPill()
                     Spacer(Modifier.weight(1f))
+                    DownloadsStatsPill()
                     TextButton({ selecting = !selecting; selection = emptySet() }, enabled = records.isNotEmpty() && !state.busy) {
                         Text(if (selecting) "完成" else "选择")
                     }
@@ -523,37 +523,55 @@ private fun MediaDownloadStageBanner(
                     style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                 )
+                val hasFailed = entries.any { it.status == "failed" }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
-                        onClick = onPlayOffline,
-                        enabled = !busy && hasPlayable,
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
-                    ) {
-                        PhoneMediaIcon(R.drawable.media_ic_play_fill, null, Modifier.size(16.dp).offset(x = 1.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("继续离线播放", style = PhoneMediaType.action)
-                    }
-                    if (hasActive) {
-                        OutlinedButton(
-                            onClick = onPauseAll,
-                            enabled = !busy,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Text("全部暂停", style = PhoneMediaType.action)
-                        }
-                    } else if (hasResumable) {
-                        OutlinedButton(
+                    if (completedCount == 0 && !hasPlayable && hasResumable) {
+                        Button(
                             onClick = onResumeAll,
                             enabled = !busy,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
                         ) {
-                            Text("全部继续", style = PhoneMediaType.action)
+                            PhoneMediaIcon(
+                                if (hasFailed) R.drawable.ic_refresh else R.drawable.media_ic_play,
+                                null,
+                                Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (hasFailed) "重试全部" else "全部继续", style = PhoneMediaType.action)
+                        }
+                    } else {
+                        Button(
+                            onClick = onPlayOffline,
+                            enabled = !busy && hasPlayable,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+                        ) {
+                            PhoneMediaIcon(R.drawable.media_ic_play_fill, null, Modifier.size(16.dp).offset(x = 1.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("继续离线播放", style = PhoneMediaType.action)
+                        }
+                        if (hasActive) {
+                            OutlinedButton(
+                                onClick = onPauseAll,
+                                enabled = !busy,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text("全部暂停", style = PhoneMediaType.action)
+                            }
+                        } else if (hasResumable) {
+                            OutlinedButton(
+                                onClick = onResumeAll,
+                                enabled = !busy,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text(if (hasFailed) "重试全部" else "全部继续", style = PhoneMediaType.action)
+                            }
                         }
                     }
                 }
@@ -627,9 +645,9 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     PhoneMediaIcon(
-                                        if (playableThumb) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
+                                        if (playableThumb) R.drawable.ic_file_video_clean else R.drawable.media_ic_download_simple,
                                         null,
-                                        Modifier.size(14.dp).then(if (playableThumb) Modifier.offset(x = 0.5.dp) else Modifier),
+                                        Modifier.size(14.dp),
                                         tint = if (playableThumb) thumbColors.primary else thumbColors.onSurfaceVariant,
                                     )
                                 }
@@ -688,14 +706,23 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                             PhoneMediaIcon(R.drawable.media_ic_play_fill, "播放", Modifier.size(16.dp).offset(x = 1.dp))
                         }
                     } else if (item.status in setOf("queued", "running", "paused", "interrupted", "failed")) {
+                        val isFailed = item.status == "failed"
                         FilledTonalIconButton(
                             onClick = if (item.active) onPause else onResume,
                             enabled = !busy,
                             modifier = Modifier.size(36.dp),
                         ) {
                             PhoneMediaIcon(
-                                if (item.active) R.drawable.media_ic_pause else R.drawable.media_ic_play,
-                                if (item.active) "暂停下载" else "继续下载",
+                                when {
+                                    item.active -> R.drawable.media_ic_pause
+                                    isFailed -> R.drawable.ic_refresh
+                                    else -> R.drawable.media_ic_play
+                                },
+                                when {
+                                    item.active -> "暂停下载"
+                                    isFailed -> "重试下载"
+                                    else -> "继续下载"
+                                },
                                 Modifier.size(16.dp),
                             )
                         }
@@ -706,21 +733,46 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                 }
             }
             if (!item.complete && item.expectedSize > 0) {
-                LinearProgressIndicator(
-                    progress = { (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
+                val fraction = (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f)
+                val progressColor = downloadProgressColor(item.status, colors)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        color = progressColor,
+                        trackColor = progressColor.copy(alpha = 0.16f),
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                    )
+                    Text(
+                        "${(fraction * 100).toInt()}%",
+                        style = PhoneMediaType.badge.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             } else if (!item.complete && item.active && item.expectedSize < 0) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)))
             }
             if (item.error.isNotBlank()) {
-                Text(
-                    io.github.kkwans.nasfilebrowser.ui.formatFriendlyDownloadError(item.error),
-                    style = PhoneMediaType.badge,
-                    color = colors.error,
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.error.copy(alpha = 0.08f),
+                ) {
+                    Text(
+                        io.github.kkwans.nasfilebrowser.ui.formatFriendlyDownloadError(item.error),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = PhoneMediaType.badge,
+                        color = colors.error,
+                    )
+                }
             }
         }
     }
@@ -822,12 +874,36 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                     color = colors.onSurfaceVariant,
                 )
                 if (!entries.all { it.complete }) {
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                        gapSize = 0.dp,
-                        drawStopIndicator = {},
-                    )
+                    val dominantStatus = when {
+                        entries.any { it.status == "failed" } -> "failed"
+                        entries.any { it.active } -> "running"
+                        entries.any { it.status == "interrupted" } -> "interrupted"
+                        entries.all { it.status == "paused" } -> "paused"
+                        else -> "queued"
+                    }
+                    val progressColor = downloadProgressColor(dominantStatus, colors)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(999.dp)),
+                            color = progressColor,
+                            trackColor = progressColor.copy(alpha = 0.16f),
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                        Text(
+                            "${(fraction * 100).toInt()}%",
+                            style = PhoneMediaType.badge.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             if (!selecting && !focused) {
@@ -840,6 +916,13 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
             }
         }
     }
+}
+
+private fun downloadProgressColor(status: String, colors: ColorScheme): Color = when (status) {
+    "failed" -> colors.error
+    "interrupted" -> Color(0xFFD97706)
+    "paused" -> colors.outline
+    else -> colors.primary
 }
 
 private fun sortMediaDownloadEntriesForPlayback(entries: List<DownloadRecord>): List<DownloadRecord> =
