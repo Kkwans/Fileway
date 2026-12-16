@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import io.github.kkwans.nasfilebrowser.app.tvOperationFeedback
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,7 +80,7 @@ import kotlin.math.roundToInt
                     scope.launch {
                         try { deviceInfo = model.remoteRequest(snapshot, "settings.deviceInfo", JSONObject()).getString("details") }
                         catch (cancelled: CancellationException) { throw cancelled }
-                        catch (failure: Exception) { deviceInfo = failure.message ?: "暂时无法读取设备信息" }
+                        catch (failure: Exception) { deviceInfo = tvOperationFeedback(failure, "暂时无法读取设备信息") }
                     }
                 }
                 val phase = updates?.optString("phase")
@@ -173,7 +175,7 @@ import kotlin.math.roundToInt
         error = null
         try { model.remoteRequest(snapshot, operation, payload) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: "TV 缓存操作未完成" }
+        catch (failure: Exception) { error = tvOperationFeedback(failure, "TV 缓存操作未完成") }
         finally { pending = false }
     }
     fun save(mib: Long) = change("app.setPreference", JSONObject().put("key", "cacheMiB").put("value", mib))

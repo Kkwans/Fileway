@@ -123,7 +123,7 @@ import kotlinx.coroutines.launch
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){if(it){scanning=true;cameraError=null}else cameraError="扫码需要相机权限"}
     val image=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{
         try{scanning=false;cameraError=null;model.pair(tvQrFromImage(context,uri))}
-        catch(error:Exception){if(error is kotlinx.coroutines.CancellationException)throw error;cameraError=error.message?:"二维码读取失败"}
+        catch(error:Exception){if(error is kotlinx.coroutines.CancellationException)throw error;cameraError=io.github.kkwans.nasfilebrowser.data.operationFeedback(error, "二维码读取失败，请重新选择清晰截图")}
     }}
     fun scan(){if(context.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){scanning=true;cameraError=null}else camera.launch(Manifest.permission.CAMERA)}
     fun closeControl(){if(connection.phase==RemotePhase.PAIRING)model.disconnect();onClose()}

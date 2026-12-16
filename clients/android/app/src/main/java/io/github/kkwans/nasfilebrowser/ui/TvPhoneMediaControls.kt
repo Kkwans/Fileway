@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import io.github.kkwans.nasfilebrowser.app.tvOperationFeedback
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -291,7 +293,7 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 // The surrounding playback scope is replaced when TV confirms its new media epoch.
                 delay(2500)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { error = failure.message ?: "TV 未切换图片" }
+            catch (failure: Exception) { error = tvOperationFeedback(failure, "TV 未切换图片") }
             finally { sending = false }
             pager.scrollToPage(center)
         }
@@ -660,7 +662,7 @@ private data class MediaChoices(val rows:List<JSONObject>?,val error:String?,val
             error = "读取电视列表超时，可重试"
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            error = failure.message ?: "列表暂不可用"
+            error = tvOperationFeedback(failure, "列表暂不可用")
         }
     }
     return MediaChoices(rows,error){retry++}

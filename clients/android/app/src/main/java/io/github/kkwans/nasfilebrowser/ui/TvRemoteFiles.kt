@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import io.github.kkwans.nasfilebrowser.app.tvOperationFeedback
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
@@ -98,7 +100,7 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
         state.error = null
         try { accept(model.remoteRequest(snapshot, operation, payload)) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { state.error = failure.message ?: "无法读取 TV 文件" }
+        catch (failure: Exception) { state.error = tvOperationFeedback(failure, "无法读取 TV 文件") }
         finally { state.busy = false }
     }
 

@@ -12,6 +12,20 @@ import kotlin.random.Random
 
 private const val TV_DISCOVERY_HEAD_START_MS = 1_500L
 
+internal fun tvOperationFeedback(failure: Exception, fallback: String): String = when (failure) {
+    is TimeoutCancellationException -> "等待电视响应超时，请先确认电视上的操作结果"
+    is CancellationException -> throw failure
+    is TvCommandUnconfirmed -> "操作结果尚未确认，请先查看 TV 状态"
+    is RemoteFailure -> when (failure.code) {
+        "NOT_CONNECTED", "UNREACHABLE" -> "电视连接已断开，请检查网络后重新连接"
+        "SCOPE_CHANGED" -> "TV 播放或登录来源已变化，请重新打开面板"
+        "DEVICE_BUSY" -> "电视正在处理其他操作，请稍后重试"
+        "IDENTITY_CHANGED" -> "电视身份验证失败，请重新配对"
+        else -> fallback
+    }
+    else -> fallback
+}
+
 internal enum class TvSubtitleSource(val wireName: String, private val capability: String) {
     SERVER("server", "subtitleBrowseServerCursor"),
     LOCAL("tvLocal", "subtitleBrowseLocal");
