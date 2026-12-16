@@ -66,8 +66,13 @@ class UnboundedLayoutTest {
                             }
                             if (count < 400) false else {
                                 val renderedWidth = maxX - minX + 1; val renderedHeight = maxY - minY + 1
-                                val expectedHeight = renderedWidth.toFloat() * height / width
-                                kotlin.math.abs(expectedHeight - renderedHeight) <= 3f && kotlin.math.abs(renderedWidth - bounds.width()) <= 3
+                                // Rounded edges cost up to a pixel on each side. A
+                                // tall image amplifies that error if its *painted*
+                                // width is used to predict its full layout height.
+                                val expectedHeight = bounds.width().toFloat() * height / width
+                                kotlin.math.abs(expectedHeight - bounds.height()) <= 3f &&
+                                    kotlin.math.abs(renderedWidth - bounds.width()) <= 3 &&
+                                    kotlin.math.abs(renderedHeight - bounds.height()) <= 3
                             }
                         }
                         }
@@ -84,6 +89,25 @@ class UnboundedLayoutTest {
             }
             val short = device.wait(Until.findObject(By.clazz("android.widget.TextView").text("参照.png")), 5000) ?: error("Reference title missing")
             assertTrue("Full filename must visibly wrap beyond two lines", title.visibleBounds.height() > short.visibleBounds.height() * 3)
+            val reference = short.visibleBounds
+            val shot = instrumentation.uiAutomation.takeScreenshot() ?: error("Missing caption frame")
+            val frame = shot.copy(Bitmap.Config.ARGB_8888, false)
+            try {
+                val background = frame.getPixel(reference.left, reference.top)
+                var left = reference.right
+                var right = reference.left
+                for (y in reference.top until reference.bottom) for (x in reference.left until reference.right) {
+                    val color = frame.getPixel(x, y)
+                    if (kotlin.math.abs(Color.green(color) - Color.green(background)) > 70) {
+                        left = minOf(left, x)
+                        right = maxOf(right, x)
+                    }
+                }
+                assertTrue("Expected visible filename text", left < right)
+                val target = device.findObject(By.desc("参照.png 预览"))!!.visibleBounds.centerX()
+                assertEquals("Caption ink must align with the thumbnail centre", target.toDouble(),
+                    (left + right) / 2.0, 3.0 * instrumentation.targetContext.resources.displayMetrics.density)
+            } finally { frame.recycle(); shot.recycle() }
             if (variant == "wide") {
                 val third = device.wait(Until.findObject(By.clazz("android.widget.TextView").text("短名.png")), 5000) ?: error("Third item missing")
                 val fourth = device.wait(Until.findObject(By.clazz("android.widget.TextView").text("第四.png")), 5000) ?: error("Fourth item missing")
@@ -97,7 +121,8 @@ class UnboundedLayoutTest {
             }
             device.executeShellCommand("mkdir -p /sdcard/Download/nfb-client-acceptance")
             device.executeShellCommand("screencap -p /sdcard/Download/nfb-client-acceptance/unbounded-full-$variant.png")
-            title.longClick()
+            // A tap opens details. Long press now enters multi-selection.
+            title.click()
             assertTrue(device.wait(Until.hasObject(By.text("文件详情")), 5000))
         } catch (error: Throwable) {
             device.executeShellCommand("mkdir -p /sdcard/Download/nfb-client-acceptance")

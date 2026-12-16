@@ -95,7 +95,7 @@ import kotlinx.coroutines.awaitCancellation
             onLongClick = onSelect, onLongClickLabel = if (onSelect != null) "多选文件" else null)
             .semantics { if (!singleTapOpen) customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("打开") { open(); true }) })
         .then(if (enabled && selected == null) Modifier.secondaryClick(moreAction) else Modifier)
-    val centered = layout == FileLayout.COVER || layout == FileLayout.COMPACT
+    val centered = layout == FileLayout.COVER || layout == FileLayout.COMPACT || layout == FileLayout.UNBOUNDED
     @Composable fun artwork(modifier: Modifier) {
         if (remoteArtwork != null && file.mediaKind() in setOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO)) {
             MaterialTheme(colorScheme = colors) {
@@ -174,8 +174,21 @@ import kotlinx.coroutines.awaitCancellation
             if (layout != FileLayout.COMPACT) {
                 if (metadata != null) metadata() else {
                     val modified = displayModified(file.modified, compact = layout == FileLayout.COVER || layout == FileLayout.UNBOUNDED)
-                    // Keep both fields on one line; full timestamps remain available in details.
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (centered) Arrangement.Center else Arrangement.spacedBy(8.dp),
+                    if (layout == FileLayout.UNBOUNDED) {
+                        val size = if (file.directory) null else readableSize(file.size)
+                        val parts = listOfNotNull(modified, size)
+                        if (parts.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val style = FilewayTheme.text.metadata
+                            val oneLine = parts.joinToString(" · ")
+                            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                            // Wrap between fields, never between the value and its unit.
+                            val wrap = parts.size > 1 && measurer.measure(
+                                oneLine, style = style, softWrap = false,
+                            ).size.width > constraints.maxWidth
+                            Text(if (wrap) parts.joinToString("\n") else oneLine, Modifier.fillMaxWidth(),
+                                style = style, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
+                    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = if (centered) Arrangement.Center else Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (modified != null) Text(modified, if (centered) Modifier else Modifier.weight(1f),
                             style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant,

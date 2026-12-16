@@ -21,9 +21,16 @@ import androidx.compose.ui.unit.Constraints
 
 @Composable internal fun FileNameText(name: String, style: TextStyle, color: Color,
     maxLines: Int, centered: Boolean, modifier: Modifier = Modifier, minLines: Int = 1) {
+    val nameStyle = style.copy(lineBreak = LineBreak.Paragraph)
+    val alignment = if (centered) TextAlign.Center else TextAlign.Start
+    if (maxLines == Int.MAX_VALUE) {
+        // A waterfall caption takes its full natural height, including the extension.
+        Text(name, modifier.fillMaxWidth(), style = nameStyle, color = color,
+            minLines = minLines, softWrap = true, overflow = TextOverflow.Clip, textAlign = alignment)
+        return
+    }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val nameStyle = style.copy(lineBreak = LineBreak.Paragraph)
     BoxWithConstraints(modifier) {
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
         val measured = measurer.measure(name, style = nameStyle, constraints = Constraints(maxWidth = width),
@@ -33,7 +40,6 @@ import androidx.compose.ui.unit.Constraints
                 measurer.measure(part, style = nameStyle, softWrap = false).size.width <= width
             }
         } else null
-        val alignment = if (centered) TextAlign.Center else TextAlign.Start
         if (split == null) Text(name, Modifier.fillMaxWidth(), style = nameStyle, color = color,
             maxLines = maxLines, minLines = minLines, overflow = TextOverflow.Ellipsis, textAlign = alignment)
         else Column(Modifier.fillMaxWidth().clearAndSetSemantics { text = AnnotatedString(name) }) {
