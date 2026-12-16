@@ -112,6 +112,7 @@ public sealed partial class FilewayClientServices : ICinemaService
         if (Member(home, "hero") is { ValueKind: JsonValueKind.Object } hero) rows.Add(LocalRow(scope, hero));
         rows.AddRange(RowsOf(home, "rows").Select(x => LocalRow(scope, x)));
         RememberContinue(scope, rows.Find(x => x.Id == "continue")?.Page, null);
+        RememberDiscovery(scope, home);
         return new(scope, TextOf(home, "state"), libraries, rows, CinemaFlag(Member(home, "capabilities"), "search"),
             CinemaFlag(Member(home, "canActions"), "createLibrary"));
     }

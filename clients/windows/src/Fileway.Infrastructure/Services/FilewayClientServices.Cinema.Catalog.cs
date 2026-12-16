@@ -122,6 +122,7 @@ public sealed partial class FilewayClientServices
     {
         var reference = Member(row, "ref");
         var item = new CinemaItemRef(scope, IdOf(reference, "libraryId"), IdOf(reference, "itemId"), TextOf(row, "structureKind"));
+        RememberActions(item, row);
         var rating = Member(row, "primaryRating");
         var episodes = Member(row, "episodes");
         var availability = TextOf(row, "availability");
@@ -158,8 +159,7 @@ public sealed partial class FilewayClientServices
             var overview = RowsOf(plot, "values").FirstOrDefault();
             if (overview.ValueKind == JsonValueKind.String) card = card with { Overview = overview.GetString() };
         }
-        var credits = RowsOf(detail, "credits").Select(c => new CinemaCredit(TextOf(c, "name"), OptionalText(c, "role"),
-            Artwork(item.Scope, Member(c, "portrait"), item.LibraryId))).ToArray();
+        var credits = RowsOf(detail, "credits").Select(c => LocalCredit(item, c)).ToArray();
         var actions = Member(data, "canActions");
         var seasons = item.Kind == "series" ? await LocalSeasonsAsync(item, cancellationToken).ConfigureAwait(false) : [];
         card = seasons.Count == 0 ? WithCheckpoint(card) : await SeriesCheckpointAsync(card, seasons, cancellationToken).ConfigureAwait(false);
