@@ -630,7 +630,8 @@ class NativePlaybackTest {
                         send(JSONObject().put("items", JSONArray(entries)).toString().toByteArray())
                     }
                 }
-                endpoint == "/api/resources/" -> {
+                endpoint == "/api/instance" -> send(JSONObject().put("id", "owned-playback-instance").toString().toByteArray())
+                endpoint == "/api/resources/" || endpoint == "/api/resources/?dimensions=1" -> {
                     val items = JSONArray()
                     videos.forEach { name -> items.put(JSONObject().put("path", "/$name").put("wirePath", SearchResult.encodePath("/$name"))
                         .put("name", if (name == "fixture.mkv") "Native playback fixture.mkv" else name).put("type", "video").put("size", media.size)) }
