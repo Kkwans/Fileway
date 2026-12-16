@@ -64,6 +64,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import io.github.kkwans.nasfilebrowser.player.PrefetchActivity
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -284,10 +286,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     // Transfer statistics describe actual upstream reads, including prebuffering
     // while playback is smooth. Buffering state must not hide real activity.
     val isRemoteStream = !deviceVideo && file.downloadId.isEmpty()
-    val activeTransferBps = maxOf(client.downloadBytesPerSecond ?: 0L, streamCache.bytesPerSecond)
+    // The broker and media source may observe the same bytes. Prefer upstream
+    // measurements over loopback traffic and never add the counters together.
+    val activeTransferBps = (client.downloadBytesPerSecond ?: streamCache.bytesPerSecond).coerceAtLeast(0)
     val networkStatus = when {
-        activeTransferBps > 0L -> formatTransferSpeed(activeTransferBps)
-        isRemoteStream && (client.busy || state.waitingForBuffer) -> "0 KB/s"
+        isRemoteStream -> formatTransferSpeed(activeTransferBps)
+        !deviceVideo && (client.downloadBytesPerSecond ?: 0L) > 0L -> formatTransferSpeed(activeTransferBps)
         else -> null
     }
     val hudSettings by model.playbackPreferences.hudSettings.collectAsStateWithLifecycle()
@@ -827,7 +831,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             }
                         } else if (client.busy && latestShowRequest || !client.busy && state.waitingForBuffer && latestShowBuffering) {
                             val bufferPct = if (client.busy) 0 else state.buffering.toInt().coerceIn(0, 99)
-                            val bufferLabel = if (client.busy) "加载中" else "缓冲中 ${bufferPct}%"
+                            val bufferLabel = when {
+                                client.busy -> "正在打开片源"
+                                !state.firstFrameRendered -> "启动缓冲"
+                                else -> "正在缓冲"
+                            } + if (bufferPct > 0) " $bufferPct%" else ""
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -867,8 +875,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 }
                             }
                         }
-                        val topBarCoveringCorners = isFullscreen && controlsVisibleNow
-                        if (!isPip && !topBarCoveringCorners) {
+                        val topBarHeight = if (isFullscreen && controlsVisibleNow) 56.dp else 0.dp
+                        if (!isPip) {
                             val cornerInsets = if (isFullscreen) {
                                 Modifier.windowInsetsPadding(tapControlInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                             } else {
@@ -876,22 +884,22 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             }
                             if (latestHudSettings.speedMode == PlayerHudMode.ALWAYS && latestIsRemoteStream) {
                                 latestNetworkStatus?.let { speedText ->
-                                    PlayerCornerHudPill(
+                                    PlayerCornerReadout(
                                         text = speedText,
                                         modifier = Modifier
                                             .align(if (latestHudSettings.speedCorner == PlayerHudCorner.TOP_START) Alignment.TopStart else Alignment.TopEnd)
                                             .then(cornerInsets)
-                                            .padding(12.dp),
+                                            .padding(horizontal = 14.dp).padding(top = topBarHeight + 10.dp),
                                     )
                                 }
                             }
                             if (latestHudSettings.clockMode == PlayerHudMode.ALWAYS) {
-                                PlayerCornerHudPill(
+                                PlayerCornerReadout(
                                     text = latestDeviceTime,
                                     modifier = Modifier
                                         .align(if (latestHudSettings.clockCorner == PlayerHudCorner.TOP_START) Alignment.TopStart else Alignment.TopEnd)
                                         .then(cornerInsets)
-                                        .padding(12.dp),
+                                        .padding(horizontal = 14.dp).padding(top = topBarHeight + 10.dp),
                                 )
                             }
                         }
@@ -1746,10 +1754,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             ) {
                                                 PlayerIcon(R.drawable.ic_arrow_back, "退出全屏并返回详情", { changeDisplay(PlayerDisplayMode.AUTOMATIC) })
                                                 Text(file.name, style = FilewayTheme.text.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                                                if (hudSettings.speedMode == PlayerHudMode.WITH_CONTROLS || hudSettings.speedMode == PlayerHudMode.ALWAYS) {
+                                                if (hudSettings.speedMode == PlayerHudMode.WITH_CONTROLS) {
                                                     networkStatus?.let { PlayerNetworkStatus(it) }
                                                 }
-                                                if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS || hudSettings.clockMode == PlayerHudMode.ALWAYS) {
+                                                if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS) {
                                                     PlayerHudClockText(deviceTime, color = Color.White)
                                                 }
                                                 PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
@@ -2184,12 +2192,27 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         }
                         PlayerSheet.SOURCE -> LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             item { SourceField("文件", file.name) }
-                            item { SourceField("持续预缓存", "${readableSize(streamCache.usedBytes)} / ${readableSize(streamCache.limitBytes)}" +
-                                if (streamCache.bytesPerSecond > 0) " · ${readableSize(streamCache.bytesPerSecond)}/s" else "") }
-                            streamCache.error?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
-                            item { SourceField("视频缓存总上限", readableSize(playbackBudgetMB * 1024L * 1024L)) }
-                            item { Text("使用设置中的视频播放缓存额度，与传输缓存共用总上限；进度条显示真实缓存区间。", style = MaterialTheme.typography.bodySmall,
-                                color = FilewayTheme.status.mediaSecondary) }
+                            if (isRemoteStream) {
+                                val io = streamCache.io
+                                item { SourceField("后台预读", when (io.activity) {
+                                    PrefetchActivity.STARTING -> "等待播放就绪"
+                                    PrefetchActivity.READING -> "预读中"
+                                    PrefetchActivity.WINDOW_FULL -> "等待缓存空间或新片段"
+                                    PrefetchActivity.COMPLETE -> "已完整缓存"
+                                    PrefetchActivity.SEEKING -> "正在定位"
+                                    PrefetchActivity.STORAGE_LOW -> "存储空间不足"
+                                    PrefetchActivity.RETRYING -> "正在重试"
+                                    PrefetchActivity.NO_LENGTH -> "片源长度未知"
+                                    PrefetchActivity.BACKGROUND -> "后台已暂停"
+                                    PrefetchActivity.PAUSED -> "已暂停"
+                                    PrefetchActivity.DISABLED -> "已关闭"
+                                }) }
+                                item { SourceField("播放读取 / 后台预读", "${readableSize(io.foregroundBytes)} / ${readableSize(io.prefetchBytes)}") }
+                                item { SourceField("从缓存读取", readableSize(io.cacheReadBytes)) }
+                                item { SourceField("预读额度剩余", readableSize((streamCache.limitBytes - streamCache.usedBytes).coerceAtLeast(0))) }
+                                item { SourceField("视频缓存总上限", readableSize(playbackBudgetMB * 1024L * 1024L)) }
+                                streamCache.error?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
+                            }
                             item { SourceField("画面模式", if (sdrToneMapping) "SDR 兼容模式" else "自动（原画）") }
                             item { SourceField("读取来源", playbackSourceLabel) }
                             if (!catalog && !deviceVideo) item { SourceField("路径", file.path) }
@@ -2353,7 +2376,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         color = FilewayTheme.status.mediaSecondary, maxLines = 1)
 }
 
-private fun formatTransferSpeed(bps: Long): String = when {
+internal fun formatTransferSpeed(bps: Long): String = when {
+    bps <= 0L -> "0 KB/s"
     bps >= 1_000_000L -> String.format(java.util.Locale.ROOT, "%.1f MB/s", bps / 1_000_000.0)
     bps >= 1_000L -> String.format(java.util.Locale.ROOT, "%.1f KB/s", bps / 1_000.0)
     else -> "$bps B/s"
@@ -2376,24 +2400,19 @@ private fun formatTransferSpeed(bps: Long): String = when {
     )
 }
 
-@Composable private fun PlayerCornerHudPill(text: String, modifier: Modifier = Modifier) {
-    Surface(
+@Composable private fun PlayerCornerReadout(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
         modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = Color.Black.copy(alpha = 0.45f),
-        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-    ) {
-        Text(
-            text = text,
-            color = Color.White.copy(alpha = 0.92f),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Medium,
-                fontFeatureSettings = "tnum",
-            ),
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-    }
+        color = Color.White,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+            shadow = Shadow(Color.Black.copy(alpha = 0.94f), Offset(0f, 1f), 5f),
+        ),
+        maxLines = 1,
+    )
 }
 
 @Composable private fun PlayerHudPictureCard(
