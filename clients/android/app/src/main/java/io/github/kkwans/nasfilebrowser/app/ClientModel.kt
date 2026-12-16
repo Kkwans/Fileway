@@ -69,7 +69,6 @@ enum class LibrarySection(val label: String, val title: String) { FAVORITES("收
 
 data class ClientState(
     val startupPending: Boolean = false,
-    val restoreProgress: Float = 0f,
     val connected: Boolean = false, val busy: Boolean = false, val stage: String = "",
     val serverLabel: String = "", val accountName: String = "", val path: String = "/", val wirePath: String = "/", val files: List<ResourceRef> = emptyList(),
     val error: String? = null, val selected: ResourceRef? = null, val image: ResourceRef? = null,
@@ -510,20 +509,18 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 val active = store.active()
                 if (generation != expected) return@launch
                 if (active == null) { mutable.value = mutable.value.copy(startupPending = false); return@launch }
-                var (profile, account) = active
-                var autoSwitchNotice: String? = null
-                val resolved = resolveSmartNetworkProfile(profile, account)
-                if (generation != expected) return@launch
-                if (resolved != null) {
-                    profile = resolved.first
-                    account = resolved.second
-                    autoSwitchNotice = resolved.third
-                }
+                val (profile, account) = active
                 val accounts = store.accounts(profile)
                 if (generation != expected) return@launch
                 mutable.value = mutable.value.copy(profile = profile, accounts = accounts, accountName = account.username,
-                    editorVersion = mutable.value.editorVersion + 1)
-                connectTo(profile, account.username, "", account, automatic = true, initialNotice = autoSwitchNotice)
+                    stage = "正在选择连接线路", editorVersion = mutable.value.editorVersion + 1)
+                val resolved = try { resolveSmartNetworkProfile(profile, account) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                if (generation != expected) return@launch
+                if (resolved == null) connectTo(profile, account.username, "", account, automatic = true)
+                else connectTo(resolved.first, resolved.second.username, "", resolved.second, automatic = true,
+                    initialNotice = resolved.third, original = active)
             } catch (error: Exception) {
                 if (error !is CancellationException && generation == expected) {
                     val feedback = loginFailureFeedback(error, LoginPhase.LOCAL_RECORDS, restoring = true)
@@ -561,19 +558,26 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }.getOrDefault(false)
     }
 
+    // Account keys include the profile revision: an edited endpoint must establish
+    // a fresh binding. No credentials or server addresses belong in this index.
+    private val verifiedInstances by lazy {
+        getApplication<Application>().getSharedPreferences("verified-route-instances", 0)
+    }
+
     private suspend fun findAlternateProfile(
         current: ServerProfile,
         targetNetwork: ConnectionMode,
-        preferredUsername: String,
+        owner: AccountRecord,
     ): Pair<ServerProfile, AccountRecord>? {
+        val instance = verifiedInstances.getString(owner.key, null)?.takeIf { it.isNotBlank() } ?: return null
         val candidates = store.profiles.first().filter {
             it.id != current.id && it.network == targetNetwork && it.backend == current.backend
-        }.sortedByDescending { it.updatedAt }
+        }
         for (candidate in candidates) {
-            val accounts = store.accounts(candidate)
-            val ordered = accounts.sortedByDescending { it.username.equals(preferredUsername, ignoreCase = true) }
-            val usable = ordered.firstOrNull { store.token(candidate, it) != null || store.password(candidate, it) != null }
-            if (usable != null) return candidate to usable
+            val account = store.accounts(candidate).firstOrNull {
+                sameVerifiedPrincipal(instance, owner.userId, verifiedInstances.getString(it.key, null), it.userId)
+            } ?: continue
+            if (store.token(candidate, account) != null) return candidate to account
         }
         return null
     }
@@ -595,12 +599,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 if (!isPrivateLanAddress(profile.address)) return null
                 // On cellular (not Wi-Fi), private LAN is immediately unreachable — switch to Tailscale with zero wait.
                 if (onWifi && isTcpReachable(profile.address, timeoutMs = 450)) return null
-                val tailnet = findAlternateProfile(profile, ConnectionMode.TAILNET, account.username) ?: return null
+                val tailnet = findAlternateProfile(profile, ConnectionMode.TAILNET, account) ?: return null
                 Triple(tailnet.first, tailnet.second, "当前不在局域网，已自动切换至 Tailscale 连接")
             }
             ConnectionMode.TAILNET -> {
                 if (!onWifi) return null
-                val lan = findAlternateProfile(profile, ConnectionMode.DIRECT, account.username)
+                val lan = findAlternateProfile(profile, ConnectionMode.DIRECT, account)
                     ?.takeIf { isPrivateLanAddress(it.first.address) } ?: return null
                 if (!isTcpReachable(lan.first.address, timeoutMs = 350)) return null
                 Triple(lan.first, lan.second, "检测到局域网服务可达，已自动切换至内网直连")
@@ -618,21 +622,30 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         connectTo(draft, username, password, null, rememberPassword = rememberPassword)
     }
     fun restore(account: AccountRecord) { mutable.value.profile?.let { connectTo(it, account.username, "", account) } }
-    private fun connectTo(draft: ServerProfile, username: String, password: String, restored: AccountRecord?, automatic: Boolean = false, rememberPassword: Boolean = false, initialNotice: String? = null) {
+    private fun connectTo(draft: ServerProfile, username: String, password: String, restored: AccountRecord?, automatic: Boolean = false, rememberPassword: Boolean = false, initialNotice: String? = null,
+                          original: Pair<ServerProfile, AccountRecord>? = null) {
         if (!automatic) startupJob?.cancel()
         operation?.cancel(); generation++
         closeSession(); navigation.clear()
         val expected = generation
-        mutable.value = mutable.value.copy(startupPending = automatic, restoreProgress = 0.12f, busy = true, stage = if (restored == null) "正在登录服务器" else "正在准备连接", error = null, selected = null, image = null, mediaQueue = null, previewScope = "", fileLayout = FileLayout.COVER, searchDisplayed = false)
+        mutable.value = mutable.value.copy(startupPending = automatic, busy = true, stage = if (restored == null) "正在登录服务器" else "正在准备连接", error = null, selected = null, image = null, mediaQueue = null, previewScope = "", fileLayout = FileLayout.COVER, searchDisplayed = false)
         operation = viewModelScope.launch {
             var opened: NasSession? = null
             var phase = LoginPhase.LOCAL_RECORDS
             try {
                 closing?.join()
-                val profile = store.save(draft)
+                val profile = if (restored == null) store.save(draft) else {
+                    val current = store.profile(draft.id)
+                    check(current != null && current.sourceRevision == restored.sourceRevision &&
+                        current.id == restored.profileId && current.address == draft.address && current.network == draft.network) {
+                        "服务器档案已变化，请重新连接"
+                    }
+                    current
+                }
+                currentCoroutineContext().ensureActive()
                 if (profile.network == ConnectionMode.TAILNET) {
                     phase = LoginPhase.EMBEDDED_NETWORK
-                    mutable.value = mutable.value.copy(stage = "正在连接 Tailscale 节点", restoreProgress = 0.28f)
+                    mutable.value = mutable.value.copy(stage = "正在连接 Tailscale 节点")
                     var status = if (restored == null) embeddedNetwork.status() else embeddedNetwork.start()
                     if (restored != null) {
                         networkActivated = true
@@ -642,8 +655,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                                 while (!status.connected && status.state !in setOf("NeedsLogin", "NeedsMachineAuth", "Error")) {
                                     delay(150); polls++
                                     status = embeddedNetwork.status()
-                                    val p = (0.28f + (polls * 0.02f)).coerceAtMost(0.56f)
-                                    mutable.value = mutable.value.copy(restoreProgress = p)
+                                    if (polls == 20) mutable.value = mutable.value.copy(stage = "正在等待 Tailscale 网络就绪")
                                 }
                             }
                         } catch (_: kotlinx.coroutines.TimeoutCancellationException) { throw IllegalStateException("内嵌节点尚未连接，请检查网络并重试。") }
@@ -651,13 +663,26 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     }
                     networkMutable.value = status
                     if (!status.connected) throw IllegalStateException("请先连接并登录 Tailscale")
-                    mutable.value = mutable.value.copy(stage = "Tailscale 节点已就绪，正在建立通道", restoreProgress = 0.60f)
+                    mutable.value = mutable.value.copy(stage = "Tailscale 节点已就绪，正在建立通道")
                 } else {
-                    mutable.value = mutable.value.copy(stage = "正在连接服务器", restoreProgress = 0.45f)
+                    mutable.value = mutable.value.copy(stage = "正在连接服务器")
                 }
                 phase = if (restored != null) LoginPhase.RESTORE else LoginPhase.SIGN_IN
-                mutable.value = mutable.value.copy(stage = if (restored != null) "正在验证登录状态" else "正在登录服务器", restoreProgress = 0.68f)
+                mutable.value = mutable.value.copy(stage = if (restored != null) "正在验证登录状态" else "正在登录服务器")
                 val prefetchedDir = restored?.let { store.directory(it) }
+                if (original != null && restored != null) {
+                    // Verify with this endpoint's own saved token before reading any files.
+                    val expectedInstance = verifiedInstances.getString(original.second.key, null)
+                    val token = store.token(profile, restored) ?: error("保存的登录已失效，请重新输入密码")
+                    val candidate = NasSession.restore(profile, token, restored.userId)
+                    opened = candidate
+                    val instance = withTimeoutOrNull(5000) {
+                        candidate.request("GET", "/api/instance").optString("id")
+                    }
+                    check(sameVerifiedPrincipal(expectedInstance, original.second.userId, instance, candidate.identity.id)) {
+                        "登录来源已变化"
+                    }
+                }
                 val verifyEndpoint = if (prefetchedDir != null && prefetchedDir.path != "/") {
                     val encoded = prefetchedDir.wirePath.ifEmpty {
                         prefetchedDir.path.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
@@ -675,18 +700,22 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         var lastError: Exception? = null
                         for (attempt in 0..backoffs.size) {
                             try {
-                                return restoreSavedSession(store, profile, target, verificationEndpoint = endpoint)
+                                val verified = opened
+                                return if (verified != null) SavedSession(verified, verified.request("GET", endpoint))
+                                else restoreSavedSession(store, profile, target, verificationEndpoint = endpoint)
                             } catch (err: Exception) {
-                                val isAuthError = err is ServiceException && err.status in setOf(401, 403, 404)
-                                if (err is CancellationException || isAuthError || attempt >= backoffs.size) throw err
+                                if (err is CancellationException) throw err
+                                currentCoroutineContext().ensureActive()
+                                val retryable = if (err is ServiceException) err.status in setOf(408, 502, 503, 504)
+                                    else loginFailureFeedback(err, LoginPhase.RESTORE, true).reason == "NETWORK"
+                                if (!retryable || attempt >= backoffs.size) throw err
                                 lastError = err
-                                val progress = (0.70f + attempt * 0.04f).coerceAtMost(0.86f)
                                 val label = if (profile.network == ConnectionMode.TAILNET) {
                                     "正在等待 Tailscale 加密隧道就绪 (${attempt + 1}/${backoffs.size})…"
                                 } else {
                                     "网络波动，正在重新连接…"
                                 }
-                                mutable.value = mutable.value.copy(stage = label, restoreProgress = progress)
+                                mutable.value = mutable.value.copy(stage = label)
                                 delay(backoffs[attempt])
                             }
                         }
@@ -701,7 +730,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         } else throw dirError
                     }
                 }
-                mutable.value = mutable.value.copy(stage = "正在载入文件库", restoreProgress = 0.92f)
+                mutable.value = mutable.value.copy(stage = "正在载入文件库")
                 opened = saved?.api ?: NasSession.login(profile, username, password)
                 if (generation != expected) return@launch
                 // A restored token is accepted only after an authenticated read.
@@ -747,6 +776,14 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     health = bound.api.sessionHealth.value, recoveryInProgress = false, recoveryNeedsPassword = false, recoveryError = null,
                     previewScope = opened.id, accountName = account.username, fileLayout = directory?.fileLayout ?: FileLayout.COVER, permissions = opened.identity.permissions)
                 if (foreground) startSessionSync(bound)
+                if (original == null) viewModelScope.launch {
+                    try {
+                        val id = bound.api.request("GET", "/api/instance").optString("id")
+                        if (sessionCurrent(bound) && id.isNotBlank())
+                            verifiedInstances.edit().putString(account.key, id).apply()
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Legacy servers still support manual login. */ }
+                }
                 // Background token renewal so cold-start stays fast without blocking UI
                 if (restored != null) {
                     viewModelScope.launch {
@@ -757,6 +794,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     applyDirectory(root, directory.path, directory.wirePath, bound)
                 } else if (directory == null || directory.path == "/") {
                     applyDirectory(root, "/", "/", bound)
+                } else if (restored != null) {
+                    // The saved directory already failed verification with 403/404.
+                    applyDirectory(root, "/", "/", bound)
+                    if (generation == expected) mutable.value = mutable.value.copy(notice = "上次的目录已不可用，已打开根目录")
                 } else try { loadDirectory(directory.path, directory.wirePath, bound) } catch (error: Exception) {
                     if (error !is ServiceException || error.status !in setOf(403, 404)) throw error
                     applyDirectory(root, "/", "/", bound)
@@ -767,6 +808,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (error: Exception) {
                 if (error !is CancellationException && generation == expected) {
+                    if (original != null && context == null && phase < LoginPhase.ACTIVATE) {
+                        val (previous, account) = original
+                        connectTo(previous, account.username, "", account, automatic = true)
+                        return@launch
+                    }
                     val feedback = loginFailureFeedback(error, phase, restoring = restored != null)
                     android.util.Log.w("LoginRecovery", feedback.diagnostic)
                     val message = if (feedback.reason == "EMBEDDED_NETWORK") networkError(error) else feedback.message

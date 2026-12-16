@@ -12,6 +12,9 @@ import java.security.UnrecoverableKeyException
 import javax.crypto.BadPaddingException
 import javax.net.ssl.SSLException
 
+internal fun sameVerifiedPrincipal(expectedInstance: String?, expectedUser: Long, actualInstance: String?, actualUser: Long): Boolean =
+    !expectedInstance.isNullOrBlank() && expectedInstance == actualInstance && expectedUser == actualUser
+
 internal enum class LoginPhase { LOCAL_RECORDS, EMBEDDED_NETWORK, RESTORE, SIGN_IN, VERIFY, SAVE_LOGIN, ACTIVATE, DIRECTORY }
 internal data class LoginFailureFeedback(val message: String, val reason: String, val diagnostic: String)
 

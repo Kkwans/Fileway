@@ -969,27 +969,12 @@ private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = state.stage.ifBlank { "正在恢复登录…" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        Text(
-                            text = "$percent%",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-                            color = colors.primary,
-                        )
-                    }
+                    Text(
+                        text = state.stage.ifBlank { "正在恢复登录…" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurface,
+                    )
                     LinearProgressIndicator(
-                        progress = { animatedProgress },
                         modifier = Modifier.fillMaxWidth().height(5.dp),
                         color = colors.primary,
                         trackColor = colors.surfaceContainerHighest,

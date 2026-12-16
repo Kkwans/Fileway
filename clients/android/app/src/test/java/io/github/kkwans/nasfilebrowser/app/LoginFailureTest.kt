@@ -10,6 +10,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LoginFailureTest {
+    @Test fun alternateRouteRequiresBothAnEstablishedInstanceAndTheAuthenticatedAccount() {
+        assertTrue(sameVerifiedPrincipal("server-a", 7L, "server-a", 7L))
+        assertFalse(sameVerifiedPrincipal("server-a", 7L, "server-b", 7L))
+        assertFalse(sameVerifiedPrincipal("server-a", 7L, "server-a", 8L))
+        assertFalse(sameVerifiedPrincipal(null, 7L, null, 7L))
+        assertFalse(sameVerifiedPrincipal(" ", 7L, " ", 7L))
+    }
+
     @Test fun definitiveAuthenticationFailureUsesTheActualLoginContext() {
         val restored = loginFailureFeedback(ServiceException(401, "private response"), LoginPhase.RESTORE, true)
         assertEquals("HTTP_401", restored.reason)
