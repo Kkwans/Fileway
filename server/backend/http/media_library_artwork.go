@@ -169,6 +169,28 @@ func (reader *artworkAuthorizedReader) Read(p []byte) (int, error) {
 	return reader.reader.Read(p)
 }
 
+// State already supplied an exact size. Growing io.ReadAll buffers from 512
+// bytes reopens every authorized source for each small read. Allocate once,
+// retain the reader's per-chunk authorization and verify the final EOF.
+func readArtworkFile(reader *artworkAuthorizedReader, size, limit int64) ([]byte, error) {
+	if size <= 0 || size > limit {
+		return nil, fs.ErrInvalid
+	}
+	raw := make([]byte, size)
+	if _, err := io.ReadFull(reader, raw); err != nil {
+		return nil, err
+	}
+	var probe [1]byte
+	n, err := reader.Read(probe[:])
+	if n != 0 || err != io.EOF {
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		return nil, fs.ErrInvalid
+	}
+	return raw, nil
+}
+
 type artworkAuthorizedReadSeeker struct {
 	*artworkAuthorizedReader
 	seeker io.Seeker
@@ -266,7 +288,7 @@ func serveLocalArtwork(w http.ResponseWriter, r *http.Request, d *data, library 
 	if err != nil || access.nfoInfo == nil || access.nfoInfo.Size() > mediametadata.DefaultMaxBytes {
 		return mediaAccessError(err)
 	}
-	nfo, err := io.ReadAll(io.LimitReader(&artworkAuthorizedReader{check: check, reader: access.nfo.File}, mediametadata.DefaultMaxBytes+1))
+	nfo, err := readArtworkFile(&artworkAuthorizedReader{check: check, reader: access.nfo.File}, access.nfoInfo.Size(), mediametadata.DefaultMaxBytes)
 	digest := sha256.Sum256(nfo)
 	if err != nil || int64(len(nfo)) > mediametadata.DefaultMaxBytes || !bytes.Equal(digest[:], evidence.Digest) {
 		return mediaAccessError(err)
@@ -280,7 +302,7 @@ func serveLocalArtwork(w http.ResponseWriter, r *http.Request, d *data, library 
 	if err != nil || access.imageInfo == nil || access.imageInfo.Size() > mediaArtworkBytes {
 		return mediaAccessError(err)
 	}
-	raw, err := io.ReadAll(io.LimitReader(&artworkAuthorizedReader{check: check, reader: access.image.File}, mediaArtworkBytes+1))
+	raw, err := readArtworkFile(&artworkAuthorizedReader{check: check, reader: access.image.File}, access.imageInfo.Size(), mediaArtworkBytes)
 	if err != nil || len(raw) > mediaArtworkBytes {
 		return mediaAccessError(err)
 	}
