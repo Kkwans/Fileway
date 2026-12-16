@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.MediaAccountScope
+import io.github.kkwans.nasfilebrowser.data.operationFeedback
 import io.github.kkwans.nasfilebrowser.download.*
 import io.github.kkwans.nasfilebrowser.ui.FileOperationSheet
 import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
@@ -1126,7 +1127,7 @@ private fun phoneDownloadResolution(value: String?): String? {
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                feedbackError = true; feedback = failure.message ?: "下载操作失败，请重试"
+                feedbackError = true; feedback = operationFeedback(failure, "下载操作失败，请重试")
                 controller.reportError(feedback.orEmpty())
             } finally { processing = false; pending = emptySet() }
         }

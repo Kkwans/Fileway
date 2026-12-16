@@ -217,11 +217,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             } else {
                 MaterialTheme.colorScheme.onBackground
             }
-            val headerBarBg = if (immersive || isPhoneImmersive) {
-                canvas.copy(alpha = (scrollCollapse * 1.15f).coerceIn(0f, 1f))
-            } else {
-                canvas.copy(alpha = 0.96f)
-            }
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val navBottom = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact) 0.dp
                 else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -464,7 +459,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
                     } }
-                    if (!state.libraryExists && state.problem == null) item(key = "first-library", span = { GridItemSpan(maxLineSpan) }) {
+                    if (!state.libraryExists && state.problem == null && state.catalog.problem == null && !state.catalog.loading) item(key = "first-library", span = { GridItemSpan(maxLineSpan) }) {
                         FilewayEmptyState(R.drawable.ic_library, "还没有媒体库", "创建媒体库后，就能在这里浏览和观看。",
                             if (state.canManage) "创建媒体库" else null,
                             if (state.canManage) ({ onAction(PhoneMediaAction.CreateLibrary) }) else null)
@@ -473,11 +468,11 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         state.display.homeSectionOrder.filter(state.display::isHomeSectionVisible).forEach { section ->
                             when (section) {
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
-                                    (state.featured.entries.isNotEmpty() || state.featured.loading || state.catalog.loading || state.featured.problem != null)) {
+                                    (state.featured.entries.isNotEmpty() || state.featured.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
                                         Box(if (edgeToEdgeHero) Modifier.requiredWidth(canvasWidth) else Modifier) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                if (state.featured.entries.isEmpty() && (state.featured.loading || state.catalog.loading)) PhoneFeaturedSkeleton(heroHeight, edgeToEdgeHero)
+                                                if (state.featured.entries.isEmpty() && state.featured.loading) PhoneFeaturedSkeleton(heroHeight, edgeToEdgeHero)
                                                 else if (state.featured.entries.isNotEmpty()) FeaturedCarousel(
                                                     state = state,
                                                     loader = imageLoader,
@@ -575,19 +570,16 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             }
                         }
                     } else {
-                        state.catalog.problem?.let { issue -> item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
-                            MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
-                        } }
                         val details = state.view == PhoneMediaView.DETAILS
                         if (state.catalog.loading && catalog.isEmpty()) gridItems(List(if (details) 6 else columns * 2) { it }, key = { "skeleton/$it" }) {
                             if (details) PhonePosterRowSkeleton() else PhonePosterSkeleton()
                         }
-                        gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }) { entry ->
+                        gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }, contentType = { if (details) "detail-row" else "poster" }) { entry ->
                             if (state.view == PhoneMediaView.DETAILS) MediaPosterListRow(entry, imageLoader, state.display.showCardRatings) {
                                 onAction(PhoneMediaAction.OpenItem(entry.id))
                             } else MediaPosterCard(entry, imageLoader, state.display.showCardRatings) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
                         }
-                        if (state.libraryExists && catalog.isEmpty() && !state.catalog.loading && !state.catalog.hasMore && state.catalog.problem == null) {
+                        if (state.problem == null && state.libraryExists && catalog.isEmpty() && !state.catalog.loading && !state.catalog.hasMore && state.catalog.problem == null) {
                             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                                 FilewayEmptyState(R.drawable.ic_video, "没有符合条件的影视",
                                     if (state.selection.filtered) "可以调整或清除筛选条件。" else "扫描完成后，已收录的作品会出现在这里。",
@@ -595,7 +587,12 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     if (state.selection.filtered) ({ onAction(PhoneMediaAction.BrowseSelection(state.selection.clearFilters())) }) else null)
                             }
                         }
-                        item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
+                        state.catalog.problem?.let { issue ->
+                            item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
+                                MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
+                            }
+                        }
+                        if (state.catalog.problem == null) item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
                             MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
                         }
                     }
@@ -809,7 +806,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     onArtworkBitmap: (String, android.graphics.Bitmap) -> Unit,
     onAction: (PhoneMediaAction) -> Unit,
 ) {
-    val entries = state.featured.entries.distinctBy { it.id }.take(5)
+    val entries = remember(state.featured.entries) { state.featured.entries.distinctBy { it.id }.take(5) }
     if (entries.isEmpty()) return
     val compactHeight = compact && heroHeight < 250.dp
     val largeText = LocalDensity.current.fontScale > 1.25f
@@ -889,7 +886,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                             onBitmapLoaded = { onArtworkBitmap(entry.id, it) },
                         )
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = if (edgeToEdge) 0.48f else 0.10f),
+                            0f to Color.Black.copy(alpha = if (edgeToEdge) 0.55f else 0.10f),
+                            0.13f to Color.Black.copy(alpha = if (edgeToEdge) 0.36f else 0.03f),
                             0.23f to Color.Transparent,
                             0.43f to ground.copy(alpha = 0.16f),
                             0.64f to ground.copy(alpha = 0.78f),
@@ -915,8 +913,9 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         if (edgeToEdge) {
                             Box(Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = 0.34f),
-                                    0.22f to Color.Transparent,
+                                    0.00f to Color.Black.copy(alpha = 0.56f),
+                                    0.12f to Color.Black.copy(alpha = 0.42f),
+                                    0.30f to Color.Transparent,
                                     0.48f to Color.Transparent,
                                     0.66f to blendedTone.copy(alpha = 0.42f),
                                     0.80f to midMelt.copy(alpha = 0.78f),
@@ -959,8 +958,9 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                         Box(Modifier.fillMaxSize().background(
                             if (edgeToEdge) {
                                 Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = 0.28f),
-                                    0.46f to Color.Transparent,
+                                    0.00f to Color.Black.copy(alpha = 0.52f),
+                                    0.14f to Color.Black.copy(alpha = 0.36f),
+                                    0.36f to Color.Transparent,
                                     0.72f to midMelt.copy(alpha = 0.72f),
                                     0.90f to lateMelt.copy(alpha = 0.94f),
                                     1.00f to bottomCanvas,

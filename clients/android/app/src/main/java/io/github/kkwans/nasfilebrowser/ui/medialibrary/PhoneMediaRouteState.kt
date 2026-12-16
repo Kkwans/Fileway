@@ -40,6 +40,9 @@ internal class PhoneMediaRouteState(
     var supported by mutableStateOf(false); private set
     var home by mutableStateOf<MediaCatalogHome?>(null); private set
     var homeProblem by mutableStateOf<MediaProblem?>(null); private set
+    var homeStale by mutableStateOf(false); private set
+    var catalogStale by mutableStateOf(false); private set
+    var catalogRefreshing by mutableStateOf(false); private set
     var catalog by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
     var catalogLoading by mutableStateOf(false); private set
     var catalogProblem by mutableStateOf<MediaProblem?>(null); private set
@@ -162,7 +165,58 @@ internal class PhoneMediaRouteState(
         refreshHome()
     }
 
-    fun refreshHome() = refreshHome(refreshCatalog = catalog.isEmpty())
+    fun refreshHome() = refreshHome(refreshCatalog = catalog.isEmpty() || catalogStale)
+
+    fun retryHome() {
+        if (homeJob?.isActive == true) return
+        val repeatList = !capabilityKnown || !supported || catalogStale ||
+            (sameMediaFailure(homeProblem, catalogProblem) && !retryCatalogPage)
+        refreshHome(refreshCatalog = repeatList && catalogJob?.isActive != true)
+    }
+
+    fun retryStale() {
+        if (!capabilityKnown) {
+            if (homeJob?.isActive != true) refreshHome(refreshCatalog = true)
+            return
+        }
+        if (homeStale && homeJob?.isActive != true) refreshHome(refreshCatalog = false)
+        if (catalogStale && catalogJob?.isActive != true) loadCatalog(reset = true)
+    }
+
+    private suspend fun restoreCatalogSnapshot(expected: PhoneMediaBrowseSelection) {
+        if (catalog.isNotEmpty()) return
+        val snapshot = localCache?.getCatalog(repository, expected.libraryId, expected.kind,
+            expected.sort, expected.cacheFilterKey()).orEmpty()
+        coroutineContext.ensureActive()
+        if (selection == expected && catalog.isEmpty() && snapshot.isNotEmpty()) {
+            catalog = snapshot
+            catalogLoading = false
+            checking = false
+        }
+    }
+
+    private fun clearBrowseCache() {
+        collectionHubJob?.cancel()
+        catalogPages.clear()
+        collectionHub = emptyList(); visitedCollections.clear(); hubInitialized = false
+        collectionHubCursor = null; collectionHubProblem = null; collectionHubLoading = false
+        localCache?.clearScope(repository.scope)
+    }
+
+    private fun revokeHome() {
+        catalogJob?.cancel(); facetsJob?.cancel()
+        collectionsJob?.cancel(); peopleJob?.cancel(); filesJob?.cancel(); searchJob?.cancel()
+        catalogLoading = false; catalogRefreshing = false; facetsLoading = false
+        searchLoading = false; peopleLoading = false; filesLoading = false; collectionsLoading = false
+        facets = null; facetsProblem = null
+        supported = false; capabilityKnown = false; closeDetail(); closePerson(); closeCollection()
+        home = null; catalog = emptyList(); catalogCursor = null; catalogPageState = null
+        homeStale = false; catalogStale = false; catalogProblem = null; retryCatalogPage = false
+        searchResults = emptyList(); searchCursor = null
+        people = emptyList(); peopleCursor = null; files = emptyList(); filesCursor = null
+        collections = emptyList(); collectionsCursor = null
+        clearBrowseCache()
+    }
 
     fun refreshHome(refreshCatalog: Boolean) {
         homeJob?.cancel()
@@ -173,7 +227,7 @@ internal class PhoneMediaRouteState(
                 checking = false
             }
         }
-        checking = home == null; homeProblem = null; homeRefreshing = true
+        checking = home == null; homeProblem = null; homeStale = false; homeRefreshing = true
         homeJob = scope.launch {
             try {
                 if (home == null) {
@@ -185,11 +239,17 @@ internal class PhoneMediaRouteState(
                         }
                     }
                 }
+                // A transient capability probe failure must not discard the user's
+                // last visible list. It cannot grant any server-side action.
+                if (home != null && !capabilityKnown && refreshCatalog) restoreCatalogSnapshot(selection)
                 if (!capabilityKnown && session.api.clientCapabilities().mediaLibraryVersion < 1) {
+                    coroutineContext.ensureActive()
+                    revokeHome()
                     checking = false
-                    if (home == null) homeProblem = MediaProblem("影视中心暂不可用", "当前服务器尚未启用或暂时无法读取影视中心。", "重试")
+                    homeProblem = MediaProblem("影视中心暂不可用", "当前服务器尚未启用或暂时无法读取影视中心。", "重试")
                     return@launch
                 }
+                coroutineContext.ensureActive()
                 capabilityKnown = true
                 supported = true
                 // The list does not depend on the home projection. Read both in parallel.
@@ -197,31 +257,32 @@ internal class PhoneMediaRouteState(
                 when (val result = repository.home()) {
                     is MediaReadResult.Success -> if (result.scope == repository.scope) {
                         home = result.value; supported = true; checking = false
+                        if (result.value.state == MediaCatalogHomeState.RESTRICTED &&
+                            result.value.hero?.items.isNullOrEmpty() && result.value.rows.none { it.items.isNotEmpty() || it.continuing.isNotEmpty() }) {
+                            revokeHome()
+                            homeProblem = MediaProblem("当前看不到媒体内容", "请检查媒体库共享权限后重试。", "刷新")
+                            return@launch
+                        }
                         localCache?.putHome(repository, result.value)
                         if (result.value.queryCapabilities?.facets == true && facets == null && !facetsLoading) loadFacets(reset = true)
                     }
                     is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                        if (result.error.invalidatesVisibleData()) {
-                            catalogJob?.cancel(); facetsJob?.cancel(); catalogLoading = false; facetsLoading = false
-                            catalogPages.clear(); facets = null
-                            supported = false; closeDetail()
-                            home = null; catalog = emptyList(); catalogCursor = null; catalogPageState = null
-                            searchResults = emptyList(); searchCursor = null
-                            people = emptyList(); peopleCursor = null; files = emptyList(); filesCursor = null
-                            collections = emptyList(); collectionsCursor = null; collection = null; collectionWorks = emptyList(); collectionWorksCursor = null
-                            person = null; personWorks = emptyList(); personWorksCursor = null
-                        }
+                        if (result.error.invalidatesVisibleData()) revokeHome()
                         checking = false
-                        if (home == null || result.error.invalidatesVisibleData()) {
-                            homeProblem = problem(result.error, "无法加载影视中心")
-                        }
+                        if (home == null) homeProblem = problem(result.error, "无法加载影视中心")
+                        else homeStale = true
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (error: Exception) {
+                coroutineContext.ensureActive()
+                if (error is ServiceException && error.status in setOf(401, 403)) revokeHome()
                 checking = false
                 if (home == null) homeProblem = MediaProblem("无法连接影视中心", "无法读取服务器能力，请检查连接或账号后重试。", "重试")
-            } finally { homeRefreshing = false }
+                else homeStale = true
+            } finally {
+                if (coroutineContext[Job]?.isActive == true) homeRefreshing = false
+            }
         }
     }
 
@@ -274,6 +335,8 @@ internal class PhoneMediaRouteState(
         val localMem = if (cached == null) localCache?.peekCatalog(repository.scope, value.libraryId, value.kind, value.sort, value.cacheFilterKey()) else null
         catalog = cached?.items ?: localMem.orEmpty(); catalogCursor = cached?.cursor; catalogPageState = cached?.state
         catalogProblem = cached?.problem; catalogLoading = false
+        catalogRefreshing = false; catalogStale = false
+        retryCatalogPage = cached?.problem != null && cached.cursor != null
         if (cached == null) loadCatalog(reset = true, discardCurrent = localMem == null)
         if (previousLibrary != value.libraryId) { facetsJob?.cancel(); facetsLoading = false; facets = null; loadFacets(reset = true) }
         if (searchedQuery.isNotBlank()) when (searchMode) {
@@ -698,10 +761,13 @@ internal class PhoneMediaRouteState(
         }
     }
 
-    fun retryCatalog() = loadCatalog(reset = !retryCatalogPage)
+    fun retryCatalog() {
+        if (homeStale && homeJob?.isActive != true) refreshHome(refreshCatalog = false)
+        if (catalogJob?.isActive != true && supported) loadCatalog(reset = !retryCatalogPage)
+    }
 
     fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) {
-        if (!supported || (!reset && (catalogLoading || catalogCursor == null))) return
+        if (!supported || (!reset && (catalogRefreshing || catalogLoading || catalogCursor == null))) return
         catalogJob?.cancel()
         val continuation = if (reset) null else catalogCursor
         val expectedSelection = selection
@@ -711,58 +777,66 @@ internal class PhoneMediaRouteState(
             catalog = memCached.orEmpty()
             catalogCursor = null; catalogPageState = null
         }
+        catalogRefreshing = true; catalogStale = false
         catalogLoading = !reset || catalog.isEmpty(); catalogProblem = null
         val query = expectedSelection.query()
         catalogJob = scope.launch {
-            if (reset && catalog.isEmpty()) {
-                localCache?.getCatalog(repository, expectedSelection.libraryId, expectedSelection.kind, expectedSelection.sort, filterKey)?.let { diskItems ->
-                    if (selection == expectedSelection && catalog.isEmpty() && diskItems.isNotEmpty()) {
-                        catalog = diskItems
-                        catalogLoading = false
-                        checking = false
+            try {
+                if (reset) restoreCatalogSnapshot(expectedSelection)
+                val result = repository.catalog(query, continuation)
+                coroutineContext.ensureActive()
+                if (selection != expectedSelection) return@launch
+                when (result) {
+                    is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                        val page = result.value
+                        catalog = (if (reset) page.items else catalog + page.items).distinctBy { key(it.ref) }
+                        catalogCursor = page.nextCursor
+                        catalogPageState = page.state
+                        retryCatalogPage = page.nextCursor != null && page.state in setOf(MediaCatalogPageState.PREPARING, MediaCatalogPageState.DEFERRED)
+                        catalogProblem = pageProblem(page.state, page.nextCursor != null, page.stateReason)
+                        if (page.items.isNotEmpty()) checking = false
+                        if (reset) {
+                            localCache?.putCatalog(repository, expectedSelection.libraryId, expectedSelection.kind, expectedSelection.sort, filterKey, page.items)
+                        }
                     }
+                    is MediaReadResult.Failure -> if (result.scope == repository.scope) {
+                        if (result.error.kind == MediaFailureKind.AUTHENTICATION) {
+                            homeJob?.cancel(); homeRefreshing = false; checking = false
+                            revokeHome()
+                            homeProblem = problem(result.error, "无法加载影视中心")
+                            return@launch
+                        }
+                        if (result.error.invalidatesVisibleData()) {
+                            catalog = emptyList(); catalogCursor = null; catalogPageState = null
+                            catalogPages.remove(expectedSelection)
+                            if (result.error.kind == MediaFailureKind.FORBIDDEN) clearBrowseCache()
+                        }
+                        retryCatalogPage = !reset && catalogCursor != null
+                        if (!reset || catalog.isEmpty()) {
+                            catalogProblem = problem(result.error, if (reset) "无法加载影视列表" else "下一页加载失败")
+                        } else catalogStale = true
+                    }
+                }
+            } finally {
+                if (coroutineContext[Job]?.isActive == true && selection == expectedSelection) {
+                    catalogLoading = false
+                    catalogRefreshing = false
                 }
             }
-            val result = repository.catalog(query, continuation)
-            coroutineContext.ensureActive()
-            if (selection != expectedSelection) return@launch
-            when (result) {
-                is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                    val page = result.value
-                    catalog = (if (reset) page.items else catalog + page.items).distinctBy { key(it.ref) }
-                    catalogCursor = page.nextCursor
-                    catalogPageState = page.state
-                    retryCatalogPage = page.nextCursor != null && page.state in setOf(MediaCatalogPageState.PREPARING, MediaCatalogPageState.DEFERRED)
-                    catalogProblem = pageProblem(page.state, page.nextCursor != null, page.stateReason)
-                    if (page.items.isNotEmpty()) checking = false
-                    if (reset) {
-                        localCache?.putCatalog(repository, expectedSelection.libraryId, expectedSelection.kind, expectedSelection.sort, filterKey, page.items)
-                    }
-                }
-                is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesVisibleData()) { catalog = emptyList(); catalogCursor = null; catalogPageState = null }
-                    retryCatalogPage = !reset && catalogCursor != null
-                    if (catalog.isEmpty() || result.error.invalidatesVisibleData()) {
-                        catalogProblem = problem(result.error, "无法加载影视列表")
-                    }
-                }
-            }
-            coroutineContext.ensureActive()
-            catalogLoading = false
         }
     }
 
     suspend fun prepareMediaDownloads(onlySeason: Boolean): PhoneMediaDownloadProposal {
-        val series = detailRef ?: error("影视详情已变化，请重新打开")
-        val card = detail?.card ?: error("影视资料尚未加载完成")
+        val series = detailRef ?: throw OperationProblem("影视详情已变化，请重新打开")
+        val card = detail?.card ?: throw OperationProblem("影视资料尚未加载完成")
         val poster = card.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() }
-        val seasonId = if (onlySeason) selectedSeason ?: error("请先选择要下载的季") else null
+        val seasonId = if (onlySeason) selectedSeason ?: throw OperationProblem("请先选择要下载的季") else null
         val plan = when (val result = repository.downloadPlan(series, seasonId)) {
             is MediaReadResult.Success -> {
                 check(result.scope == repository.scope) { throw kotlinx.coroutines.CancellationException("影视会话已切换") }
                 result.value
             }
-            is MediaReadResult.Failure -> error(problem(result.error, "无法准备下载").message)
+            is MediaReadResult.Failure -> throw OperationProblem(problem(result.error, "无法准备下载").message)
         }
         val episodeTitles = episodes.associate { it.ref.itemId to it.card.title.trim() }
         val choices = plan.items.distinctBy { "${it.itemId}/${it.editionId}/${it.variantId}/${it.bindingId}" }
@@ -788,7 +862,7 @@ internal class PhoneMediaRouteState(
             }
             PhoneMediaDownloadChoice(request, title, entry.editionName.ifBlank { entry.displayName }, entry.size, knownVariant?.resolution)
         }
-        check(choices.isNotEmpty()) { "所选范围没有可下载的片源" }
+        checkOperation(choices.isNotEmpty()) { "所选范围没有可下载的片源" }
         return PhoneMediaDownloadProposal(card.title, choices)
     }
 
@@ -1238,7 +1312,13 @@ internal fun problem(error: MediaFailure, title: String): MediaProblem = MediaPr
     MediaFailureKind.RATE_LIMITED -> "请求过于频繁，请稍后重试。"
     MediaFailureKind.UPGRADE_REQUIRED -> "当前服务器尚未支持此全库查询，请升级服务器后重试。原筛选和排序已保留。"
     else -> "服务器暂时无法提供这些内容，请稍后重试。"
-}, "重试")
+}, "重试", error.kind)
+
+internal fun sameMediaFailure(home: MediaProblem?, list: MediaProblem?): Boolean =
+    home?.failure != null && home.failure == list?.failure && when (home.failure) {
+        MediaFailureKind.NETWORK, MediaFailureKind.SERVER, MediaFailureKind.UNAVAILABLE, MediaFailureKind.RATE_LIMITED -> true
+        else -> false
+    }
 
 private fun pageProblem(state: MediaCatalogPageState, canContinue: Boolean, reason: String? = null): MediaProblem? = when (reason) {
     "source_checking" -> MediaProblem("部分片源尚待确认", "请检查来源连接或刷新来源后重试，当前还不能给出完整排序。", "重试")

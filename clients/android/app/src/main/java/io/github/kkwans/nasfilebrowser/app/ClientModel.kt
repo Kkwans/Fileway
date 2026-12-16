@@ -145,7 +145,6 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val player = NativePlayer(application)
     val playbackPreferences = PlaybackPreferences(application)
     val cache = CacheController(application, viewModelScope)
-    val mediaCatalogCache = MediaCatalogLocalCache(application, viewModelScope)
     private val directoryCache = android.util.LruCache<String, List<ResourceRef>>(64)
     val videoStreamCache get() = cache.playbackStreams
     val downloads = DownloadController(application, viewModelScope)

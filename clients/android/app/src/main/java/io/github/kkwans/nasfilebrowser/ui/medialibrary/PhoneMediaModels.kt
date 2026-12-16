@@ -10,7 +10,10 @@ import io.github.kkwans.nasfilebrowser.data.MediaTechnicalObservation
  * Image requests must already be authorized and scoped to account/instance/asset revision.
  * Never put credentials, upstream URLs or private paths into display strings. */
 internal data class MediaArtwork(val request: ImageRequest? = null, val catalog: MediaCatalogArtwork? = null, val endpoint: String? = null)
-internal data class MediaProblem(val title: String, val message: String, val recoveryLabel: String? = null)
+internal data class MediaProblem(
+    val title: String, val message: String, val recoveryLabel: String? = null,
+    val failure: io.github.kkwans.nasfilebrowser.data.MediaFailureKind? = null,
+)
 internal data class MediaSection<T>(val entries: List<T> = emptyList(), val loading: Boolean = false,
     val problem: MediaProblem? = null, val hasMore: Boolean = false)
 /** Values/counts include their actual unit. RT metric must say critics/audience; no synthesized

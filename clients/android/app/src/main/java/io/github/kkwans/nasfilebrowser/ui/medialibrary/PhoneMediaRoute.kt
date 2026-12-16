@@ -100,10 +100,10 @@ internal fun PhoneMediaRoute(
     val localCache = remember(appContext) { PhoneMediaCatalogCacheHolder.get(appContext) }
     val route = remember(session, repository, scope, localCache) { PhoneMediaRouteState(session, repository, scope, localCache) }
     val watch = remember(repository, scope) { ContinueWatching(repository, scope) }
-    val watching by watch.state.collectAsState()
+    val watching by watch.state.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var previousLifecycle by remember { mutableStateOf(lifecycle) }
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, route) {
         if (phoneMediaRefreshOnResume(previousLifecycle, lifecycle)) {
             route.refreshHome()
             watch.load(reset = true)
@@ -224,7 +224,8 @@ internal fun PhoneMediaRoute(
         val grid = if (mediaTab == "libraries") libraryGrid else categoryGrid
         val index = catalogAnchorIndex(anchor, route.catalog, visiblePosters)
         if (index >= 0) {
-            grid.scrollToItem(index + if (route.catalogProblem != null) 1 else 0,
+            // The browse toolbar always occupies the first full-span grid item.
+            grid.scrollToItem(index + 1,
                 if (mediaTab == "libraries") libraryAnchorOffset else categoryAnchorOffset)
             if (mediaTab == "libraries") restoringLibraryAnchor = null else restoringCategoryAnchor = null
         } else if (!route.catalogLoading && route.catalogProblem == null && route.catalogCursor != null) {
@@ -366,6 +367,20 @@ internal fun PhoneMediaRoute(
         personDestination != null ||
         navigation.current is PhoneMediaDestination.Search
 
+    val foregroundHub = LocalFilewayPageActive.current && !hasSubpageOverlay &&
+        activeServiceSource == PhoneMediaServiceSource.FILEWAY && mediaTab != "settings"
+    val staleNotice = (route.homeStale || route.catalogStale) && !route.homeRefreshing &&
+        !route.catalogRefreshing && route.homeProblem == null && route.catalogProblem == null
+    var staleShown by remember(route) { mutableStateOf(false) }
+    LaunchedEffect(route, foregroundHub, staleNotice) {
+        if (!staleNotice) staleShown = false
+        else if (foregroundHub && !staleShown) {
+            staleShown = true
+            if (feedback.showSnackbar("刷新失败，已保留上次加载的内容", "重试", withDismissAction = true,
+                    duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) route.retryStale()
+        }
+    }
+
     fun handleSubpageBack() {
         if (downloadDirectory) downloadDirectory = false
         else if (ugreenOpen) ugreenOpen = false
@@ -415,7 +430,7 @@ internal fun PhoneMediaRoute(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (generation == downloadPlanGeneration && route.isCurrentDetail(expected))
-                    mediaDownloadProblem = MediaProblem("无法读取下载内容", failure.message ?: "请检查片源和网络后重试。", "重试")
+                    mediaDownloadProblem = MediaProblem("无法读取下载内容", operationFeedback(failure, "请检查片源和网络后重试。"), "重试")
             } finally { if (generation == downloadPlanGeneration) mediaDownloadBusy = false }
         }
     }
@@ -721,7 +736,7 @@ internal fun PhoneMediaRoute(
                 if (confirmed == null) scope.launch { feedback.showSnackbar("文件源已变化，请重新选择", withDismissAction = true) }
             }
             is PhoneMediaAction.Retry -> when (intent.section) {
-                "home", "featured" -> route.refreshHome(refreshCatalog = true)
+                "home", "featured" -> route.retryHome()
                 "facets" -> route.loadFacets(reset = route.facets?.nextCursor == null)
                 "continue" -> watch.retry()
                 "catalog" -> route.retryCatalog()
@@ -894,19 +909,28 @@ internal fun PhoneMediaRoute(
                     Text("正在恢复浏览位置…", Modifier.weight(1f), style = PhoneMediaType.secondary)
                     androidx.compose.material3.TextButton({ restoringLibraryAnchor = null; restoringCategoryAnchor = null }) { Text("停止恢复") }
                 }
+                val homeIssue = route.homeProblem
+                val sharedFailure = sameMediaFailure(homeIssue, route.catalogProblem) && route.catalog.isEmpty()
+                val listIssue = route.catalogProblem.takeUnless { sharedFailure }
+                val hasContent = visiblePosters.isNotEmpty() || home?.hero?.items?.isNotEmpty() == true ||
+                    watching.items.isNotEmpty() || home?.rows?.any { it.items.isNotEmpty() } == true
+                val heroPosters = remember(home?.hero) { home?.hero?.items.orEmpty().map(::poster) }
+                val seriesPosters = remember(home?.rows) {
+                    home?.rows?.firstOrNull { it.id == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }?.items.orEmpty().map(::poster)
+                }
                 PhoneMediaHome(PhoneMediaHomeState(
                 scopeKey = session.owner,
                 libraryExists = hasLibrary || route.checking,
-                featured = MediaSection(home?.hero?.items.orEmpty().map(::poster), loading = route.checking),
-                updatedSeries = MediaSection(home?.rows?.firstOrNull { it.id == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }
-                    ?.items.orEmpty().map(::poster), loading = route.checking),
+                featured = MediaSection(heroPosters, loading = route.checking),
+                updatedSeries = MediaSection(seriesPosters, loading = route.checking),
                 continuing = MediaSection(watching.items.map { entry ->
                     MediaContinue(entry.id, continuePoster(entry), entry.progressLabel(), entry.progress,
                         removing = watching.removing == entry.id,
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))
                 }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") }, watching.hasMore),
-                catalog = MediaSection(visiblePosters, route.catalogLoading || route.checking, route.catalogProblem, route.catalogCursor != null),
+                catalog = MediaSection(visiblePosters, route.catalogLoading || route.checking, listIssue, route.catalogCursor != null && !route.catalogRefreshing),
+                interactionBlocked = !rootInteractive || !foregroundHub || downloadPlanVisible || route.sourceRef != null,
                 categories = if (hasLibrary && route.supported) listOf(
                     MediaCategory("all", "全部"), MediaCategory("movie", "电影"),
                     MediaCategory("series", "剧集"), MediaCategory("video", "未分类"),
@@ -931,13 +955,17 @@ internal fun PhoneMediaRoute(
                     if (route.filter != "all") "已筛选" else null,
                     phoneMediaFacetSummary(route.facetFilter)
                 ).joinToString(" · ").takeIf(String::isNotBlank),
-                problem = route.homeProblem ?: when (home?.state) {
-                    MediaCatalogHomeState.SCANNING -> MediaProblem("正在扫描媒体库", "已发现的内容会逐步显示。")
-                    MediaCatalogHomeState.PARTIAL -> MediaProblem("部分内容仍在准备", "可以先浏览已加载的影视。")
-                    MediaCatalogHomeState.SOURCE_OFFLINE -> MediaProblem("来源暂时离线", "仍可浏览已收录的资料。", "刷新")
-                    MediaCatalogHomeState.RESTRICTED -> MediaProblem("当前看不到媒体内容", "查看媒体库共享权限后重试。", "刷新")
-                    MediaCatalogHomeState.SERVICE_UNAVAILABLE -> MediaProblem("影视目录暂不可用", "服务器暂时无法提供目录。", "重试")
-                    else -> null
+                problem = homeIssue ?: when {
+                    page != PhoneMediaPage.HOME || listIssue != null -> null
+                    hasContent && (home?.state == MediaCatalogHomeState.PARTIAL || home?.state == MediaCatalogHomeState.SCANNING) -> null
+                    else -> when (home?.state) {
+                        MediaCatalogHomeState.SCANNING -> MediaProblem("正在扫描媒体库", "已发现的内容会逐步显示。")
+                        MediaCatalogHomeState.PARTIAL -> MediaProblem("部分内容仍在准备", "可以先浏览已加载的影视。")
+                        MediaCatalogHomeState.SOURCE_OFFLINE -> MediaProblem("来源暂时离线", "仍可浏览已收录的资料。", "刷新")
+                        MediaCatalogHomeState.RESTRICTED -> MediaProblem("当前看不到媒体内容", "查看媒体库共享权限后重试。", "刷新")
+                        MediaCatalogHomeState.SERVICE_UNAVAILABLE -> MediaProblem("影视目录暂不可用", "服务器暂时无法提供目录。", "重试")
+                        else -> null
+                    }
                 },
                 collectionsSelected = showingCollections,
                 collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading, route.collectionHubProblem, route.collectionHubCursor != null),

@@ -6,6 +6,9 @@ import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kkwans.nasfilebrowser.app.SessionContext
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaRouteState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.sameMediaFailure
+import io.github.kkwans.nasfilebrowser.core.TransportException
 import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -93,6 +96,105 @@ class MediaCatalogBrowseContractTest {
         .put("sessionId", "session_fixture").put("leaseId", "lease_fixture").put("leaseGeneration", 2)
         .put("renewAfter", 999L).put("resumeMode", "same_lease").put("timelineToken", "timeline_fixture")
         .apply { if (includeEndpoint) put("endpoint", "/api/media-library/v1/streams/lease_fixture/original") }
+
+    @Test fun offlineHomeRetriesOnlyFailedReadsAndInvalidatesARevokedProjection() = runBlocking<Unit> {
+        val root = isolatedContext()
+        val journal = MediaWriteJournal.open(root)
+        val cache = MediaCatalogLocalCache(root, this)
+        val profile = ServerProfile(name = "fixture", address = "https://example.invalid")
+        var homeCalls = 0
+        var catalogCalls = 0
+        var homeStatus = 0
+        var catalogStatus = 0
+        var nextPage = false
+        val session = bound(profile) { command ->
+            when (command.getString("op")) {
+                "open" -> "scope-A"
+                "token" -> token()
+                "request" -> {
+                    val path = command.getString("endpoint")
+                    when {
+                        path == "/api/client-capabilities" -> reply(200, JSONObject().put("authMethod", "json")
+                            .put("enableExec", false).put("minimumPasswordLength", 8).put("mediaLibraryVersion", 1))
+                        path.endsWith("/home") -> {
+                            homeCalls++
+                            if (homeStatus == 0) throw TransportException("connection interrupted")
+                            reply(homeStatus, home())
+                        }
+                        path.startsWith("/api/media-library/v1/catalog/items?") -> {
+                            catalogCalls++
+                            if (catalogStatus == 0) throw TransportException("connection interrupted")
+                            nextPage = path.contains("cursor=")
+                            reply(catalogStatus, page(JSONArray().put(card(if (nextPage) "series_2" else "series_1", "series")),
+                                next = if (nextPage) null else "cursor_one"))
+                        }
+                        else -> error("Unexpected read")
+                    }
+                }
+                else -> null
+            }
+        }
+        val repository = MediaLibraryRepository(session, { true }, journal)
+        val route = PhoneMediaRouteState(session, repository, this, cache)
+        suspend fun settle() = withTimeout(6000) {
+            while (route.homeRefreshing || route.catalogRefreshing) kotlinx.coroutines.delay(10)
+        }
+        try {
+            route.start("all")
+            settle()
+            assertTrue(sameMediaFailure(route.homeProblem, route.catalogProblem))
+            catalogStatus = 200
+            route.retryHome()
+            route.retryHome()
+            settle()
+            assertEquals(2, homeCalls)
+            assertEquals(2, catalogCalls)
+            assertEquals("series_1", route.catalog.single().ref.itemId)
+            homeStatus = 200
+            route.retryHome()
+            settle()
+            assertEquals(3, homeCalls)
+            assertEquals("A successful list must survive a home retry", 2, catalogCalls)
+            assertNotNull(route.home)
+            assertNull(route.homeProblem)
+
+            catalogStatus = 0
+            route.loadCatalog(reset = false)
+            settle()
+            assertEquals(1, route.catalog.size)
+            assertNotNull(route.catalogProblem)
+            assertNotNull(route.catalogCursor)
+            catalogStatus = 200
+            route.retryCatalog()
+            settle()
+            assertTrue(nextPage)
+            assertEquals(listOf("series_1", "series_2"), route.catalog.map { it.ref.itemId })
+
+            homeStatus = 0
+            catalogStatus = 0
+            route.refreshHome(refreshCatalog = true)
+            settle()
+            assertTrue(route.homeStale && route.catalogStale)
+            assertEquals(2, route.catalog.size)
+            val fresh = bound(profile, generation = 2) { if (it.getString("op") == "open") "scope-B" else null }
+            val rebound = MediaLibraryRepository(fresh, { true }, journal)
+            assertNull(cache.peekHome(rebound.scope))
+            assertNull(cache.peekCatalog(rebound.scope, null, "all", MediaCatalogSort.NEWEST))
+            assertNotNull(cache.getHome(rebound))
+            val reboundItems = cache.getCatalog(rebound, null, "all", MediaCatalogSort.NEWEST)
+            assertEquals(rebound.scope, reboundItems?.single()?.ref?.scope)
+            homeStatus = 403
+            route.retryStale()
+            settle()
+            assertNull(route.home)
+            assertTrue(route.catalog.isEmpty())
+            assertNull(cache.getHome(rebound))
+            assertNull(cache.getCatalog(rebound, null, "all", MediaCatalogSort.NEWEST))
+        } finally {
+            route.close()
+            journal.close()
+        }
+    }
 
     @Test fun scopedBrowsePartialSeasonEpisodeAndPlaybackAreConnected() = runBlocking<Unit> {
         val seen = mutableListOf<String>()

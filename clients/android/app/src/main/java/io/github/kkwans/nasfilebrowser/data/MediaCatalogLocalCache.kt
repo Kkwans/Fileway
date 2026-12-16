@@ -3,6 +3,9 @@ package io.github.kkwans.nasfilebrowser.data
 import android.content.Context
 import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +32,20 @@ class MediaCatalogLocalCache(
 ) {
     private val rootDir = File(context.filesDir, MEDIA_CATALOG_CACHE_DIR)
     private val diskLock = Mutex()
+    // Live catalog references carry an owner and a generation. Only serialized
+    // data can cross a new login, because deserialization rebinds every ref.
+    private fun liveKey(session: MediaSessionScope) =
+        "${scopeHash(session)}|${session.generation}|${session.owner.length}:${session.owner}"
+
+    @Volatile private var invalidation = 0L
+
+    // Queue disk work in submission order before switching dispatcher. This also
+    // fences cache clears behind older writes and ahead of subsequent reads.
+    private fun enqueueDisk(block: () -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            diskLock.withLock { withContext(Dispatchers.IO) { block() } }
+        }
+    }
 
     private val homeMemory = LruCache<String, MediaCatalogHome>(8)
     private val catalogMemory = LruCache<String, List<MediaCatalogCard>>(48)
@@ -39,7 +56,7 @@ class MediaCatalogLocalCache(
     // --- Synchronous 0ms memory reads ---
 
     fun peekHome(sessionScope: MediaSessionScope): MediaCatalogHome? =
-        homeMemory.get(scopeHash(sessionScope))
+        homeMemory.get(liveKey(sessionScope))
 
     fun peekCatalog(
         sessionScope: MediaSessionScope,
@@ -48,34 +65,36 @@ class MediaCatalogLocalCache(
         sort: MediaCatalogSort,
         filterKey: String = "",
     ): List<MediaCatalogCard>? =
-        catalogMemory.get(catalogKey(scopeHash(sessionScope), libraryId, kind, sort, filterKey))
+        catalogMemory.get(catalogKey(liveKey(sessionScope), libraryId, kind, sort, filterKey))
 
     fun peekDetail(sessionScope: MediaSessionScope, itemId: String): MediaCatalogDetail.Complete? =
-        detailMemory.get(detailKey(scopeHash(sessionScope), itemId))
+        detailMemory.get(detailKey(liveKey(sessionScope), itemId))
 
     fun peekEpisodes(
         sessionScope: MediaSessionScope,
         itemId: String,
         seasonId: String,
     ): List<MediaCatalogEpisode>? =
-        episodesMemory.get(episodesKey(scopeHash(sessionScope), itemId, seasonId))
+        episodesMemory.get(episodesKey(liveKey(sessionScope), itemId, seasonId))
 
     private fun collectionKey(hash: String, libraryId: String?) = "$hash|" + (libraryId ?: "*")
     private fun collectionFile(hash: String, libraryId: String?) =
         File(scopeDir(hash), "collections-${sha256(collectionKey(hash, libraryId))}.json")
 
     fun peekCollections(sessionScope: MediaSessionScope, libraryId: String?): List<MediaCatalogCollection>? =
-        collectionsMemory.get(collectionKey(scopeHash(sessionScope), libraryId))
+        collectionsMemory.get(collectionKey(liveKey(sessionScope), libraryId))
 
     // --- Suspend reads with disk backfill ---
 
     suspend fun getHome(repository: MediaLibraryRepository): MediaCatalogHome? {
         val hash = scopeHash(repository.scope)
-        homeMemory.get(hash)?.let { return it }
+        val key = liveKey(repository.scope)
+        homeMemory.get(key)?.let { return it }
         val loaded = readFromDisk(File(scopeDir(hash), "home.json")) { json ->
             deserializeHome(json, repository)
         } ?: return null
-        homeMemory.put(hash, loaded)
+        homeMemory.get(key)?.let { return it }
+        homeMemory.put(key, loaded)
         return loaded
     }
 
@@ -87,24 +106,26 @@ class MediaCatalogLocalCache(
         filterKey: String = "",
     ): List<MediaCatalogCard>? {
         val hash = scopeHash(repository.scope)
-        val memKey = catalogKey(hash, libraryId, kind, sort, filterKey)
+        val memKey = catalogKey(liveKey(repository.scope), libraryId, kind, sort, filterKey)
         catalogMemory.get(memKey)?.let { return it }
         val fileName = "catalog_${sha256("${libraryId.orEmpty()}\u0000$kind\u0000${sort.name}\u0000$filterKey").take(24)}.json"
         val loaded = readFromDisk(File(scopeDir(hash), fileName)) { json ->
             deserializeCardList(json.getJSONArray("items"), repository)
         } ?: return null
+        catalogMemory.get(memKey)?.let { return it }
         catalogMemory.put(memKey, loaded)
         return loaded
     }
 
     suspend fun getDetail(repository: MediaLibraryRepository, itemId: String): MediaCatalogDetail.Complete? {
         val hash = scopeHash(repository.scope)
-        val memKey = detailKey(hash, itemId)
+        val memKey = detailKey(liveKey(repository.scope), itemId)
         detailMemory.get(memKey)?.let { return it }
         val fileName = "detail_${sha256(itemId).take(24)}.json"
         val loaded = readFromDisk(File(scopeDir(hash), fileName)) { json ->
             deserializeDetail(json, repository)
         } ?: return null
+        detailMemory.get(memKey)?.let { return it }
         detailMemory.put(memKey, loaded)
         return loaded
     }
@@ -115,23 +136,25 @@ class MediaCatalogLocalCache(
         seasonId: String,
     ): List<MediaCatalogEpisode>? {
         val hash = scopeHash(repository.scope)
-        val memKey = episodesKey(hash, itemId, seasonId)
+        val memKey = episodesKey(liveKey(repository.scope), itemId, seasonId)
         episodesMemory.get(memKey)?.let { return it }
         val fileName = "episodes_${sha256("$itemId\u0000$seasonId").take(24)}.json"
         val loaded = readFromDisk(File(scopeDir(hash), fileName)) { json ->
             deserializeEpisodes(json.getJSONArray("items"), repository)
         } ?: return null
+        episodesMemory.get(memKey)?.let { return it }
         episodesMemory.put(memKey, loaded)
         return loaded
     }
 
     suspend fun getCollections(repository: MediaLibraryRepository, libraryId: String?): List<MediaCatalogCollection>? {
         val hash = scopeHash(repository.scope)
-        val key = collectionKey(hash, libraryId)
+        val key = collectionKey(liveKey(repository.scope), libraryId)
         collectionsMemory.get(key)?.let { return it }
         val loaded = readFromDisk(collectionFile(hash, libraryId)) { json ->
             deserializeCollections(json.getJSONArray("items"), repository)
         } ?: return null
+        collectionsMemory.get(key)?.let { return it }
         collectionsMemory.put(key, loaded)
         return loaded
     }
@@ -140,9 +163,8 @@ class MediaCatalogLocalCache(
 
     fun putHome(repository: MediaLibraryRepository, value: MediaCatalogHome) {
         val hash = scopeHash(repository.scope)
-        homeMemory.put(hash, value)
-        val payload = runCatching { serializeHome(value, repository) }.getOrNull() ?: return
-        persistAsync(File(scopeDir(hash), "home.json"), payload)
+        homeMemory.put(liveKey(repository.scope), value)
+        persistAsync(File(scopeDir(hash), "home.json")) { serializeHome(value, repository) }
     }
 
     fun putCatalog(
@@ -154,22 +176,20 @@ class MediaCatalogLocalCache(
         items: List<MediaCatalogCard>,
     ) {
         val hash = scopeHash(repository.scope)
-        val memKey = catalogKey(hash, libraryId, kind, sort, filterKey)
+        val memKey = catalogKey(liveKey(repository.scope), libraryId, kind, sort, filterKey)
         val snapshot = items.toList()
         catalogMemory.put(memKey, snapshot)
         val fileName = "catalog_${sha256("${libraryId.orEmpty()}\u0000$kind\u0000${sort.name}\u0000$filterKey").take(24)}.json"
-        val payload = runCatching {
+        persistAsync(File(scopeDir(hash), fileName)) {
             JSONObject().put("items", serializeCardList(snapshot, repository))
-        }.getOrNull() ?: return
-        persistAsync(File(scopeDir(hash), fileName), payload)
+        }
     }
 
     fun putDetail(repository: MediaLibraryRepository, itemId: String, value: MediaCatalogDetail.Complete) {
         val hash = scopeHash(repository.scope)
-        detailMemory.put(detailKey(hash, itemId), value)
+        detailMemory.put(detailKey(liveKey(repository.scope), itemId), value)
         val fileName = "detail_${sha256(itemId).take(24)}.json"
-        val payload = runCatching { serializeDetail(value, repository) }.getOrNull() ?: return
-        persistAsync(File(scopeDir(hash), fileName), payload)
+        persistAsync(File(scopeDir(hash), fileName)) { serializeDetail(value, repository) }
     }
 
     fun putEpisodes(
@@ -180,49 +200,41 @@ class MediaCatalogLocalCache(
     ) {
         val hash = scopeHash(repository.scope)
         val snapshot = items.toList()
-        episodesMemory.put(episodesKey(hash, itemId, seasonId), snapshot)
+        episodesMemory.put(episodesKey(liveKey(repository.scope), itemId, seasonId), snapshot)
         val fileName = "episodes_${sha256("$itemId\u0000$seasonId").take(24)}.json"
-        val payload = runCatching {
+        persistAsync(File(scopeDir(hash), fileName)) {
             JSONObject().put("items", serializeEpisodes(snapshot, repository))
-        }.getOrNull() ?: return
-        persistAsync(File(scopeDir(hash), fileName), payload)
+        }
     }
 
     fun putCollections(repository: MediaLibraryRepository, libraryId: String?, items: List<MediaCatalogCollection>) {
         val hash = scopeHash(repository.scope)
         val snapshot = items.toList()
-        collectionsMemory.put(collectionKey(hash, libraryId), snapshot)
-        val payload = runCatching {
+        collectionsMemory.put(collectionKey(liveKey(repository.scope), libraryId), snapshot)
+        persistAsync(collectionFile(hash, libraryId)) {
             JSONObject().put("items", serializeCollections(snapshot, repository))
-        }.getOrNull() ?: return
-        persistAsync(collectionFile(hash, libraryId), payload)
+        }
     }
 
     fun clearScope(sessionScope: MediaSessionScope) {
         val hash = scopeHash(sessionScope)
-        homeMemory.remove(hash)
+        invalidation++
+        removePrefixed(homeMemory, "$hash|")
         removePrefixed(collectionsMemory, "$hash|")
         removePrefixed(catalogMemory, "$hash|")
         removePrefixed(detailMemory, "$hash|")
         removePrefixed(episodesMemory, "$hash|")
-        scope.launch(Dispatchers.IO) {
-            diskLock.withLock {
-                runCatching { scopeDir(hash).deleteRecursively() }
-            }
-        }
+        enqueueDisk { runCatching { scopeDir(hash).deleteRecursively() } }
     }
 
     fun clearAll() {
+        invalidation++
         homeMemory.evictAll()
         catalogMemory.evictAll()
         detailMemory.evictAll()
         episodesMemory.evictAll()
         collectionsMemory.evictAll()
-        scope.launch(Dispatchers.IO) {
-            diskLock.withLock {
-                runCatching { rootDir.deleteRecursively() }
-            }
-        }
+        enqueueDisk { runCatching { rootDir.deleteRecursively() } }
     }
 
     // --- Internal disk I/O & eviction ---
@@ -231,36 +243,30 @@ class MediaCatalogLocalCache(
         cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
     }
 
-    private suspend fun <T> readFromDisk(file: File, parse: (JSONObject) -> T?): T? =
-        withContext(Dispatchers.IO) {
-            diskLock.withLock {
-                if (!file.isFile) return@withLock null
-                runCatching {
-                    val json = JSONObject(file.readText())
-                    parse(json)
-                }.getOrElse {
-                    runCatching { file.delete() }
-                    null
-                }
+    private suspend fun <T> readFromDisk(file: File, parse: (JSONObject) -> T?): T? {
+        val before = invalidation
+        val result = diskLock.withLock {
+            withContext(Dispatchers.IO) {
+                if (!file.isFile) return@withContext null
+                runCatching { parse(JSONObject(file.readText())) }.getOrNull()
             }
         }
+        currentCoroutineContext().ensureActive()
+        return if (before == invalidation) result else null
+    }
 
-    private fun persistAsync(file: File, payload: JSONObject) {
-        val text = payload.toString()
-        scope.launch(Dispatchers.IO) {
-            diskLock.withLock {
-                runCatching {
-                    val parent = file.parentFile ?: return@runCatching
-                    if (!parent.exists()) parent.mkdirs()
-                    val temp = File(parent, "${file.name}.tmp")
-                    temp.writeText(text)
-                    if (!temp.renameTo(file)) {
-                        if (file.exists()) file.delete()
-                        if (!temp.renameTo(file)) temp.delete()
-                    }
-                    evictIfNeededLocked()
-                }
+    private fun persistAsync(file: File, serialize: () -> JSONObject) = enqueueDisk {
+        runCatching {
+            val parent = file.parentFile ?: return@runCatching
+            if (!parent.isDirectory && !parent.mkdirs()) return@runCatching
+            val temp = File(parent, "${file.name}.tmp")
+            try {
+                temp.writeText(serialize().toString())
+                temp.renameTo(file)
+            } finally {
+                if (temp.exists()) temp.delete()
             }
+            evictIfNeededLocked()
         }
     }
 
