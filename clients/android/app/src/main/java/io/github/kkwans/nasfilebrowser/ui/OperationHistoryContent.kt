@@ -78,7 +78,9 @@ Column(Modifier.fillMaxSize()) {
                 enabled = enabled && !state.showingPreviousFilter && selection.ids.isNotEmpty()) { FilewayIcon(R.drawable.ic_trash, "删除所选操作记录") }
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilewaySearchField(search, { search = it }, "查找操作、文件或详情", Modifier.weight(1f), enabled) {
+            val hint = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact)
+                "查找操作或文件" else "查找操作、文件或详情"
+            FilewaySearchField(search, { search = it }, hint, Modifier.weight(1f), enabled) {
                 controller.filter(state.filter.copy(text = search.trim())); keyboard?.hide()
             }
             FilewayIconButton({ filters = true }, enabled = enabled) { FilewayIcon(R.drawable.ic_filter, "筛选操作历史") }

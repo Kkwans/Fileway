@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
+
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.animateColorAsState
@@ -625,57 +627,67 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     return if (title == type) listOf(title) else listOf(title, type)
 }
 
+private data class BrowseChoice(val key: String, val label: String, val active: Boolean, val open: () -> Unit)
+
 @Composable private fun MediaBrowseToolbar(state: PhoneMediaHomeState, page: PhoneMediaPage,
     libraries: List<MediaLibrarySummary>, selectedLibrary: String?, onLibrary: (String?) -> Unit,
     onAction: (PhoneMediaAction) -> Unit, preferences: PhoneMediaDisplayPreferences) {
     val byId = libraries.associateBy { it.id }
     val shortcuts = preferences.visibleLibraryIds(libraries.map { it.id }).mapNotNull(byId::get)
-    val gutter = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) PhoneMediaSpace.gutterTablet else PhoneMediaSpace.gutterPhone
-    Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        val tabGap = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact) 4.dp else 16.dp
-        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(tabGap)) {
-            if (page == PhoneMediaPage.LIBRARIES) {
-                item { MediaBrowseTab("全部", !state.collectionsSelected && selectedLibrary == null) { onLibrary(null) } }
-                if (selectedLibrary != null && shortcuts.none { it.id == selectedLibrary }) item(key = "selected-library") {
-                    MediaBrowseTab("${byId[selectedLibrary]?.name ?: "当前媒体库"} · 清除", !state.collectionsSelected) { onLibrary(null) }
-                }
-                items(shortcuts, key = { it.id }) { library ->
-                    MediaBrowseTab(library.name, !state.collectionsSelected && selectedLibrary == library.id) { onLibrary(library.id) }
-                }
-                if (state.canSearchCollections) {
-                    item(key = "collections-shortcut") {
-                        MediaBrowseTab("系列合集", state.collectionsSelected) { onAction(PhoneMediaAction.Collections) }
-                    }
-                }
-            } else {
-                items(state.categories, key = { it.id }) { category ->
-                    MediaBrowseTab(category.label, !state.collectionsSelected && state.selectedCategory == category.id) {
-                        onAction(PhoneMediaAction.Category(category.id))
-                    }
-                }
-                if (state.canSearchCollections) {
-                    item(key = "collections-shortcut-cat") {
-                        MediaBrowseTab("系列合集", state.collectionsSelected) { onAction(PhoneMediaAction.Collections) }
-                    }
-                }
+    val phone = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact
+    val choices = buildList {
+        if (page == PhoneMediaPage.LIBRARIES) {
+            add(BrowseChoice("all", "全部", !state.collectionsSelected && selectedLibrary == null) { onLibrary(null) })
+            if (selectedLibrary != null && shortcuts.none { it.id == selectedLibrary }) {
+                add(BrowseChoice("selected-library", "${byId[selectedLibrary]?.name ?: "当前媒体库"} · 清除",
+                    !state.collectionsSelected) { onLibrary(null) })
             }
-        }
-        if (state.collectionsSelected) {
-            if (state.collectionsSection.entries.isNotEmpty()) {
-                Text(
-                    text = if (state.collectionsSection.hasMore || state.collectionsSection.loading || state.collectionsSection.problem != null)
-                        "已加载 ${state.collectionsSection.entries.size} 个" else "共 ${state.collectionsSection.entries.size} 个合集",
-                    style = PhoneMediaType.secondary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 12.dp),
-                )
+            shortcuts.forEach { library ->
+                add(BrowseChoice("lib/${library.id}", library.name, !state.collectionsSelected && selectedLibrary == library.id) {
+                    onLibrary(library.id)
+                })
             }
         } else {
-            IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },
-                modifier = Modifier.size(48.dp).semantics { contentDescription = if (state.filtersExpanded) "收起影片筛选" else "展开影片筛选" }) {
-                FilewayIcon(Art.drawable.fileway_ic_filter, null, Modifier.size(24.dp),
-                    tint = if (state.filtersExpanded || state.selection.filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            state.categories.forEach { category ->
+                add(BrowseChoice("category/${category.id}", category.label, !state.collectionsSelected && state.selectedCategory == category.id) {
+                    onAction(PhoneMediaAction.Category(category.id))
+                })
             }
+        }
+        if (state.canSearchCollections) {
+            add(BrowseChoice("collections", "系列合集", state.collectionsSelected) { onAction(PhoneMediaAction.Collections) })
+        }
+    }
+    val count = state.collectionsSection.entries.size
+    val countLabel = when {
+        !state.collectionsSelected || count == 0 -> null
+        state.collectionsSection.hasMore || state.collectionsSection.loading || state.collectionsSection.problem != null -> "已加载 $count 个"
+        else -> "共 $count 个合集"
+    }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = if (phone) 6.dp else PhoneMediaSpace.gutterTablet, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (phone) {
+                FilewayPhoneTabs(choices.map { it.label }, choices.indexOfFirst { it.active }, Modifier.weight(1f),
+                    pinned = choices.indexOfFirst { it.key == "collections" }) { choices[it].open() }
+            } else {
+                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(choices, key = { it.key }) { MediaBrowseTab(it.label, it.active, it.open) }
+                }
+            }
+            if (!state.collectionsSelected) {
+                IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = if (state.filtersExpanded) "收起影片筛选" else "展开影片筛选" }) {
+                    FilewayIcon(Art.drawable.fileway_ic_filter, null, Modifier.size(24.dp),
+                        tint = if (state.filtersExpanded || state.selection.filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else if (!phone && countLabel != null) {
+                Text(countLabel, Modifier.padding(end = 12.dp), style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (phone && countLabel != null) {
+            Text(countLabel, Modifier.padding(start = 16.dp, top = 4.dp), style = PhoneMediaType.secondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
+
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -203,6 +205,13 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
         enabled = menu == null && deletion == null && !directory && (selecting || expandedInline),
         onBack = ::leave,
     )
+    fun selectDownloadTab(value: Boolean) {
+        if (completed == value) return
+        completed = value
+        selecting = false
+        selection = emptySet()
+        openedWork = null
+    }
     @Composable
     fun DownloadsSegmentedCapsule() {
         Surface(
@@ -215,12 +224,7 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                     val active = completed == value
                     val count = all.count { it.complete == value }
                     Surface(
-                        onClick = {
-                            completed = value
-                            selecting = false
-                            selection = emptySet()
-                            openedWork = null
-                        },
+                        onClick = { selectDownloadTab(value) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
                         shadowElevation = if (active) 1.dp else 0.dp,
@@ -290,7 +294,17 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                     }
                     IconButton({ directory = true }) { PhoneMediaIcon(R.drawable.media_ic_folder_simple, "下载目录") }
                 }
-                Row(
+                if (windowLayout.isCompact) {
+                    FilewayPhoneTabs(
+                        listOf("下载中 (${all.count { !it.complete }})", "已下载 (${all.count { it.complete }})"),
+                        selected = if (completed) 1 else 0,
+                    ) { selectDownloadTab(it == 1) }
+                    if (all.isNotEmpty()) {
+                        Text("共 $totalWorksCount 部 · ${readableSize(totalCachedBytes)}",
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
+                            style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,

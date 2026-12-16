@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -156,6 +158,7 @@ internal fun PhoneMediaSearchBar(
                             if (query.isEmpty()) {
                                 Text(
                                     placeholder,
+                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     style = PhoneMediaType.body,
                                     color = colors.onSurfaceVariant.copy(alpha = 0.82f),
                                 )
@@ -253,6 +256,7 @@ internal fun PhoneMediaSearch(
             onAction(PhoneMediaAction.SubmitSearch(query))
         }
     }
+    val phone = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact
     val modes = buildList {
         add(MediaSearchMode.WORKS to "作品")
         add(MediaSearchMode.PEOPLE to "人物")
@@ -272,17 +276,21 @@ internal fun PhoneMediaSearch(
                 PhoneMediaSearchBar(
                     query = query,
                     placeholder = when (mode) {
-                        MediaSearchMode.WORKS -> "搜索影视标题、原名或年份"
-                        MediaSearchMode.PEOPLE -> "搜索导演、演员等演职人员"
+                        MediaSearchMode.WORKS -> if (phone) "搜索片名或年份" else "搜索影视标题、原名或年份"
+                        MediaSearchMode.PEOPLE -> if (phone) "搜索导演或演员" else "搜索导演、演员等演职人员"
                         MediaSearchMode.FILES -> "搜索媒体文件名或路径"
-                        MediaSearchMode.COLLECTIONS -> "搜索系列合集名称"
+                        MediaSearchMode.COLLECTIONS -> if (phone) "搜索系列合集" else "搜索系列合集名称"
                     },
                     onQuery = { onAction(PhoneMediaAction.UpdateSearchQuery(it)) },
                     onSubmit = ::submit,
                     onCancel = { onAction(PhoneMediaAction.CloseSearch) },
                     autoFocus = query.isBlank() && !searched,
                 )
-                Surface(
+                if (phone) {
+                    FilewayPhoneTabs(modes.map { it.second }, modes.indexOfFirst { it.first == mode }) {
+                        onAction(PhoneMediaAction.SearchMode(modes[it].first))
+                    }
+                } else Surface(
                     shape = CircleShape,
                     color = if (isLight) colors.surfaceContainerLow else colors.surfaceContainer,
                     border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.65f else 0.40f)),

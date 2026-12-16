@@ -146,11 +146,13 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
                                 )
                                 Spacer(Modifier.weight(1f))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilewayOutlinedButton({ model.openRemotePath(volume.getString("path")) }, Modifier.weight(1f), enabled = !client.busy) {
-                                        Text("打开存储卷", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    FilewayOutlinedButton({ model.openRemotePath(volume.getString("path")) }, Modifier.weight(1f),
+                                        enabled = !client.busy, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+                                        Text("打开存储卷", maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                     }
-                                    FilewayButton({ scan = true }, Modifier.weight(1f), enabled = enabled && state.permissions.download) {
-                                        Text("扫描范围", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    FilewayButton({ scan = true }, Modifier.weight(1f), enabled = enabled && state.permissions.download,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+                                        Text("扫描范围", maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                     }
                                 }
                             }

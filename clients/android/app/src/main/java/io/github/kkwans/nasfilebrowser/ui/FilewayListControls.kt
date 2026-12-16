@@ -46,7 +46,9 @@ import kotlinx.coroutines.delay
             fontFamily = if (monospace) androidx.compose.ui.text.font.FontFamily.Monospace else MaterialTheme.typography.bodyMedium.fontFamily),
         keyboardOptions = keyboardOptions, keyboardActions = KeyboardActions(onSearch = { if (submitEnabled) submit() }, onGo = { if (submitEnabled) submit() }),
         decorationBox = { inner -> Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
+            Box(Modifier.weight(1f)) { if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
             if (status != null) Text(status, Modifier.padding(start = 8.dp).widthIn(max = 72.dp), maxLines = 1,
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -66,6 +68,14 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FilewayPagerTabs(pager: PagerState, labels: List<String>, enabled: Boolean = true, singleLine: Boolean = false) {
     val scope = rememberCoroutineScope()
+    if (labels.isEmpty()) return
+    if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact) {
+        FilewayPhoneTabs(labels, pager.currentPage, Modifier.padding(horizontal = 8.dp), enabled) { index ->
+            scope.launch { pager.animateScrollToPage(index) }
+        }
+        HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cell = maxWidth / labels.size
         PrimaryTabRow(selectedTabIndex = pager.currentPage, containerColor = MaterialTheme.colorScheme.background,

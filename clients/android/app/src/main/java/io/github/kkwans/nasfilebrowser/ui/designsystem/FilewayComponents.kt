@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.designsystem
 
+import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 
@@ -872,7 +874,7 @@ fun FilewayFilterPill(
     }
 }
 
-/** Horizontally scrollable filter pill bar with 16.dp optical alignment and optional trailing slot. */
+/** Phones reserve room for trailing controls. Wider windows use scrollable filter pills. */
 @Composable
 fun <T> FilewayFilterPillBar(
     items: List<FilewayFilterPillItem<T>>,
@@ -888,7 +890,12 @@ fun <T> FilewayFilterPillBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
+        if (LocalFilewayWindowLayout.current.isCompact) {
+            FilewayPhoneTabs(items.map { it.label }, items.indexOfFirst { it.value == selected },
+                Modifier.weight(1f), enabled, filters = true, dots = items.map { it.leadingDotColor }) {
+                onSelect(items[it].value)
+            }
+        } else Row(
             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -928,7 +935,10 @@ fun <T> FilewaySubTabBar(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
+        if (LocalFilewayWindowLayout.current.isCompact) {
+            FilewayPhoneTabs(items.map { it.label }, items.indexOfFirst { it.value == selected },
+                Modifier.padding(horizontal = 8.dp), enabled) { onSelect(items[it].value) }
+        } else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
