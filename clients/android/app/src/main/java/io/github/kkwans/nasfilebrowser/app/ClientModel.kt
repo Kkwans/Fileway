@@ -1709,7 +1709,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     cache.awaitReady()
                     currentCoroutineContext().ensureActive()
                     if (generation != expected || mediaRequest != request || context !== bound) return@launch
-                    val url = bound.api.lease(file.path, file.wirePath, bound.account.key + "/" + remote.identity)
+                    // A cached broker lease independently downloads 2 MiB blocks and
+                    // reads ahead. Media3 already owns the raw video's byte window.
+                    // Keep the authenticated broker but only use its cache for audio.
+                    val video = file.mediaKind() == MediaKind.VIDEO
+                    val url = bound.api.lease(file.path, file.wirePath,
+                        cacheKey = if (video) "" else bound.account.key + "/" + remote.identity)
                     if (generation != expected || mediaRequest != request || context != bound) { cleanup.launch { NativeTransport.call(JSONObject().put("op", "revoke").put("url", url)) }; return@launch }
                     revokeLease(); lease = url
                     val writer = PlaybackWriter(history, bound.api) { snapshot, failure -> viewModelScope.launch {
@@ -1733,8 +1738,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     lastSaved = null
                     mutable.value = mutable.value.copy(selected = file, busy = false, stage = "", progressStatus = null)
                     val restore = decoderRestore?.takeIf { it.remoteIdentity == remote.identity }
-                    val sourceFactory = if (file.mediaKind() == MediaKind.VIDEO)
+                    val sourceFactory = if (video)
                         videoStreamCache.prepare(bound.owner, remote.identity, key, url, -1L, null, 0L, 0L,
+                            verifyRawVersion = true,
                             ready = { generation == expected && mediaRequest == request && context === bound && player.state.value.firstFrameRendered },
                             playbackPosition = { player.state.value.positionMs }) else null
                     if (generation != expected || mediaRequest != request || context !== bound) return@launch

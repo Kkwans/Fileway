@@ -118,7 +118,8 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     private data class Media(val owner: String, val identity: String, val resource: String)
     private data class TransferSample(val reading: Reading, val bytes: Long, val timeMs: Long)
     private class Reading(val serial:Long,val media:Media,val url:String,val prefix:String,val hls:Boolean,@Volatile var size:Long,
-        val offset:Long,val duration:Long,val ready:()->Boolean,val position:()->Long) {
+        val offset:Long,val duration:Long,val ready:()->Boolean,val position:()->Long,
+        val version: PlaybackSourceVersion?) {
         val nativeKey=prefix+"file"
         val seek=AtomicReference<SeekMap?>()
         val opened=AtomicBoolean();val cleaning=AtomicBoolean()
@@ -169,18 +170,20 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     }
 
     suspend fun prepare(owner:String,identity:String,resource:String,url:String,fileBytes:Long,job:String?,offset:Long,duration:Long,
-        ready:()->Boolean,playbackPosition:()->Long):DataSource.Factory {
+        ready:()->Boolean,playbackPosition:()->Long, verifyRawVersion: Boolean = false):DataSource.Factory {
+        val version = if (verifyRawVersion && job == null) PlaybackSourceVersion() else null
         check(!closing&&scope.isActive){"Playback cache is closing"}
         val cache=try{storage()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){
             if(closing||!scope.isActive)throw CancellationException("Playback cache is closing")
             mutable.update{it.copy(error="视频缓存暂不可用，正在直接播放",bytesPerSecond=0,ranges=emptyList())}
-            return DefaultHttpDataSource.Factory()
+            val direct = DefaultHttpDataSource.Factory()
+            return version?.guard(direct) ?: direct
         }
         val number=sequence.incrementAndGet()
         val identitySeed="$owner\u0000$identity\u0000$resource\u0000${job?:"native"}"
         val hash=MessageDigest.getInstance("SHA-256").digest(identitySeed.toByteArray()).joinToString(""){"%02x".format(it)}
         val prefix = if (limits.retention == null) "$hash:${UUID.randomUUID()}:" else "$hash:"
-        val reading=Reading(number,Media(owner,identity,resource),url,prefix,job!=null,fileBytes,offset,duration,ready,playbackPosition)
+        val reading=Reading(number,Media(owner,identity,resource),url,prefix,job!=null,fileBytes,offset,duration,ready,playbackPosition,version)
         reading.cache=cache
         fun meter(counter: AtomicLong) = object:TransferListener {
             override fun onTransferInitializing(source:DataSource,spec:DataSpec,isNetwork:Boolean){}
@@ -189,10 +192,14 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             override fun onTransferEnd(source:DataSource,spec:DataSpec,isNetwork:Boolean){}
         }
         reading.meter=meter(reading.prefetchBytes)
-        reading.foreground=DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(15_000).setTransferListener(meter(reading.networkBytes))
+        val direct = DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(15_000)
+            .setTransferListener(meter(reading.networkBytes))
+        reading.foreground = version?.guard(direct) ?: direct
         fun base(upstream:DataSource.Factory)=CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory{key(reading,it.uri)}
-        val playback=base(reading.foreground).setCacheWriteDataSinkFactory(null)
+        val upstream = if (version == null) reading.foreground else
+            PlaybackRangeSource(reading.foreground, minOf(limits.chunkBytes, 4L * 1024 * 1024))
+        val playback=base(upstream).setCacheWriteDataSinkFactory(null)
             .setCacheReadDataSourceFactory { pinnedFileSource(cache, reading) }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         // Unused candidate factories hold no cache files or lifecycle slot.
@@ -377,8 +384,8 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     private fun startWorker(reading:Reading){
         if (displayed !== reading || pausedMedia == reading.media || !foreground || !prefetchEnabled) return
         val network=CancellableHttpSources(downloading,reading.meter)
-        reading.network=network
-        reading.writing=CacheDataSource.Factory().setCache(reading.cache).setUpstreamDataSourceFactory(network)
+        reading.network = reading.version?.guard(network) ?: network
+        reading.writing=CacheDataSource.Factory().setCache(reading.cache).setUpstreamDataSourceFactory(reading.network)
             .setCacheKeyFactory{key(reading,it.uri)}
             .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(reading.cache).setFragmentSize(limits.fragmentBytes))
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
@@ -389,6 +396,11 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             while(isActive&&foreground&&prefetchEnabled&&displayed===reading&&!reading.ready())delay(100)
             var playlist:HlsMediaPlaylist?=null;var nextPlaylistRefresh=0L;var failures=0
             while(isActive&&displayed===reading&&!reading.retired&&foreground&&prefetchEnabled){
+                if (reading.version?.invalid == true) {
+                    reading.activity = PrefetchActivity.PAUSED
+                    setError(reading, "视频文件已变化，请重新打开")
+                    break
+                }
                 val pending=reading.pendingSeek.get()
                 val position=reading.position().coerceAtLeast(0)
                 if(pending!=null){
@@ -453,6 +465,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     if(!wrote)delay(if(reading.hls)500 else 150)
                 }catch(failure:Exception){
                     ensureActive()
+                    if (reading.version?.invalid == true) continue
                     if(generateSequence<Throwable>(failure){it.cause}.any{it is PlaybackCacheFull}){
                         reading.activity = PrefetchActivity.WINDOW_FULL
                         delay(150);continue
