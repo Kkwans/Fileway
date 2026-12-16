@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,8 +93,15 @@ func TestCatalogSnapshotGlobalOrderingFacetPrivacyAndCursor(t *testing.T) {
 	}
 	response := f.call(t, f.viewer.ID, http.MethodGet, "/api/media-library/v1/catalog/facets?genre=Drama", nil)
 	var facets catalogFacets
+	// Opaque revision tokens may contain "XX" by chance. Check the returned
+	// facet identifiers and labels, not substrings of the random revision.
+	private := func(f catalogFacet) bool {
+		return strings.Contains(strings.ToLower(f.ID), "private") || strings.Contains(f.Label, "Private") ||
+			strings.EqualFold(f.ID, "XX") || strings.EqualFold(f.Label, "XX")
+	}
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &facets) != nil || facets.PageState != "ready" ||
-		!strings.Contains(response.Body.String(), "Comedy") || strings.Contains(response.Body.String(), "Private") || strings.Contains(response.Body.String(), "XX") {
+		!slices.ContainsFunc(facets.Genres, func(f catalogFacet) bool { return f.Label == "Comedy" }) ||
+		slices.ContainsFunc(facets.Genres, private) || slices.ContainsFunc(facets.Countries, private) {
 		t.Fatalf("facet privacy and alternative: %d %s", response.Code, response.Body)
 	}
 	nfo := snapshotPage(t, f, f.viewer.ID, "/api/media-library/v1/catalog/items?identificationSource=nfo&limit=10")
