@@ -169,6 +169,21 @@ class PlaybackStreamCacheTest {
         assertTrue(full(cache).ranges.isEmpty())
     }}
 
+    @Test fun longRewindRetentionCannotBlockForwardReadsWhenTheBudgetIsFull() = runBlocking {
+        fixture(retention = PlaybackCacheRetention(30, 30)) { cache, server, position ->
+            val factory = source(cache, server.url, position)
+            prime(factory, server.url).close()
+            full(cache) { (it.ranges.lastOrNull()?.endMs ?: 0) >= 120 }
+            position.set(64)
+            val advanced = full(cache) { (it.ranges.lastOrNull()?.endMs ?: 0) >= 188 }
+            assertTrue(advanced.io.prefetchBytes > budget)
+            assertTrue(advanced.usedBytes <= budget)
+            prime(factory, server.url, 80L * 1024).close()
+            withTimeout(5000) { cache.state.first { it.io.cacheReadBytes > 0 } }
+            Unit
+        }
+    }
+
     @Test fun fullBudgetWaitsThenPlayedBytesRefillAndSeekReorders()=runBlocking {fixture {cache,server,position->
         val factory=source(cache,server.url,position);prime(factory,server.url).close()
         full(cache){(it.ranges.lastOrNull()?.endMs?:0)>=120}

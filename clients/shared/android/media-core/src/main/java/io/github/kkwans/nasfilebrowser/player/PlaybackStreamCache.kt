@@ -52,10 +52,19 @@ data class PlaybackCacheRetention(val rewindMinutes: Int, val exitMinutes: Int) 
     init { require(rewindMinutes in 0..30 && exitMinutes in 0..43200) }
 }
 
+enum class PrefetchActivity { STARTING, READING, WINDOW_FULL, COMPLETE, SEEKING, STORAGE_LOW, RETRYING, NO_LENGTH, BACKGROUND, PAUSED, DISABLED }
+
+data class PlaybackIo(
+    val foregroundBytes: Long = 0,
+    val prefetchBytes: Long = 0,
+    val cacheReadBytes: Long = 0,
+    val activity: PrefetchActivity = PrefetchActivity.STARTING,
+)
+
 data class PlaybackCacheState(val limitBytes:Long,val usedBytes:Long=0,val bytesPerSecond:Long=0,
     val ranges:List<CachedPlaybackRange> = emptyList(),val error:String?=null,val releasing:Boolean=false,
     val clearing:Boolean=false,val prefetchPaused:Boolean=false,val retention: PlaybackCacheRetention? = null,
-    val prefetchEnabled:Boolean=true)
+    val prefetchEnabled:Boolean=true, val io: PlaybackIo = PlaybackIo())
 
 /** One bounded writer, independent foreground reads, and per-open-generation
  * ownership. Nothing here owns a player, account, subtitle or UI component. */
@@ -115,6 +124,12 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         val opened=AtomicBoolean();val cleaning=AtomicBoolean()
         val disposed=CompletableDeferred<Unit>()
         val networkBytes=AtomicLong()
+        val prefetchBytes=AtomicLong()
+        val cacheReadBytes=AtomicLong()
+        val readCursor=AtomicLong()
+        @Volatile var activity=PrefetchActivity.STARTING
+        fun totalBytes() = networkBytes.get() + prefetchBytes.get()
+        fun io() = PlaybackIo(networkBytes.get(), prefetchBytes.get(), cacheReadBytes.get(), activity)
         val pendingSeek=AtomicReference<Pair<Long,Long>?>()
         var activatedAtMs = 0L
         var retiredAtMs = 0L
@@ -163,18 +178,18 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         val prefix = if (limits.retention == null) "$hash:${UUID.randomUUID()}:" else "$hash:"
         val reading=Reading(number,Media(owner,identity,resource),url,prefix,job!=null,fileBytes,offset,duration,ready,playbackPosition)
         reading.cache=cache
-        val meter=object:TransferListener {
+        fun meter(counter: AtomicLong) = object:TransferListener {
             override fun onTransferInitializing(source:DataSource,spec:DataSpec,isNetwork:Boolean){}
             override fun onTransferStart(source:DataSource,spec:DataSpec,isNetwork:Boolean){}
-            override fun onBytesTransferred(source:DataSource,spec:DataSpec,isNetwork:Boolean,bytes:Int){if(isNetwork)reading.networkBytes.addAndGet(bytes.toLong())}
+            override fun onBytesTransferred(source:DataSource,spec:DataSpec,isNetwork:Boolean,bytes:Int){if(isNetwork)counter.addAndGet(bytes.toLong())}
             override fun onTransferEnd(source:DataSource,spec:DataSpec,isNetwork:Boolean){}
         }
-        reading.meter=meter
-        reading.foreground=DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(15_000).setTransferListener(meter)
+        reading.meter=meter(reading.prefetchBytes)
+        reading.foreground=DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(15_000).setTransferListener(meter(reading.networkBytes))
         fun base(upstream:DataSource.Factory)=CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory{key(reading,it.uri)}
         val playback=base(reading.foreground).setCacheWriteDataSinkFactory(null)
-            .setCacheReadDataSourceFactory { pinnedFileSource(cache) }
+            .setCacheReadDataSourceFactory { pinnedFileSource(cache, reading) }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         // Unused candidate factories hold no cache files or lifecycle slot.
         // Preparing a failing HDR candidate must leave the old source running.
@@ -214,7 +229,14 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 }
                 override fun read(buffer:ByteArray,offset:Int,length:Int):Int {
                     evictor.pin(cache,token,cacheKey,at,maxOf(length.toLong(),limits.readGuardBytes))
-                    try { return requireNotNull(source).read(buffer,offset,length).also{if(it>0)at+=it} }
+                    try {
+                        return requireNotNull(source).read(buffer,offset,length).also {
+                            if (it > 0) {
+                                at += it
+                                if (!reading.hls) reading.readCursor.set(at)
+                            }
+                        }
+                    }
                     finally { evictor.unpin(cache,token) }
                 }
                 override fun getUri()=source?.uri
@@ -230,7 +252,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         }
     }
 
-    private fun pinnedFileSource(cache: Cache): DataSource {
+    private fun pinnedFileSource(cache: Cache, reading: Reading): DataSource {
         val file = FileDataSource()
         val token = Any()
         return object : DataSource by file {
@@ -239,6 +261,9 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 evictor.pinFile(cache, token, checkNotNull(spec.uri.path))
                 return file.open(spec)
             }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                file.read(buffer, offset, length).also { if (it > 0) reading.cacheReadBytes.addAndGet(it.toLong()) }
 
             override fun close() {
                 try { file.close() } finally { evictor.unpinFile(cache, token) }
@@ -257,7 +282,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             lastOpened=reading.serial;displayed=reading
             releaseFence = null
             if (pausedMedia != reading.media) pausedMedia = null
-            mutable.update { it.copy(releasing = false, bytesPerSecond = 0, ranges = emptyList(),
+            mutable.update { it.copy(releasing = false, bytesPerSecond = 0, ranges = emptyList(), io = PlaybackIo(),
                 error = null, prefetchPaused = pausedMedia != null) }
         }
         if(!reading.hls&&reading.size>0)runCatching{
@@ -287,7 +312,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         telemetry = null
                         return@launch
                     }
-                    val sample = TransferSample(reading, reading.networkBytes.get(), SystemClock.elapsedRealtime())
+                    val sample = TransferSample(reading, reading.totalBytes(), SystemClock.elapsedRealtime())
                     val previous = transferSample?.takeIf { it.reading === reading }
                     transferSample = sample
                     val bytes = sample.bytes - (previous?.bytes ?: 0L)
@@ -313,7 +338,17 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 }
                 mutable.update {
                     val updated = it.copy(usedBytes = used, clearing = clearing)
-                    if (displayed === reading) updated.copy(ranges = ranges, bytesPerSecond = speed?.coerceAtLeast(0) ?: it.bytesPerSecond) else updated
+                    if (displayed === reading) {
+                        val io = reading?.io() ?: PlaybackIo()
+                        val activity = when {
+                            !prefetchEnabled -> PrefetchActivity.DISABLED
+                            !foreground -> PrefetchActivity.BACKGROUND
+                            pausedMedia != null -> PrefetchActivity.PAUSED
+                            else -> io.activity
+                        }
+                        updated.copy(ranges = ranges, bytesPerSecond = speed?.coerceAtLeast(0) ?: it.bytesPerSecond,
+                            io = io.copy(activity = activity))
+                    } else updated
                 }
             }
         }
@@ -337,12 +372,13 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 val pending=reading.pendingSeek.get()
                 val position=reading.position().coerceAtLeast(0)
                 if(pending!=null){
+                    reading.activity = PrefetchActivity.SEEKING
                     if(abs(position-pending.first)>1000&&SystemClock.elapsedRealtime()-pending.second<3000){delay(50);continue}
                     reading.pendingSeek.compareAndSet(pending,null)
                 }
                 try{
                     val available=StatFs(root.absolutePath).availableBytes+reading.cache.cacheSpace-limits.reserveFreeBytes
-                    if(available<minimumOperationalBytes){setError(reading,"存储空间不足，预缓冲已暂停");delay(1000);continue}
+                    if(available<minimumOperationalBytes){reading.activity = PrefetchActivity.STORAGE_LOW;setError(reading,"存储空间不足，预缓冲已暂停");delay(1000);continue}
                     val capacity=synchronized(reading.cache) {
                         minOf(mutable.value.limitBytes,available).also { evictor.resize(reading.cache,it) }
                     }
@@ -362,13 +398,16 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     }else{
                         if(reading.size<=0){
                             reading.size=resourceLength(reading,Uri.parse(reading.url))
-                            if(reading.size<=0){setError(reading,"片源长度未知，当前使用播放缓冲");delay(1000);continue}
+                            if(reading.size<=0){reading.activity = PrefetchActivity.NO_LENGTH;setError(reading,"片源长度未知，当前使用播放缓冲");delay(1000);continue}
                             reading.cache.applyContentMetadataMutations(reading.nativeKey,ContentMetadataMutations().also{ContentMetadataMutations.setContentLength(it,reading.size)})
                         }
                         val map=reading.seek.get()?.takeIf{it.isSeekable&&!it.isEstimated}
                         fun byteAt(timeMs: Long): Long = map?.getSeekPoints(timeMs.coerceAtMost(Long.MAX_VALUE / 1000) * 1000)
                             ?.first?.position?.coerceIn(0, reading.size) ?: 0L
-                        val anchor=byteAt(position)
+                        // An estimated index cannot prove time coverage. Use the
+                        // foreground byte cursor for scheduling only, never for ranges.
+                        val anchor = if (map != null) byteAt(position)
+                            else reading.readCursor.get().coerceIn(0, reading.size)
                         val rewindMs = (mutable.value.retention?.rewindMinutes ?: 0) * 60_000L
                         val evictBefore = if (rewindMs == 0L) anchor else {
                             val cutoffMs = position - rewindMs
@@ -378,11 +417,20 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         evictor.nativeWindow(reading.cache,reading.nativeKey,evictBefore,anchor,end)
                         if(end>anchor)prefetch(reading,Uri.parse(reading.url),reading.nativeKey,anchor,end,buffer)else false
                     }
+                    reading.activity = when {
+                        wrote -> PrefetchActivity.READING
+                        !reading.hls && reading.size > 0 && reading.cache.isCached(reading.nativeKey, 0L, reading.size) -> PrefetchActivity.COMPLETE
+                        else -> PrefetchActivity.WINDOW_FULL
+                    }
                     failures=0;setError(reading,null)
                     if(!wrote)delay(if(reading.hls)500 else 150)
                 }catch(failure:Exception){
                     ensureActive()
-                    if(generateSequence<Throwable>(failure){it.cause}.any{it is PlaybackCacheFull}){delay(150);continue}
+                    if(generateSequence<Throwable>(failure){it.cause}.any{it is PlaybackCacheFull}){
+                        reading.activity = PrefetchActivity.WINDOW_FULL
+                        delay(150);continue
+                    }
+                    reading.activity = PrefetchActivity.RETRYING
                     failures++;setError(reading,"预缓冲暂不可用，正在重试")
                     delay(failures.coerceAtMost(5)*500L)
                 }
@@ -401,6 +449,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             if(count==0L)return false
             try{
                 val spec=DataSpec.Builder().setUri(uri).setPosition(position).setLength(count).setFlags(DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build()
+                reading.activity = PrefetchActivity.READING
                 val writer=CacheWriter(reading.writing.createDataSource(),spec,buffer,null)
                 cancelWriter=writer::cancel
                 try{runInterruptible{writer.cache()}}finally{cancelWriter=null}
@@ -595,7 +644,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 stopWorker()
                 evictor.clearUnpinned(cache)
                 val reading = displayed
-                transferSample = reading?.let { TransferSample(it, it.networkBytes.get(), SystemClock.elapsedRealtime()) }
+                transferSample = reading?.let { TransferSample(it, it.totalBytes(), SystemClock.elapsedRealtime()) }
                 refreshTelemetry(cache, reading, 0)
             }
         }
@@ -697,7 +746,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 stopFence = fence
                 displayed = null
                 pausedMedia = null
-                mutable.update { it.copy(bytesPerSecond = 0, ranges = emptyList(), prefetchPaused = false) }
+                mutable.update { it.copy(bytesPerSecond = 0, ranges = emptyList(), prefetchPaused = false, io = PlaybackIo()) }
                 fence to readings.values.toList().also { it.forEach(::retire) }
             }
             stopWorker();current=null

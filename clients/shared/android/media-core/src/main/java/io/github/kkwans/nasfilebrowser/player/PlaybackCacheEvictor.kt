@@ -136,6 +136,13 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
         native?.let{return span.key==it.key&&add(span.position,span.length)<=it.evictBefore}
         return segments[span.key]?.let{it.endMs<=evictBeforeMs}==true
     }
+    // Rewind is best effort. A retained played span must not starve the next
+    // forward write, even when a high bitrate fills the budget in a few seconds.
+    private fun behindPlayhead(span: CacheSpan): Boolean {
+        if (!belongs(span) || span.key in permanent) return false
+        native?.let { return span.key == it.key && add(span.position, span.length) <= it.start }
+        return segments[span.key]?.let { it.endMs <= hlsStartMs } == true
+    }
     private fun abandoned(span:CacheSpan,incomingKey:String?):Boolean {
         if(!belongs(span)||span.key in permanent)return false
         native?.let{return span.key==it.key&&span.position>=it.end}
@@ -148,6 +155,8 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
             val candidate=eligible.filter(::played).minByOrNull{segments[it.key]?.startMs?:it.position}
                 ?:eligible.firstOrNull{!belongs(it)}
                 ?:eligible.filter{abandoned(it,incomingKey)}.maxByOrNull{segments[it.key]?.startMs?:it.position}
+                ?: eligible.takeIf { incomingKey != null }?.filter(::behindPlayhead)
+                    ?.minByOrNull { segments[it.key]?.startMs ?: it.position }
                 // Explicit shrinking (or reduced free disk space) may make the
                 // existing unread window larger than the new budget. Trim its
                 // far end, while preserving active readers and HLS init data.
