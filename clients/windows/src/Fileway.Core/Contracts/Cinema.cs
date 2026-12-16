@@ -1,0 +1,65 @@
+using System.Text.Json.Serialization;
+
+namespace Fileway.Core.Contracts;
+
+public enum CinemaSource { Fileway, UGreen }
+
+/// <summary>Never transfer references across a sign-out, even for the same account.</summary>
+public sealed record CinemaScope(AccountKey Account, Guid SessionId, CinemaSource Source);
+public sealed record CinemaLibrary(CinemaScope Scope, string Id, string Name, string? Role = null, CinemaArtwork? Cover = null,
+    long? ConnectionRevision = null);
+public sealed record CinemaItemRef(CinemaScope Scope, string LibraryId, string ItemId, string Kind,
+    long? EpisodeId = null, long? ConnectionRevision = null);
+public sealed record CinemaArtwork(CinemaScope Scope, string Id)
+{
+    public override string ToString() => "CinemaArtwork (private reference)";
+}
+
+public sealed record CinemaCard(CinemaItemRef Ref, string Title, int? Year, string? Overview,
+    CinemaArtwork? Poster, CinemaArtwork? Backdrop, double? Rating, TimeSpan? Duration,
+    bool CanPlay, string Availability, int? EpisodeCount = null, CinemaVersion? ContinueVersion = null,
+    TimeSpan? Position = null, double? Progress = null, int? SeasonNumber = null, int? EpisodeNumber = null);
+
+public sealed record CinemaPage<T>(IReadOnlyList<T> Items, string? NextCursor = null);
+public sealed record CinemaRow(string Id, string State, CinemaPage<CinemaCard> Page);
+public sealed record CinemaHome(CinemaScope Scope, string State, IReadOnlyList<CinemaLibrary> Libraries,
+    IReadOnlyList<CinemaRow> Rows, bool CanSearch, bool CanManageLibraries);
+public sealed record CinemaSeason(CinemaItemRef Series, string Id, int Number, string Label, string? OrderId = null);
+public sealed record CinemaCredit(string Name, string? Role, CinemaArtwork? Portrait = null);
+public sealed record CinemaDetail(CinemaCard Card, IReadOnlyList<CinemaCredit> Credits,
+    IReadOnlyList<CinemaSeason> Seasons, bool CanDownload, bool CanFavorite, bool CanManage);
+
+/// <summary>Keep the returned instance. The service retains the exact edition and file binding.</summary>
+public sealed record CinemaVersion(CinemaItemRef Item, string Id, string DisplayName, string? SourceLabel,
+    string? Resolution, long? Size, TimeSpan? Duration, bool IsDefault, TimeSpan? Position = null,
+    string Availability = "available", string? EditionName = null);
+
+public interface ICinemaPlayback : IAsyncDisposable
+{
+    CinemaVersion Version { get; }
+    [JsonIgnore] Uri StreamUri { get; }
+    TimeSpan? ResumePosition { get; }
+    bool CanWriteProgress { get; }
+    DateTimeOffset ExpiresAt { get; }
+    DateTimeOffset? RenewAfter { get; }
+    Task RenewAsync(CancellationToken cancellationToken);
+    Task<TimeSpan> ReportAsync(TimeSpan position, TimeSpan? duration, bool ended, CancellationToken cancellationToken);
+}
+
+public sealed record CinemaPlaybackInput(ICinemaPlayback Playback, [property: JsonIgnore] CinemaEpisodeSequence? Queue = null) : PlaybackInput
+{
+    public override string ToString() => "CinemaPlaybackInput (private stream)";
+}
+
+public interface ICinemaService
+{
+    Task<CinemaHome> GetHomeAsync(CinemaScope scope, CancellationToken cancellationToken);
+    Task<CinemaPage<CinemaCard>> GetRowAsync(CinemaScope scope, string rowId, string? cursor, CancellationToken cancellationToken);
+    Task<CinemaPage<CinemaCard>> BrowseAsync(CinemaLibrary library, string? cursor, CancellationToken cancellationToken);
+    Task<CinemaPage<CinemaCard>> SearchAsync(CinemaScope scope, string query, string? cursor, CancellationToken cancellationToken);
+    Task<CinemaDetail> GetDetailAsync(CinemaItemRef item, CancellationToken cancellationToken);
+    Task<CinemaPage<CinemaCard>> GetEpisodesAsync(CinemaSeason season, string? cursor, CancellationToken cancellationToken);
+    Task<CinemaPage<CinemaVersion>> GetVersionsAsync(CinemaItemRef item, string? cursor, CancellationToken cancellationToken);
+    Task<Stream> OpenArtworkAsync(CinemaArtwork artwork, CancellationToken cancellationToken);
+    Task<ICinemaPlayback> OpenPlaybackAsync(CinemaVersion version, bool fromStart, CancellationToken cancellationToken);
+}

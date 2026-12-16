@@ -123,7 +123,8 @@ public sealed record PlaybackSnapshot(
     bool? IsPaused = null,
     PlaybackDownloadState? Download = null,
     double? BufferingPercent = null,
-    RemoteResourceRef? Origin = null)
+    RemoteResourceRef? Origin = null,
+    CinemaSource? CinemaSource = null)
 {
     public override string ToString() => "PlaybackSnapshot (private media details redacted)";
 }
