@@ -79,7 +79,7 @@ public sealed partial class AboutContent : UserControl, IDisposable
         await Launcher.LaunchUriAsync(new Uri("https://github.com/Kkwans/Fileway"));
 
     private async void OpenLicense_Click(object sender, RoutedEventArgs e) =>
-        await Launcher.LaunchUriAsync(new Uri("https://github.com/Kkwans/Fileway/blob/codex/windows-native-client/clients/windows/LICENSE"));
+        await Launcher.LaunchUriAsync(new Uri("https://github.com/Kkwans/Fileway/blob/main/clients/windows/LICENSE"));
 
     private void Close_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
 }
