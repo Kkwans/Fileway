@@ -14,6 +14,132 @@ public sealed class BrowserPreferencesStoreTests
         BrowserIconSize.ExtraLarge, BrowserFileTypeFilter.Config, FileSortField.Modified, true);
 
     [Fact]
+    public void MultiSelectionIsAnImmutableValueAndTheLegacySetterResetsIt()
+    {
+        BrowserFileTypeFilter[] input = [BrowserFileTypeFilter.Config, BrowserFileTypeFilter.Image, BrowserFileTypeFilter.Config];
+        var selected = Chosen.WithTypeFilters(input);
+        input[0] = BrowserFileTypeFilter.Video;
+        Assert.Equal([BrowserFileTypeFilter.Image, BrowserFileTypeFilter.Config], selected.TypeFilters);
+        Assert.Equal(BrowserFileTypeFilter.Image, selected.TypeFilter);
+        Assert.Equal(Chosen.WithTypeFilters([BrowserFileTypeFilter.Image, BrowserFileTypeFilter.Config]), selected);
+        Assert.Equal(Chosen, selected with { TypeFilter = BrowserFileTypeFilter.Config });
+        Assert.Equal(Chosen with { TypeFilter = BrowserFileTypeFilter.All }, selected.WithTypeFilters([]));
+        Assert.Empty(selected.WithTypeFilters([BrowserFileTypeFilter.All, BrowserFileTypeFilter.Image]).TypeFilters);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Chosen.WithTypeFilters([(BrowserFileTypeFilter)99]));
+        Assert.Equal(BrowserViewMode.Details, new BrowserPreferences().ViewMode);
+    }
+
+    [Fact]
+    public async Task ExistingScalarRowsKeepTheirSchemaAndLegacyWritesInvalidateOnlyTheirOwnSet()
+    {
+        using var directory = new StorageTestDirectory();
+        var store = new SqliteProfileStore(directory.DatabasePath);
+        var saved = SavedProfile();
+        await store.SaveAsync(saved, Token);
+        await store.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory, Chosen, Token);
+        using var database = OpenDatabase(directory.DatabasePath);
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT sql FROM sqlite_schema WHERE name='browser_preferences'";
+        var schema = command.ExecuteScalar();
+        command.CommandText = "SELECT count(*) FROM sqlite_schema WHERE name='browser_type_filter_sets'";
+        Assert.Equal(0L, command.ExecuteScalar());
+        var fresh = new SqliteProfileStore(directory.DatabasePath);
+        var legacy = await fresh.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token);
+        Assert.Equal(BrowserFileTypeFilter.Config, Assert.Single(legacy!.TypeFilters));
+        Assert.Equal(0L, command.ExecuteScalar());
+
+        var multiple = Chosen.WithTypeFilters([BrowserFileTypeFilter.Pdf, BrowserFileTypeFilter.Video]);
+        await fresh.SaveBrowserPreferencesAsync(saved.Account, SecondDirectory, multiple, Token);
+        Assert.Equal(1L, command.ExecuteScalar());
+        Assert.Equal(Chosen, await store.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token));
+        await store.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory, multiple, Token);
+        command.CommandText = "PRAGMA user_version";
+        Assert.Equal(9L, command.ExecuteScalar());
+        command.CommandText = "SELECT sql FROM sqlite_schema WHERE name='browser_preferences'";
+        Assert.Equal(schema, command.ExecuteScalar());
+        command.CommandText = "SELECT type_filter FROM browser_preferences WHERE directory_identity=$directory";
+        command.Parameters.AddWithValue("$directory", FirstDirectory);
+        Assert.Equal((long)BrowserFileTypeFilter.Video, command.ExecuteScalar());
+
+        // A downgraded writer only updates the legacy scalar, including a same-value selection.
+        command.CommandText = "UPDATE browser_preferences SET type_filter=$value WHERE directory_identity=$directory";
+        var filter = command.Parameters.AddWithValue("$value", (int)BrowserFileTypeFilter.Video);
+        Assert.Equal(1, command.ExecuteNonQuery());
+        var upgraded = new SqliteProfileStore(directory.DatabasePath);
+        Assert.Equal(Chosen with { TypeFilter = BrowserFileTypeFilter.Video },
+            await upgraded.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token));
+        await upgraded.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory, multiple, Token);
+        filter.Value = (int)BrowserFileTypeFilter.All;
+        Assert.Equal(1, command.ExecuteNonQuery());
+        Assert.Empty((await upgraded.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token))!.TypeFilters);
+        Assert.Equal(multiple, await upgraded.ReadBrowserPreferencesAsync(saved.Account, SecondDirectory, Token));
+        Assert.Empty(Directory.GetFiles(directory.DirectoryPath, "*.backup"));
+    }
+
+    [Fact]
+    public async Task EverySelectionRoundTripsAcrossStoreInstancesIncludingClearAndReplacement()
+    {
+        using var directory = new StorageTestDirectory();
+        var writer = new SqliteProfileStore(directory.DatabasePath);
+        var reader = new SqliteProfileStore(directory.DatabasePath);
+        var saved = SavedProfile();
+        await writer.SaveAsync(saved, Token);
+        var types = Enum.GetValues<BrowserFileTypeFilter>().Except([BrowserFileTypeFilter.All]).ToArray();
+        for (int mask = (1 << types.Length) - 1; mask >= 0; --mask)
+        {
+            var selected = types.Where((_, index) => (mask & (1 << index)) != 0).ToArray();
+            var value = Chosen.WithTypeFilters(selected) with { Descending = mask % 2 == 0 };
+            await writer.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory.ToLowerInvariant(), value, Token);
+            var result = Assert.IsType<BrowserPreferences>(await reader.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token));
+            Assert.Equal(value, result);
+            Assert.Equal(selected, result.TypeFilters);
+        }
+        using var database = OpenDatabase(directory.DatabasePath);
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM browser_type_filter_sets";
+        Assert.Equal(0L, command.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task MultiSelectionIsTransactionalAndForgetCascadesForTheExactAccount()
+    {
+        using var directory = new StorageTestDirectory();
+        var store = new SqliteProfileStore(directory.DatabasePath);
+        var saved = SavedProfile();
+        var other = saved with { ServerUserId = "8" };
+        await store.SaveAsync(saved, Token);
+        var original = Chosen.WithTypeFilters([BrowserFileTypeFilter.Config, BrowserFileTypeFilter.Code]);
+        var replacement = Chosen.WithTypeFilters([BrowserFileTypeFilter.Audio, BrowserFileTypeFilter.Video]);
+        await store.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory, original, Token);
+        using var database = OpenDatabase(directory.DatabasePath);
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_extension BEFORE INSERT ON browser_type_filter_sets
+            BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+            """;
+        command.ExecuteNonQuery();
+        var failure = await Assert.ThrowsAsync<FilewayException>(() =>
+            store.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory, replacement, Token));
+        Assert.Equal(ErrorCode.LocalStorageUnavailable, failure.Error.Code);
+        Assert.Equal(original, await store.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token));
+        command.CommandText = "DROP TRIGGER fail_extension";
+        command.ExecuteNonQuery();
+        await store.BeginLogoutAsync(saved.Account, Token);
+        await Assert.ThrowsAsync<FilewayException>(() => store.SaveBrowserPreferencesAsync(saved.Account, FirstDirectory, replacement, Token));
+        await store.CompleteLogoutAsync(saved.Account, Token);
+        await store.SaveAsync(other, Token);
+        await store.SaveBrowserPreferencesAsync(other.Account, FirstDirectory, replacement, Token);
+        Assert.Equal(original, await store.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token));
+        await store.ForgetAsync(saved.Account, Token);
+        Assert.Null(await store.ReadBrowserPreferencesAsync(saved.Account, FirstDirectory, Token));
+        Assert.Equal(replacement, await store.ReadBrowserPreferencesAsync(other.Account, FirstDirectory, Token));
+        command.CommandText = "SELECT count(*) FROM browser_type_filter_sets";
+        Assert.Equal(1L, command.ExecuteScalar());
+        command.CommandText = "PRAGMA foreign_key_check";
+        Assert.Null(command.ExecuteScalar());
+    }
+
+    [Fact]
     public async Task PreferencesSurviveReopenWithCanonicalHexAndNoSensitiveColumns()
     {
         using var directory = new StorageTestDirectory();
