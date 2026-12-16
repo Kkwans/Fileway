@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -413,15 +414,26 @@ type catalogEpisodeProgress struct {
 	updatedAt int64
 }
 
-func (v *catalogView) episodeProgress(ctx context.Context, library *medialibrary.Library, episodeID string) (*catalogEpisodeProgress, error) {
+// Record the entire bounded candidate set, including empty lists and newer
+// editions that could not be opened. Rechecking just the displayed checkpoint
+// would miss a concurrent seek on another version.
+type episodeWatchRead struct {
+	itemID     string
+	limit      int
+	candidates []medialibrary.ContinueCandidate
+}
+
+func (v *catalogView) episodeProgress(ctx context.Context, library *medialibrary.Library, episodeID string, read *episodeWatchRead) (*catalogEpisodeProgress, error) {
 	remaining := v.budget.remaining - catalogContinuationReserve
 	if remaining <= 0 {
 		return nil, nil
 	}
-	candidates, err := v.d.store.MediaLibrary.ListRecentItemWatchCandidates(ctx, v.d.user.ID, library.ID, episodeID, min(20, remaining))
+	read.itemID, read.limit = episodeID, min(20, remaining)
+	candidates, err := v.d.store.MediaLibrary.ListRecentItemWatchCandidates(ctx, v.d.user.ID, library.ID, episodeID, read.limit)
 	if err != nil {
 		return nil, err
 	}
+	read.candidates = candidates
 	for _, candidate := range candidates {
 		if v.budget.remaining <= catalogContinuationReserve {
 			return nil, nil
@@ -472,6 +484,62 @@ func (v *catalogView) episodeProgress(ctx context.Context, library *medialibrary
 		}
 	}
 	return nil, nil
+}
+
+// The catalog revision is database-wide, including scan checkpoints. On the
+// first page only, distinguish those writes from changes to this viewer's
+// episode evidence. Keep all ordinary source, ordering and scope checks.
+func (v *catalogView) verifyEpisodeReads(ctx context.Context, libraryID, seriesID string, cursor catalogCursor,
+	cards []catalogCard, reads []episodeWatchRead, continuation bool) error {
+	err := v.verifyQueryRevision(ctx)
+	if !errors.Is(err, errCatalogCursorStale) || continuation {
+		return err
+	}
+	store, viewer := v.d.store.MediaLibrary, v.d.user.ID
+	revision, err := store.CatalogReadRevision(ctx)
+	if err != nil {
+		return err
+	}
+	if err := verifyCatalogCards(ctx, v.d, cards); err != nil {
+		return err
+	}
+	if err := verifyStructureOrder(ctx, v.d, libraryID, seriesID, cursor); err != nil {
+		return err
+	}
+	for _, card := range cards {
+		state, err := store.GetUserState(ctx, viewer, libraryID, card.Ref.ItemID)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(state, card.UserState) {
+			return errCatalogCursorStale
+		}
+	}
+	for _, read := range reads {
+		current, err := store.ListRecentItemWatchCandidates(ctx, viewer, libraryID, read.itemID, read.limit)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, read.candidates) {
+			return errCatalogCursorStale
+		}
+	}
+	for _, proof := range v.watchProofs {
+		a := proof.access
+		mapping, err := store.GetStructureFileMapping(ctx, viewer, libraryID, a.ItemID, a.VariantID, a.BindingID, a.Binding.ProofEpoch)
+		if err != nil || mapping.Role != "single" || mapping.SourceFileID != a.SourceFileID ||
+			len(mapping.CoveredEpisodeIDs) != 1 || mapping.CoveredEpisodeIDs[0] != a.ItemID {
+			return errCatalogCursorStale
+		}
+	}
+	current, err := store.CatalogReadRevision(ctx)
+	if err != nil {
+		return err
+	}
+	if current != revision {
+		return errCatalogCursorStale
+	}
+	return nil
 }
 
 var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -545,6 +613,7 @@ var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter,
 	if err != nil {
 		return catalogError(w, err)
 	}
+	var reads []episodeWatchRead
 	for complete && visible {
 		if view.budget.remaining <= 0 {
 			page.PageState = "partial"
@@ -616,9 +685,13 @@ var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter,
 				page.HasMore = true
 				break
 			}
-			checkpoint, err := view.episodeProgress(r.Context(), library, position.EpisodeID)
+			var read episodeWatchRead
+			checkpoint, err := view.episodeProgress(r.Context(), library, position.EpisodeID, &read)
 			if err != nil {
 				return catalogError(w, err)
+			}
+			if read.limit > 0 {
+				reads = append(reads, read)
 			}
 			var progress *float64
 			var progressUpdatedAt *int64
@@ -648,7 +721,7 @@ var mediaCatalogEpisodesHandler = catalogLibraryRead(func(w http.ResponseWriter,
 	if err = view.revalidateSources(r.Context()); err != nil {
 		return catalogError(w, err)
 	}
-	if err = view.verifyQueryRevision(r.Context()); err != nil {
+	if err = view.verifyEpisodeReads(r.Context(), library.ID, seriesID, cursor, cards, reads, r.URL.Query().Get("cursor") != ""); err != nil {
 		return catalogError(w, err)
 	}
 	page.Revision = catalogPublicRevision(d, snapshot, query, struct {

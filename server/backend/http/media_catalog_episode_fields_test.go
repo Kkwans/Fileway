@@ -3,6 +3,7 @@ package fbhttp
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -91,7 +92,37 @@ func TestCatalogEpisodeOverviewAndWatchProgress(t *testing.T) {
 	}
 	duration := int64(100_000)
 	record(episodes[0], versions[0], medialibrary.WatchEvent{Sequence: 1, PositionMs: 25_000, DurationMs: &duration})
+	// A background write unrelated to this episode must not invalidate a
+	// fresh page. The same write still fences a continuation, and a newer
+	// checkpoint on a different edition must invalidate either projection.
+	initialRevision, err := f.store.CatalogReadRevision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := f.store.ListRecentItemWatchCandidates(t.Context(), f.viewer.ID, library.ID, episodes[0].EpisodeID, 20)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("initial candidates: %d %v", len(candidates), err)
+	}
+	view := newCatalogView(&data{store: f.h.storage, user: f.viewer})
+	view.queryRevision = &initialRevision
+	check := func(continuation bool) error {
+		return view.verifyEpisodeReads(t.Context(), library.ID, series.Items[0].ID, catalogCursor{}, nil,
+			[]episodeWatchRead{{itemID: episodes[0].EpisodeID, limit: 20, candidates: candidates}}, continuation)
+	}
+	favorite := true
+	if _, err := f.store.SetUserState(t.Context(), f.owner.ID, library.ID, episodes[1].EpisodeID, 0, "unrelated-change", medialibrary.UserStatePatch{Favorite: &favorite}); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(true); !errors.Is(err, errCatalogCursorStale) {
+		t.Fatalf("stale continuation accepted: %v", err)
+	}
+	if err := check(false); err != nil {
+		t.Fatalf("fresh page rejected for unrelated write: %v", err)
+	}
 	record(episodes[0], versions[1], medialibrary.WatchEvent{Sequence: 1, PositionMs: 70_000, DurationMs: &duration})
+	if err := check(false); !errors.Is(err, errCatalogCursorStale) {
+		t.Fatalf("new edition checkpoint ignored: %v", err)
+	}
 	// Control only the fixture's timestamps so the expected newest version is deterministic.
 	if err = f.store.WithTx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE user_watch_progress SET updated_at=CASE WHEN variant_id=? THEN 10 ELSE 20 END WHERE user_id=? AND library_id=? AND item_id=?`, versions[0].VariantID, f.viewer.ID, library.ID, episodes[0].EpisodeID)
