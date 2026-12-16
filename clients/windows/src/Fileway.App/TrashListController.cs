@@ -3,6 +3,13 @@ using Fileway.Core.Contracts;
 
 namespace Fileway.App;
 
+internal enum TrashFilter { All, Available, Working, Failed, Unresolved }
+internal enum RestoreStatus { Restored, Skipped, Conflict, Failed, Unknown, NotSent }
+internal sealed record RestoreEntry(TrashItem Item, RestoreStatus Status, string Detail)
+{
+    public override string ToString() => Status.ToString();
+}
+
 /// <summary>
 /// Own-account trash and durable restore evidence. A retired provider keeps the single
 /// restore/reconciliation slot until it settles; observation never replays a restore.
@@ -118,6 +125,81 @@ internal sealed class TrashListController : IDisposable
     {
         ArgumentNullException.ThrowIfNull(item);
         lock (_gate) return CanRestoreCore(item, conflict);
+    }
+
+    internal TrashItem[] Filter(string query, TrashFilter filter)
+    {
+        string text = query.Trim();
+        lock (_gate)
+        {
+            return _items.Where(item => item.DisplayPath.Contains(text, StringComparison.OrdinalIgnoreCase) && (filter switch
+            {
+                TrashFilter.Available => item.Status == "available" && !_unknownRestores.ContainsKey(item.Reference),
+                TrashFilter.Working => item.Status is "pending" or "restoring" || item.SizeState == "calculating",
+                TrashFilter.Failed => item.Status == "failed" || item.SizeState == "failed",
+                TrashFilter.Unresolved => _unknownRestores.ContainsKey(item.Reference),
+                _ => true,
+            })).ToArray();
+        }
+    }
+
+    internal bool NeedsVerification(TrashItem item)
+    {
+        lock (_gate) return _unknownRestores.ContainsKey(item.Reference);
+    }
+
+    internal async Task<IReadOnlyList<RestoreEntry>> RestoreBatchAsync(IReadOnlyList<TrashItem> selected,
+        FileConflictPolicy conflict, CancellationToken cancellationToken = default)
+    {
+        var frozen = selected.ToArray();
+        var results = new List<RestoreEntry>(frozen.Length);
+        long generation, view;
+        lock (_gate)
+        {
+            generation = _generation;
+            view = _viewGeneration;
+            if (frozen.Select(item => item.Reference).Distinct().Count() != frozen.Length ||
+                conflict == FileConflictPolicy.Replace &&
+                frozen.Select(item => item.DisplayPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != frozen.Length ||
+                frozen.Any(item => !CanRestoreCore(item, conflict)))
+                return frozen.Select(item => new RestoreEntry(item, RestoreStatus.NotSent, "选择或权限已变化，请重新核对")).ToArray();
+        }
+
+        // Use the single-item journal check for every request. An item confirmed in
+        // this loop cannot be selected for a later dispatch after a session change.
+        bool stopped = false;
+        foreach (var item in frozen)
+        {
+            if (stopped || cancellationToken.IsCancellationRequested || generation != Generation || view != ViewGeneration)
+            {
+                results.Add(new(item, RestoreStatus.NotSent, "未提交"));
+                continue;
+            }
+            var result = await RestoreAsync(item, conflict, cancellationToken).ConfigureAwait(false);
+            RestoreStatus status = result switch
+            {
+                null => RestoreStatus.NotSent,
+                { Outcome: OperationOutcome.OutcomeUnknown } => RestoreStatus.Unknown,
+                { Outcome: OperationOutcome.Confirmed, Skipped: true } => RestoreStatus.Skipped,
+                { Outcome: OperationOutcome.Confirmed } => RestoreStatus.Restored,
+                { Error.Code: ErrorCode.Conflict } => RestoreStatus.Conflict,
+                _ => RestoreStatus.Failed,
+            };
+            var detail = status switch
+            {
+                RestoreStatus.Restored => "已恢复到 " + result!.RestoredDisplayPath,
+                RestoreStatus.Skipped => "同名，已跳过",
+                RestoreStatus.Conflict => "原位置存在同名项目",
+                RestoreStatus.Unknown => "结果待核实，请勿重复提交",
+                RestoreStatus.Failed => SafeError(result?.Error, "恢复失败，请刷新核对"),
+                _ => "未通过提交前核验，未提交",
+            };
+            if (result?.Receipt is { AckPersisted: false }) detail += "（本地确认记录未保存）";
+            results.Add(new(item, status, detail));
+            stopped = status is RestoreStatus.Unknown or RestoreStatus.NotSent || result?.Receipt is { AckPersisted: false }
+                || result?.Error?.Code is ErrorCode.AuthenticationExpired or ErrorCode.PermissionDenied or ErrorCode.CredentialsUnavailable;
+        }
+        return results;
     }
 
     internal bool CanDelete(TrashItem item)

@@ -14,7 +14,7 @@ namespace Fileway.App.Controls.Trash;
 public sealed partial class TrashControl : UserControl, IDisposable
 {
     private readonly TrashListController _controller = new();
-    private readonly ObservableCollection<TrashRow> _rows = [];
+    private TrashRow[] _rows = [];
     private readonly ObservableCollection<TrashOperationRow> _unknown = [];
     private ContentDialog? _dialog;
     private ITrashService? _trash;
@@ -26,7 +26,8 @@ public sealed partial class TrashControl : UserControl, IDisposable
     private (string Title, string Detail, InfoBarSeverity Severity, string? Path)? _feedback;
     public event EventHandler? CloseRequested;
     public bool HasOpenDialog => _dialog is not null;
-    private bool Busy => _deleting || _controller.IsLoading || _controller.IsRestoring || _controller.IsReconciling || HasOpenDialog;
+    private bool _batchRestoring;
+    private bool Busy => _deleting || _batchRestoring || _controller.IsLoading || _controller.IsRestoring || _controller.IsReconciling || HasOpenDialog;
     private const FileConflictPolicy Conflict = FileConflictPolicy.Fail;
 
     public TrashControl()
@@ -42,7 +43,17 @@ public sealed partial class TrashControl : UserControl, IDisposable
         if (_disposed) return;
         var before = _controller.Generation; _session = session; _trash = trash;
         _controller.SetContext(trash, history, session);
-        if (before != _controller.Generation) { Retire(); _feedback = null; Render(); }
+        if (before != _controller.Generation)
+        {
+            Retire();
+            _rendering = true;
+            Records.SelectedItems.Clear();
+            Search.Text = "";
+            Filter.SelectedIndex = 0;
+            _rendering = false;
+            _feedback = null;
+            Render();
+        }
         else Render(synchronize: false);
     }
     public async Task RefreshAsync()
@@ -81,20 +92,13 @@ public sealed partial class TrashControl : UserControl, IDisposable
         {
             if (synchronize)
             {
-                var selected = (Records.SelectedItem as TrashRow)?.Item.Reference;
-                var known = _rows.ToDictionary(row => row.Item.Reference);
-                var items = _controller.Items;
-                for (var i = _rows.Count - 1; i >= 0; --i)
-                    if (!items.Any(item => ReferenceEquals(item, _rows[i].Item))) _rows.RemoveAt(i);
-                for (var i = 0; i < items.Count; ++i)
-                {
-                    var item = items[i];
-                    var row = known.GetValueOrDefault(item.Reference);
-                    if (row is null || !ReferenceEquals(row.Item, item)) row = new(item);
-                    if (!_rows.Contains(row)) _rows.Insert(i, row);
-                    else if (_rows.IndexOf(row) != i) _rows.Move(_rows.IndexOf(row), i);
-                }
-                Records.SelectedItem = _rows.FirstOrDefault(row => row.Item.Reference == selected);
+                var selected = Records.SelectedItems.Cast<TrashRow>().Select(row => row.Item.Reference).ToHashSet();
+                var visible = _controller.Filter(Search.Text, (TrashFilter)Filter.SelectedIndex);
+                _rows = visible.Select(item => new TrashRow(item) { NeedsVerification = _controller.NeedsVerification(item) }).ToArray();
+                Records.ItemsSource = _rows;
+                if (selected.Count > 0)
+                    foreach (var row in _rows)
+                        if (selected.Contains(row.Item.Reference)) Records.SelectedItems.Add(row);
                 var operation = (UnknownRecords.SelectedItem as TrashOperationRow)?.Record.Intent.Reference;
                 _unknown.Clear();
                 foreach (var record in _controller.UnresolvedOperations) _unknown.Add(new(record));
@@ -102,7 +106,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
             }
             var readError = _controller.ReadError;
             var error = _controller.Error;
-            if (_rows.Count == 0 && readError == error) error = null;
+            if (_rows.Length == 0 && readError == error) error = null;
             error ??= _controller.OperationsError;
             var status = _feedback ?? (Title: error is null ? "" : "回收站需要处理", Detail: error ?? "",
                 Severity: InfoBarSeverity.Warning, Path: (string?)null);
@@ -117,19 +121,32 @@ public sealed partial class TrashControl : UserControl, IDisposable
                 RestoredPathBlock.Visibility = status.Path is null ? Visibility.Collapsed : Visibility.Visible;
                 Notice.IsOpen = status.Title.Length > 0;
             }
-            EmptyHost.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            HeaderRow.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            EmptyHost.Visibility = _rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            HeaderRow.Visibility = _rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             EmptyHost.Title = _controller.IsLoading ? "正在读取回收站…" : _session is null ? "连接后查看回收站"
                 : readError is not null ? "无法读取回收站" : _controller.HasLoadedItems ? "暂无回收站项目" : "尚未读取回收站";
             EmptyHost.Description = readError ?? (_controller.HasLoadedItems && !_controller.IsLoading
                 ? "删除的文件和文件夹会先出现在这里，可在彻底删除前恢复。" : "");
+            if (_rows.Length == 0 && _controller.Items.Count != 0 && readError is null && !_controller.IsLoading)
+            {
+                EmptyHost.Title = "没有匹配的项目";
+                EmptyHost.Description = "请更换关键词或选择全部状态。";
+            }
             BusyRing.IsActive = Busy;
             RefreshButton.IsEnabled = _session is not null && !Busy;
             ReadRetryButton.Visibility = _session is not null && !_controller.IsLoading &&
                 (readError is not null || !_controller.HasLoadedItems) ? Visibility.Visible : Visibility.Collapsed;
             ReadRetryButton.IsEnabled = RefreshButton.IsEnabled;
-            RestoreButton.IsEnabled = !Busy && Records.SelectedItem is TrashRow selectedRow && _controller.CanRestore(selectedRow.Item, Conflict);
-            PermanentDeleteButton.IsEnabled = !Busy && Records.SelectedItem is TrashRow deleteRow && _controller.CanDelete(deleteRow.Item);
+            int count = Records.SelectedItems.Count;
+            SelectionSummary.Text = count == 0 ? $"名称 · {_rows.Length} 项" : $"已选 {count} / {_rows.Length} 项";
+            Search.IsEnabled = Filter.IsEnabled = Records.IsEnabled = !Busy;
+            SelectVisible.IsEnabled = !Busy && _rows.Length > 0;
+            bool all = count != 0 && count == _rows.Length;
+            SelectVisible.Content = all ? "取消全选" : "全选";
+            ToolTipService.SetToolTip(SelectVisible, all ? "取消所有已选项目" : "选择所有筛选结果");
+            RestoreButton.IsEnabled = !Busy && Records.SelectedItems.Cast<TrashRow>().Any(row => _controller.CanRestore(row.Item, Conflict));
+            PermanentDeleteButton.IsEnabled = !Busy && count == 1 && Records.SelectedItem is TrashRow deleteRow && _controller.CanDelete(deleteRow.Item);
+            ToolTipService.SetToolTip(PermanentDeleteButton, count > 1 ? "永久删除仅支持单项确认" : "永久删除所选项目 (Delete)");
             ReconcileButton.IsEnabled = !Busy && UnknownRecords.SelectedItem is TrashOperationRow selectedOperation && _controller.CanReconcile(selectedOperation.Record);
             PendingPanel.Visibility = _unknown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -137,6 +154,11 @@ public sealed partial class TrashControl : UserControl, IDisposable
     }
     private async void Restore_Click(object sender, RoutedEventArgs args)
     {
+        if (!_disposed && !Busy && Records.SelectedItems.Count > 1)
+        {
+            await RestoreSelectionAsync(Records.SelectedItems.Cast<TrashRow>().ToArray());
+            return;
+        }
         if (_disposed || Busy || Records.SelectedItem is not TrashRow row || _session is not { } session || !_controller.CanRestore(row.Item, Conflict)) return;
         _detailsPopup?.Dispose(); _detailsPopup = null;
         var epoch = _epoch; var generation = _controller.Generation;
@@ -247,7 +269,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
         DependencyObject? source = args.OriginalSource as DependencyObject;
         while (source is not null && source is not ListViewItem && source != Records) source = VisualTreeHelper.GetParent(source);
         if (source is not ListViewItem { Content: TrashRow row }) return;
-        Records.SelectedItem = row;
+        if (!Records.SelectedItems.Contains(row)) SelectOnly(row);
         var menu = new MenuFlyout();
         Fileway.App.Controls.SurfaceStyles.Attach(menu);
         void Add(string text, string icon, Action action, bool enabled)
@@ -255,13 +277,24 @@ public sealed partial class TrashControl : UserControl, IDisposable
             var item = new MenuFlyoutItem { Text = text, Icon = Fileway.App.Controls.LucideIcon.Action(icon), IsEnabled = enabled };
             item.Click += (_, _) => action(); menu.Items.Add(item);
         }
-        Add("恢复", "arrow-counter-clockwise", () => Restore_Click(this, new()), !Busy && _controller.CanRestore(row.Item, Conflict));
-        Add("永久删除…", "trash", () => DeleteRow(row), !Busy && _controller.CanDelete(row.Item));
+        Add(Records.SelectedItems.Count > 1 ? $"恢复所选 {Records.SelectedItems.Count} 项…" : "恢复",
+            "arrow-counter-clockwise", () => Restore_Click(this, new()), RestoreButton.IsEnabled);
+        Add("永久删除…", "trash", () => DeleteRow(row), PermanentDeleteButton.IsEnabled);
         Add("查看详情", "info", () => ShowDetails(row), !Busy);
         args.Handled = true; menu.ShowAt(Records, new FlyoutShowOptions { Position = args.GetPosition(Records) });
     }
     private void Records_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
-    { if (!Busy && Records.SelectedItem is TrashRow row) { args.Handled = true; ShowDetails(row); } }
+    {
+        DependencyObject? source = args.OriginalSource as DependencyObject;
+        while (source is not null && source is not ListViewItem && source != Records) source = VisualTreeHelper.GetParent(source);
+        if (!Busy && source is ListViewItem { Content: TrashRow row }) { args.Handled = true; ShowDetails(row); }
+    }
+
+    private void SelectOnly(TrashRow row)
+    {
+        Records.SelectedItems.Clear();
+        if (_rows.Contains(row)) Records.SelectedItems.Add(row);
+    }
 
     private void ShowDetails(TrashRow row)
     {
@@ -310,7 +343,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var restore = new Button { Content = new Fileway.App.Controls.LucideIcon { IconName = "arrow-counter-clockwise", Width = 20, Height = 20 }, IsEnabled = _controller.CanRestore(row.Item, Conflict), Style = Application.Current.Resources["FwIconButtonStyle"] as Style, Width = 36, Height = 36, Padding = new Thickness(0) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(restore, "恢复项目");
-        ToolTipService.SetToolTip(restore,"恢复"); restore.Click += (_, _) => { _detailsPopup?.Dispose(); Records.SelectedItem = row; Restore_Click(this,new()); };
+        ToolTipService.SetToolTip(restore,"恢复"); restore.Click += (_, _) => { _detailsPopup?.Dispose(); SelectOnly(row); Restore_Click(this,new()); };
         var delete = new Button { Content = new Fileway.App.Controls.LucideIcon { IconName = "trash", Width = 20, Height = 20 }, IsEnabled = _controller.CanDelete(row.Item), Style = Application.Current.Resources["FwIconButtonStyle"] as Style, Width = 36, Height = 36, Padding = new Thickness(0) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(delete, "永久删除项目");
         ToolTipService.SetToolTip(delete,"永久删除"); delete.Click += (_, _) => { _detailsPopup?.Dispose(); DeleteRow(row); };
@@ -358,10 +391,10 @@ public sealed partial class TrashControl : UserControl, IDisposable
     }
     private void Retire() { ++_epoch; StatusToast.IsOpen = false; _detailsPopup?.Dispose(); _detailsPopup = null; var dialog = _dialog; _dialog = null; try { dialog?.Hide(); } catch (Exception) { } }
     public void SuspendView() { if (_disposed) return; Retire(); _controller.SuspendView(); }
-    public void Dispose() { if (_disposed) return; Retire(); FloatingNotice.Detach(Notice); FloatingNotice.Detach(StatusToast); _disposed = true; _controller.Dispose(); _rows.Clear(); _unknown.Clear(); CloseRequested = null; }
+    public void Dispose() { if (_disposed) return; Retire(); FloatingNotice.Detach(Notice); FloatingNotice.Detach(StatusToast); _disposed = true; _controller.Dispose(); _rows = []; Records.ItemsSource = null; _unknown.Clear(); CloseRequested = null; }
     private void Delete_Click(object sender, RoutedEventArgs args)
     {
-        if (Records.SelectedItem is TrashRow row) DeleteRow(row);
+        if (Records.SelectedItems.Count == 1 && Records.SelectedItem is TrashRow row) DeleteRow(row);
     }
     private void Records_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
@@ -370,6 +403,14 @@ public sealed partial class TrashControl : UserControl, IDisposable
         Delete_Click(this, new RoutedEventArgs());
     }
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await RefreshAsync();
+    private void Search_Changed(object sender, TextChangedEventArgs args) { if (_ready && !_rendering) Render(); }
+    private void Filter_Changed(object sender, SelectionChangedEventArgs args) { if (_ready && !_rendering) Render(); }
+    private void SelectVisible_Click(object sender, RoutedEventArgs args)
+    {
+        if (Busy) return;
+        if (Records.SelectedItems.Count == _rows.Length) Records.SelectedItems.Clear();
+        else Records.SelectAll();
+    }
     private void Close_Click(object sender, RoutedEventArgs args) => CloseRequested?.Invoke(this, EventArgs.Empty);
     private void Selection_Changed(object sender, SelectionChangedEventArgs args) { if (_ready && !_rendering) Render(synchronize: false); }
     private async void Panel_KeyDown(object sender, KeyRoutedEventArgs args)
@@ -380,6 +421,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
 
 public sealed class TrashRow(TrashItem item)
 {
+    internal bool NeedsVerification { get; init; }
     public TrashItem Item { get; } = item;
     public string Path => Item.DisplayPath;
     public string Name => Path.TrimEnd('/').Split('/').LastOrDefault() ?? Path;
@@ -388,7 +430,13 @@ public sealed class TrashRow(TrashItem item)
     public string RowDetail => Path + " · " + Status;
     public string RowSummary => Size + " · " + Deleted;
     public string Deleted => Item.DeletedAt?.ToLocalTime().ToString("yyyy/M/d HH:mm", System.Globalization.CultureInfo.CurrentCulture) ?? "—";
-    public string Status => Item.Status switch { "available" => "可恢复", "failed" => "上次操作未完成", "restoring" => "正在恢复", _ => "暂不可恢复" };
+    public string Status => NeedsVerification ? "原操作待核实" : Item.Status switch
+    {
+        "pending" => "等待移入", "restoring" => "正在恢复", "failed" => "上次操作未完成",
+        "available" when Item.SizeState == "calculating" => "可恢复 · 正在计算大小",
+        "available" when Item.SizeState == "failed" => "可恢复 · 大小计算失败",
+        "available" => "可恢复", _ => "暂不可恢复",
+    };
     public string Summary => (Item.IsDirectory ? "文件夹" : "文件") + " · " + (Item.Size is { } size ? DownloadPresentationPolicy.FormatBytes(size) : "大小待确认") + " · " + (Item.Status switch { "available" => "可恢复", "failed" => "上次操作失败", "restoring" => "正在恢复", _ => "当前状态不可恢复" });
     public override string ToString() => "TrashRow (details redacted)";
 }
