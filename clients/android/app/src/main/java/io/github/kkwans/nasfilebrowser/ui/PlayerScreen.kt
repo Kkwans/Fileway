@@ -378,8 +378,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         }
         displayMode = mode
         if (!isTabletWindow) {
-            context.activity()?.requestedOrientation = if (mode == PlayerDisplayMode.LANDSCAPE_FULLSCREEN)
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            context.activity()?.takeUnless { it.isInMultiWindowMode }?.let { owner ->
+                owner.requestedOrientation = if (mode == PlayerDisplayMode.LANDSCAPE_FULLSCREEN)
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            }
         }
     }
     BackHandler(fullscreen && !touchLocked) { changeDisplay(PlayerDisplayMode.AUTOMATIC) }
@@ -414,6 +416,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             snapshotCurrentFrame()
             lifecycle.removeObserver(observer)
         }
+    }
+    LaunchedEffect(file, state.playing, pipMode, touchLocked) {
+        // A pause can arrive after the auto-hide timeout, e.g. via a headset.
+        if (!state.playing && !pipMode && !touchLocked) touch()
     }
     LaunchedEffect(visible, interaction, sheet, seek != null, pictureSeek != null, blocked, state.playing, exploration, draggingVertical) {
         if (draggingVertical) visible = false
@@ -528,11 +534,15 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             fullscreen || !useHostChrome || hostIsDark,
         )
     }
-    DisposableEffect(context, onToggleFullscreen, isTabletWindow) {
-        val owner = context.activity()
+    // A phone may enter landscape or portrait fullscreen several times. Restore
+    // the host's policy when leaving playback, not the last player orientation.
+    val orientationOwner = context.activity()?.takeIf { onToggleFullscreen == null && !isTabletWindow }
+    DisposableEffect(orientationOwner) {
+        val original = orientationOwner?.requestedOrientation
         onDispose {
-            if (onToggleFullscreen == null && !isTabletWindow && owner?.isInMultiWindowMode != true)
-                owner?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            if (orientationOwner != null && original != null && orientationOwner.requestedOrientation != original) {
+                orientationOwner.requestedOrientation = original
+            }
         }
     }
     val activeThemeScheme = if (useHostChrome) hostColors else pageColors
@@ -910,8 +920,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 Modifier
                                     .align(AbsoluteAlignment.CenterLeft)
                                     .then(if (isFullscreen) Modifier.windowInsetsPadding(tapControlInsets.only(WindowInsetsSides.Left)) else Modifier)
-                                    .absolutePadding(left = if (isFullscreen) 4.dp else 8.dp)
-                                    .absoluteOffset(x = if (isFullscreen && latestLandscapeOrientation) (-8).dp else 0.dp),
+                                    .absolutePadding(left = 8.dp),
                             ) {
                                 // Retain this anchor while locked, including after a real window rotation.
                                 PlayerLockIcon(

@@ -49,15 +49,31 @@ import kotlin.math.abs
 
 @Composable internal fun PictureSeekFeedback(targetMs: Long, startMs: Long, durationMs: Long,
     asset: Pair<VideoSprite, Bitmap>?, modifier: Modifier = Modifier) {
-    PlayerFeedbackWindow(modifier) { SeekFeedbackContent(asset, targetMs, startMs, durationMs) }
+    // Keep the time at a stable anchor while the optional sprite is fetched.
+    // The actual visible time owns the semantics in the player's active window.
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val thumbnailWidth = minOf(160.dp, (maxHeight - 90.dp) * (8f / 9f), maxWidth * 0.46f)
+        if (asset != null && thumbnailWidth >= 72.dp) {
+            val offset = 38.dp + thumbnailWidth * (9f / 32f)
+            SeekThumbnail(asset, targetMs, thumbnailWidth, Modifier.offset(y = -offset))
+        }
+        SeekFeedbackContent(targetMs, startMs, durationMs)
+    }
 }
 
-@Composable private fun SeekFeedbackContent(asset: Pair<VideoSprite, Bitmap>?, target: Long, start: Long, duration: Long) {
-    Column(Modifier.width(176.dp).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        SeekThumbnail(asset, target)
-        Spacer(Modifier.height(8.dp))
+@Composable private fun SeekFeedbackContent(target: Long, start: Long, duration: Long) {
+    val time = clock(target)
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xDB111722))
+            .clearAndSetSemantics {
+                contentDescription = "画面拖动进度"
+                stateDescription = if (duration > 0) "$time，共 ${clock(duration)}" else time
+            }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(clock(target), color = Color.White, fontSize = 16.sp, lineHeight = 22.sp,
+            Text(time, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp,
                 fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1)
             if (duration > 0) Text("/ ${clock(duration)}", color = Color.White.copy(alpha = .68f),
                 fontSize = 12.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
@@ -73,24 +89,19 @@ import kotlin.math.abs
     }
 }
 
-/** Stable preview bounds: asynchronous arrival never moves the window or the target-time row. */
-@Composable private fun SeekThumbnail(asset: Pair<VideoSprite, Bitmap>?, positionMs: Long, width: Dp = 160.dp) {
-    Box(Modifier.width(width).height(width * 9f / 16f).clip(RoundedCornerShape(12.dp))
+@Composable private fun SeekThumbnail(asset: Pair<VideoSprite, Bitmap>, positionMs: Long, width: Dp, modifier: Modifier) {
+    Box(modifier.width(width).height(width * 9f / 16f).clip(RoundedCornerShape(12.dp))
         .background(Color.White.copy(alpha = .06f)), contentAlignment = Alignment.Center) {
-        if (asset == null) {
-            FilewayIcon(R.drawable.ic_image, null, Modifier.size(28.dp), tint = Color.White.copy(alpha = .24f))
-        } else {
-            val (sprite, bitmap) = asset
-            val image = remember(bitmap) { bitmap.asImageBitmap() }
-            val (x, y) = sprite.tileAt(positionMs)
-            Canvas(Modifier.matchParentSize().semantics { contentDescription = "当前拖动时间附近的视频缩略图" }) {
-                val scale = minOf(size.width / sprite.width, size.height / sprite.height)
-                val widthPx = (sprite.width * scale).toInt()
-                val heightPx = (sprite.height * scale).toInt()
-                drawImage(image, srcOffset = IntOffset(x, y), srcSize = IntSize(sprite.width, sprite.height),
-                    dstOffset = IntOffset((size.width.toInt() - widthPx) / 2, (size.height.toInt() - heightPx) / 2),
-                    dstSize = IntSize(widthPx, heightPx))
-            }
+        val (sprite, bitmap) = asset
+        val image = remember(bitmap) { bitmap.asImageBitmap() }
+        val (x, y) = sprite.tileAt(positionMs)
+        Canvas(Modifier.matchParentSize().semantics { contentDescription = "当前拖动时间附近的视频缩略图" }) {
+            val scale = minOf(size.width / sprite.width, size.height / sprite.height)
+            val widthPx = (sprite.width * scale).toInt()
+            val heightPx = (sprite.height * scale).toInt()
+            drawImage(image, srcOffset = IntOffset(x, y), srcSize = IntSize(sprite.width, sprite.height),
+                dstOffset = IntOffset((size.width.toInt() - widthPx) / 2, (size.height.toInt() - heightPx) / 2),
+                dstSize = IntSize(widthPx, heightPx))
         }
     }
 }

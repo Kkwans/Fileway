@@ -273,7 +273,7 @@ class PlayerGestureControlsTest {
             val fullscreenGeneration = model.player.state.value.mediaGeneration
             val fullscreenOpens = model.player.diagnosticSnapshot().count { it.action == PlaybackTraceAction.OPEN_REQUEST }
             val fullscreenMedia = model.state.value.selected
-            val landscapeEntry = button("横屏全屏").visibleBounds
+            val landscapeEntry = button("全屏播放").visibleBounds
             assertTrue("Landscape fullscreen must receive a real button tap", device.click(landscapeEntry.centerX(), landscapeEntry.centerY()))
             assertTrue(device.wait(Until.gone(By.desc("播放详情")), 5_000))
             withTimeout(5_000) { while (device.displayWidth <= device.displayHeight) delay(50) }
@@ -322,6 +322,8 @@ class PlayerGestureControlsTest {
             assertFalse("Fullscreen Back must preserve the pause intent", model.player.state.value.playing)
             button("返回文件").click()
             withTimeout(5_000) { model.state.first { it.selected == null } }
+            // The model clears the selection before Compose disposes the player.
+            assertTrue(device.wait(Until.gone(By.desc("视频画面")), 5_000))
             activity.scenario.onActivity { assertEquals(oldOrientation, it.requestedOrientation) }
         } finally {
             main { model.disconnect() }
