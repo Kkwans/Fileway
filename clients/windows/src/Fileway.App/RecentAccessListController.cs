@@ -1,7 +1,6 @@
 ﻿using System.Globalization;
 using System.ComponentModel;
 using Fileway.Core.Contracts;
-using Microsoft.UI.Xaml;
 
 namespace Fileway.App;
 
@@ -52,7 +51,6 @@ public sealed class RecentAccessRow : INotifyPropertyChanged
         RecentAccessPathConfidence.LegacyUtf8 when CanOpen => Hint("兼容路径", Decode(Entry.Resource!.WirePath)),
         _ => "路径待确认",
     };
-    public Visibility IdentityVisibility => IdentityHint.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     private string Hint(string label, string path) =>
         string.Equals(path, Entry.DisplayPath, StringComparison.Ordinal) ? "" : label + " · " + path;
