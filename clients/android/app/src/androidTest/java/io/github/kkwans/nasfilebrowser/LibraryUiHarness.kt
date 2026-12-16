@@ -90,8 +90,8 @@ internal open class LibraryUiHarness {
     }
     protected fun fileDetails(name: String) {
         var target = text(name)
-        while (!target.isLongClickable) target = target.parent ?: missing("长按文件卡片 $name")
-        target.longClick()
+        while (!target.isClickable) target = target.parent ?: missing("单击文件卡片 $name")
+        target.click()
         text("文件详情")
     }
     private fun missing(label: String): Nothing {

@@ -47,13 +47,15 @@ class FavoritesUiTest {
                     delay(50)
                 }
             }
-            action("资料库导航").click()
-            text("收藏夹"); text("网页已有收藏")
+            action("资料导航").click()
+            text("收藏"); text("网页已有收藏")
             assertEquals("web-owned-id", model.favorites.state.value.items.single().id)
             // Simulate an edit made by another client in the same server record.
             source.favoriteRecords.getJSONObject(0).put("name", "网页端更新的名称")
-            action("刷新收藏").click(); text("网页端更新的名称")
-            action("文件导航").click(); text("sample.png").longClick()
+            device.swipe(device.displayWidth / 2, device.displayHeight / 3,
+                device.displayWidth / 2, device.displayHeight * 4 / 5, 34)
+            text("网页端更新的名称")
+            action("文件导航").click(); text("sample.png").click()
             action("取消收藏").click()
             withTimeout(5000) { model.favorites.state.first { !it.changing && it.items.isEmpty() } }
             assertEquals(0, source.favoriteRecords.length())
@@ -65,8 +67,8 @@ class FavoritesUiTest {
             withTimeout(5000) { model.favorites.state.first { !it.changing && it.items.size == 1 } }
             assertEquals("movie-group", source.favoriteRecords.getJSONObject(0).getString("groupId"))
             assertTrue(source.favoriteRecords.getJSONObject(0).getString("id").startsWith("server-"))
-            text("关闭").click(); action("资料库导航").click()
-            text("收藏夹"); text("sample.png")
+            action("关闭文件详情").click(); action("资料导航").click()
+            text("收藏"); text("sample.png")
             device.executeShellCommand("mkdir -p /sdcard/Download/nfb-client-acceptance")
             device.executeShellCommand("screencap -p /sdcard/Download/nfb-client-acceptance/favorites-phone.png")
         } finally { withContext(Dispatchers.Main) { model.disconnect() }; store.remove(profile); source.close() }

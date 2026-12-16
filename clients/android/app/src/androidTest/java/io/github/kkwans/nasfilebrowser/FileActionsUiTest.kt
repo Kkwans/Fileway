@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 /** Previews stay unobstructed; only the regular list has a per-item action button. */
 @RunWith(AndroidJUnit4::class)
 internal class FileActionsUiTest : LibraryUiHarness() {
-    @Test fun listMenuAndLongPressOpenDetailsWithoutCoveringPreviewsAndSaveServerTags(): Unit = runBlocking {
+    @Test fun listMenuAndTapOpenDetailsWithoutCoveringPreviewsAndSaveServerTags(): Unit = runBlocking {
         val data = LibraryFixtureData(); val path = "/中文 #? %.png"
         data.file(path)
         data.tags.put(JSONObject().put("id", "tag-owned").put("name", "本次测试").put("color", "#3F72D8").put("paths", JSONArray()))
@@ -34,6 +34,9 @@ internal class FileActionsUiTest : LibraryUiHarness() {
                     assertTrue("Compact preview must be centred after removing its action button",
                         kotlin.math.abs(preview.visibleBounds.centerX() - card.visibleBounds.centerX()) <= 2)
                     capture("file-compact-centered")
+                    card.longClick()
+                    action("退出文件多选").click()
+                    assertTrue(device.wait(Until.gone(By.desc("退出文件多选")), 5000))
                 }
                 val label = "文件操作：${path.substringAfterLast('/')}"
                 if (layout == FileLayout.LIST) {
@@ -46,11 +49,11 @@ internal class FileActionsUiTest : LibraryUiHarness() {
                     fileDetails(path.substringAfterLast('/'))
                 }
                 text("文件详情")
-                val toolbar = listOf("加入收藏", "设置文件标签", "下载到本机", "移入回收站").map { action(it).visibleBounds }
+                val toolbar = listOf("加入收藏", "设置文件标签", "下载到本机", "删除").map { action(it).visibleBounds }
                 assertTrue("Confirm the object before presenting its actions", toolbar.all { it.top > text("名称").visibleBounds.bottom })
                 assertTrue("Action icons must share the same row", toolbar.maxOf { it.centerY() } - toolbar.minOf { it.centerY() } <= 2)
                 capture("file-actions-${layout.name.lowercase()}")
-                text("关闭").click()
+                action("关闭文件详情").click()
                 assertTrue("The previous dialog must be gone before the next layout",
                     device.wait(Until.gone(By.text("文件详情")), 5000))
                 withTimeout(5000) {
@@ -78,7 +81,7 @@ internal class FileActionsUiTest : LibraryUiHarness() {
             assertTrue(data.mutations.contains("POST" to "/api/tags/tag-owned/paths"))
             assertFalse(data.mutations.any { it.first == "DELETE" })
             text("文件详情")
-            text("关闭").click()
+            action("关闭文件详情").click()
             action("文件标签：本次测试")
             capture("file-tag-visible-on-card")
             for (layout in FileLayout.entries) {

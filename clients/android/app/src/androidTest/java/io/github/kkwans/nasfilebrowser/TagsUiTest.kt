@@ -21,7 +21,7 @@ internal class TagsUiTest : LibraryUiHarness() {
             // covered by multiTagWritesUseUnicodePathsAndFilterTheNativeFileList.
             main { model.librarySection(io.github.kkwans.nasfilebrowser.app.LibrarySection.TAGS) }
             withTimeout(5000) { model.tags.state.first { it.loaded && !it.loading } }
-            text("新建标签").click()
+            action("新建标签").click()
             val name = device.wait(androidx.test.uiautomator.Until.findObject(By.clazz("android.widget.EditText")), 5000)
             assertNotNull(name); name!!.text = "保留输入的标签"
             action("标签颜色 4").click()
@@ -33,7 +33,7 @@ internal class TagsUiTest : LibraryUiHarness() {
             withTimeout(5000) { model.tags.state.first { !it.changing && it.items.singleOrNull()?.name == "保留输入的标签" } }
             assertTrue(device.wait(androidx.test.uiautomator.Until.gone(By.clazz("android.widget.EditText")), 5000))
             assertEquals(io.github.kkwans.nasfilebrowser.data.TAG_COLORS[3], data.tags.getJSONObject(0).getString("color"))
-            action("收藏资料页").click(); text("原始收藏"); action("收藏更多：原始收藏").click(); text("编辑收藏").click()
+            text("收藏").click(); text("原始收藏"); action("收藏更多：原始收藏").click(); text("编辑收藏").click()
             val favoriteName = device.wait(androidx.test.uiautomator.Until.findObject(By.clazz("android.widget.EditText")), 5000)
             assertNotNull(favoriteName); favoriteName!!.text = "保留输入的收藏"
             data.rejectNextFavoriteWrite = true; text("保存").click()
@@ -65,10 +65,10 @@ internal class TagsUiTest : LibraryUiHarness() {
             withTimeout(5000) { model.tags.state.first { !it.changing && it.items.count { tag -> path in tag.paths } == 2 } }
             assertTrue(data.mutations.contains("POST" to "/api/tags/tag-movie/paths"))
             assertTrue(data.mutations.contains("POST" to "/api/tags/tag-photo/paths"))
-            text("关闭").click(); action("资料库导航").click(); action("标签资料页").click()
+            action("关闭文件详情").click(); action("资料导航").click(); text("标签").click()
             withTimeout(5000) { model.tags.state.first { !it.pathsLoading && it.paths.singleOrNull()?.file?.path == path } }
             text(path.substringAfterLast('/')); capture("tags-phone")
-            text("筛选文件页").click()
+            action("在文件页筛选此标签").click()
             withTimeout(5000) { model.state.first { it.tab == "files" } }
             assertEquals(listOf(path), model.directoryItems().map { it.path })
             assertFalse(device.hasObject(By.text("未标记.png")))
