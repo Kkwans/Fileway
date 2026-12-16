@@ -90,7 +90,7 @@ public sealed class CacheRootMigrationTests
         using var current = OpenDatabase(directory.DatabasePath);
         using var version = current.CreateCommand();
         version.CommandText = "PRAGMA user_version";
-        Assert.Equal(8L, version.ExecuteScalar());
+        Assert.Equal(9L, version.ExecuteScalar());
         Assert.Single(Directory.GetFiles(directory.DirectoryPath, "profiles.sqlite3.schema2-*.backup"));
     }
 

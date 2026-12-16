@@ -1053,7 +1053,7 @@ public sealed class TransferTaskStoreVerificationTests
         Assert.Equal(observed, await migrated.GetAsync(saved.Profile.Id, Token));
         Assert.Equivalent(operation, Assert.IsType<OperationRecord>(await migrated.GetOperationAsync(intent.Reference, Token)), strict: true);
         Assert.Equal(preferences, await migrated.ReadBrowserPreferencesAsync(saved.Account, "2FFF", Token));
-        Assert.Equal(8L, Scalar(writer, "PRAGMA user_version"));
+        Assert.Equal(9L, Scalar(writer, "PRAGMA user_version"));
         string backupPath = Assert.Single(Directory.GetFiles(directory.DirectoryPath, "profiles.sqlite3.schema5-*.backup"));
         string restoredPath = Path.Combine(directory.DirectoryPath, "isolated-restore", "profiles.sqlite3");
         Directory.CreateDirectory(Path.GetDirectoryName(restoredPath)!);
@@ -1077,7 +1077,7 @@ public sealed class TransferTaskStoreVerificationTests
         Assert.NotNull(claim.Run);
         Assert.Empty((await ((ITransferTaskStore)migrated).ListTransfersAsync(saved.Account, null, 10, Token)).Items);
         using var restoredDatabase = Database(restoredPath);
-        Assert.Equal(8L, Scalar(restoredDatabase, "PRAGMA user_version"));
+        Assert.Equal(9L, Scalar(restoredDatabase, "PRAGMA user_version"));
         Assert.Equal("ok", Scalar(restoredDatabase, "PRAGMA integrity_check"));
     }
 
@@ -1112,7 +1112,7 @@ public sealed class TransferTaskStoreVerificationTests
         Assert.Equal(saved with { Profile = saved.Profile with { DisplayName = "long database committed WAL" } },
             await reopened.GetAsync(saved.Profile.Id, Token));
         Assert.True(File.Exists(longPath));
-        Assert.Equal(8L, Scalar(writer, "PRAGMA user_version"));
+        Assert.Equal(9L, Scalar(writer, "PRAGMA user_version"));
         string backupPath = Assert.Single(Directory.GetFiles(longDirectory, "profiles.sqlite3.schema5-*.backup"));
         Assert.True(backupPath.Length > 260);
         using (var backup = Database(ProductionDataSourcePath(backupPath)))

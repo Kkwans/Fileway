@@ -441,7 +441,7 @@ public sealed class OperationJournalTests
         Assert.Equal("ok", check.ExecuteScalar());
         using var current = writer.CreateCommand();
         current.CommandText = "PRAGMA user_version";
-        Assert.Equal(8L, current.ExecuteScalar());
+        Assert.Equal(9L, current.ExecuteScalar());
     }
 
     [Fact]

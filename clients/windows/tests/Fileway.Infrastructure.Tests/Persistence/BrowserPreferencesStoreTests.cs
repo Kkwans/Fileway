@@ -215,7 +215,7 @@ public sealed class BrowserPreferencesStoreTests
         using var upgraded = OpenDatabase(directory.DatabasePath);
         using var version = upgraded.CreateCommand();
         version.CommandText = "PRAGMA user_version";
-        Assert.Equal(8L, version.ExecuteScalar());
+        Assert.Equal(9L, version.ExecuteScalar());
         Assert.Single(Directory.GetFiles(directory.DirectoryPath, "*.backup"));
     }
 
