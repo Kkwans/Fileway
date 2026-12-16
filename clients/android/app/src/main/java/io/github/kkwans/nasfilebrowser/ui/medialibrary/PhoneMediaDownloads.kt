@@ -187,16 +187,21 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
             episodeItems(entries, showBanner = true)
         }
     }
+    val windowLayout = LocalFilewayWindowLayout.current
+    val dual = LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    // A tablet's auto-selected right pane is not a navigation entry.
+    val expandedInline = !dual && openedWork != null && works.any { it.first == openedWork }
     fun leave() {
         when {
             selecting -> { selecting = false; selection = emptySet() }
-            openedWork != null -> openedWork = null
+            expandedInline -> openedWork = null
             else -> onBack()
         }
     }
-    io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler(enabled = menu == null && deletion == null && !directory && (selecting || openedWork != null)) { leave() }
-    val windowLayout = LocalFilewayWindowLayout.current
-    val dual = LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
+    io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler(
+        enabled = menu == null && deletion == null && !directory && (selecting || expandedInline),
+        onBack = ::leave,
+    )
     @Composable
     fun DownloadsSegmentedCapsule() {
         Surface(
@@ -308,13 +313,6 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navBottom),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (works.isEmpty()) item {
-                        MediaDownloadsEmptyStage(
-                            icon = R.drawable.media_ic_download_simple,
-                            title = if (completed) "暂无已下载内容" else "暂无下载任务",
-                            subtitle = "从影片详情选择版本或集数，下载完成后即可在这里离线观看。",
-                        )
-                    }
                     works.forEach { (key, work) ->
                         item(key = "work/$key") {
                             MediaDownloadWork(
@@ -336,7 +334,21 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                 }
             }
 
-            if (dual) {
+            if (works.isEmpty()) {
+                val alternate = all.any { it.complete != completed }
+                io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage(
+                    icon = R.drawable.media_ic_download_simple,
+                    title = if (completed) "暂无已下载内容" else "暂无下载任务",
+                    description = when {
+                        !alternate -> "从影片详情选择片源或剧集，下载后即可离线观看。"
+                        completed -> "下载完成后，影片会出现在这里。"
+                        else -> "已完成的影片可以离线观看。"
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+                    actionLabel = if (!alternate) "返回浏览" else if (completed) "查看下载中" else "查看已下载",
+                    onAction = { if (alternate) completed = !completed else onBack() },
+                )
+            } else if (dual) {
                 LaunchedEffect(dual, works.firstOrNull()?.first) {
                     if ((openedWork == null || works.none { it.first == openedWork }) && works.isNotEmpty()) {
                         openedWork = works.first().first
