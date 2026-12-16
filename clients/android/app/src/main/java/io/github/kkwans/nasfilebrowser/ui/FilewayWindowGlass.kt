@@ -134,12 +134,12 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
 
 @Composable internal fun filewayGlassColor(blurred: Boolean): ComposeColor {
     val light = FilewayTheme.colors.surface.luminance() > .5f
-    val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val tablet = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useLargeDialogs
     val base = if (light) ComposeColor(0xFFFAFCFF) else ComposeColor(0xFF161A22)
     val alpha = when {
-        !blurred -> if (light) .92f else .88f
-        tablet -> if (light) .86f else .82f
-        else -> if (light) .80f else .74f
+        !blurred -> 1f
+        tablet -> if (light) .93f else .90f
+        else -> if (light) .89f else .86f
     }
     return base.copy(alpha = alpha)
 }

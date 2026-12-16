@@ -2,6 +2,7 @@ package io.github.kkwans.nasfilebrowser.ui
 
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -209,6 +210,7 @@ import java.util.Locale
         LocalFilewayBack provides ::requestBack,
     ) {
     Box(Modifier.fillMaxSize()) {
+    Box(if (hasOverlay) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
     FilewayAppShell(model, shellRootState, ::requestBack) { mainPage ->
     val state = if (mainPage == null) shellRootState else shellRootState.copy(
         tab = if (mainPage == ClientMainDestination.TASKS) shellRootState.taskCenterSection.route else mainPage.route)
@@ -319,6 +321,7 @@ import java.util.Locale
                 }
             }
         }
+    }
     }
     }
     }

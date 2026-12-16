@@ -38,6 +38,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -814,14 +815,15 @@ internal fun PhoneMediaRoute(
         val detailCanvas = Modifier.fillMaxSize()
 
         // Keep the root Media Center hub mounted underneath overlays so returning is 0ms with preserved scroll state.
-        CompositionLocalProvider(LocalFilewayPageActive provides !hasSubpageOverlay) {
+        val rootInteractive = LocalFilewayPageActive.current && !hasSubpageOverlay
+        CompositionLocalProvider(LocalFilewayPageActive provides rootInteractive) {
             val home = route.home
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
             val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
             val navRootModifier = Modifier.fillMaxSize().background(
                 if (mediaTab == "settings") settingsCanvas else MaterialTheme.colorScheme.background
-            )
+            ).then(if (rootInteractive) Modifier else Modifier.clearAndSetSemantics {})
             var ugreenSubrouteActive by remember(session.owner) {
                 mutableStateOf(activeServiceSource == PhoneMediaServiceSource.UGREEN && ugreenReturnVideo != null)
             }
@@ -981,7 +983,7 @@ internal fun PhoneMediaRoute(
             label = "mediaSubpageOverlay",
         ) { page ->
             if (page != null) {
-                val active = page == overlay && LocalFilewayPageActive.current
+                val active = page.identity() == overlay?.identity() && LocalFilewayPageActive.current
                 val destination = (page as? MediaOverlay.Content)?.destination
                 val match = destination as? PhoneMediaDestination.Match
                 val editor = destination as? PhoneMediaDestination.Editor

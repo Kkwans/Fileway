@@ -21,9 +21,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -172,7 +173,12 @@ fun FilewayPredictiveBackContainer(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    FilewayBackHost(modifier, active) {
+    // A background alone is not a hit target. Occupy otherwise empty overlay
+    // space without consuming events from child controls or gestures.
+    val surface = modifier.pointerInput(Unit) {
+        awaitPointerEventScope { while (true) awaitPointerEvent() }
+    }.then(if (active) Modifier else Modifier.clearAndSetSemantics {})
+    FilewayBackHost(surface, active) {
         FilewayBackHandler(animate = enabled, onBack = onBack)
         content()
     }
