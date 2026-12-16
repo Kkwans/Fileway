@@ -133,6 +133,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
                 EmptyHost.Description = "请更换关键词或选择全部状态。";
             }
             BusyRing.IsActive = Busy;
+            BusyRing.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
             RefreshButton.IsEnabled = _session is not null && !Busy;
             ReadRetryButton.Visibility = _session is not null && !_controller.IsLoading &&
                 (readError is not null || !_controller.HasLoadedItems) ? Visibility.Visible : Visibility.Collapsed;
@@ -149,6 +150,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
             ToolTipService.SetToolTip(PermanentDeleteButton, count > 1 ? "永久删除仅支持单项确认" : "永久删除所选项目 (Delete)");
             ReconcileButton.IsEnabled = !Busy && UnknownRecords.SelectedItem is TrashOperationRow selectedOperation && _controller.CanReconcile(selectedOperation.Record);
             PendingPanel.Visibility = _unknown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            PendingPanel.Header = $"需要核实的操作（{_unknown.Count}）";
         }
         finally { _rendering = false; }
     }
@@ -414,9 +416,28 @@ public sealed partial class TrashControl : UserControl, IDisposable
     private void Close_Click(object sender, RoutedEventArgs args) => CloseRequested?.Invoke(this, EventArgs.Empty);
     private void Selection_Changed(object sender, SelectionChangedEventArgs args) { if (_ready && !_rendering) Render(synchronize: false); }
     private async void Panel_KeyDown(object sender, KeyRoutedEventArgs args)
-    { if (args.Handled || HasOpenDialog) return; if (args.Key == VirtualKey.F5) { args.Handled = true; await RefreshAsync(); } else if (args.Key == VirtualKey.Escape) { args.Handled = true; Close_Click(this, new()); } }
+    {
+        if (args.Handled || HasOpenDialog) return;
+        if (args.Key == VirtualKey.F5) { args.Handled = true; await RefreshAsync(); }
+        else if (args.Key == VirtualKey.F && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) && !Busy)
+        {
+            args.Handled = true;
+            Search.Focus(FocusState.Keyboard);
+            Search.SelectAll();
+        }
+        else if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            if (Records.SelectedItems.Count > 0 && !Busy) Records.SelectedItems.Clear();
+            else if (Search.Text.Length > 0 && !Busy) Search.Text = "";
+            else Close_Click(this, new());
+        }
+    }
+    private void ResourceColumns_Changed(object sender, SizeChangedEventArgs e) =>
+        WorkspaceListLayout.ResourceColumns((Grid)sender, includeSize: true);
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs args)
-    { if (sender is Grid grid) grid.Padding = new Thickness(args.NewSize.Width < 600 ? 12 : 20, 16, args.NewSize.Width < 600 ? 12 : 20, 12); }
+    { if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width); }
 }
 
 public sealed class TrashRow(TrashItem item)
@@ -426,6 +447,11 @@ public sealed class TrashRow(TrashItem item)
     public string Path => Item.DisplayPath;
     public string Name => Path.TrimEnd('/').Split('/').LastOrDefault() ?? Path;
     public string IconName => Item.IsDirectory ? "folder" : "file";
+    public Microsoft.UI.Xaml.Media.Imaging.SvgImageSource Artwork => FileTypePresentation.Artwork(Name, Item.IsDirectory);
+    public string OriginalDirectory => FileLocationPresentation.RecentDirectory(Path, Name);
+    public string AccessibleName => $"{Name}，原位置 {OriginalDirectory}，{Deleted}，{Size}，{Status}";
+    public Visibility StatusVisibility => NeedsVerification || Item.Status != "available" || Item.SizeState is "calculating" or "failed"
+        ? Visibility.Visible : Visibility.Collapsed;
     public string Size => Item.Size is { } value ? DownloadPresentationPolicy.FormatBytes(value) : "—";
     public string RowDetail => Path + " · " + Status;
     public string RowSummary => Size + " · " + Deleted;

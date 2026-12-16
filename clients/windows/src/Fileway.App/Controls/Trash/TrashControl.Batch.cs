@@ -28,10 +28,30 @@ public sealed partial class TrashControl
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
         var panel = new StackPanel { Spacing = 10, MaxWidth = 460 };
         panel.Children.Add(new TextBlock { Text = $"已选 {selection.Length} 项 · 可恢复 {eligible.Length} 项 · 不提交 {skipped.Length} 项" });
-        panel.Children.Add(DialogOrdering.FieldRow("原位置有同名项", choice, 110));
+        var columns = new Grid { Padding = new Thickness(8, 0, 8, 0), ColumnSpacing = 12 };
+        columns.ColumnDefinitions.Add(new() { Width = new GridLength(32) });
+        columns.ColumnDefinitions.Add(new());
+        columns.ColumnDefinitions.Add(new() { Width = new GridLength(1.1, GridUnitType.Star) });
+        var name = new TextBlock { Text = "名称 · 删除时间", Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
+        var original = new TextBlock { Text = "原位置", Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
+        Grid.SetColumn(name, 1);
+        Grid.SetColumn(original, 2);
+        columns.Children.Add(name);
+        columns.Children.Add(original);
+        panel.Children.Add(columns);
+        var lines = eligible.Select(row => new TrashRestoreLine(row, repeatedPaths.Contains(row.Path)
+            ? "所选项目中有同名目标" : "")).Concat(skipped.Select(row => new TrashRestoreLine(row, "不提交 · " + row.Status)));
+        var preview = new ListView
+        {
+            MaxHeight = 224, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            SelectionMode = ListViewSelectionMode.None, ItemsSource = lines.ToArray(),
+            ItemTemplate = (DataTemplate)Resources["TrashRestorePreviewTemplate"],
+        };
+        AutomationProperties.SetName(preview, "恢复清单与原位置");
+        AutomationProperties.SetAutomationId(preview, "TrashBatchPreview");
+        panel.Children.Add(preview);
+        panel.Children.Add(DialogOrdering.FieldRow("同名处理", choice, 96));
         panel.Children.Add(hint);
-        panel.Children.Add(ReadOnlyList(eligible.Select(row => (repeatedPaths.Contains(row.Path) ? "同一位置 · " : "") + row.Path +
-            " · " + row.Deleted).Concat(skipped.Select(row => $"不提交 · {row.Path} · {row.Status}"))));
         var dialog = new ContentDialog
         {
             Title = "批量恢复到原位置", Content = ScrollBatch(panel), XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
@@ -48,7 +68,7 @@ public sealed partial class TrashControl
                 FileConflictPolicy.Replace when collision => "选中项目有相同的原位置。请逐项确认替换，或选择保留两份。",
                 FileConflictPolicy.Replace when !dialog.IsPrimaryButtonEnabled => "当前权限或记录状态不允许替换。",
                 FileConflictPolicy.Replace => "已有的同名项目将移入回收站，再恢复所选项目。",
-                FileConflictPolicy.KeepBoth => "遇到同名项目时，为恢复项另取名称。",
+                FileConflictPolicy.KeepBoth => "同名时保留两份。服务器会为恢复项另取名称，实际新名称见恢复结果。",
                 FileConflictPolicy.Skip => "同名记录会留在回收站，其他项目继续恢复。",
                 _ => "恢复时由服务器检查原位置。遇到同名项目会报告冲突，不覆盖已有文件。",
             };
@@ -117,4 +137,12 @@ public sealed partial class TrashControl
         IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
         Text = string.Join(Environment.NewLine, entries), MaxHeight = 260, MinWidth = 320,
     };
+}
+
+public sealed class TrashRestoreLine(TrashRow row, string warning)
+{
+    public TrashRow Row { get; } = row;
+    public string Warning { get; } = warning;
+    public Visibility WarningVisibility => Warning.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public override string ToString() => "TrashRestoreLine (private paths redacted)";
 }

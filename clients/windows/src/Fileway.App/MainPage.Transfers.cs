@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Fileway.App.Controls.Transfers;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Fileway.App;
 
@@ -27,7 +28,17 @@ public sealed partial class MainPage
     private void InitializeTransferCenter()
     {
         TransfersPanel.SelectDirection(TransferDirection.Download);
-        TransfersPanel.PauseRequested += async (_, task) => await ToggleDownloadPausedAsync(task);
+        TransfersPanel.PauseRequested += async (_, task) =>
+        {
+            if (TransfersPanel.Direction == TransferDirection.Download) await ToggleDownloadPausedAsync(task);
+            else if (_uploadItems.TryGetValue(task, out var item) && IsCurrentUploadContext(item.Context) &&
+                UploadPresentationPolicy.PrimaryUploadCommand(item) is UploadCommand.Pause or UploadCommand.Resume &&
+                UploadPresentationPolicy.CanUsePrimary(item, _session?.Permissions.Create == true) &&
+                item.Status is UploadStatus.Queued or UploadStatus.Preparing or UploadStatus.Uploading or UploadStatus.Paused)
+                await RunUploadCommandAsync(task, item.Status == UploadStatus.Paused ? UploadCommand.Resume : UploadCommand.Pause);
+        };
+        TransfersPanel.PauseVisibleRequested += async (_, tasks) => await PauseVisibleTransfersAsync(tasks);
+        TransfersPanel.FolderRequested += async (_, task) => await RevealDownloadAsync(task);
         TransfersPanel.RemoveRequested += async (_, task) => await RemoveDownloadAsync(task);
         TransfersPanel.CloseRequested += (_, _) =>
         {
@@ -117,7 +128,7 @@ public sealed partial class MainPage
             if (_currentPane == MainPane.Transfers) ReturnToBrowserOrConnection();
             else TransfersPanel.Visibility = Visibility.Collapsed;
         }
-        if (changed) RenderTransferCenter(synchronizeRows: false);
+        if (changed) { TransfersPanel.ResetFilters(); RenderTransferCenter(synchronizeRows: false); }
     }
 
     private void ObserveTransferUpload(UploadItem item)
@@ -199,7 +210,7 @@ public sealed partial class MainPage
                 _transferUploadRows.Insert(insertionIndex, row);
             }
         }
-        row.Update(item);
+        row.Update(item, _session?.Permissions.Create == true);
         if (row.BatchId is { } batchId && _transferUploadBatches.TryGetValue(batchId, out var batchRows))
             batchRows.Header.UpdateBatch(batchRows.Children);
     }
@@ -213,6 +224,8 @@ public sealed partial class MainPage
     private void RenderTransferCenter(bool synchronizeRows = true)
     {
         if (TransfersPanel is null || TransfersPanel.Visibility != Visibility.Visible) return;
+        TransfersPanel.SetCounts(_transferDownloads.HasLoaded || _transferDownloads.Items.Count > 0 ? _transferDownloads.Items.Count : null,
+            _transferUploads.HasLoaded || _transferUploads.Items.Count > 0 ? _transferUploads.Items.Count : null);
         // Hidden/opposite-tab events only update the safe cache. Progress changes update one visible
         // row; whole-tab mapping is reserved for entering a tab and completing an explicit page read.
         if (TransfersPanel.Direction == TransferDirection.Upload)
@@ -224,6 +237,91 @@ public sealed partial class MainPage
         {
             if (synchronizeRows) foreach (var item in _transferDownloads.Items) ApplyTransferDownloadRow(item);
             TransfersPanel.Present(_transferDownloadRows, _transferDownloads.IsLoading, _transferDownloads.HasLoaded, _transferDownloads.CanLoadMore, _transferDownloads.Error);
+        }
+    }
+
+    private async Task RevealDownloadAsync(TransferTaskRef task)
+    {
+        if (_downloadOperationBusy || _downloads is not IDownloadControlService service ||
+            !_downloadItems.TryGetValue(task, out var item) || DownloadPresentationPolicy.EffectiveStatus(item) != DownloadStatus.Completed) return;
+        bool Current() => IsCurrentDownloadContext(item.Context) && _session?.Permissions.Download == true &&
+            _downloadItems.TryGetValue(task, out var current) && current.Snapshot.Generation == item.Snapshot.Generation &&
+            current.DestinationDisplayPath == item.DestinationDisplayPath && DownloadPresentationPolicy.EffectiveStatus(current) == DownloadStatus.Completed;
+        if (!Current()) return;
+        _downloadOperationBusy = true;
+        try
+        {
+            bool verified = await service.VerifyLocalOpenAsync(item.Context, task, _lifetime.Token);
+            if (!Current()) return;
+            if (!verified) { SetNotice("本机副本未通过校验", "请在任务详情中核对保存位置。", InfoBarSeverity.Warning); return; }
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(item.DestinationDisplayPath);
+            if (!Current()) return;
+            var folder = await file.GetParentAsync();
+            if (!Current()) return;
+            var options = new Windows.System.FolderLauncherOptions();
+            options.ItemsToSelect.Add(file);
+            if ((folder is null || !await Windows.System.Launcher.LaunchFolderAsync(folder, options)) && Current())
+                SetNotice("无法打开下载文件夹", "请检查本地文件是否仍在原位置。", InfoBarSeverity.Warning);
+        }
+        catch (Exception) { if (Current()) SetNotice("无法定位本机副本", "请在任务详情中核对保存位置。", InfoBarSeverity.Warning); }
+        finally { _downloadOperationBusy = false; if (!_disposed) UpdateDownloadContext(); }
+    }
+
+    private async Task PauseVisibleTransfersAsync(TransferTaskRef[] tasks)
+    {
+        var upload = TransfersPanel.Direction == TransferDirection.Upload;
+        if (tasks.Length == 0 || _disposed || _uploadCommandBusy || _downloadOperationBusy || _browserDialog is not null) return;
+        var uploadContext = ActiveUploadContext;
+        var downloadContext = ActiveDownloadContext;
+        bool Current() => !_disposed && (upload ? uploadContext is not null && ActiveUploadContext == uploadContext
+            : downloadContext is not null && ActiveDownloadContext == downloadContext);
+        if (!Current()) return;
+        var confirm = new ContentDialog
+        {
+            Title = $"暂停 {tasks.Length} 个{(upload ? "上传" : "下载")}任务？",
+            Content = "仅暂停当前列表中可暂停的任务。其他状态、尚未加载和稍后添加的任务不受影响。",
+            PrimaryButtonText = "暂停", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close,
+        };
+        if (await ShowBrowserDialogAsync(confirm) != ContentDialogResult.Primary || !Current() || _uploadCommandBusy || _downloadOperationBusy) return;
+        if (upload) _uploadCommandBusy = true;
+        else _downloadOperationBusy = true;
+        int paused = 0, skipped = 0;
+        try
+        {
+            foreach (var task in tasks)
+            {
+                if (!Current()) break;
+                if (upload && _uploads is { } sender && _uploadItems.TryGetValue(task, out var source) &&
+                    source.Context == uploadContext && UploadPresentationPolicy.PrimaryUploadCommand(source) == UploadCommand.Pause)
+                {
+                    var result = await sender.PauseAsync(source.Context, task, _lifetime.Token);
+                    if (!Current()) break;
+                    AcceptUploadItem(result);
+                    if (result.Status is UploadStatus.Paused or UploadStatus.Pausing) paused++;
+                    else skipped++;
+                }
+                else if (!upload && _downloads is IDownloadControlService receiver &&
+                    _downloadItems.TryGetValue(task, out var download) && download.Context == downloadContext && download.CanPause)
+                {
+                    var result = await receiver.SetPausedAsync(download.Context, task, true, _lifetime.Token);
+                    if (!Current()) break;
+                    AcceptDownloadItem(result);
+                    if (result.Status == DownloadStatus.Paused) paused++;
+                    else skipped++;
+                }
+                else skipped++;
+            }
+            if (Current()) SetNotice($"已接受 {paused} 个暂停请求", skipped == 0 ? "" : $"另有 {skipped} 项状态已变化，请检查任务详情。", InfoBarSeverity.Informational);
+        }
+        catch (Exception)
+        {
+            if (Current()) SetNotice("批量暂停已停止", $"已接受 {paused} 项，跳过 {skipped} 项。请刷新并核对其他任务。", InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            if (upload) _uploadCommandBusy = false;
+            else _downloadOperationBusy = false;
+            if (!_disposed) { UpdateUploadContext(); UpdateDownloadContext(); }
         }
     }
 }

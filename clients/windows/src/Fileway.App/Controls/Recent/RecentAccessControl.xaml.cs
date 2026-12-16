@@ -16,12 +16,17 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
     private readonly ObservableCollection<RecentAccessRow> _rows = [];
     private bool _disposed;
     private bool _rendering;
+    private bool _ready;
+    public static Microsoft.UI.Xaml.Media.Imaging.SvgImageSource Artwork(RecentAccessEntry entry) =>
+        FileTypePresentation.Artwork(entry.DisplayName, entry.IsDirectory);
+    public static Visibility HintVisibility(string hint) => string.IsNullOrEmpty(hint) ? Visibility.Collapsed : Visibility.Visible;
     public event EventHandler? CloseRequested;
     public Func<RemoteFile, Task>? OpenResourceAsync { get; set; }
 
     public RecentAccessControl()
     {
         InitializeComponent(); Fileway.App.Controls.FloatingNotice.Attach(RecentError); RecentRecords.ItemsSource = _rows;
+        _ready = true;
         Render();
     }
 
@@ -30,7 +35,12 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         if (_disposed) return;
         var generation = _controller.Generation;
         _controller.SetContext(service, files, session);
-        if (generation != _controller.Generation) Render();
+        if (generation != _controller.Generation)
+        {
+            RecentRecords.SelectedItem = null;
+            RecentSearch.Text = "";
+            Render();
+        }
         else UpdateCommands();
     }
 
@@ -58,8 +68,11 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
             try
             {
                 _rows.Clear();
+                var query = RecentSearch.Text.Trim();
                 foreach (var entry in _controller.Items)
-                    _rows.Add(new RecentAccessRow(entry) { FileWasMissing = _controller.FileWasMissing(entry) });
+                    if (entry.DisplayPath.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                        entry.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                        _rows.Add(new RecentAccessRow(entry) { FileWasMissing = _controller.FileWasMissing(entry) });
                 if (selectedId is not null) RecentRecords.SelectedItem = _rows.FirstOrDefault(row => row.Entry.Id == selectedId);
             }
             finally { _rendering = false; }
@@ -70,15 +83,26 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         }
         RecentLoadingRing.IsActive = _controller.IsLoading || _controller.IsOpening;
         RecentLoadingRing.Visibility = RecentLoadingRing.IsActive ? Visibility.Visible : Visibility.Collapsed;
-        RecentRefreshButton.IsEnabled = !_controller.IsLoading;
+        RecentRefreshButton.IsEnabled = !RecentLoadingRing.IsActive;
+        RecentSearch.IsEnabled = !_controller.IsOpening;
         var viewError = _controller.ViewError;
-        RecentError.Message = viewError;
-        RecentError.IsOpen = viewError is not null;
+        if (RecentError.Message != viewError)
+        {
+            RecentError.Message = viewError;
+            RecentError.IsOpen = viewError is not null;
+        }
         RecentHeaders.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         RecentEmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEmptyState.Title = _controller.IsLoading ? "正在读取最近访问" : viewError is not null ? "记录暂不可用" : "暂无最近访问";
         RecentEmptyState.Description = viewError is not null ? "可以刷新重试，未确认的资源不会被打开。" : "成功打开远端图片或视频后，可刷新查看服务器记录。";
-        RecentCount.Text = $"当前账号 · {_rows.Count} 条服务器记录";
+        if (_rows.Count == 0 && _controller.Items.Count > 0 && !_controller.IsLoading && viewError is null)
+        {
+            RecentEmptyState.Title = "没有匹配的访问记录";
+            RecentEmptyState.Description = "更换关键词，或清除搜索以查看全部记录。";
+        }
+        RecentCount.Text = RecentSearch.Text.Trim().Length > 0
+            ? $"已筛选 {_rows.Count} / {_controller.Items.Count} 条服务器记录"
+            : $"当前账号 · {_rows.Count} 条服务器记录";
         UpdateCommands();
     }
 
@@ -122,11 +146,34 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
     }
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (sender is Grid grid) grid.Padding = new Thickness(e.NewSize.Width < 500 ? 12 : 20, 12, e.NewSize.Width < 500 ? 12 : 20, 12);
+        if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(e.NewSize.Width);
+    }
+    private void ResourceColumns_Changed(object sender, SizeChangedEventArgs e) =>
+        WorkspaceListLayout.ResourceColumns((Grid)sender, includeSize: false);
+    private void RecentSearch_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_ready && !_rendering) Render();
+    }
+    private void Page_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || _disposed) return;
+        if (args.Key == VirtualKey.F && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            args.Handled = true;
+            RecentSearch.Focus(FocusState.Keyboard);
+            RecentSearch.SelectAll();
+        }
+        else if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            if (RecentSearch.Text.Length > 0) RecentSearch.Text = "";
+            else Close_Click(this, new());
+        }
     }
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true; _controller.Dispose(); _rows.Clear(); OpenResourceAsync = null;
+        _disposed = true; FloatingNotice.Detach(RecentError); _controller.Dispose(); _rows.Clear(); OpenResourceAsync = null;
     }
 }

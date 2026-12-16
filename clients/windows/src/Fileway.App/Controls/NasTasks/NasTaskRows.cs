@@ -13,6 +13,9 @@ public sealed class NasTaskRow : INotifyPropertyChanged
     public string Status => NasTaskPresentationPolicy.StatusText(Task);
     public string Kind => NasTaskPresentationPolicy.TypeText(Task);
     public string ProgressText => NasTaskPresentationPolicy.ProgressText(Task);
+    public string Summary => string.IsNullOrEmpty(ProgressText) ? Status : Status + "  ·  " + ProgressText;
+    public Microsoft.UI.Xaml.Visibility ProgressVisibility => Task.Status is ServerTaskStatus.Queued or ServerTaskStatus.Running
+        ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
     public string When => FormatTime(Task.CreatedAt);
     public double Progress => (NasTaskPresentationPolicy.ProgressFraction(Task) ?? 0) * 100;
     public bool Indeterminate => NasTaskPresentationPolicy.ProgressFraction(Task) is null &&

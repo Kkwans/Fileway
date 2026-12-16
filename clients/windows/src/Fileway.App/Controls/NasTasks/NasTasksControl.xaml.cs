@@ -165,8 +165,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             OperationRecords.Visibility = _historyMode ? Visibility.Visible : Visibility.Collapsed;
             LoadingRing.IsActive = Busy;
             LoadingRing.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
-            RefreshLabel.Text = _historyMode ? "刷新记录" : "刷新任务";
-            AutomationProperties.SetName(RefreshButton, RefreshLabel.Text);
+            AutomationProperties.SetName(RefreshButton, _historyMode ? "刷新记录" : "刷新任务");
             RefreshButton.IsEnabled = Active && !Busy;
             StatusFilter.IsEnabled = TypeFilter.IsEnabled = ArchivedFilter.IsEnabled = Active && !Busy;
             TasksTab.IsEnabled = Active && !Busy;
@@ -252,6 +251,12 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
 
     private void UpdateCounts()
     {
+        int pending = _operations.Count(NeedsReview);
+        NextPending.Content = $"待核实 {pending}";
+        NextPending.Visibility = _historyMode && pending > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NextPending.IsEnabled = Active && !Busy;
+        TasksTab.Content = _controller.Counts.TryGetValue("attention", out long needsAction) && needsAction > 0
+            ? $"服务器任务 · {needsAction} 待处理" : "服务器任务";
         string[] labels = ["全部状态", "进行中", "需要处理", "已完成", "已取消"];
         string[] keys = ["all", "active", "attention", "completed", "canceled"];
         for (int index = 0; index < labels.Length; ++index)
@@ -283,7 +288,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             }
         }
         string? message = uiMessage ?? (_historyMode ? operationsError : _controller.Error ?? operationsError);
-        Notice.IsOpen = message is not null;
+        if (Notice.Message != (message ?? string.Empty)) Notice.IsOpen = message is not null;
         Notice.Message = message ?? string.Empty;
         Notice.Title = uiMessage is not null ? "最近操作" : "任务状态需要处理";
         Notice.Severity = uiMessage is not null ? uiSeverity : InfoBarSeverity.Warning;
@@ -492,6 +497,19 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         }, synchronizeRows: false);
     }
 
+    private static bool NeedsReview(NasTaskOperationRow row) =>
+        !NasTaskPresentationPolicy.IsResolved(row.Observation) && NasTaskPresentationPolicy.NeedsReconciliation(row.Record);
+
+    private void NextPending_Click(object sender, RoutedEventArgs args)
+    {
+        if (!Active || Busy || !_historyMode) return;
+        var next = _operations.Skip(OperationRecords.SelectedIndex + 1).FirstOrDefault(NeedsReview)
+            ?? _operations.FirstOrDefault(NeedsReview);
+        if (next is null) return;
+        OperationRecords.SelectedItem = next;
+        if (!_narrow) OperationRecords.ScrollIntoView(next);
+    }
+
     private void SelectRelatedOperation()
     {
         if (_relatedTaskId is null) return;
@@ -525,15 +543,15 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         TaskPageHeader.Title = fullDetail ? DetailTitle.Text : "文件任务";
         TaskPageHeader.Subtitle = fullDetail
             ? _historyMode ? "操作记录详情" : "服务器任务详情"
-            : "查看服务器任务及操作记录。";
+            : _historyMode ? "核实原操作的确认记录，不会重新提交任务。" : "当前账号在服务器上执行的复制和移动任务。";
         TaskTabs.Visibility = ListFooter.Visibility = RefreshButton.Visibility = ClosePageButton.Visibility =
             fullDetail ? Visibility.Collapsed : Visibility.Visible;
         Filters.Visibility = fullDetail || _historyMode ? Visibility.Collapsed : Visibility.Visible;
         TaskRecords.SingleSelectionFollowsFocus = OperationRecords.SingleSelectionFollowsFocus = !_narrow;
         ListArea.Visibility = fullDetail ? Visibility.Collapsed : Visibility.Visible;
-        DetailColumn.Width = _narrow || !hasDetail ? new GridLength(0) : new GridLength(340);
+        DetailColumn.Width = _narrow || !hasDetail ? new GridLength(0) : new GridLength(360);
         Grid.SetColumn(DetailsPane, _narrow ? 0 : 1);
-        Grid.SetColumnSpan(ListArea, _narrow ? 2 : 1); Grid.SetColumnSpan(DetailsPane, _narrow ? 2 : 1);
+        Grid.SetColumnSpan(ListArea, _narrow || !hasDetail ? 2 : 1); Grid.SetColumnSpan(DetailsPane, _narrow ? 2 : 1);
         DetailsPane.Visibility = hasDetail ? Visibility.Visible : Visibility.Collapsed;
         DetailTitle.Visibility = fullDetail ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(BackToTasksButton, _historyMode ? "返回操作记录列表" : "返回任务列表");
@@ -648,14 +666,14 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     {
         if (!_ready) return;
         _narrow = e.NewSize.Width < 880;
-        PanelRoot.Padding = new Thickness(e.NewSize.Width < 560 ? 12 : 20, 12, e.NewSize.Width < 560 ? 12 : 20, 12);
+        PanelRoot.Padding = WorkspaceListLayout.Insets(e.NewSize.Width);
         UpdateLayoutState();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
-        RetireUi(); _disposed = true; _active = false; _controller.Dispose();
+        RetireUi(); _disposed = true; _active = false; FloatingNotice.Detach(Notice); _controller.Dispose();
         _viewCancellation.Dispose(); UnregisterPropertyChangedCallback(VisibilityProperty, _visibilityCallback);
         _tasks.Clear(); _operations.Clear(); _operationItems.Clear();
         _session = null; _taskService = null; _historyService = null; _standaloneDetail = null; _shownOperation = null;
