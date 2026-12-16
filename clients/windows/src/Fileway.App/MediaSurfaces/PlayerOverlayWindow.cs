@@ -141,6 +141,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     internal event EventHandler? RemoteSubtitleRequested;
     internal event EventHandler? EpisodeRequested;
     internal event EventHandler? NextVideoRequested;
+    internal ScreenboxPlayerControls PlayerControls => _controls;
     internal void SetNextVideoAvailable(bool available) => _controls.SetNextVideoAvailable(available);
     internal event EventHandler<string>? QualitySelected;
     internal event EventHandler? MiniWindowRequested;

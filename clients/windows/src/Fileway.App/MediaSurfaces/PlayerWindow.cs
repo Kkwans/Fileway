@@ -22,11 +22,15 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     private const int MiniWidthDip = 384;
     private const int MiniHeightDip = 216;
     private readonly IPlaybackSession _session;
+    private readonly ICinemaEpisodeSession? _cinemaEpisodes;
+    private CinemaVersion? _shownCinemaVersion;
     private readonly Fileway.Core.Contracts.IRemoteSubtitleSource? _remoteSubtitles;
     private readonly Fileway.Core.Contracts.IRemoteEpisodeSource? _remoteEpisodes;
-    private readonly IRemoteVideoSequence? _videoSequence;
+    private readonly SemaphoreSlim _sourceGate = new(1, 1);
+    private long _sourceRequest;
+    private CancellationTokenSource? _qualityRead;
     private RemoteResourceRef? _sequenceOrigin;
-    private RemoteResourceRef? _nextVideo;
+    private CancellationTokenSource? _pickerRead;
     private CancellationTokenSource? _sequenceRead;
     private bool _switchingNeighbor;
     private readonly Fileway.Core.Contracts.ICompatibilityPlaybackSource? _compatibility;
@@ -37,8 +41,10 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     private bool _miniWasTopmost;
     private (int Width, int Height) _sizeBeforeMini;
     private IReadOnlyList<Fileway.Core.Contracts.RemoteMediaOption>? _episodeCache;
-    private Fileway.Core.Contracts.RemoteResourceRef? _episodeCacheOrigin;
-    private string? _advanceAttemptedWire;
+    private Task<IReadOnlyList<RemoteMediaOption>>? _episodeRead;
+    private long _episodeReadAt;
+    private int _episodeIndex = -1;
+    private bool _advanceAttempted;
     private readonly PlaybackResponsivenessDiagnostics? _responsiveness;
     private readonly PlaybackSnapshotDispatcher _snapshotDispatcher;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _videoGestureTimer;
@@ -56,6 +62,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     private readonly TextBlock _stateTitle = new() { FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _stateDescription = new() { TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["FwCaptionTextStyle"] };
     private readonly ProgressBar _progress = new() { IsIndeterminate = true, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Button _retryState = new() { Content = "重试播放", Visibility = Visibility.Collapsed };
     private readonly Button _closeState = new() { Content = "关闭窗口", HorizontalAlignment = HorizontalAlignment.Left };
     private readonly NativeVideoWindow.SubclassProc _windowProcedure;
     private readonly nint _window;
@@ -84,9 +91,9 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         Fileway.Core.Contracts.ICompatibilityPlaybackSource? compatibility = null)
     {
         _session = session;
+        _cinemaEpisodes = session is ICinemaEpisodeSession { EpisodeQueue: not null } cinema ? cinema : null;
         _remoteSubtitles = remoteSubtitles;
         _remoteEpisodes = remoteSubtitles as Fileway.Core.Contracts.IRemoteEpisodeSource;
-        _videoSequence = remoteSubtitles as IRemoteVideoSequence;
         _compatibility = compatibility;
         _bufferingTimer = DispatcherQueue.CreateTimer(); _bufferingTimer.IsRepeating = false; _bufferingTimer.Interval = TimeSpan.FromMilliseconds(500);
         _bufferingTimer.Tick += (_, _) => { if (!_closing && !_disposed && _hasFrame && _session.Snapshot.Status is PlaybackStatus.Seeking or PlaybackStatus.Buffering) _overlay?.ApplySnapshot(_session.Snapshot, transientLoading: true); };
@@ -106,7 +113,11 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         _state.Children.Add(_stateTitle);
         _state.Children.Add(_stateDescription);
         _state.Children.Add(_progress);
-        _state.Children.Add(_closeState);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Children.Add(_retryState);
+        actions.Children.Add(_closeState);
+        _state.Children.Add(actions);
+        _retryState.Click += async (_, _) => await RetryPlaybackAsync();
         _root.Children.Add(_state);
         _closeState.Click += (_, _) => BeginClose();
         _root.KeyDown += Root_KeyDown;
@@ -120,8 +131,8 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         _systemMedia = SystemMediaController.TryCreate(_window,
             play: () => DispatcherQueue.TryEnqueue(() => { if (!_closing && !_disposed && !_detached) _ = RunCommandAsync(() => _session.SetPausedAsync(false, _watchCancellation.Token)); }),
             pause: () => DispatcherQueue.TryEnqueue(() => { if (!_closing && !_disposed && !_detached) _ = RunCommandAsync(() => _session.SetPausedAsync(true, _watchCancellation.Token)); }),
-            next: () => DispatcherQueue.TryEnqueue(() => { if (!_closing && !_disposed && !_detached) _ = PlayEpisodeOffsetAsync(+1, announce: true); }),
-            previous: () => DispatcherQueue.TryEnqueue(() => { if (!_closing && !_disposed && !_detached) _ = PlayEpisodeOffsetAsync(-1, announce: true); }),
+            next: () => DispatcherQueue.TryEnqueue(() => { if (!_closing && !_disposed && !_detached) _ = PlayEpisodeOffsetAsync(+1); }),
+            previous: () => DispatcherQueue.TryEnqueue(() => { if (!_closing && !_disposed && !_detached) _ = PlayEpisodeOffsetAsync(-1); }),
             stop: () => DispatcherQueue.TryEnqueue(BeginClose));
         _videoGestureTimer = DispatcherQueue.CreateTimer();
         _videoGestureTimer.IsRepeating = false;
@@ -153,9 +164,10 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         _overlay.RemoteSubtitleRequested += Overlay_RemoteSubtitleRequested;
         _overlay.EpisodeRequested += Overlay_EpisodeRequested;
         _overlay.NextVideoRequested += Overlay_NextVideoRequested;
-        _overlay.SupportsRemoteSubtitles = remoteSubtitles is not null;
-        _overlay.SupportsEpisodes = _remoteEpisodes is not null && session.Snapshot.Origin is not null;
-        _overlay.SupportsCompatibilityPlayback = compatibility is not null && session.Snapshot.Origin is not null;
+        _overlay.SupportsRemoteSubtitles = remoteSubtitles is not null && session.Snapshot.Origin is not null;
+        _overlay.SupportsEpisodes = _cinemaEpisodes is not null ||
+            _remoteEpisodes is not null && session.Snapshot.Origin is not null && session.Snapshot.Download is null;
+        _overlay.SupportsCompatibilityPlayback = compatibility is not null && session.Snapshot.Origin is not null && session.Snapshot.Download is null;
         _overlay.QualitySelected += Overlay_QualitySelected;
         _overlay.MiniWindowRequested += Overlay_MiniWindowRequested;
         _overlay.MinimizeRequested += (_, _) => MinimizeWindow();
@@ -188,8 +200,9 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         AppWindow.Closing += (_, args) => { if (_disposed) return; args.Cancel = true; BeginClose(); };
         Closed += (_, _) => {
             _bufferingTimer.Stop(); _boundsTimer.Stop(); CancelVideoGestures(); _responsiveness?.Dispose(); _snapshotDispatcher.Stop(); _systemMedia?.Dispose();
-            if (_compatibility is { } service && _compatibilityMedia is { } media && _compatibilityTaskId is { } task)
-                _ = service.CancelAsync(media, task, CancellationToken.None);
+            _sequenceRead?.Dispose();
+            if (_compatibilityMedia is { } media && _compatibilityTaskId is { } task)
+                _ = CancelCompatibilityAsync(media, task);
             if (!_disposed) _watchCancellation.Cancel();
         };
         _ = WatchAsync();
@@ -301,6 +314,8 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
             && message == 0x0100)
         {
             var key = (VirtualKey)(uint)wParam;
+            if (_showingState && key == VirtualKey.Space)
+                return NativeVideoWindow.DefSubclassProc(window, message, wParam, lParam);
             if (key is VirtualKey.Space or VirtualKey.Left or VirtualKey.Right or VirtualKey.F10 or VirtualKey.F11 or VirtualKey.Escape or VirtualKey.Q)
             {
                 if (key == VirtualKey.F11) _responsiveness?.Record(PlaybackDiagnosticEvent.NativeFullscreenInput);
@@ -603,14 +618,33 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     {
         if (_disposed || _detached || !_snapshotDispatcher.Owns(snapshot) || !_snapshotDispatcher.Owns(_session.Snapshot)
             || (_closing && !PlaybackSnapshotDispatcher.IsLifecycleSnapshot(snapshot))) return;
+        if (!SameSource(snapshot.Origin, _session.Snapshot.Origin)) return;
+        if (_cinemaEpisodes is { } cinema)
+        {
+            // Folder origins are null for every cinema episode. Never let a queued end
+            // notification advance the new episode a second time.
+            snapshot = _session.Snapshot;
+            var current = cinema.ActiveVersion;
+            if (!ReferenceEquals(current, _shownCinemaVersion))
+            {
+                _shownCinemaVersion = current;
+                _advanceAttempted = false;
+                Interlocked.Increment(ref _subtitlePickerGeneration);
+                Title = snapshot.DisplayName + " · " + AppBranding.DisplayName;
+                UpdateNextVideoAvailability();
+            }
+        }
+        var wasAudio = IsAudioPresentation;
         if (ApplyMediaPresentation(snapshot) == MediaPresentation.Video) FitInitialVideoAspect(snapshot.DisplayAspectRatio);
+        if (_cinemaEpisodes is not null && wasAudio != IsAudioPresentation) UpdateNextVideoAvailability();
         // A repeated progress snapshot must not stop/start the loading animation.
         var waiting = snapshot.Error is null && _hasFrame && snapshot.Status is PlaybackStatus.Seeking or PlaybackStatus.Buffering;
         if (waiting && _bufferingSince is null) { _bufferingSince = TimeProvider.System.GetTimestamp(); _bufferingTimer.Start(); }
         if (!waiting) { _bufferingSince = null; _bufferingTimer.Stop(); }
         var transientLoading = waiting && _bufferingSince is { } since && TimeProvider.System.GetElapsedTime(since) >= TimeSpan.FromMilliseconds(500);
         _overlay.ApplySnapshot(snapshot, transientLoading);
-        ObserveVideoSequence(IsAudioPresentation ? null : snapshot.Origin);
+        ObserveVideoSequence(IsAudioPresentation || snapshot.Download is not null ? null : snapshot.Origin);
+        if (snapshot.Status == PlaybackStatus.Playing) _advanceAttempted = false;
         // Stop retains any prior failure metadata. Closing must still happen.
         if (_systemMedia is { } systemMedia)
         {
@@ -626,7 +660,19 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
             });
         }
         if (snapshot.Status == PlaybackStatus.Stopped) { BeginClose(); return; }
-        if (snapshot.Error is { } error) { ShowState($"无法播放{MediaName}", error.Message, loading: false); return; }
+        if (snapshot.Error is { } error && snapshot.Status != PlaybackStatus.Closing)
+        {
+            string reason = error switch
+            {
+                { HttpStatus: 404 or 410 } => "文件已移动或删除，请刷新目录后重新选择。",
+                { Code: ErrorCode.PermissionDenied } => "当前账户没有此文件的播放权限。",
+                { Code: ErrorCode.AuthenticationExpired } => "登录已过期，请重新连接服务器。",
+                { Code: ErrorCode.NetworkUnavailable or ErrorCode.Timeout } => "连接中断，请检查网络后重试。",
+                _ => error.Message,
+            };
+            ShowState($"无法播放{MediaName}", reason, loading: false, retry: CanRetry(error));
+            return;
+        }
         switch (snapshot.Status)
         {
             case PlaybackStatus.Preparing:
@@ -640,12 +686,15 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
                 ShowTransientLoading();
                 break;
             case PlaybackStatus.Failed:
-                ShowState($"无法播放{MediaName}", "请关闭窗口，检查连接后重新打开文件。", loading: false);
+                ShowState($"无法播放{MediaName}", "媒体读取或解码失败，请检查连接和文件格式。", loading: false, retry: true);
                 break;
             case PlaybackStatus.Ended:
                 _hasFrame = true;
-                // Auto-advance fires once per ended media; the guard resets when a switch changes the origin.
-                _ = TryAdvanceEpisodeAsync();
+                if (!_advanceAttempted)
+                {
+                    _advanceAttempted = true;
+                    _ = PlayEpisodeOffsetAsync(1, automatic: true);
+                }
                 break;
             case PlaybackStatus.Closing:
                 ShowState($"正在关闭{MediaName}", "正在释放播放资源…", loading: true);
@@ -700,7 +749,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         UpdateBounds();
     }
 
-    private void ShowState(string title, string description, bool loading)
+    private void ShowState(string title, string description, bool loading, bool retry = false)
     {
         _showingState = true;
         _stateTitle.Text = title;
@@ -709,8 +758,12 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         _progress.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         _progress.IsIndeterminate = loading;
         _closeState.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
+        bool retryable = retry && Active && _session.Snapshot is { Origin: not null, Download: null };
+        _retryState.Visibility = retryable ? Visibility.Visible : Visibility.Collapsed;
+        _retryState.Content = _compatibilityTaskId is null ? "重试播放" : "重试原文件";
         UpdateVideoVisibility();
-        if (!loading && _root.XamlRoot is not null) _closeState.Focus(FocusState.Programmatic);
+        if (!loading && _root.XamlRoot is not null && _retryState.FocusState == FocusState.Unfocused && _closeState.FocusState == FocusState.Unfocused)
+            (retryable ? _retryState : _closeState).Focus(FocusState.Programmatic);
     }
 
     public ValueTask SetFullscreenAsync(bool fullscreen, CancellationToken cancellationToken) =>
@@ -767,7 +820,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         if (args.Key == VirtualKey.F10) { args.Handled = true; await RunCommandAsync(() => ShowControlsAsync(_watchCancellation.Token).AsTask()); }
         else if (args.Key == VirtualKey.Escape && FullscreenGeometry) { args.Handled = true; await RunCommandAsync(() => SetFullscreenAsync(false, _watchCancellation.Token).AsTask()); }
         else if (args.Key == VirtualKey.F11) { args.Handled = true; await RunCommandAsync(() => SetFullscreenAsync(!DesiredFullscreen, _watchCancellation.Token).AsTask()); }
-        else if (args.Key == VirtualKey.Space) { args.Handled = true; await RunCommandAsync(TogglePausedAsync); }
+        else if (args.Key == VirtualKey.Space && !_showingState) { args.Handled = true; await RunCommandAsync(TogglePausedAsync); }
         else if (args.Key == VirtualKey.Left) { args.Handled = true; await RunCommandAsync(() => SeekRelativeAsync(-10)); }
         else if (args.Key == VirtualKey.Right) { args.Handled = true; await RunCommandAsync(() => SeekRelativeAsync(10)); }
     }
@@ -776,7 +829,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     {
         try { await command(); }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { if (!_closing && !_disposed && !_detached) ShowState("操作未完成", MainPage.ErrorMessage(exception), loading: false); }
+        catch (Exception exception) { if (Active) _overlay.ReportError(MainPage.ErrorMessage(exception)); }
     }
 
     private void Overlay_AddSubtitleRequested(object? sender, EventArgs args)
@@ -787,10 +840,11 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
 
     private bool IsCurrentSubtitleRequest(long generation, PlaybackSnapshot origin) =>
         !_disposed && !_detached && !_closing
+        && SameSource(origin.Origin, _session.Snapshot.Origin)
         && LocalSubtitlePolicy.IsCurrentRequest(generation, Interlocked.Read(ref _subtitlePickerGeneration),
             origin, _session.Snapshot, _watchCancellation.IsCancellationRequested);
 
-    private void Overlay_RemoteSubtitleRequested(object? sender, EventArgs args) => _ = AddRemoteSubtitleAsync();
+    private void Overlay_RemoteSubtitleRequested(object? sender, EventArgs args) => _ = PickRemoteAsync(subtitles: true);
 
     private void Overlay_QualitySelected(object? sender, string quality) => _ = SwitchCompatibilityQualityAsync(quality);
 
@@ -834,265 +888,324 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         }
     }
 
-    private async Task SwitchCompatibilityQualityAsync(string quality)
+    private bool Active => !_closing && !_disposed && !_detached && !_watchCancellation.IsCancellationRequested;
+    private bool IsCurrentSource(RemoteResourceRef origin) => Active && SameSource(origin, _session.Snapshot.Origin);
+    private static bool SameSource(RemoteResourceRef? first, RemoteResourceRef? second) =>
+        first is null ? second is null : second is not null && first.Account == second.Account &&
+        first.WirePath == second.WirePath && first.SourceVersion == second.SourceVersion;
+
+    private async Task CancelCompatibilityAsync(RemoteResourceRef media, string taskId)
     {
-        if (_compatibility is null || _disposed || _detached || _closing || _watchCancellation.IsCancellationRequested) return;
-        var origin = _session.Snapshot.Origin;
-        if (origin is null) return;
-        if (_compatibilityTaskId is { } previous)
+        try { if (_compatibility is not null) await _compatibility.CancelAsync(media, taskId, CancellationToken.None); }
+        catch (Exception) { /* A retired server task must not interrupt the current stream. */ }
+    }
+
+    private void SetCompatibility(RemoteResourceRef origin, CompatibilityPlaybackSource? opened)
+    {
+        if (_compatibilityTaskId is { } previous && _compatibilityMedia is { } media)
+            _ = CancelCompatibilityAsync(media, previous);
+        _compatibilityTaskId = opened?.TaskId;
+        _compatibilityMedia = opened is null ? null : origin;
+        _overlay.PlayerControls.CompatibilityQuality = opened?.Quality;
+    }
+
+    private Task SwitchCompatibilityQualityAsync(string quality)
+    {
+        if (_compatibility is null || !Active || _switchingNeighbor ||
+            _session.Snapshot is not { Origin: { } origin, Download: null }) return Task.CompletedTask;
+        return SwitchSourceAsync(origin, origin, quality);
+    }
+
+    private async Task SwitchSourceAsync(RemoteResourceRef origin, RemoteResourceRef target, string quality = "source",
+        bool automatic = false)
+    {
+        if (!IsCurrentSource(origin) || origin.Account != target.Account) return;
+        var request = ++_sourceRequest;
+        _qualityRead?.Cancel();
+        bool Latest() => Active && request == _sourceRequest;
+        bool neighbor = !SameSource(origin, target);
+        bool retrying = _session.Snapshot.Error is not null || _session.Snapshot.Status == PlaybackStatus.Failed;
+        var token = _watchCancellation.Token;
+        CompatibilityPlaybackSource? opened = null;
+        bool accepted = false;
+        if (neighbor)
         {
-            // A superseded task is canceled best effort; its lease dies with the session anyway.
-            _ = _compatibility.CancelAsync(origin, previous, CancellationToken.None);
-            _compatibilityTaskId = null;
-        }
-        if (quality == "source")
-        {
-            await RunCommandAsync(() => _session.PlayAsync(new RemotePlaybackInput(origin), _watchCancellation.Token));
-            return;
+            _switchingNeighbor = true;
+            UpdateNextVideoAvailability();
         }
         try
         {
-            var opened = await _compatibility.OpenAsync(origin, quality, _watchCancellation.Token);
-            if (_disposed || _detached || _closing || _watchCancellation.IsCancellationRequested)
-            { _ = _compatibility.CancelAsync(origin, opened.TaskId, CancellationToken.None); return; }
-            _compatibilityTaskId = opened.TaskId;
-            _compatibilityMedia = origin;
-            await RunCommandAsync(() => _session.PlayAsync(new HlsPlaybackInput(opened.StreamUri, origin), _watchCancellation.Token));
-            await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("兼容画质：" + quality + "（转码在后台继续）"); });
+            if (quality != "source")
+            {
+                _overlay.PlayerControls.ShowNotice($"正在准备 {quality} 兼容播放…", informational: true);
+                using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
+                _qualityRead = read;
+                try { opened = await _compatibility!.OpenAsync(origin, quality, read.Token); }
+                finally { if (ReferenceEquals(read, _qualityRead)) _qualityRead = null; }
+            }
+            if (!Latest() || !IsCurrentSource(origin)) return;
+            await _sourceGate.WaitAsync(token);
+            try
+            {
+                if (!Latest() || !IsCurrentSource(origin)) return;
+                Interlocked.Increment(ref _subtitlePickerGeneration);
+                _pickerRead?.Cancel();
+                PlaybackInput input = opened is null ? new RemotePlaybackInput(target) : new HlsPlaybackInput(opened.StreamUri, target);
+                await _session.PlayAsync(input, token);
+                if (!IsCurrentSource(target)) return;
+                // The engine has accepted this stream. Keep it alive while a newer request prepares.
+                accepted = true;
+                SetCompatibility(target, opened);
+                if (!Latest()) return;
+                if (neighbor || retrying) await _session.SetPausedAsync(false, token);
+                if (!neighbor && Latest() && IsCurrentSource(target) && _session.Snapshot.Error is null)
+                    _overlay.PlayerControls.ShowNotice(opened is null ? "正在打开原文件…" : $"已请求 {quality} 兼容播放。", informational: true);
+            }
+            finally { _sourceGate.Release(); }
         }
-        catch (OperationCanceledException) { }
-        catch (Exception)
+        catch (OperationCanceledException) when (!Latest()) { }
+        catch (Exception error)
         {
-            await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("兼容画质未能开始，可直接播放原画。"); });
+            if (!Latest() || !IsCurrentSource(accepted ? target : origin)) return;
+            var message = accepted ? "视频已切换，请按播放键继续。" :
+                (automatic ? "自动连播失败。" : neighbor ? "切换视频失败。" : "未能切换播放来源。") + MainPage.ErrorMessage(error);
+            if (accepted || !CanRetry((error as FilewayException)?.Error))
+                _overlay.ReportError(message);
+            else
+                _overlay.PlayerControls.ShowNotice(message, () =>
+                {
+                    if (Latest() && IsCurrentSource(origin)) _ = SwitchSourceAsync(origin, target, quality);
+                });
+        }
+        finally
+        {
+            if (!accepted && opened is not null)
+                _ = CancelCompatibilityAsync(origin, opened.TaskId);
+            if (neighbor)
+            {
+                _switchingNeighbor = false;
+                UpdateNextVideoAvailability();
+            }
         }
     }
 
-    private void Overlay_EpisodeRequested(object? sender, EventArgs args) => _ = ShowEpisodePickerAsync();
+    private static bool CanRetry(ErrorInfo? error) => error?.HttpStatus is not (401 or 403 or 404 or 410) &&
+        error?.Code is not (ErrorCode.PermissionDenied or ErrorCode.AuthenticationExpired or ErrorCode.SourceChanged or
+            ErrorCode.InvalidRequest or ErrorCode.CapabilityMissing or ErrorCode.CredentialsUnavailable or ErrorCode.OutcomeUnknown);
 
-    private void Overlay_NextVideoRequested(object? sender, EventArgs args) => _ = PlayNextVideoAsync();
+    private async Task RetryPlaybackAsync()
+    {
+        if (!Active || _session.Snapshot is not { Origin: { } origin, Download: null }) return;
+        _retryState.IsEnabled = false;
+        try { await SwitchSourceAsync(origin, origin); }
+        finally { if (Active) _retryState.IsEnabled = true; }
+    }
 
-    private static bool SameSource(RemoteResourceRef? first, RemoteResourceRef? second) =>
-        first is null ? second is null : second is not null && first.Account == second.Account && first.WirePath == second.WirePath;
+    private void Overlay_EpisodeRequested(object? sender, EventArgs args)
+    {
+        if (_cinemaEpisodes is { EpisodeQueue: { } queue, ActiveVersion: { } current } episodes)
+        {
+            if (!Active || _switchingNeighbor || _subtitlePickerOpen) return;
+            _overlay.PlayerControls.ShowCinemaEpisodes(queue, current, target =>
+                _ = SwitchCinemaEpisodeAsync(episodes, current, target, automatic: false));
+        }
+        else _ = PickRemoteAsync(subtitles: false);
+    }
+
+    private async Task SwitchCinemaEpisodeAsync(ICinemaEpisodeSession episodes, CinemaVersion expected,
+        CinemaItemRef target, bool automatic)
+    {
+        if (!Active || _switchingNeighbor || !ReferenceEquals(expected, episodes.ActiveVersion)) return;
+        var request = ++_sourceRequest;
+        _switchingNeighbor = true;
+        Interlocked.Increment(ref _subtitlePickerGeneration);
+        UpdateNextVideoAvailability();
+        try
+        {
+            _overlay.PlayerControls.ShowNotice(automatic ? "正在准备下一集…" : "正在切换剧集…", informational: true);
+            await episodes.SwitchEpisodeAsync(expected, target, automatic, _watchCancellation.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (!Active || request != _sourceRequest) return;
+            if (ReferenceEquals(expected, episodes.ActiveVersion))
+            {
+                var message = (automatic ? "自动连播已停止。" : "切集未完成。") + MainPage.ErrorMessage(error);
+                if (!CanRetry((error as FilewayException)?.Error)) _overlay.ReportError(message);
+                else _overlay.PlayerControls.ShowNotice(message, () =>
+                {
+                    if (request == _sourceRequest) _ = SwitchCinemaEpisodeAsync(episodes, expected, target, automatic: false);
+                });
+            }
+            else if (episodes.ActiveVersion?.Item == target)
+                _overlay.ReportError("已切换剧集，请检查播放状态。");
+        }
+        finally
+        {
+            _switchingNeighbor = false;
+            UpdateNextVideoAvailability();
+        }
+    }
+    private void Overlay_NextVideoRequested(object? sender, EventArgs args) => _ = PlayEpisodeOffsetAsync(1);
 
     private void ObserveVideoSequence(RemoteResourceRef? origin)
     {
         if (SameSource(origin, _sequenceOrigin)) return;
         _sequenceRead?.Cancel();
+        _sequenceRead?.Dispose();
         _sequenceRead = null;
+        _pickerRead?.Cancel();
         _sequenceOrigin = origin;
-        _nextVideo = null;
-        _overlay.SetNextVideoAvailable(false);
-        if (!_closing && origin is not null && _videoSequence is not null)
-            _ = LoadNextVideoAsync(_videoSequence, origin);
+        if (origin is not null) Title = origin.DisplayName + " · " + AppBranding.DisplayName;
+        _episodeCache = null;
+        _episodeRead = null;
+        _episodeIndex = -1;
+        _advanceAttempted = false;
+        UpdateNextVideoAvailability();
+        if (Active && origin is not null && _remoteEpisodes is not null)
+        {
+            _sequenceRead = CancellationTokenSource.CreateLinkedTokenSource(_watchCancellation.Token);
+            _ = PrefetchEpisodesAsync(origin);
+        }
     }
 
-    private async Task LoadNextVideoAsync(IRemoteVideoSequence source, RemoteResourceRef origin)
+    private async Task PrefetchEpisodesAsync(RemoteResourceRef origin)
     {
-        using var read = CancellationTokenSource.CreateLinkedTokenSource(_watchCancellation.Token);
-        _sequenceRead = read;
+        try { await EpisodesAsync(origin); }
+        catch (Exception) { /* Optional prefetch. Explicit navigation can retry and report a failure. */ }
+    }
+
+    private async Task<IReadOnlyList<RemoteMediaOption>> EpisodesAsync(RemoteResourceRef origin, bool refresh = false)
+    {
+        if (_remoteEpisodes is null || _sequenceRead is null || !SameSource(origin, _sequenceOrigin))
+            throw new OperationCanceledException();
+        if (!refresh && _episodeCache is { } cache &&
+            TimeProvider.System.GetElapsedTime(_episodeReadAt) < TimeSpan.FromMinutes(1)) return cache;
+        var read = _sequenceRead;
+        var pending = _episodeRead ??= _remoteEpisodes.ListEpisodesAsync(origin, read.Token);
         try
         {
-            var next = await source.FindNextVideoAsync(origin, read.Token);
-            if (ReferenceEquals(_sequenceRead, read) && !read.IsCancellationRequested && !_closing &&
-                !_disposed && !_detached && SameSource(origin, _session.Snapshot.Origin))
-            {
-                _nextVideo = next;
-                UpdateNextVideoAvailability();
-            }
+            var items = await pending;
+            if (!ReferenceEquals(read, _sequenceRead) || !IsCurrentSource(origin)) throw new OperationCanceledException();
+            _episodeCache = items;
+            _episodeReadAt = TimeProvider.System.GetTimestamp();
+            _episodeIndex = -1;
+            for (int i = 0; i < items.Count; i++)
+                if (SameSource(items[i].Resource, origin)) { _episodeIndex = i; break; }
+            UpdateNextVideoAvailability();
+            return items;
         }
-        catch (Exception) { /* A failed optional list read does not interrupt playback. */ }
-        finally
-        {
-            if (ReferenceEquals(_sequenceRead, read)) _sequenceRead = null;
-        }
+        finally { if (ReferenceEquals(_episodeRead, pending)) _episodeRead = null; }
     }
 
     private void UpdateNextVideoAvailability()
     {
-        if (!_closing && !_disposed && !_detached)
-            _overlay.SetNextVideoAvailable(!_switchingNeighbor && _nextVideo is not null &&
-                SameSource(_sequenceOrigin, _session.Snapshot.Origin));
-    }
-
-    private async Task PlayNextVideoAsync()
-    {
-        if (IsAudioPresentation || _closing || _disposed || _detached || _switchingNeighbor || _nextVideo is not { } target ||
-            !SameSource(_sequenceOrigin, _session.Snapshot.Origin)) return;
-        _switchingNeighbor = true;
-        UpdateNextVideoAvailability();
-        try
+        if (!Active) return;
+        if (_cinemaEpisodes is { EpisodeQueue: { } queue } cinema)
         {
-            await RunCommandAsync(async () =>
+            var current = cinema.ActiveVersion?.Item;
+            bool ready = !IsAudioPresentation && !_switchingNeighbor && current is not null;
+            bool hasNext = ready && queue.Neighbor(current!, 1) is not null;
+            _overlay.SetNextVideoAvailable(hasNext);
+            if (_systemMedia is { } controls)
             {
-                var token = _watchCancellation.Token;
-                await _session.PlayAsync(new RemotePlaybackInput(target), token);
-                // mpv keeps its pause flag when replacing a file.
-                await _session.SetPausedAsync(false, token);
-            });
-        }
-        finally
-        {
-            _switchingNeighbor = false;
-            UpdateNextVideoAvailability();
-        }
-    }
-
-    private async Task<IReadOnlyList<Fileway.Core.Contracts.RemoteMediaOption>?> EpisodesAsync()
-    {
-        if (_remoteEpisodes is null) return null;
-        var origin = _session.Snapshot.Origin;
-        if (origin is null) return null;
-        if (_episodeCache is { } cache && _episodeCacheOrigin?.WirePath == origin.WirePath &&
-            _episodeCacheOrigin.Account == origin.Account) return cache;
-        var options = await _remoteEpisodes.ListEpisodesAsync(origin, _watchCancellation.Token);
-        _episodeCache = options;
-        _episodeCacheOrigin = origin;
-        return options;
-    }
-
-    private async Task ShowEpisodePickerAsync()
-    {
-        if (_disposed || _detached || _closing || _subtitlePickerOpen || _watchCancellation.IsCancellationRequested) return;
-        _subtitlePickerOpen = true;
-        try
-        {
-            var options = await EpisodesAsync();
-            if (_disposed || _detached || _closing || _watchCancellation.IsCancellationRequested || options is null) return;
-            if (options.Count == 0)
-            {
-                await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("同目录没有可切换的媒体文件。"); });
-                return;
+                controls.NextEnabled = hasNext;
+                controls.PreviousEnabled = ready && queue.Neighbor(current!, -1) is not null;
             }
-            var panel = new StackPanel { Spacing = 8, MinWidth = 320, MaxWidth = 460 };
-            panel.Children.Add(new TextBlock { Text = "选择要播放的媒体（与当前同目录）", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8 });
-            var list = new ListView { SelectionMode = ListViewSelectionMode.Single, HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch, MaxHeight = 320 };
-            Fileway.Core.Contracts.RemoteMediaOption? initiallySelected = null;
-            foreach (var option in options)
-            {
-                var row = new StackPanel { Spacing = 2, Tag = option };
-                var title = new TextBlock { Text = option.Resource.DisplayName + (option.IsCurrent ? "  （正在播放）" : ""), TextWrapping = TextWrapping.Wrap, FontSize = 13 };
-                if (option.IsCurrent) title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-                row.Children.Add(title);
-                row.Children.Add(new TextBlock { Text = DownloadPresentationPolicy.FormatBytes(option.Size), FontSize = 11, Opacity = 0.6 });
-                list.Items.Add(row);
-                if (option.IsCurrent) initiallySelected = option;
-            }
-            if (initiallySelected is { } current) list.SelectedItem = list.Items.First(item => ((StackPanel)item).Tag is Fileway.Core.Contracts.RemoteMediaOption option && option.IsCurrent);
-            if (list.SelectedItem is not null) list.ScrollIntoView(list.SelectedItem);
-            panel.Children.Add(list);
-            var dialog = new ContentDialog { Title = "选集", Content = panel, PrimaryButtonText = "播放", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
-            var choice = await dialog.ShowAsync().AsTask(_watchCancellation.Token);
-            if (choice != ContentDialogResult.Primary || list.SelectedItem is not StackPanel { Tag: Fileway.Core.Contracts.RemoteMediaOption selected } ||
-                selected.IsCurrent || _disposed || _detached || _closing || _watchCancellation.IsCancellationRequested) return;
-            await RunCommandAsync(() => _session.PlayAsync(new RemotePlaybackInput(selected.Resource), _watchCancellation.Token));
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception)
-        {
-            await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("选集未能加载，请检查连接后重试。"); });
-        }
-        finally
-        {
-            if (DispatcherQueue.HasThreadAccess) _subtitlePickerOpen = false;
-            else DispatcherQueue.TryEnqueue(() => _subtitlePickerOpen = false);
-        }
-    }
-
-    /// <summary>Plays the next same-directory media once after the current one ends.</summary>
-    private async Task TryAdvanceEpisodeAsync()
-    {
-        try
-        {
-            var origin = _session.Snapshot.Origin;
-            if (IsAudioPresentation || origin is null || _advanceAttemptedWire == origin.WirePath) return;
-            _advanceAttemptedWire = origin.WirePath;
-            await PlayEpisodeOffsetAsync(+1, announce: true);
-        }
-        catch (Exception) { /* 自动连播失败不打断当前结束状态。 */ }
-    }
-
-    /// <summary>
-    /// Plays a neighboring same-directory media by offset. Also refreshes the system media
-    /// controller's next/previous availability from the fetched ordering.
-    /// </summary>
-    private async Task PlayEpisodeOffsetAsync(int offset, bool announce)
-    {
-        var origin = _session.Snapshot.Origin;
-        if (IsAudioPresentation || origin is null || _disposed || _detached || _closing || _switchingNeighbor || _watchCancellation.IsCancellationRequested) return;
-        _switchingNeighbor = true;
-        UpdateNextVideoAvailability();
-        try
-        {
-            var options = await EpisodesAsync();
-            if (IsAudioPresentation || options is null || _disposed || _detached || _closing || _watchCancellation.IsCancellationRequested ||
-                !SameSource(origin, _session.Snapshot.Origin)) return;
-            int index = -1;
-            for (int position = 0; position < options.Count; position++)
-                if (options[position].Resource.WirePath == origin.WirePath) { index = position; break; }
-            if (index < 0) return;
-            if (_systemMedia is { } media)
-            {
-                media.NextEnabled = index + 1 < options.Count;
-                media.PreviousEnabled = index - 1 >= 0;
-            }
-            int target = index + offset;
-            if (target < 0 || target >= options.Count) return;
-            var neighbor = options[target];
-            await RunCommandAsync(() => _session.PlayAsync(new RemotePlaybackInput(neighbor.Resource), _watchCancellation.Token));
-            if (announce)
-                await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError((offset > 0 ? "已切换下一集：" : "已切换上一集：") + neighbor.Resource.DisplayName); });
-        }
-        finally
-        {
-            _switchingNeighbor = false;
-            UpdateNextVideoAvailability();
-        }
-    }
-
-    private async Task AddRemoteSubtitleAsync()
-    {
-        if (_disposed || _detached || _closing || _remoteSubtitles is null || _subtitlePickerOpen ||
-            _watchCancellation.IsCancellationRequested) return;
-        var origin = _session.Snapshot.Origin;
-        if (origin is null)
-        {
-            await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("当前媒体不是服务器资源，无法检索同目录字幕。"); });
             return;
         }
-        _subtitlePickerOpen = true;
-        var cancellation = _watchCancellation.Token;
+        bool enabled = !IsAudioPresentation && !_switchingNeighbor && _episodeIndex >= 0 &&
+            SameSource(_sequenceOrigin, _session.Snapshot.Origin);
+        bool next = enabled && _episodeIndex + 1 < (_episodeCache?.Count ?? 0);
+        _overlay.SetNextVideoAvailable(next);
+        if (_systemMedia is { } system)
+        {
+            system.NextEnabled = next;
+            system.PreviousEnabled = enabled && _episodeIndex > 0;
+        }
+    }
+
+    private async Task PlayEpisodeOffsetAsync(int offset, bool automatic = false)
+    {
+        if (_cinemaEpisodes is { EpisodeQueue: { } queue } cinema)
+        {
+            if (!Active || IsAudioPresentation || _switchingNeighbor || cinema.ActiveVersion is not { } current ||
+                !ReferenceEquals(current, _shownCinemaVersion) || queue.Neighbor(current.Item, offset) is not { } card) return;
+            if (automatic && (_session.Snapshot is not { Status: PlaybackStatus.Ended, Error: null } snapshot ||
+                snapshot.Duration - snapshot.ConfirmedPosition > TimeSpan.FromSeconds(2))) return;
+            await SwitchCinemaEpisodeAsync(cinema, current, card.Ref, automatic);
+            return;
+        }
+        if (!Active || IsAudioPresentation || _switchingNeighbor || _sequenceOrigin is not { } origin ||
+            _remoteEpisodes is null || !IsCurrentSource(origin)) return;
+        var request = ++_sourceRequest;
+        _qualityRead?.Cancel();
         try
         {
-            var options = await _remoteSubtitles.ListAsync(origin, cancellation);
-            if (_disposed || _detached || _closing || cancellation.IsCancellationRequested) return;
-            if (options.Count == 0)
+            IReadOnlyList<RemoteMediaOption> items;
+            try { items = await EpisodesAsync(origin); }
+            catch (Exception error) when (_episodeCache is not null && IsCurrentSource(origin) && CanRetry((error as FilewayException)?.Error))
             {
-                await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("同目录没有可用的字幕文件。"); });
-                return;
+                items = _episodeCache;
+                _overlay.ReportError("目录刷新失败，正在使用上次读取的列表。");
             }
-            var panel = new StackPanel { Spacing = 8, MinWidth = 320, MaxWidth = 460 };
-            panel.Children.Add(new TextBlock { Text = "选择要加载的外挂字幕（与媒体同目录）", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8 });
-            var list = new ListView { SelectionMode = ListViewSelectionMode.Single, HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch, MaxHeight = 320, IsItemClickEnabled = false };
-            foreach (var option in options)
-                list.Items.Add(new TextBlock { Text = option.Resource.DisplayName + "\n" + DownloadPresentationPolicy.FormatBytes(option.Size), TextWrapping = TextWrapping.Wrap, FontSize = 13, Tag = option });
-            panel.Children.Add(list);
-            var dialog = new ContentDialog { Title = "从服务器加载字幕", Content = panel, PrimaryButtonText = "加载字幕", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary, IsPrimaryButtonEnabled = false };
-            list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItem is not null;
-            var choice = await dialog.ShowAsync().AsTask(cancellation);
-            if (choice != ContentDialogResult.Primary || list.SelectedItem is not TextBlock { Tag: RemoteSubtitleOption selected } ||
-                _disposed || _detached || _closing || cancellation.IsCancellationRequested) return;
-            var loading = _session.AddSubtitleAsync(new RemotePlaybackInput(selected.Resource), cancellation);
-            await loading;
+            if (!IsCurrentSource(origin) || _switchingNeighbor || request != _sourceRequest ||
+                automatic && _session.Snapshot.Status != PlaybackStatus.Ended) return;
+            int index = _episodeIndex + offset;
+            if (_episodeIndex < 0) { _overlay.ReportError("当前视频已不在目录中，请重新选择视频。"); return; }
+            if (index < 0 || index >= items.Count) return;
+            await SwitchSourceAsync(origin, items[index].Resource, automatic: automatic);
         }
-        catch (OperationCanceledException) { }
-        catch (Exception)
+        catch (Exception error)
         {
-            await OnUiAsync(() => { if (!_closing && !_disposed && !_detached) _overlay.ReportError("远端字幕未能加载，请检查连接后重试。"); });
+            if (!IsCurrentSource(origin) || request != _sourceRequest) return;
+            var message = (automatic ? "自动连播失败。" : "无法读取同目录视频。") + MainPage.ErrorMessage(error);
+            if (!CanRetry((error as FilewayException)?.Error)) _overlay.ReportError(message);
+            else _overlay.PlayerControls.ShowNotice(message, () => { if (IsCurrentSource(origin)) _ = PlayEpisodeOffsetAsync(offset); });
+        }
+    }
+
+    private async Task PickRemoteAsync(bool subtitles)
+    {
+        if (!Active || _subtitlePickerOpen || _session.Snapshot.Origin is not { } origin ||
+            (subtitles ? _remoteSubtitles is null : _remoteEpisodes is null)) return;
+        _subtitlePickerOpen = true;
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(_watchCancellation.Token);
+        _pickerRead = read;
+        try
+        {
+            async Task<IReadOnlyList<RemoteMediaOption>> Load(bool refresh)
+            {
+                if (!subtitles)
+                {
+                    try { return await EpisodesAsync(origin, refresh); }
+                    catch (Exception error) when (!refresh && _episodeCache is not null && IsCurrentSource(origin) &&
+                        !read.IsCancellationRequested && CanRetry((error as FilewayException)?.Error))
+                    {
+                        _overlay.ReportError("目录刷新失败，正在使用上次读取的列表。");
+                        return _episodeCache;
+                    }
+                }
+                var candidates = await _remoteSubtitles!.ListAsync(origin, read.Token);
+                return candidates.Select(item => new RemoteMediaOption(item.Resource, item.Size, false)).ToArray();
+            }
+            var selected = await _overlay.PlayerControls.PickDirectoryItemAsync(subtitles, Load, read.Token);
+            if (selected is null || !IsCurrentSource(origin) || read.IsCancellationRequested || selected.Account != origin.Account) return;
+            if (subtitles) await _session.AddSubtitleAsync(new RemotePlaybackInput(selected), read.Token);
+            else await SwitchSourceAsync(origin, selected);
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (IsCurrentSource(origin)) _overlay.ReportError((subtitles ? "字幕加载失败，请检查字幕格式。" : "同目录视频加载失败。") +
+                MainPage.ErrorMessage(error));
         }
         finally
         {
-            if (DispatcherQueue.HasThreadAccess) _subtitlePickerOpen = false;
-            else DispatcherQueue.TryEnqueue(() => _subtitlePickerOpen = false);
+            read.Cancel();
+            _pickerRead = null;
+            _subtitlePickerOpen = false;
         }
     }
 
@@ -1180,6 +1293,9 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         SaveWindowSize(); _bufferingTimer.Stop(); _boundsTimer.Stop();
         CancelVideoGestures();
         _closing = true;
+        _qualityRead?.Cancel();
+        _pickerRead?.Cancel();
+        _sequenceRead?.Cancel();
         _snapshotDispatcher.BeginClosing();
         Interlocked.Increment(ref _subtitlePickerGeneration);
         ShowState($"正在关闭{MediaName}", "正在释放播放资源…", loading: true);

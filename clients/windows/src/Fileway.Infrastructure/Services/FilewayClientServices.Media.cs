@@ -8,6 +8,9 @@ namespace Fileway.Infrastructure.Services;
 
 public sealed partial class FilewayClientServices : ICompatibilityPlaybackSource
 {
+    // Serialize admission with the last release, never with playlist polling or playback.
+    private readonly SemaphoreSlim _compatibilityAdmissions = new(1, 1);
+    private readonly CompatibilityTaskReferences _compatibilityTasks = new();
     private static readonly string[] CompatibilityQualities = ["2160p", "1080p", "720p", "480p"];
     private static readonly TimeSpan CompatibilityOpenTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan CompatibilityPollInterval = TimeSpan.FromMilliseconds(700);
@@ -32,20 +35,37 @@ public sealed partial class FilewayClientServices : ICompatibilityPlaybackSource
             throw Safe(ErrorCode.InvalidRequest, Message(ErrorCode.InvalidRequest));
         var state = GetResourceState(media);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, state.LifetimeToken);
+        string? id = null;
+        bool handedOff = false;
         try
         {
             RequireDownload(state);
-            var response = await SessionRequestAsync(state, new
+            string reported;
+            string? playlist;
+            await _compatibilityAdmissions.WaitAsync(linked.Token).ConfigureAwait(false);
+            try
             {
-                method = "POST",
-                endpoint = "/api/media/hls",
-                body = new { path = media.DisplayPath, wirePath = media.WirePath, quality = normalized },
-            }, requireDownload: true, HostCallSafety.Control, linked.Token, operation: "request").ConfigureAwait(false);
-            if (response.GetProperty("status").GetInt32() is not (200 or 202)) throw InvalidResponse();
-            using var started = ParseBody(response);
-            string id = RequiredText(started.RootElement.GetProperty("id"));
-            string reported = OptionalText(started.RootElement, "state") ?? "queued";
-            string? playlist = OptionalText(started.RootElement, "playlistUrl");
+                // Once dispatched, read the acknowledgement even if the user selects another
+                // quality. Losing the task ID would leave us unable to release this reservation.
+                var response = await SessionRequestAsync(state, new
+                {
+                    method = "POST",
+                    endpoint = "/api/media/hls",
+                    body = new { path = media.DisplayPath, wirePath = media.WirePath, quality = normalized },
+                }, requireDownload: true, HostCallSafety.Control, state.LifetimeToken,
+                    authorizeSend: () =>
+                    {
+                        if (linked.IsCancellationRequested) throw SessionCanceled(state, cancellationToken);
+                    }).ConfigureAwait(false);
+                int statusCode = response.GetProperty("status").GetInt32();
+                if (statusCode is not (200 or 202)) throw InvalidResponse();
+                using var started = ParseBody(response);
+                id = RequiredText(started.RootElement.GetProperty("id"));
+                _compatibilityTasks.Acquire(media.Account, id, created: statusCode == 202);
+                reported = OptionalText(started.RootElement, "state") ?? "queued";
+                playlist = OptionalText(started.RootElement, "playlistUrl");
+            }
+            finally { _compatibilityAdmissions.Release(); }
 
             // Streamable is the honest play gate: the server says its playlist and initial
             // segments are ready. Transcoding continues in the background afterwards.
@@ -80,9 +100,18 @@ public sealed partial class FilewayClientServices : ICompatibilityPlaybackSource
                 linked.Token.ThrowIfCancellationRequested();
                 RequireDownload(state);
             }
+            handedOff = true;
             return new(uri, id, normalized);
         }
         catch (OperationCanceledException) { throw SessionCanceled(state, cancellationToken); }
+        finally
+        {
+            if (!handedOff && id is not null)
+            {
+                try { await CancelCompatibilityPlaybackAsync(media, id, CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception) { /* Retain the original preparation failure. */ }
+            }
+        }
     }
 
     async Task ICompatibilityPlaybackSource.CancelAsync(RemoteResourceRef media, string taskId,
@@ -92,9 +121,11 @@ public sealed partial class FilewayClientServices : ICompatibilityPlaybackSource
     {
         ArgumentNullException.ThrowIfNull(media);
         if (string.IsNullOrEmpty(taskId)) return;
-        var state = GetResourceState(media);
+        await _compatibilityAdmissions.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (!_compatibilityTasks.Release(media.Account, taskId)) return;
+            var state = GetResourceState(media);
             _ = await SessionRequestAsync(state, new
             {
                 method = "POST",
@@ -104,5 +135,28 @@ public sealed partial class FilewayClientServices : ICompatibilityPlaybackSource
         catch (Exception error) when (error is FilewayException { Error.Code: ErrorCode.ProtocolMismatch or
             ErrorCode.SourceChanged or ErrorCode.InvalidRequest } or OperationCanceledException)
         { /* A finished or already-canceled task is the expected race; nothing to report. */ }
+        finally { _compatibilityAdmissions.Release(); }
+    }
+}
+
+/// <summary>One reference per successful reservation, including requests waiting for the same profile.</summary>
+internal sealed class CompatibilityTaskReferences
+{
+    private readonly Dictionary<(AccountKey Account, string Id), (int Count, bool Owned)> _references = [];
+
+    internal void Acquire(AccountKey account, string id, bool created)
+    {
+        var key = (account, id);
+        var previous = _references.GetValueOrDefault(key);
+        _references[key] = (previous.Count + 1, previous.Owned || created);
+    }
+
+    internal bool Release(AccountKey account, string id)
+    {
+        var key = (account, id);
+        if (!_references.Remove(key, out var previous)) return false;
+        if (previous.Count == 1) return previous.Owned;
+        _references.Add(key, (previous.Count - 1, previous.Owned));
+        return false;
     }
 }

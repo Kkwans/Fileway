@@ -13,7 +13,7 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
     private static readonly TimeSpan FinalSaveDeadline = TimeSpan.FromSeconds(5);
     private readonly IPlaybackSession _inner;
     private readonly IPlaybackProgressStore _store;
-    private readonly RemoteResourceRef _resource;
+    private RemoteResourceRef _resource;
     private readonly long _generation;
     private readonly object _gate = new();
     private readonly SemaphoreSlim _mutations = new(1, 1);
@@ -35,6 +35,7 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
     private bool _mediaReady;
     private bool _resumeConfirmed;
     private bool _restartPending;
+    private readonly HashSet<string> _pendingVerification = new(StringComparer.Ordinal);
     private bool _requiresReconciliation;
     private bool _unknownClear;
     private bool _persistenceDisabled;
@@ -60,11 +61,16 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
 
     private bool Owns(PlaybackSnapshot snapshot) => snapshot.SessionId == Id && snapshot.Generation == _generation;
 
+    private bool IsActiveResource(PlaybackSnapshot snapshot) => snapshot.Origin is { } origin &&
+        origin.Account == _resource.Account && origin.WirePath == _resource.WirePath &&
+        origin.SourceVersion == _resource.SourceVersion;
+
     private PlaybackSnapshot Decorate(PlaybackSnapshot snapshot)
     {
-        var prompt = _mediaReady && (_resumePrompt?.Mode != PlaybackResumeMode.Resume || _resumeConfirmed)
+        var prompt = IsActiveResource(snapshot) && _mediaReady && (_resumePrompt?.Mode != PlaybackResumeMode.Resume || _resumeConfirmed)
             ? _resumePrompt : null;
-        return snapshot with { ResumePrompt = prompt, Diagnostics = snapshot.Diagnostics with { ProgressError = _progressError } };
+        return snapshot with { ResumePrompt = prompt, Diagnostics = snapshot.Diagnostics with
+            { ProgressError = IsActiveResource(snapshot) ? _progressError : null } };
     }
 
     private void PublishLocked(PlaybackSnapshot snapshot)
@@ -83,8 +89,8 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
                 bool flush;
                 lock (_gate)
                 {
-                    if (!Owns(snapshot)) continue;
-                    if (snapshot.ConfirmedPosition is { } confirmed)
+                    if (!Owns(snapshot) || snapshot.Origin != _inner.Snapshot.Origin) continue;
+                    if (IsActiveResource(snapshot) && snapshot.ConfirmedPosition is { } confirmed)
                     {
                         _mediaReady |= snapshot.Status is PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Buffering;
                         if (_resumePrompt is { Mode: PlaybackResumeMode.Resume } prompt && confirmed >= prompt.Position - TimeSpan.FromSeconds(2))
@@ -134,7 +140,7 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
             lock (_gate)
             {
                 snapshot = _inner.Snapshot;
-                if (!Owns(snapshot) || (_closing && !final) || _restartPending || _persistenceDisabled ||
+                if (!Owns(snapshot) || !IsActiveResource(snapshot) || (_closing && !final) || _restartPending || _persistenceDisabled ||
                     snapshot.Status == PlaybackStatus.Preparing || snapshot.ConfirmedPosition is not { } position ||
                     position < TimeSpan.FromSeconds(1) || snapshot.Duration < TimeSpan.Zero) return;
             }
@@ -233,7 +239,8 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
         {
             lock (_gate)
             {
-                if (_closing) throw new FilewayException(new ErrorInfo(ErrorCode.Canceled, "播放会话已关闭。"));
+                if (_closing || !IsActiveResource(_inner.Snapshot))
+                    throw new FilewayException(new ErrorInfo(ErrorCode.Canceled, "播放来源已更改或关闭。"));
                 // This barrier blocks queued saves of the pre-restart position
                 // until the engine has actually confirmed the seek to zero.
                 _restartPending = true;
@@ -276,10 +283,45 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
         finally { _mutations.Release(); }
     }
 
-    public Task PlayAsync(PlaybackInput input, CancellationToken cancellationToken) =>
-        // Episode switching resets the engine position; progress saving for the previous
-        // media is flushed by its own ended observation before the switch is accepted.
-        _inner.PlayAsync(input, cancellationToken);
+    public async Task PlayAsync(PlaybackInput input, CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetimeToken);
+        var next = input switch
+        {
+            RemotePlaybackInput direct => direct.Resource,
+            HlsPlaybackInput stream => stream.Resource,
+            _ => null,
+        };
+        if (next is null || next.Account != _resource.Account || _inner.Snapshot.Download is not null)
+            throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "只能切换当前账户的服务器媒体。"));
+
+        // Flush the old bookmark before replacing the engine source. Saves and history clears
+        // must never straddle a change of ownership, including the final close-time save.
+        bool changing = next.WirePath != _resource.WirePath || next.SourceVersion != _resource.SourceVersion;
+        if (changing) await SaveConfirmedAsync(false, linked.Token).ConfigureAwait(false);
+        await _mutations.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            await _inner.PlayAsync(input, linked.Token).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (next.WirePath != _resource.WirePath || next.SourceVersion != _resource.SourceVersion)
+                {
+                    if (_requiresReconciliation) _pendingVerification.Add(_resource.WirePath);
+                    _resource = next;
+                    _lastAttemptedPosition = _lastAttemptedDuration = null;
+                    _mediaReady = _resumeConfirmed = _restartPending = false;
+                    _requiresReconciliation = _pendingVerification.Remove(next.WirePath);
+                    _unknownClear = _persistenceDisabled = false;
+                    _progressError = null;
+                }
+                _resumePrompt = null;
+                PublishLocked(_inner.Snapshot);
+            }
+        }
+        finally { _mutations.Release(); }
+    }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {

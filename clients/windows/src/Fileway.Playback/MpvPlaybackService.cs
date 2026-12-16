@@ -74,31 +74,38 @@ public sealed class MpvPlaybackService : IPlaybackService
     public async Task<IPlaybackSession> OpenAsync(PlaybackOpenRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        PendingOpen pending;
-        lock (_disposeGate)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (request.Input is DownloadPlaybackInput && _downloadAdmission is not null)
-                throw MpvNative.Error(ErrorCode.Busy, "上一次下载播放读取仍在收尾。");
-            var account = request.Input switch
-            {
-                DownloadPlaybackInput input => (AccountKey?)input.Context.Account,
-                RemotePlaybackInput remote => remote.Resource.Account,
-                LocalPlaybackInput local => local.Origin?.Account,
-                _ => null,
-            };
-            pending = new PendingOpen(account, cancellationToken);
-            _pendingOpens.Add(pending);
-            if (request.Input is DownloadPlaybackInput) _downloadAdmission = pending;
-        }
-        cancellationToken = pending.Token;
+        var cinema = (request.Input as CinemaPlaybackInput)?.Playback;
+        PendingOpen? pending = null;
         DownloadPlaybackSource? download = null;
         DownloadPlaybackObservation? observation = null;
         MpvPlaybackSession? session = null;
         IPlaybackSession? presented = null;
         try
         {
+            lock (_disposeGate)
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (request.Input is DownloadPlaybackInput && _downloadAdmission is not null)
+                    throw MpvNative.Error(ErrorCode.Busy, "上一次下载播放读取仍在收尾。");
+                var account = request.Input switch
+                {
+                    DownloadPlaybackInput item => (AccountKey?)item.Context.Account,
+                    RemotePlaybackInput remote => remote.Resource.Account,
+                    LocalPlaybackInput local => local.Origin?.Account,
+                    CinemaPlaybackInput film => film.Playback.Version.Item.Scope.Account,
+                    _ => null,
+                };
+                pending = new PendingOpen(account, cancellationToken);
+                _pendingOpens.Add(pending);
+                if (request.Input is DownloadPlaybackInput) _downloadAdmission = pending;
+            }
+            cancellationToken = pending.Token;
+            if (cinema is not null)
+            {
+                _ = CinemaPlaybackLifetime.Address(cinema);
+                request = request with { ResumePosition = cinema.ResumePosition };
+            }
             cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             PlaybackResumePrompt? prompt = null;
@@ -177,6 +184,7 @@ public sealed class MpvPlaybackService : IPlaybackService
             if (session is not null) await (presented ?? session).DisposeAsync().ConfigureAwait(false);
             else
             {
+                if (cinema is not null) await cinema.DisposeAsync().ConfigureAwait(false);
                 try { if (observation is not null) await observation.DisposeAsync().ConfigureAwait(false); }
                 finally { if (download is not null) await download.Reader.DisposeAsync().ConfigureAwait(false); }
             }
@@ -184,14 +192,16 @@ public sealed class MpvPlaybackService : IPlaybackService
         }
         finally
         {
-            lock (_disposeGate) _pendingOpens.Remove(pending);
-            try { await pending.DisposeAsync().ConfigureAwait(false); }
-            finally
+            if (pending is not null)
             {
-                // A late provider and its reader cleanup occupy this one slot
-                // until this original Open settles. No detached cleanup queue.
-                lock (_disposeGate)
-                    if (ReferenceEquals(_downloadAdmission, pending)) _downloadAdmission = null;
+                lock (_disposeGate) _pendingOpens.Remove(pending);
+                try { await pending.DisposeAsync().ConfigureAwait(false); }
+                finally
+                {
+                    // Late provider cleanup still occupies the original admission slot.
+                    lock (_disposeGate)
+                        if (ReferenceEquals(_downloadAdmission, pending)) _downloadAdmission = null;
+                }
             }
         }
     }

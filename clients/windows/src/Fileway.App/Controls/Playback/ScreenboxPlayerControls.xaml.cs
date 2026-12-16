@@ -58,6 +58,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private bool _audioOnly;
     private bool _windowMaximized;
     private bool _nextVideoAvailable;
+    private CinemaVersion? _cinemaVersion;
+    internal string? CompatibilityQuality { get; set; }
     private bool _disposed;
     private Storyboard? _fade;
     private ScreenboxSpeedControl? _speedControl;
@@ -197,7 +199,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     // The owned XAML input site can receive the picture click before its parent
     // HWND's hit test. Edge chrome, menus and their controls are never video gestures.
     internal bool IsVideoBackground(Windows.Foundation.Point position) =>
-        !_disposed && !_audioOnly && !_menuOpen && ControlsVisible && ActualWidth > 0 && ActualHeight > 0
+        !_disposed && !_audioOnly && !_menuOpen && _snapshot.Error is null && _snapshot.Status != PlaybackStatus.Failed
+        && ControlsVisible && ActualWidth > 0 && ActualHeight > 0
         && position.X >= 0 && position.X < ActualWidth
         && position.Y >= TopBar.ActualHeight && position.Y < ActualHeight - BottomBar.ActualHeight;
 
@@ -253,8 +256,29 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     {
         if (_disposed) return;
         var previousStatus = _snapshot.Status;
+        var previousSyncError = _snapshot.Diagnostics.ProgressError;
         var wasPlaying = _snapshot.Status == PlaybackStatus.Playing;
-        if (_snapshot.Generation != snapshot.Generation) { _seekTarget = null; ResetSpritePreview(); }
+        var cinemaVersion = (_session as ICinemaEpisodeSession)?.ActiveVersion;
+        if (_snapshot.Generation != snapshot.Generation || _snapshot.Origin != snapshot.Origin ||
+            !ReferenceEquals(_cinemaVersion, cinemaVersion))
+        {
+            _cinemaVersion = cinemaVersion;
+            if (_session is ICinemaEpisodeSession { EpisodeQueue: not null })
+            {
+                AutomationProperties.SetName(NextVideoButton, "播放下一集");
+                SetTransportToolTipText(NextVideoButton, "播放下一集");
+            }
+            if (_cinemaPicker is { } picker) CloseSettingsFlyout(picker);
+            _seekTarget = null;
+            ++_seekEditGeneration;
+            _seeking = _keyboardSeeking = false;
+            PreviewText.Visibility = Visibility.Collapsed;
+            ResetSpritePreview();
+            _spriteResource = snapshot.Origin;
+            DismissResumePrompt(notifyActivity: false);
+            _shownResumePrompts.Clear();
+            Notice.IsOpen = false;
+        }
         _snapshot = snapshot;
         UpdateSubtitleViewport();
         _applying = true;
@@ -292,9 +316,10 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         ProgressSyncText.Visibility = snapshot.Diagnostics.ProgressError is null ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(ProgressSyncText, snapshot.Diagnostics.ProgressError?.Message);
         AutomationProperties.SetHelpText(ProgressSyncText, snapshot.Diagnostics.ProgressError?.Message ?? "");
+        if (snapshot.CinemaSource is not null && snapshot.Diagnostics.ProgressError is { } syncError &&
+            syncError != previousSyncError) ShowNotice(syncError.Message, informational: true);
         _applying = false;
         UpdateResumePrompt();
-        if (snapshot.Error is { } error) ShowError(error.Message);
         if (snapshot.Status is PlaybackStatus.Preparing or PlaybackStatus.Failed or PlaybackStatus.Ended) ShowControls();
         else if (wasPlaying != (snapshot.Status == PlaybackStatus.Playing) ||
             previousStatus == PlaybackStatus.Seeking && snapshot.Status is (PlaybackStatus.Paused or PlaybackStatus.Buffering))
@@ -307,8 +332,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var extension = System.IO.Path.GetExtension(name).ToLowerInvariant();
         var showFilename = !_audioOnly && extension is (".mp4" or ".mkv" or ".webm" or ".mov" or ".avi" or ".m4v" or ".ts" or ".m2ts" or ".wmv" or ".flv" or ".mp3" or ".flac" or ".m4a" or ".wav" or ".ogg");
         TitleText.Text = showFilename ? name[..^extension.Length] : name;
-        SubtitleText.Text = showFilename ? name : "";
-        SubtitleText.Visibility = showFilename ? Visibility.Visible : Visibility.Collapsed;
+        SubtitleText.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(TitleText, name);
     }
 
@@ -321,7 +345,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var resolution = SourceResolution(_snapshot);
         ResolutionButton.Visibility = resolution is null ? Visibility.Collapsed : Visibility.Visible;
         ResolutionText.Text = resolution ?? "";
-        AutomationProperties.SetName(ResolutionButton, "源分辨率 " + ResolutionText.Text);
+        AutomationProperties.SetName(ResolutionButton, "当前视频流 " + ResolutionText.Text);
+        SetTransportToolTipText(ResolutionButton, "当前视频流分辨率与播放信息");
     }
 
     internal void SetTransientLoading(bool loading, bool seeking)
@@ -450,7 +475,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
 
     private void HideTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        if (_audioOnly || _snapshot.Status is not (PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Buffering) || _seeking || _seekPointerOver || _menuOpen || _visibleResumePrompt is not null) return;
+        if (_audioOnly || _snapshot.Status is not (PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Buffering) || _seeking || _seekPointerOver || _menuOpen || Notice.IsOpen || _visibleResumePrompt is not null) return;
         ControlsVisible = false;
         Chrome.IsHitTestVisible = false;
         ControlsVisibilityChanged?.Invoke(this, EventArgs.Empty);
@@ -620,12 +645,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private string? SourceResolution(PlaybackSnapshot snapshot) => !_audioOnly && snapshot.Diagnostics is { VideoWidth: > 0, VideoHeight: > 0 } d
         ? Math.Max(d.VideoWidth.Value / 16d * 9, d.VideoHeight.Value) switch { >= 4000 => "8K", >= 2000 => "4K", >= 1300 => "2K", >= 1000 => "1080p", >= 700 => "720p", _ => "标清" } : null;
 
-    private static RadioMenuFlyoutItem SourceResolutionItem(string resolution) => new()
-    {
-        Text = "原画 · " + resolution,
-        GroupName = "SourceResolution",
-        IsChecked = true,
-    };
+    private static MenuFlyoutItem SourceResolutionItem(string resolution) =>
+        new() { Text = "当前视频流 · " + resolution, IsEnabled = false };
 
     private void Resolution_Click(object sender, RoutedEventArgs args)
     {
@@ -645,10 +666,21 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var d = _snapshot.Diagnostics;
         var panel = new StackPanel { Width = 300, Margin = new Thickness(20), Spacing = 16 };
         panel.Children.Add(new TextBlock { Text = "媒体信息", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        panel.Children.Add(new TextBlock { Text = _snapshot.DisplayName, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-        var rows = $"分辨率：{d.VideoWidth?.ToString(CultureInfo.CurrentCulture) ?? "—"} × {d.VideoHeight?.ToString(CultureInfo.CurrentCulture) ?? "—"}\n视频编码：{d.VideoCodec ?? "—"}\n音频编码：{d.AudioCodec ?? "—"}\n解码方式：{d.Decoder ?? "—"}\n实际输出：{d.ActualOutputMode ?? "尚未确认"}";
+        panel.Children.Add(new TextBlock { Text = _cinemaVersion?.DisplayName ?? _snapshot.DisplayName, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        var origin = _snapshot.CinemaSource switch
+        {
+            CinemaSource.UGreen => "绿联影视",
+            CinemaSource.Fileway => "Fileway 影视",
+            _ => _snapshot.Download is not null ? "下载任务" : _snapshot.Origin is null ? "本地文件" : "服务器文件",
+        };
+        var mode = CompatibilityQuality is { } quality ? $"兼容播放（请求 {quality}）" : "直接播放";
+        var dimensions = d is { VideoWidth: > 0, VideoHeight: > 0 } ? $"{d.VideoWidth} × {d.VideoHeight}" : "未知";
+        var rows = $"来源  {origin}\n播放方式  {mode}\n当前视频流  {dimensions}\n" +
+            $"视频编码  {d.VideoCodec ?? "未知"}\n音频编码  {d.AudioCodec ?? "未知"}\n" +
+            $"解码方式  {d.Decoder ?? "未知"}\n渲染接口  {d.ActualOutputMode ?? "未知"}\n" +
+            $"显示输出  {d.SwapChainColorSpace ?? "尚未确认"}";
         panel.Children.Add(new TextBlock { Text = rows, TextWrapping = TextWrapping.Wrap, LineHeight = 26, IsTextSelectionEnabled = true });
-        ShowFlyout(new Flyout { Content = panel }, ResolutionButton);
+        ShowFlyout(new Flyout { Content = panel }, ResolutionButton.Visibility == Visibility.Visible ? ResolutionButton : MoreButton);
     }
 
     private void More_Click(object sender, RoutedEventArgs args)
@@ -667,8 +699,10 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         if (!audioOnly)
         {
             Add("字幕", "captions", () => ShowTracks(MoreButton, MediaTrackKind.Subtitle));
-            if (SupportsEpisodes) Add("选集…", "list-video", () => EpisodeRequested?.Invoke(this, EventArgs.Empty));
+            if (SupportsEpisodes) Add(_snapshot.CinemaSource is null ? "同目录视频…" : "选集…", "list-video",
+                () => EpisodeRequested?.Invoke(this, EventArgs.Empty));
         }
+        if (!audioOnly) Add("媒体信息…", "info", ShowMediaInformation);
         Add("小窗模式", "picture-in-picture", () => MiniWindowRequested?.Invoke(this, EventArgs.Empty));
         if (!audioOnly)
         {
@@ -679,7 +713,11 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
                 {
                     var item = new MenuFlyoutItem { Text = label };
                     string quality = value;
-                    item.Click += (_, _) => { if (!_audioOnly) QualitySelected?.Invoke(this, quality); };
+                    item.Click += (_, _) =>
+                    {
+                        CloseSettingsFlyout(menu);
+                        if (!_audioOnly && !_disposed) QualitySelected?.Invoke(this, quality);
+                    };
                     qualities.Items.Add(item);
                 }
                 menu.Items.Add(qualities);
@@ -862,7 +900,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         finally { _subtitleStyleRunning = false; }
     }
 
-    private void ShowFlyout(FlyoutBase flyout, FrameworkElement anchor)
+    private void ShowFlyout(FlyoutBase flyout, FrameworkElement anchor, Action? onClosed = null)
     {
         _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsPresentBegin);
         CloseTransportToolTips();
@@ -872,6 +910,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         Action? releaseNativeMenu = null;
         void CompleteClose()
         {
+            onClosed?.Invoke();
             if (_speedControl == component) _speedControl = null;
             if (_trackPicker == component) _trackPicker = null;
             if (_volumeControl == component) _volumeControl = null;
@@ -974,10 +1013,21 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         catch (Exception exception) { if (!_disposed) ShowError(MainPage.ErrorMessage(exception)); }
         finally { if (!_disposed) ApplySnapshot(_session.Snapshot); }
     }
-    private void ShowError(string message)
+    private void ShowError(string message) => ShowNotice(message);
+
+    internal void ShowNotice(string message, Action? retry = null, bool informational = false)
     {
-        if (Notice.IsOpen && Notice.Message == message) return;
-        Notice.Title = "播放操作未完成"; Notice.Message = message; Notice.IsOpen = true; ShowControls();
+        if (_disposed) return;
+        Notice.Title = informational ? "" : "播放操作未完成";
+        Notice.Severity = informational ? InfoBarSeverity.Informational : InfoBarSeverity.Error;
+        Notice.ActionButton = null;
+        if (retry is not null)
+        {
+            var button = new Button { Content = "重试" };
+            button.Click += (_, _) => { Notice.IsOpen = false; retry(); };
+            Notice.ActionButton = button;
+        }
+        Notice.Message = message; Notice.IsOpen = true; ShowControls();
         _noticeTimer.Stop(); _noticeTimer.Interval = TimeSpan.FromSeconds(PresentationPreferences.ToastSeconds); _noticeTimer.Start();
     }
     public void ReportError(string message) { if (!_disposed) ShowError(message); }

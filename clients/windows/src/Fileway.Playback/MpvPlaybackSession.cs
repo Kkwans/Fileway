@@ -12,9 +12,9 @@ using Fileway.Playback.Native;
 
 namespace Fileway.Playback;
 
-internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSource, ISubtitleViewportControl
+internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSource, ISubtitleViewportControl, ICinemaEpisodeSession
 {
-    RemoteResourceRef? IPlaybackResourceSource.Resource => _originalResource;
+    RemoteResourceRef? IPlaybackResourceSource.Resource => Snapshot.Origin;
     private static readonly TimeSpan NativeDeadline = TimeSpan.FromSeconds(10);
     private readonly object _gate = new();
     private readonly PlaybackOpenRequest _request;
@@ -26,6 +26,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     private readonly RemoteResourceRef? _originalResource;
     private readonly MpvDownloadStreamBridge? _downloadBridge;
     private readonly DownloadPlaybackObservation? _downloadObservation;
+    private CinemaPlaybackLifetime? _cinema;
     private RecentPlaybackOpenRecording? _recentOpen;
     private readonly List<IResourceLease> _ownedLeases = [];
     private readonly List<Channel<PlaybackSnapshot>> _watchers = [];
@@ -34,7 +35,12 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _pumpStop = new();
     private readonly CancellationTokenSource _startStop = new();
-    private readonly CancellationTokenSource _statisticsStop = new();
+    private CancellationTokenSource _statisticsStop = new();
+    private readonly SemaphoreSlim _sourceCommands = new(1, 1);
+    private readonly TaskCompletionSource _firstStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private sealed record Replacement(RemoteResourceRef? Resource, TaskCompletionSource Started, CinemaPlaybackLifetime? Cinema = null);
+    private Replacement? _replacement;
+    private bool _sourceUnknown;
     private readonly Task _commandPump;
     private PlaybackSnapshot _snapshot;
     private IPlaybackSurface? _surface;
@@ -68,10 +74,24 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         _recentAccess = recentAccess;
         _originalResource = (request.Input as RemotePlaybackInput)?.Resource ?? download?.Item.Source;
         _downloadObservation = downloadObservation;
-        string displayName = request.Input switch { RemotePlaybackInput remote => remote.Resource.DisplayName, DownloadPlaybackInput when download is not null => download.Item.Source.DisplayName, LocalPlaybackInput local => local.DisplayName, _ => "媒体" };
+        var cinema = (request.Input as CinemaPlaybackInput)?.Playback;
+        if (cinema is not null)
+        {
+            _cinema = BindCinema(cinema);
+            if (request.Input is CinemaPlaybackInput { Queue: { } sequence } && sequence.Find(cinema.Version.Item) is not null)
+                EpisodeQueue = sequence;
+        }
+        string displayName = request.Input switch
+        {
+            CinemaPlaybackInput movie => CinemaTitle(movie.Playback.Version),
+            RemotePlaybackInput remote => remote.Resource.DisplayName,
+            DownloadPlaybackInput when download is not null => download.Item.Source.DisplayName,
+            LocalPlaybackInput local => local.DisplayName,
+            _ => "媒体",
+        };
         _snapshot = new PlaybackSnapshot(Id, generation, displayName, PlaybackStatus.Preparing, TimeSpan.Zero, null, null, false,
             Array.Empty<MediaTrack>(), new SubtitleCapabilities(true, true, true, true, true), new PlaybackDiagnostics(),
-            Download: downloadObservation?.Snapshot, Origin: _originalResource);
+            Download: downloadObservation?.Snapshot, Origin: _originalResource, CinemaSource: cinema?.Version.Item.Scope.Source);
         // Keep the exact admitted reader; never reopen a partial path or acquire a
         // remote HTTP lease for a download playback input.
         if (download is not null) _downloadBridge = new MpvDownloadStreamBridge(download.Reader);
@@ -80,7 +100,8 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
 
     public Guid Id { get; } = Guid.NewGuid();
     internal IPlaybackSession? PresentationSession { get; set; }
-    internal AccountKey? Account => _originalResource?.Account ?? (_request.Input as LocalPlaybackInput)?.Origin?.Account;
+    internal AccountKey? Account => _originalResource?.Account ?? (_request.Input as LocalPlaybackInput)?.Origin?.Account ??
+        (_request.Input as CinemaPlaybackInput)?.Playback.Version.Item.Scope.Account;
     public PlaybackSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
 
     internal async Task StartAsync(CancellationToken cancellationToken)
@@ -131,7 +152,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                     // stays independent of the Windows volume. Boost may clip on loud sources.
                     ("volume-max", "200"),
                     // mpv 0.41 options: bounded packet RAM; the owner lease supplies persistent blocks.
-                    ("cache", _request.Input is RemotePlaybackInput or DownloadPlaybackInput ? "yes" : "auto"), ("cache-on-disk", "no"),
+                    ("cache", _request.Input is RemotePlaybackInput or DownloadPlaybackInput or CinemaPlaybackInput ? "yes" : "auto"), ("cache-on-disk", "no"),
                     ("cache-secs", "30"), ("demuxer-readahead-secs", "1"),
                     ("demuxer-max-bytes", "64MiB"), ("demuxer-max-back-bytes", "16MiB"),
                     ("wid", _surface.ParentHwnd.ToInt64().ToString(CultureInfo.InvariantCulture)),
@@ -155,6 +176,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             await QueueAsync([["loadfile", source, "replace"]], cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             _recentOpen?.Accepted();
+            _cinema?.Start();
         }
         catch (Exception error)
         {
@@ -168,6 +190,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
 
     private async Task<string> SourceAsync(PlaybackInput input, CancellationToken cancellationToken, bool primary = false)
     {
+        if (primary && input is CinemaPlaybackInput movie) return CinemaPlaybackLifetime.Address(movie.Playback);
         if (input is DownloadPlaybackInput)
         {
             if (primary && _downloadBridge is not null) return _downloadBridge.Uri;
@@ -336,7 +359,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                     if (item.Error < 0) reply.TrySetException(MpvNative.Error(ErrorCode.Unknown, $"播放器原生命令失败（{item.Error}）。"));
                     else reply.TrySetResult();
                 }
-                lock (_gate) if (_closing) continue;
+                lock (_gate) if (_closing || _sourceUnknown) continue;
                 // mpv deliberately disables its wid child. In native-host mode
                 // it stays disabled so the UI-owned container receives input.
                 if (item.Id == 16 && item.Messages is { Length: 1 } messages)
@@ -344,7 +367,8 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                     if (messages[0] == "fileway-close") _ = CloseFromNativeAsync();
                     else if (messages[0] == "fileway-controls") _ = ShowControlsAsync();
                 }
-                if (item.Property is { } property) PropertyChanged(property);
+                if (item.Id == 6) FileStarted();
+                else if (item.Property is { } property) PropertyChanged(property);
                 else if (item.Id == 21)
                 {
                     _usable = true;
@@ -356,7 +380,8 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                     _seeking = true;
                     Publish(snapshot => snapshot with { Status = PlaybackStatus.Seeking });
                 }
-                else if (item.Id == 7)
+                // STOP, QUIT and REDIRECT are not a natural end and must not advance the folder.
+                else if (item.Id == 7 && item.EndReason is 0 or 4)
                 {
                     _ended = true;
                     Publish(snapshot => snapshot with { Status = item.EndReason == 4 ? PlaybackStatus.Failed : PlaybackStatus.Ended,
@@ -366,6 +391,37 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             }
         }
         catch (Exception) { Publish(snapshot => snapshot with { Status = PlaybackStatus.Failed, Error = new ErrorInfo(ErrorCode.Unknown, "播放器事件处理失败。") }); }
+    }
+
+    private void FileStarted()
+    {
+        if (_firstStart.TrySetResult()) return;
+        lock (_gate)
+        {
+            if (_replacement is not { } replacement || _closing) return;
+            _replacement = null;
+            if (replacement.Cinema is { } next)
+            {
+                _cinema = next;
+                next.Start();
+            }
+            _usable = _ended = _seeking = _buffering = false;
+            _bitmapSubtitleSelected = _scriptSubtitleSelected = false;
+            _cacheState = null;
+            _lastViewportSubtitlePosition = null;
+            Publish(snapshot => snapshot with
+            {
+                Status = PlaybackStatus.Preparing,
+                DisplayName = replacement.Resource?.DisplayName ?? CinemaTitle(replacement.Cinema!.Playback.Version),
+                Origin = replacement.Resource,
+                Position = TimeSpan.Zero, ConfirmedPosition = null, Duration = null, Seekable = false,
+                Tracks = Array.Empty<MediaTrack>(), Chapters = null, DisplayAspectRatio = null,
+                BufferedUntil = null, BufferedRanges = null, BufferingPercent = null,
+                DownloadBytesPerSecond = null, ResumePrompt = null, Error = null, IsPaused = null,
+                Diagnostics = new PlaybackDiagnostics(ActualOutputMode: snapshot.Diagnostics.ActualOutputMode),
+            });
+            replacement.Started.TrySetResult();
+        }
     }
 
     private PlaybackStatus CurrentStatus() => _seeking ? PlaybackStatus.Seeking : _ended ? PlaybackStatus.Ended :
@@ -535,9 +591,10 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     {
         lock (_gate)
         {
-            if (_closing && !terminal) return;
+            if ((_closing || _sourceUnknown) && !terminal) return;
             _snapshot = change(_snapshot);
             _recentOpen?.Observe(_snapshot);
+            _cinema?.Observe(_snapshot);
             foreach (var watcher in _watchers) watcher.Writer.TryWrite(_snapshot);
         }
     }
@@ -658,6 +715,109 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         }
         return QueueAsync([["set", "sub-pos", position.ToString("R", CultureInfo.InvariantCulture)]], cancellationToken);
     }
+    public CinemaEpisodeSequence? EpisodeQueue { get; }
+
+    private string CinemaTitle(CinemaVersion version)
+    {
+        if (EpisodeQueue?.Find(version.Item) is not { } episode) return version.DisplayName;
+        var season = episode.SeasonNumber is int s ? $"第 {s} 季  " : "";
+        var number = episode.EpisodeNumber is int e ? $"第 {e} 集" : "";
+        var title = number == episode.Title ? "" : episode.Title;
+        return (season + number + (number.Length > 0 && title.Length > 0 ? " · " : "") + title).Trim();
+    }
+    public CinemaVersion? ActiveVersion
+    {
+        get { lock (_gate) return _closing || _sourceUnknown ? null : _cinema?.Playback.Version; }
+    }
+
+    private CinemaPlaybackLifetime BindCinema(ICinemaPlayback playback) => new(playback, error =>
+    {
+        lock (_gate)
+        {
+            if (ReferenceEquals(_cinema?.Playback, playback))
+                Publish(snapshot => snapshot with { Diagnostics = snapshot.Diagnostics with { ProgressError = error } });
+        }
+    }, () =>
+    {
+        lock (_gate)
+        {
+            if (ReferenceEquals(_cinema?.Playback, playback)) _ = CloseFromNativeAsync();
+        }
+    });
+
+    public async Task SwitchEpisodeAsync(CinemaVersion expected, CinemaItemRef target, bool automatic,
+        CancellationToken cancellationToken)
+    {
+        if (EpisodeQueue is not { } queue)
+            throw MpvNative.Error(ErrorCode.CapabilityMissing, "当前播放没有可用的剧集列表。");
+        CinemaPlaybackLifetime previous;
+        lock (_gate) previous = _cinema ?? throw MpvNative.Error(ErrorCode.SourceChanged, "播放来源已变化。");
+        bool Current()
+        {
+            lock (_gate)
+                return !_closing && !_sourceUnknown && ReferenceEquals(_cinema, previous) &&
+                    ReferenceEquals(previous.Playback.Version, expected) &&
+                    (!automatic || _snapshot.Status == PlaybackStatus.Ended && _snapshot.Error is null);
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _startStop.Token);
+        await _ready.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        await _firstStart.Task.WaitAsync(NativeDeadline, linked.Token).ConfigureAwait(false);
+        var opened = await CinemaEpisodeAuthorization.OpenAsync(queue, expected, target, automatic, Current, linked.Token)
+            .ConfigureAwait(false);
+        var next = BindCinema(opened);
+        var replacement = new Replacement(null, new(TaskCreationOptions.RunContinuationsAsynchronously), next);
+        bool entered = false;
+        try
+        {
+            await _sourceCommands.WaitAsync(linked.Token).ConfigureAwait(false);
+            entered = true;
+            string address = CinemaPlaybackLifetime.Address(opened);
+            string option = "start=" + Math.Max(0, opened.ResumePosition?.TotalSeconds ?? 0)
+                .ToString("R", CultureInfo.InvariantCulture);
+            lock (_gate)
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                if (!Current()) throw new OperationCanceledException(linked.Token);
+                _replacement = replacement;
+            }
+            try
+            {
+                // Once submitted, only shutdown may interrupt the handoff. The engine's
+                // START_FILE event swaps progress ownership before publishing any new positions.
+                await QueueAsync([["loadfile", address, "replace", "-1", option]], _startStop.Token).ConfigureAwait(false);
+                await replacement.Started.Task.WaitAsync(NativeDeadline, _startStop.Token).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (replacement.Started.Task.IsCompletedSuccessfully) { }
+            catch (TimeoutException)
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_replacement, replacement) && !_closing)
+                    {
+                        _sourceUnknown = true;
+                        _replacement = null;
+                        Publish(snapshot => snapshot with
+                        {
+                            Status = PlaybackStatus.Failed, ConfirmedPosition = null, Seekable = false,
+                            Error = new ErrorInfo(ErrorCode.OutcomeUnknown, "无法确认切换结果，请关闭窗口后重新打开剧集。"),
+                        }, terminal: true);
+                    }
+                }
+                throw;
+            }
+            await SetPausedAsync(false, _startStop.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate) if (ReferenceEquals(_replacement, replacement)) _replacement = null;
+            // The old stream is still authoritative if loading never began.
+            var retired = replacement.Started.Task.IsCompletedSuccessfully ? previous : next;
+            try { await retired.DisposeAsync().ConfigureAwait(false); }
+            finally { if (entered) _sourceCommands.Release(); }
+        }
+    }
+
     public async Task PlayAsync(PlaybackInput input, CancellationToken cancellationToken)
     {
         // Episode and quality switching stay within one remote media context; download-sourced
@@ -676,57 +836,109 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             throw MpvNative.Error(ErrorCode.InvalidRequest, "选集必须属于当前播放账户。");
         cancellationToken.ThrowIfCancellationRequested();
         await _ready.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        IResourceLease? previous;
-        lock (_gate) previous = _primaryLease;
-        await StopStatisticsAsync().ConfigureAwait(false);
-        string source = await SourceAsync(input, cancellationToken, primary: true).ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _startStop.Token);
+        await _sourceCommands.WaitAsync(linked.Token).ConfigureAwait(false);
         try
         {
-            await QueueAsync([["loadfile", source, "replace"]], cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
+            await _firstStart.Task.WaitAsync(NativeDeadline, linked.Token).ConfigureAwait(false);
+            var current = Snapshot;
+            if (current.Origin is null) throw MpvNative.Error(ErrorCode.SourceChanged, "播放来源无法确认，请重新打开。");
+            var start = ReplacementStart(current, remote.Resource);
+            IResourceLease? previous;
+            lock (_gate) previous = _primaryLease;
             await StopStatisticsAsync().ConfigureAwait(false);
-            throw;
+            lock (_gate)
+            {
+                if (_closing) throw MpvNative.Error(ErrorCode.Canceled, "播放会话已关闭。");
+                _statisticsStop = new CancellationTokenSource();
+            }
+            var replacement = new Replacement(remote.Resource, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            try
+            {
+                string source = await SourceAsync(input, linked.Token, primary: true).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                lock (_gate) _replacement = replacement;
+                // A loadfile command reply only acknowledges a playlist change. Do not attribute
+                // the old file's final time-pos events to its successor before START_FILE.
+                string option = "start=" + start.TotalSeconds.ToString("R", CultureInfo.InvariantCulture);
+                await QueueAsync([["loadfile", source, "replace", "-1", option]], _startStop.Token).ConfigureAwait(false);
+                await replacement.Started.Task.WaitAsync(NativeDeadline, _startStop.Token).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (replacement.Started.Task.IsCompletedSuccessfully)
+            {
+                // START_FILE is stronger evidence than a late command acknowledgement.
+            }
+            catch (Exception error)
+            {
+                IResourceLease? failed;
+                lock (_gate)
+                {
+                    if (error is TimeoutException && _replacement == replacement && !_closing)
+                    {
+                        // A late START_FILE could otherwise stamp its positions onto the previous
+                        // bookmark. Retain both leases for shutdown and require a fresh session.
+                        _sourceUnknown = true;
+                        Publish(snapshot => snapshot with
+                        {
+                            Origin = null, Status = PlaybackStatus.Failed, ConfirmedPosition = null, Seekable = false,
+                            Error = new ErrorInfo(ErrorCode.OutcomeUnknown, "无法确认播放来源，请关闭窗口后重新打开文件。"),
+                        }, terminal: true);
+                    }
+                    _replacement = null;
+                    failed = _sourceUnknown ? null : _primaryLease;
+                }
+                if (!replacement.Started.Task.IsCompletedSuccessfully)
+                {
+                    await StopStatisticsAsync().ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (!_closing && !_sourceUnknown)
+                        {
+                            _primaryLease = previous;
+                            if (previous is IResourceLeaseStatisticsSource statistics)
+                            {
+                                _statisticsStop = new CancellationTokenSource();
+                                _statistics = Task.Run(() => SampleStatisticsAsync(previous, statistics, _statisticsStop.Token), CancellationToken.None);
+                            }
+                        }
+                    }
+                    if (failed is not null) await RetireLeaseAsync(failed).ConfigureAwait(false);
+                }
+                throw;
+            }
+            if (previous is not null) await RetireLeaseAsync(previous).ConfigureAwait(false);
         }
-        // The previous source is released only after its replacement was accepted.
-        if (previous is not null)
-        {
-            try { await previous.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception) { /* The replaced source is no longer authoritative; session close still owns it. */ }
-        }
-        lock (_gate)
-        {
-            _ended = false;
-            _seeking = false;
-            _bitmapSubtitleSelected = false;
-        }
-        Publish(snapshot => snapshot with
-        {
-            Status = PlaybackStatus.Preparing,
-            DisplayName = remote.Resource.DisplayName,
-            Origin = remote.Resource,
-            Position = TimeSpan.Zero,
-            ConfirmedPosition = null,
-            Duration = null,
-            Tracks = Array.Empty<MediaTrack>(),
-            Chapters = null,
-            BufferedUntil = null,
-            BufferedRanges = null,
-            BufferingPercent = null,
-            DownloadBytesPerSecond = null,
-            ResumePrompt = null,
-            Error = null,
-            IsPaused = null,
-        });
+        finally { _sourceCommands.Release(); }
+    }
+
+    internal static TimeSpan ReplacementStart(PlaybackSnapshot current, RemoteResourceRef target) =>
+        current.Origin is { } origin && origin.Account == target.Account && origin.WirePath == target.WirePath &&
+        origin.SourceVersion == target.SourceVersion && (current.Status != PlaybackStatus.Ended || current.Error is not null)
+            ? current.ConfirmedPosition ?? TimeSpan.Zero : TimeSpan.Zero;
+
+    private async Task RetireLeaseAsync(IResourceLease lease)
+    {
+        lock (_gate) if (_closing || !_ownedLeases.Remove(lease)) return;
+        try { await lease.DisposeAsync().ConfigureAwait(false); }
+        catch (Exception) { lock (_gate) if (!_closing) _ownedLeases.Add(lease); }
     }
 
     public async Task AddSubtitleAsync(PlaybackInput subtitle, CancellationToken cancellationToken)
     {
         if (subtitle is RemotePlaybackInput remote && remote.Resource.Account != Account)
             throw MpvNative.Error(ErrorCode.InvalidRequest, "字幕必须属于当前播放账户。");
-        string source = await SourceAsync(subtitle, cancellationToken).ConfigureAwait(false);
-        await QueueAsync([["sub-add", source, "select"]], cancellationToken).ConfigureAwait(false);
+        var origin = Snapshot.Origin;
+        var cinema = ActiveVersion;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _startStop.Token);
+        await _sourceCommands.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            if (origin != Snapshot.Origin || !ReferenceEquals(cinema, ActiveVersion))
+                throw MpvNative.Error(ErrorCode.Canceled, "播放来源已更换。");
+            string source = await SourceAsync(subtitle, linked.Token).ConfigureAwait(false);
+            await QueueAsync([["sub-add", source, "select"]], linked.Token).ConfigureAwait(false);
+        }
+        finally { _sourceCommands.Release(); }
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
@@ -788,6 +1000,12 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             // Reached only after Destroy actually returned, or when no native
             // instance ever existed. Timeout/error paths retain all bridge roots.
             if (_downloadBridge is not null) await _downloadBridge.ReleaseAfterDestroyAsync().ConfigureAwait(false);
+            if (_cinema is not null)
+            {
+                await _sourceCommands.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try { await _cinema.DisposeAsync().ConfigureAwait(false); }
+                finally { _sourceCommands.Release(); }
+            }
             foreach (var lease in _ownedLeases) await lease.DisposeAsync().ConfigureAwait(false);
             _ownedLeases.Clear();
             if (_surface is not null) await _surface.DisposeAsync().ConfigureAwait(false);
