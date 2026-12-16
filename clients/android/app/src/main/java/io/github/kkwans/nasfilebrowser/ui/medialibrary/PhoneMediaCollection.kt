@@ -114,19 +114,6 @@ internal fun PhoneMediaCollectionResult(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (collection.preview.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(PhoneMediaRadius.pill),
-                            color = colors.primary.copy(alpha = if (isLight) 0.10f else 0.16f),
-                        ) {
-                            Text(
-                                text = "${collection.preview.size} 部",
-                                style = phoneMediaTextStyle(11, 14, FontWeight.SemiBold, tabularNumerals = true),
-                                color = colors.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
                 }
                 val preview = collection.preview.take(3).joinToString(" · ") { it.title.ifBlank { "未命名影视" } }
                 Text(
@@ -208,12 +195,12 @@ internal fun PhoneMediaCollectionGrid(
     imageLoader: ImageLoader,
     onAction: (PhoneMediaAction) -> Unit,
     modifier: Modifier = Modifier,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState = rememberLazyGridState(),
 ) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier.fillMaxSize()) {
         val boxWidth = maxWidth
         val grid = phoneMediaGridSpec(boxWidth)
-        val gridState = rememberLazyGridState()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
             onAction(PhoneMediaAction.LoadMore("collection-hub"))
@@ -437,7 +424,7 @@ internal fun PhoneMediaCollectionWorks(
                                     border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)),
                                 ) {
                                     Text(
-                                        text = "共 ${entries.size} 部作品",
+                                        text = if (hasMore || loading || problem != null) "已加载 ${entries.size} 部" else "共 ${entries.size} 部作品",
                                         style = phoneMediaTextStyle(11, 14, FontWeight.Medium, tabularNumerals = true),
                                         color = Color.White.copy(alpha = 0.92f),
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

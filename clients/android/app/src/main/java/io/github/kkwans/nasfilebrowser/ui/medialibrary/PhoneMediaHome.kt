@@ -420,11 +420,13 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         )
                     }
                 } else Modifier
+                val hubGrid = key(page, selectedLibrary) { rememberLazyGridState() }
                 if (page != PhoneMediaPage.HOME && state.collectionsSelected) {
                     Column(Modifier.fillMaxSize().hazeSource(homeHazeState).padding(top = topBarHeight)) {
                         MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
                         PhoneMediaCollectionGrid(
                             collections = state.collectionsSection.entries,
+                            gridState = hubGrid,
                             loading = state.collectionsSection.loading,
                             problem = state.collectionsSection.problem,
                             hasMore = state.collectionsSection.hasMore,
@@ -632,7 +634,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val shortcuts = preferences.visibleLibraryIds(libraries.map { it.id }).mapNotNull(byId::get)
     val gutter = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) PhoneMediaSpace.gutterTablet else PhoneMediaSpace.gutterPhone
     Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        val tabGap = if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact) 4.dp else 16.dp
+        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(tabGap)) {
             if (page == PhoneMediaPage.LIBRARIES) {
                 item { MediaBrowseTab("全部", !state.collectionsSelected && selectedLibrary == null) { onLibrary(null) } }
                 if (selectedLibrary != null && shortcuts.none { it.id == selectedLibrary }) item(key = "selected-library") {
@@ -662,7 +665,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
         if (state.collectionsSelected) {
             if (state.collectionsSection.entries.isNotEmpty()) {
                 Text(
-                    text = "共 ${state.collectionsSection.entries.size} 个合集",
+                    text = if (state.collectionsSection.hasMore || state.collectionsSection.loading || state.collectionsSection.problem != null)
+                        "已加载 ${state.collectionsSection.entries.size} 个" else "共 ${state.collectionsSection.entries.size} 个合集",
                     style = PhoneMediaType.secondary,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(end = 12.dp),
@@ -872,7 +876,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
                 border = if (edgeToEdge) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 colors = CardDefaults.cardColors(containerColor = deepCinemaBlue)) {
-                Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape).semantics { contentDescription = entry.title }) {
+                Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
                     if (compact) {
                         val ground = lerp(deepCinemaBlue, blendedTone, 0.58f)
                         Box(Modifier.fillMaxSize().background(ground))
