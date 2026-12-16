@@ -118,7 +118,7 @@ Column(Modifier.fillMaxSize()) {
             FilewayCenteredEmptyStage(
                 icon = R.drawable.ic_tasks,
                 title = if (hasFilter) "没有匹配的任务" else "还没有后台任务",
-                description = "可调整筛选条件，或稍后刷新查看服务端转码、打包与分析任务。",
+                description = if (hasFilter) "调整筛选条件或刷新后再试。" else "服务端转码、打包和分析任务会显示在这里。",
                 actionLabel = "刷新任务",
                 onAction = { model.tasks.refresh() },
                 actionEnabled = enabled,

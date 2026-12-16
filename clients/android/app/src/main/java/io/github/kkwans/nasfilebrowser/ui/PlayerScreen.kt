@@ -2205,7 +2205,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 item { SourceField("后台预读", when (io.activity) {
                                     PrefetchActivity.STARTING -> "等待播放就绪"
                                     PrefetchActivity.READING -> "预读中"
-                                    PrefetchActivity.WINDOW_FULL -> "等待缓存空间或新片段"
+                                    PrefetchActivity.WINDOW_FULL -> when {
+                                        state.durationMs > 0 && state.positionMs >= state.durationMs - 500L -> "已到片尾"
+                                        streamCache.usedBytes >= streamCache.limitBytes -> "缓存已满，随播放继续预读"
+                                        else -> "等待下一段可预读内容"
+                                    }
                                     PrefetchActivity.COMPLETE -> "已完整缓存"
                                     PrefetchActivity.SEEKING -> "正在定位"
                                     PrefetchActivity.STORAGE_LOW -> "存储空间不足"

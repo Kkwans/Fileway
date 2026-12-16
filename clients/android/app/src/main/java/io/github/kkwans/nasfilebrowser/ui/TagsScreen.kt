@@ -78,7 +78,7 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
             FilewayCenteredEmptyStage(
                 icon = R.drawable.ic_tag,
                 title = "给文件加上自己的分类",
-                description = "创建标签后，在文件详情中多选标记。颜色和关联会与网页端同步。",
+                description = "在文件详情中添加标签，颜色和关联与网页端同步。",
                 actionLabel = "新建第一个标签",
                 onAction = { creating = true },
                 actionEnabled = enabled,
