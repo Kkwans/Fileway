@@ -35,8 +35,10 @@
     <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
     <Content Include="Assets\Square44x44Logo.targetsize-48_altform-lightunplated.png" />
     <Content Include="Assets\StoreLogo.png" />
+    <Content Include="Assets\Welcome.png" />
     <Content Include="Assets\AppIcon.ico" />
     <Content Include="Assets\Lucide\**\*" />
+    <Content Include="Assets\FileTypes\**\*" />
     <Content Include="Assets\CodePreview\**\*" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
     <Content Update="Assets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

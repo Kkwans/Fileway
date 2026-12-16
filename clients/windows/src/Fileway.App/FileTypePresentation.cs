@@ -1,6 +1,6 @@
 namespace Fileway.App;
 
-internal static class FileTypePresentation
+internal static partial class FileTypePresentation
 {
     internal static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
