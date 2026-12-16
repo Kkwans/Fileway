@@ -37,10 +37,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.data.FileTransferAction
+import io.github.kkwans.nasfilebrowser.data.checkOperation
+import io.github.kkwans.nasfilebrowser.data.operationFeedback
 import io.github.kkwans.nasfilebrowser.data.renameNameError
 import io.github.kkwans.nasfilebrowser.ui.designsystem.*
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val LocalFileActionWidth = staticCompositionLocalOf<Dp?> { null }
 
@@ -232,36 +234,47 @@ private val LocalFileActionWidth = staticCompositionLocalOf<Dp?> { null }
 @Composable private fun FileTagPicker(model: ClientModel, file: ResourceRef, dismiss: () -> Unit) {
     val state by model.tags.state.collectAsStateWithLifecycle()
     val sourceScope = remember(file.mediaKey) { state.scope }
-    var baseline by remember { mutableStateOf<Set<String>?>(null) }
-    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var submitted by remember { mutableStateOf(false) }
+    var baseline by remember(file.mediaKey) { mutableStateOf<Set<String>?>(null) }
+    var selected by remember(file.mediaKey) { mutableStateOf<Set<String>>(emptySet()) }
+    var attempt by remember(file.mediaKey) { mutableIntStateOf(0) }
+    var loading by remember(file.mediaKey) { mutableStateOf(true) }
+    var error by remember(file.mediaKey) { mutableStateOf<String?>(null) }
+    var creating by remember(file.mediaKey) { mutableStateOf(false) }
+    var submitted by remember(file.mediaKey) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(file.mediaKey, state.scope, attempt) {
-        loading = true; error = null
+        loading = true; error = null; submitted = false
         try {
-            check(state.scope == sourceScope) { "文件来源已切换，请重新选择文件" }
-            model.tags.refresh()
-            val current = withTimeout(10_000) { model.tags.state.first { !it.loading && !it.changing && (it.loaded || it.error != null) } }
-            check(current.scope == sourceScope) { "文件来源已切换，请重新选择文件" }
-            check(current.error == null) { current.error.orEmpty() }
+            checkOperation(state.scope == sourceScope) { "文件来源已切换，请重新选择文件" }
+            model.tags.refresh(replaceRead = attempt > 0)
+            val current = withTimeoutOrNull(10_000) {
+                model.tags.state.first { !it.loading && !it.changing && (it.loaded || it.error != null) }
+            }
+            if (current == null) {
+                error = "读取标签超时，请检查连接后重试"
+                return@LaunchedEffect
+            }
+            checkOperation(current.scope == sourceScope) { "文件来源已切换，请重新选择文件" }
+            current.error?.let { error = it; return@LaunchedEffect }
+            // A previous multi-tag write may have partially succeeded. "重新读取"
+            // must show the server's actual selection before allowing another write.
             val assigned = model.tags.assigned(file)
-            if (baseline == null) selected = assigned
+            selected = assigned
             baseline = assigned
-            submitted = false
-        } catch (failure: Exception) { if (failure is kotlinx.coroutines.CancellationException) throw failure; error = failure.message ?: "标签读取失败，请重试" }
-        finally { loading = false }
+        } catch (failure: Exception) {
+            error = operationFeedback(failure, "标签读取失败，请重试")
+        } finally { loading = false }
     }
     val writeError = state.error.takeIf { submitted && !state.changing }
-    val editable = !loading && !state.changing && state.scope == sourceScope
+    val canSave = baseline != null && !loading && !state.loading && !state.changing &&
+        state.scope == sourceScope && state.loaded && error == null
+    // Direct retry keeps the user's intent. Explicit reread restores actual tags.
+    val editable = canSave && writeError == null
     if (!creating) FileOperationSheet("文件标签", dismiss, canDismiss = !state.changing, back = true, footer = {
         FilewayTextButton(dismiss, enabled = !state.changing, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }
         FilewayButton({ submitted = true; model.tags.assign(file, baseline.orEmpty(), selected, onSaved = dismiss, sourceScope = sourceScope) },
-            enabled = baseline != null && editable && error == null && writeError == null, modifier = Modifier.heightIn(min = 48.dp)) {
+            enabled = canSave, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (state.changing) "正在保存" else "保存标记")
         }
     }) {
@@ -269,17 +282,17 @@ private val LocalFileActionWidth = staticCompositionLocalOf<Dp?> { null }
             item { SelectionContainer { Text(file.name, style = FilewayTheme.text.fileName, modifier = Modifier.padding(bottom = 12.dp)) } }
             if (loading || state.changing) item { FilewayStatusBanner(if (loading) "正在读取标签" else "正在保存标记", FilewayStatusKind.LOADING) }
             (error ?: writeError)?.let { failure -> item { FilewayStatusBanner(failure, FilewayStatusKind.ERROR, { attempt++ }, "重新读取当前标记") } }
-            if (state.items.isEmpty() && !loading) item { Text("还没有标签，可先新建一个。", Modifier.padding(vertical = 16.dp), color = FilewayTheme.colors.onSurfaceVariant) }
+            if (state.items.isEmpty() && editable) item { Text("还没有标签，可先新建一个。", Modifier.padding(vertical = 16.dp), color = FilewayTheme.colors.onSurfaceVariant) }
             items(state.items, key = { it.id }) { tag ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(tag.id in selected, enabled = editable && writeError == null, role = Role.Checkbox) { checked ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(tag.id in selected, enabled = editable, role = Role.Checkbox) { checked ->
                     selected = if (checked) selected + tag.id else selected - tag.id
                 }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(12.dp).background(metadataColor(tag.color, FilewayTheme.colors.primary), CircleShape))
                     Text(tag.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium)
-                    Checkbox(tag.id in selected, null, enabled = editable && writeError == null)
+                    Checkbox(tag.id in selected, null, enabled = editable)
                 }
             }
-            item { FilewayTextButton({ focus.clearFocus(); keyboard?.hide(); creating = true }, enabled = editable && writeError == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("新建标签") } }
+            item { FilewayTextButton({ focus.clearFocus(); keyboard?.hide(); creating = true }, enabled = editable, modifier = Modifier.heightIn(min = 48.dp)) { Text("新建标签") } }
         }
     }
     if (creating) TagEditor(model, null, { creating = false })

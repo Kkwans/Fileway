@@ -43,7 +43,7 @@ class TagsController(private val scope: CoroutineScope, private val isCurrent: (
         mutable.value = mutable.value.copy(loading = true, error = null, notice = null)
         readJob = scope.launch {
             try { val rows = read(context); if (current(context) && readEpoch == epoch) apply(rows) }
-            catch (error: Exception) { if (error !is CancellationException && current(context) && readEpoch == epoch) mutable.value = mutable.value.copy(loading = false, error = error.message ?: "标签读取失败，请重试") }
+            catch (error: Exception) { if (error !is CancellationException && current(context) && readEpoch == epoch) mutable.value = mutable.value.copy(loading = false, error = operationFeedback(error, "标签读取失败，请重试")) }
         }
     }
     private fun apply(items: List<ServerTag>) {
@@ -80,11 +80,11 @@ class TagsController(private val scope: CoroutineScope, private val isCurrent: (
                 val refreshed = try { read(context) } catch (e: Exception) { if (e is CancellationException) throw e; null }
                 if (current(context)) {
                     if (refreshed != null) apply(refreshed)
-                    mutable.value = mutable.value.copy(changing = false,
+                    mutable.value = mutable.value.copy(changing = false, loaded = refreshed != null,
                         notice = notice.takeIf { applied },
                         error = if (applied) {
                             if (refreshed == null) "操作已保存，列表刷新失败，请刷新后查看" else null
-                        } else error.message ?: "标签操作未完成，请确认当前标记后重试")
+                        } else operationFeedback(error, "标签操作未完成，请确认当前标记后重试"))
                 }
             }
             if (applied && current(context)) onSaved()
@@ -112,7 +112,7 @@ class TagsController(private val scope: CoroutineScope, private val isCurrent: (
             return
         }
         change("已取消此路径的标签") {
-            check(ref.openable) { "原始路径无法确认，不能按显示名称取消关联" }
+            checkOperation(ref.openable) { "原始路径无法确认，不能按显示名称取消关联" }
             writeAssociation(it, tag.id, ResourceRef(ref.path, ref.wirePath, "tag", false, "", 0), false)
         }
     }
@@ -129,19 +129,23 @@ class TagsController(private val scope: CoroutineScope, private val isCurrent: (
         val body = tagAssociationBody(file)
         val response = context.api.action(if (adding) "POST" else "DELETE", "/api/tags/${android.net.Uri.encode(id)}/paths", body)
         val saved = ServerTag.from(response)
-        check(saved.id == id && taggedResourceMatches(file, saved.pathRefs) == adding) { "服务器未确认原始路径标签结果，请刷新核对" }
+        checkOperation(saved.id == id && taggedResourceMatches(file, saved.pathRefs) == adding) { "服务器未确认原始路径标签结果，请刷新核对" }
     }
     fun assign(file: ResourceRef, baseline: Set<String>, desired: Set<String>, onSaved: () -> Unit = {}, sourceScope: String = mutable.value.scope) {
         if (bound?.owner != sourceScope) return
         change("文件标签已更新", onSaved) { context ->
-            check(sourceScope == context.owner) { "文件来源已切换，请重新选择" }
+            checkOperation(sourceScope == context.owner) { "文件来源已切换，请重新选择" }
             val additions = desired - baseline; val removals = baseline - desired
-            val fresh = read(context).map { it.id }.toSet()
-            check(additions.all { it in fresh }) { "所选标签已被删除，请刷新后重新选择" }
+            val fresh = read(context).associateBy { it.id }
+            checkOperation(additions.all { it in fresh }) { "所选标签已被删除，请刷新后重新选择" }
             for (id in additions + removals) {
                 currentCoroutineContext().ensureActive(); check(current(context))
-                if (id !in fresh) continue
-                writeAssociation(context, id, file, id in additions)
+                val tag = fresh[id] ?: continue
+                val adding = id in additions
+                // A rejected multi-tag update may already have changed this path.
+                if (taggedResourceMatches(file, tag.pathRefs) != adding) {
+                    writeAssociation(context, id, file, adding)
+                }
             }
         }
     }
@@ -178,10 +182,10 @@ class TagsController(private val scope: CoroutineScope, private val isCurrent: (
                     for (index in chunk.indices) {
                         val row = rows.getJSONObject(index); val ref = chunk[index]; val item = row.optJSONObject("item")
                         val acknowledged = favoritePathIdentity(row.getString("path"), row.optString("wirePath").takeIf { it.isNotEmpty() }, null)
-                        check(acknowledged.openable && favoriteWireIdentity(acknowledged.wirePath) == ref.identity) { "批量资源返回的原始路径顺序不匹配，请刷新重试" }
+                        checkOperation(acknowledged.openable && favoriteWireIdentity(acknowledged.wirePath) == ref.identity) { "批量资源返回的原始路径顺序不匹配，请刷新重试" }
                         val file = item?.takeIf { row.optInt("status") == 200 }?.let {
                             val actual = favoritePathIdentity(it.getString("path"), it.optString("wirePath").takeIf { it.isNotEmpty() }, null)
-                            check(actual.openable && favoriteWireIdentity(actual.wirePath) == ref.identity) { "标签资源的原始路径不匹配" }
+                            checkOperation(actual.openable && favoriteWireIdentity(actual.wirePath) == ref.identity) { "标签资源的原始路径不匹配" }
                             ResourceRef(it.getString("path"), actual.wirePath, it.getString("name"),
                                 it.getBoolean("isDir"), it.optString("type"), it.optLong("size"), it.optString("modified"))
                         }
@@ -194,7 +198,7 @@ class TagsController(private val scope: CoroutineScope, private val isCurrent: (
                 if (current(context) && pathEpoch == epoch) mutable.value = mutable.value.copy(paths = result, pathsLoading = false)
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context) && pathEpoch == epoch)
-                    mutable.value = mutable.value.copy(pathsLoading = false, pathsError = error.message ?: "标记路径读取失败，请重试")
+                    mutable.value = mutable.value.copy(pathsLoading = false, pathsError = operationFeedback(error, "标记路径读取失败，请重试"))
             }
         }
     }
