@@ -69,16 +69,25 @@ private class DownloadedDocumentRequestCounter(upstream: String) : AutoCloseable
 
 @RunWith(AndroidJUnit4::class)
 internal class DownloadedDocumentUiTest : LibraryUiHarness() {
+    private fun openDownload(name: String) {
+        val row = generateSequence(action("下载操作：$name")) { it.parent }.take(7)
+            .firstOrNull { it.hasObject(By.desc("打开文件")) && it.hasObject(By.text(name)) }
+            ?: error("Missing download row for test document")
+        row.findObject(By.desc("打开文件")).click()
+    }
+
     private suspend fun clickDisabledDownloadAndProveNoEffects(counter: DownloadedDocumentRequestCounter) {
         action("文档操作").click()
         assertNull(device.findObject(By.desc("编辑文本")))
-        val icon = device.wait(Until.findObject(By.desc("下载文档")), 5000) ?: error("Missing document toolbar")
+        val icon = text("下载文档")
         val ancestors = generateSequence(icon) { it.parent }.take(10).toList()
         val semantics = ancestors.joinToString(" > ") { "${it.className}(enabled=${it.isEnabled},clickable=${it.isClickable})" }
-        // Role.Button identifies the actual owner independently of the state
-        // this test is about to assert. A disabled owner need not be clickable.
+        // FilewayMenu rows own the action, not their decorative icons. Locate
+        // the row by its geometry independent of the enabled/clickable checks.
+        val density = instrumentation.targetContext.resources.displayMetrics.density
         val button = ancestors.firstOrNull { it.applicationPackage == instrumentation.targetContext.packageName &&
-            it.className == "android.widget.Button" } ?: error("Missing download Button owner: $semantics")
+            it.visibleBounds.height() >= (48 * density).roundToInt() - 1 &&
+            it.visibleBounds.height() < (96 * density).roundToInt() } ?: error("Missing download menu row: $semantics")
         Log.i("DownloadedDocumentUiTest", "Download AX owner: $semantics")
         OwnedUiTraceRule.trace("document download AX owner: $semantics")
         assertFalse("Already downloaded content must have a disabled button; $semantics", button.isEnabled)
@@ -121,23 +130,28 @@ internal class DownloadedDocumentUiTest : LibraryUiHarness() {
             withTimeout(10_000) { model.state.first { it.connected && !it.busy } }
             assertTrue(model.state.value.permissions.download)
             main { model.openDownloads() }
-            text("本机下载"); text("已完成").click()
+            action("本机下载列表"); text("已完成").click()
             withTimeout(5000) { model.downloads.state.first { state -> state.items.any { it.id == textRow.id } && state.items.any { it.id == pdfRow.id } } }
-            action("打开下载：${textRow.name}").click()
+            openDownload(textRow.name)
             withTimeout(10_000) { model.documents.state.first { !it.loading && it.text != null } }
-            text("UTF-8 · 只读")
+            action("文档操作").click()
+            text("文档信息").click()
+            text("编码：UTF-8")
+            text("读取方式：只读预览")
+            text("关闭").click()
             assertNull(device.findObject(By.desc("编辑文本")))
             clickDisabledDownloadAndProveNoEffects(counter)
-            action("查找文档文字").click()
+            action("文档操作").click()
+            text("查找文档文字").click()
             val search = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5000) ?: error("Missing local text search")
             search.text = "needle"
             withTimeout(5000) { model.documents.state.first { !it.searching && it.search.matches.size == 2 } }
-            text("1 / 2 处匹配")
+            text("1/2")
             action("关闭文档查找").click()
             awaitKeyboardHidden()
-            action("关闭文档").click(); text("本机下载")
+            action("关闭文档").click(); action("本机下载列表")
             assertEquals("downloads", model.state.value.tab)
-            action("打开下载：${pdfRow.name}").click()
+            openDownload(pdfRow.name)
             val pdf = withTimeout(10_000) { model.documents.state.first { !it.loading && !it.rendering && it.pageImage != null } }
             assertEquals(2, pdf.pageCount)
             pdf.pageImage!!.borrow()!!.use { image ->
@@ -146,7 +160,7 @@ internal class DownloadedDocumentUiTest : LibraryUiHarness() {
             }
             assertNull(device.findObject(By.desc("编辑文本")))
             clickDisabledDownloadAndProveNoEffects(counter)
-            action("关闭文档").click(); text("本机下载")
+            action("关闭文档").click(); action("本机下载列表")
             assertEquals("downloads", model.state.value.tab)
             assertArrayEquals(textBytes, context.contentResolver.openInputStream(Uri.parse(textRow.localUri))!!.use { it.readBytes() })
             assertArrayEquals(pdfBytes, context.contentResolver.openInputStream(Uri.parse(pdfRow.localUri))!!.use { it.readBytes() })

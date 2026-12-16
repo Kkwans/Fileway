@@ -53,6 +53,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
@@ -397,7 +399,14 @@ private fun FilewayMenuRow(
         label = "menu_row_scale",
     )
     val indication = androidx.compose.foundation.LocalIndication.current
-    val action = if (role == null) {
+    val action = if (!item.enabled) {
+        // Some accessibility services still advertise the click on a disabled
+        // clickable modifier. Keep the row readable but expose no such action.
+        Modifier.semantics(mergeDescendants = true) {
+            disabled()
+            if (role != null) this.role = role
+        }
+    } else if (role == null) {
         Modifier.clickable(interactionSource = interactionSource, indication = indication, enabled = item.enabled, onClick = onClick)
     } else {
         Modifier.selectable(selected = item.selected, interactionSource = interactionSource, indication = indication, enabled = item.enabled, role = role, onClick = onClick)
