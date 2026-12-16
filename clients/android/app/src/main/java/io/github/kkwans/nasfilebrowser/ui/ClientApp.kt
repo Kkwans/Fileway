@@ -109,8 +109,12 @@ import java.util.Locale
     val predictiveBackEnabled = LocalPredictiveBackEnabled.current
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
-    val workspaceHost = remember(state.previewScope) { FilewayWorkspaceHost() }
+    // The file browser and both recent tabs have independent inspections,
+    // including their callbacks. Never expose a previous tab's item as selected.
     val splitSceneKey = if (state.tab == "recent") "recent" else "files"
+    val fileHost = remember(state.previewScope) { FilewayWorkspaceHost() }
+    val recentHost = remember(state.previewScope, state.recentSection) { FilewayWorkspaceHost() }
+    val workspaceHost = if (splitSceneKey == "recent") recentHost else fileHost
     val fileSplitState = rememberFilewaySplitWorkspaceState(
         sceneKey = splitSceneKey,
         spec = SplitPaneSpec(defaultRatio = tabletConfig.primaryWorkspaceDefaultRatio(), minLeftDp = 300f, minRightDp = 360f),
@@ -555,8 +559,14 @@ private fun MediaCatalogDestination(model: ClientModel) {
     val splitController = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalSplitWorkspaceController.current
     val accessState by model.recentAccess.state.collectAsStateWithLifecycle()
     LaunchedEffect(workspaceHost, state.recentSection, recent, accessState.items) {
-        if (workspaceHost != null) {
-            if (workspaceHost.inspectedFile == null && workspaceHost.activeViewerKey == null) {
+        if (workspaceHost != null && workspaceHost.activeViewerKey == null) {
+            workspaceHost.inspectedFile?.let { selected ->
+                val present = if (state.recentSection == RecentSection.PLAYBACK)
+                    recent.any { recentPlaybackResource(it).mediaKey == selected.mediaKey }
+                else accessState.items.any { it.openable && it.resource().mediaKey == selected.mediaKey }
+                if (!present) workspaceHost.clearInspection()
+            }
+            if (workspaceHost.inspectedFile == null) {
                 if (state.recentSection == RecentSection.PLAYBACK) {
                     recent.firstOrNull()?.let { snap ->
                         val file = recentPlaybackResource(snap)
