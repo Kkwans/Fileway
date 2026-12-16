@@ -55,8 +55,9 @@ class PlaybackStreamCacheTest {
         }
     }
     private suspend fun source(cache: PlaybackStreamCache, url: String, position: AtomicLong, account: String = "owned-a",
-        resource: String = "/owned.bin", fileLength: Long = length, estimated: Boolean = false): DataSource.Factory {
-        val factory=cache.prepare(account,"owned-source",resource,url,fileLength,null,0,fileLength/1024L,{true},{position.get()})
+        resource: String = "/owned.bin", fileLength: Long = length, estimated: Boolean = false,
+        ready: () -> Boolean = { true }): DataSource.Factory {
+        val factory=cache.prepare(account,"owned-source",resource,url,fileLength,null,0,fileLength/1024L,ready,{position.get()})
         (factory as PlaybackDataSourceFactory).wrapExtractor(object:Extractor {
             override fun sniff(input:ExtractorInput)=true
             override fun init(output:ExtractorOutput){output.seekMap(object:SeekMap {
@@ -168,6 +169,55 @@ class PlaybackStreamCacheTest {
         prime(factory,server.url).close()
         assertTrue(full(cache).ranges.isEmpty())
     }}
+
+    @Test fun bufferedSeekCanReuseTheReaderWithoutAnEstimatedWindowStalling() = runBlocking {
+        fixture { cache, server, position ->
+            val reader = prime(source(cache, server.url, position, estimated = true), server.url)
+            val before = full(cache)
+            position.set(32)
+            cache.seek(position.get())
+            val buffer = ByteArray(32 * 1024)
+            var offset = 0
+            while (offset < buffer.size) {
+                val count = reader.read(buffer, offset, buffer.size - offset)
+                assertTrue(count > 0)
+                offset += count
+            }
+            val after = full(cache) { it.io.prefetchBytes > before.io.prefetchBytes }
+            assertTrue(after.ranges.isEmpty())
+            reader.close()
+        }
+    }
+
+    @Test fun writerStartsBeyondBufferedInputAndReanchorsOnSeek() = runBlocking {
+        fixture { cache, server, position ->
+            val ready = AtomicBoolean(false)
+            val factory = source(cache, server.url, position, ready = ready::get)
+            val reader = prime(factory, server.url)
+            val bytes = ByteArray(32 * 1024)
+            var offset = 1
+            while (offset < bytes.size) {
+                val count = reader.read(bytes, offset, bytes.size - offset)
+                assertTrue(count > 0)
+                offset += count
+            }
+            ready.set(true)
+            val filled = withTimeout(10_000) {
+                cache.state.first { (it.ranges.lastOrNull()?.endMs ?: 0) >= 126 }
+            }
+            assertTrue(server.boundedStarts.isNotEmpty())
+            assertTrue(server.boundedStarts.all { it >= bytes.size })
+            assertTrue(filled.ranges.first().startMs >= 32)
+            val calls = server.requests.get()
+            prime(factory, server.url, 80L * 1024).close()
+            assertEquals("The prefetched window should be readable without a second request", calls, server.requests.get())
+            reader.close()
+            cache.seek(0)
+            withTimeout(10_000) { cache.state.first { it.ranges.firstOrNull()?.startMs == 0L } }
+            assertTrue(0L in server.boundedStarts)
+            Unit
+        }
+    }
 
     @Test fun longRewindRetentionCannotBlockForwardReadsWhenTheBudgetIsFull() = runBlocking {
         fixture(retention = PlaybackCacheRetention(30, 30)) { cache, server, position ->

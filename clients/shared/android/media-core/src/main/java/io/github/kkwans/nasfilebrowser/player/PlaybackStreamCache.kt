@@ -127,6 +127,10 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         val prefetchBytes=AtomicLong()
         val cacheReadBytes=AtomicLong()
         val readCursor=AtomicLong()
+        // Only a sequential foreground read may move the writer ahead. A tail
+        // probe or a late read from a pre-seek source is not a new playhead.
+        val readEpoch = AtomicLong()
+        val sequentialEnd = AtomicLong(-1)
         @Volatile var activity=PrefetchActivity.STARTING
         fun totalBytes() = networkBytes.get() + prefetchBytes.get()
         fun io() = PlaybackIo(networkBytes.get(), prefetchBytes.get(), cacheReadBytes.get(), activity)
@@ -203,6 +207,8 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             override fun createDataSource():DataSource=object:DataSource {
                 private val token=Any();private var source:DataSource?=null
                 private var at=0L;private var cacheKey="";private var registered=false
+                private var openedAt = 0L
+                private var readEpoch = 0L
                 private val listeners=mutableListOf<TransferListener>()
                 override fun addTransferListener(listener:TransferListener){listeners+=listener;source?.addTransferListener(listener)}
                 override fun open(spec:DataSpec):Long {
@@ -219,6 +225,8 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         readings[reading.serial]=reading
                     }
                     at=spec.position;cacheKey=key(reading,spec.uri)
+                    openedAt = at
+                    readEpoch = reading.readEpoch.get()
                     return try{
                         if(!activate(reading)){retire(reading);throw IOException("Playback generation retired")}
                         val delegate=if(!prefetchEnabled || reading.hls&&spec.uri.lastPathSegment?.endsWith(".m3u8")==true)reading.foreground.createDataSource() else playback.createDataSource()
@@ -228,12 +236,24 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     }catch(failure:Exception){close();throw failure}
                 }
                 override fun read(buffer:ByteArray,offset:Int,length:Int):Int {
+                    // A seek inside Media3's loaded queue can keep this source open.
+                    // Discard the in-flight sample, then require fresh sequential bytes.
+                    val epoch = reading.readEpoch.get()
+                    if (readEpoch != epoch) {
+                        readEpoch = epoch
+                        openedAt = at
+                    }
                     evictor.pin(cache,token,cacheKey,at,maxOf(length.toLong(),limits.readGuardBytes))
                     try {
                         return requireNotNull(source).read(buffer,offset,length).also {
                             if (it > 0) {
                                 at += it
-                                if (!reading.hls) reading.readCursor.set(at)
+                                if (!reading.hls) synchronized(reading) {
+                                    if (epoch == reading.readEpoch.get()) {
+                                        reading.readCursor.set(at)
+                                        if (at - openedAt >= limits.readGuardBytes) reading.sequentialEnd.set(at)
+                                    }
+                                }
                             }
                         }
                     }
@@ -407,7 +427,12 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         // An estimated index cannot prove time coverage. Use the
                         // foreground byte cursor for scheduling only, never for ranges.
                         val anchor = if (map != null) byteAt(position)
-                            else reading.readCursor.get().coerceIn(0, reading.size)
+                            else reading.readCursor.get().coerceAtMost(reading.size)
+                        if (anchor < 0) {
+                            reading.activity = PrefetchActivity.SEEKING
+                            delay(100)
+                            continue
+                        }
                         val rewindMs = (mutable.value.retention?.rewindMinutes ?: 0) * 60_000L
                         val evictBefore = if (rewindMs == 0L) anchor else {
                             val cutoffMs = position - rewindMs
@@ -415,7 +440,9 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         }
                         val end=minOf(reading.size,add(anchor,capacity))
                         evictor.nativeWindow(reading.cache,reading.nativeKey,evictBefore,anchor,end)
-                        if(end>anchor)prefetch(reading,Uri.parse(reading.url),reading.nativeKey,anchor,end,buffer)else false
+                        val start = forwardStart(reading, anchor, end, capacity)
+                        if (end > start) prefetch(reading, Uri.parse(reading.url), reading.nativeKey, start, end, buffer)
+                        else false
                     }
                     reading.activity = when {
                         wrote -> PrefetchActivity.READING
@@ -436,6 +463,23 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 }
             }
         }.also{job->job.invokeOnCompletion{synchronized(reading){reading.writers--};scheduleCleanup(reading)}}
+    }
+
+    /**
+     * Media3 may already have read many seconds beyond the displayed frame.
+     * Racing it from the frame offset spends the whole budget on consumed bytes.
+     * Leave a bounded lead only over a foreground cache miss. Once a cached
+     * run is reached, keep extending that run without introducing more gaps.
+     * The seek map remains the authority for eviction and visible time ranges.
+     */
+    private fun forwardStart(reading: Reading, anchor: Long, end: Long, capacity: Long): Long {
+        val cursor = reading.sequentialEnd.get()
+        if (cursor < anchor || cursor > end || end <= anchor) return anchor
+        if (cursor == end) return end
+        val lead = minOf(limits.chunkBytes, capacity / 8)
+        if (lead <= 0 || end - cursor <= lead) return cursor
+        val run = reading.cache.getCachedLength(reading.nativeKey, cursor, end - cursor)
+        return if (run >= 0) cursor else cursor + minOf(lead, -run)
     }
 
     /** CacheWriter only receives a reserved missing chunk, never the whole file. */
@@ -543,7 +587,12 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
 
     fun seek(positionMs:Long){
         val reading=displayed?:return
-        reading.pendingSeek.set(positionMs.coerceAtLeast(0) to SystemClock.elapsedRealtime())
+        synchronized(reading) {
+            reading.readEpoch.incrementAndGet()
+            reading.readCursor.set(-1)
+            reading.sequentialEnd.set(-1)
+            reading.pendingSeek.set(positionMs.coerceAtLeast(0) to SystemClock.elapsedRealtime())
+        }
         scope.launch(Dispatchers.IO){workerLock.withLock{if(current===reading&&displayed===reading&&!reading.retired){stopWorker();if(foreground&&prefetchEnabled)startWorker(reading)}}}
     }
     fun setLimit(bytes: Long) {
