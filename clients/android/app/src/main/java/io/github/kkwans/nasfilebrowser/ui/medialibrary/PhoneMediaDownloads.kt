@@ -733,7 +733,7 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                 }
             }
             if (!item.complete && item.expectedSize > 0) {
-                val fraction = (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 1f)
+                val fraction = (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 0.99f)
                 val progressColor = downloadProgressColor(item.status, colors)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -757,7 +757,7 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                         color = colors.onSurfaceVariant,
                     )
                 }
-            } else if (!item.complete && item.active && item.expectedSize < 0) {
+            } else if (!item.complete && item.active && item.expectedSize <= 0) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)))
             }
             if (item.error.isNotBlank()) {
@@ -804,7 +804,8 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
     }
     val downloaded = entries.sumOf { it.downloaded.coerceAtLeast(0) }
     val totalBytes = entries.sumOf { it.expectedSize.coerceAtLeast(0) }
-    val fraction = if (totalBytes > 0) (downloaded.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f) else if (entries.all { it.complete }) 1f else 0f
+    val knownTotal = totalBytes > 0 && entries.none { it.expectedSize <= 0 && !it.complete }
+    val fraction = if (knownTotal) (downloaded.toDouble() / totalBytes).toFloat().coerceIn(0f, 0.99f) else 0f
     val selectionColors = filewaySelectionColors(
         selected = selecting && allSelected,
         focused = !selecting && (focused || expanded),
@@ -873,7 +874,9 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                     style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                 )
-                if (!entries.all { it.complete }) {
+                if (!knownTotal && entries.any { !it.complete }) {
+                    if (entries.any { it.active }) LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp))
+                } else if (!entries.all { it.complete }) {
                     val dominantStatus = when {
                         entries.any { it.status == "failed" } -> "failed"
                         entries.any { it.active } -> "running"

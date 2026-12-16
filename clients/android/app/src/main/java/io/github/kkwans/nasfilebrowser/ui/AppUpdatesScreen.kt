@@ -153,7 +153,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
         UpdatePhase.CHECKING -> UpdateCheckingProgress(state.status)
         UpdatePhase.VERIFYING -> Text("正在核对版本、包名和签名", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         UpdatePhase.DOWNLOADING -> {
-            val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 1f) else 0f
+            val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 0.99f) else 0f
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     if (state.total > 0) "${readableSize(state.bytes)} / ${readableSize(state.total)}" else "已下载 ${readableSize(state.bytes)}",
@@ -263,7 +263,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
             UpdatePhase.CHECKING -> UpdateCheckingProgress(state.status)
             UpdatePhase.VERIFYING -> Text("正在核对版本、包名和签名", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             UpdatePhase.DOWNLOADING -> {
-                val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 1f) else 0f
+                val fraction = if (state.total > 0) (state.bytes.toDouble() / state.total).toFloat().coerceIn(0f, 0.99f) else 0f
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         if (state.total > 0) "${readableSize(state.bytes)} / ${readableSize(state.total)}" else "已下载 ${readableSize(state.bytes)}",
