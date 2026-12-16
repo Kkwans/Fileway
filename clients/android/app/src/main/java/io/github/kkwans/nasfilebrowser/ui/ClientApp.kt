@@ -1,6 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui
 
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,16 +76,26 @@ import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun ClientApp(model: ClientModel) {
-    val state by model.state.collectAsStateWithLifecycle()
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    LaunchedEffect(model) {
-        model.feedbackEvents.collect { event ->
-            android.widget.Toast.makeText(appContext, event.message, android.widget.Toast.LENGTH_SHORT).show()
+    val predictive by PredictiveBackPreferences.observe(appContext).collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalPredictiveBackEnabled provides predictive) {
+        Box(Modifier.fillMaxSize()) {
+            io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHost { ClientContent(model) }
+            FilewayFeedbackHost()
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ClientContent(model: ClientModel) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(model, context) {
+        model.feedbackEvents.collect { event -> context.showFilewayFeedback(event.message) }
     }
     LaunchedEffect(state.notice, state.previewScope) {
         state.notice?.takeIf { it.isNotBlank() }?.let { message ->
-            android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_SHORT).show()
+            context.showFilewayFeedback(message)
             model.consumeNotice(message, state.previewScope)
         }
     }
@@ -96,7 +106,7 @@ import java.util.Locale
     val archive by model.archives.state.collectAsStateWithLifecycle()
     val archiveEntry by model.archiveEntry.state.collectAsStateWithLifecycle()
     val shell by model.shell.state.collectAsStateWithLifecycle()
-    val predictiveBackEnabled by PredictiveBackPreferences.observe(appContext).collectAsStateWithLifecycle()
+    val predictiveBackEnabled = LocalPredictiveBackEnabled.current
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
     val workspaceHost = remember(state.previewScope) { FilewayWorkspaceHost() }
@@ -152,7 +162,7 @@ import java.util.Locale
         try { localVideoPicker.launch(arrayOf("video/*")) }
         catch (_: Exception) { localVideoSelection = null; model.localVideoPickerFailed() }
     }
-    BackHandler(state.connected || state.image != null || state.selected != null || state.tab != "files") { requestBack() }
+    BackHandler(state.connected || state.image != null || state.selected != null || state.tab != "files", animate = !imeVisible) { requestBack() }
     BackHandler(state.startupPending) { model.cancel() }
     if (state.connected) LibraryTheme { FileTransferSheet(model); CreateDirectoryDialog(model); FolderDownloadDialog(model); UploadSelectionDialog(model)
         CreateFileDialog(model.documentEdits, model::verifyDocumentDirectory)
@@ -325,7 +335,8 @@ import java.util.Locale
     ) { kind ->
         if (kind != ClientOverlayKind.NONE) {
             FilewayPredictiveBackContainer(
-                enabled = predictiveBackEnabled && !hasMediaOverlay,
+                enabled = predictiveBackEnabled,
+                active = kind == overlayKind && !hasMediaOverlay,
                 onBack = ::requestBack,
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -879,12 +890,6 @@ private fun FilewayHazeContainer(
 @Composable
 private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = state.restoreProgress.coerceIn(0.08f, 1f),
-        animationSpec = androidx.compose.animation.core.tween(320),
-        label = "restoreProgress",
-    )
-    val percent = (animatedProgress * 100).toInt().coerceIn(1, 100)
     val profile = state.profile
     val networkBadge = when (profile?.network) {
         io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET -> "Tailscale 隧道"

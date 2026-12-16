@@ -276,7 +276,7 @@ internal fun MarkdownMathBlock(formula: MarkdownMathFormula, result: MarkdownMat
                     try {
                         clipboard.setText(AnnotatedString(formula.source))
                         copyFailed = false
-                        android.widget.Toast.makeText(context, "已复制公式源码", android.widget.Toast.LENGTH_SHORT).show()
+                        context.showFilewayFeedback("已复制公式源码")
                     } catch (_: Exception) { copyFailed = true }
                 }) { Text("复制源码") }
             }) {

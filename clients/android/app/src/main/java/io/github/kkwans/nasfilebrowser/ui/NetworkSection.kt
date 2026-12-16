@@ -44,7 +44,7 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
             clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
             clipboard.setPrimaryClip(clip)
             message = null
-            android.widget.Toast.makeText(context, "登录链接已复制，请勿分享。", android.widget.Toast.LENGTH_SHORT).show()
+            context.showFilewayFeedback("登录链接已复制，请勿分享。")
         } catch (_: Exception) { message = "无法复制链接，请检查系统权限后重试。" }
     }, { confirmLogout = true })
     if (confirmLogout) FileOperationSheet("退出 Tailscale？", { confirmLogout = false }, footer = {

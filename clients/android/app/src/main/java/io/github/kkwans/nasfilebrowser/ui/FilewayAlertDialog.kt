@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.ui
 
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackMotion
+import io.github.kkwans.nasfilebrowser.ui.adaptive.filewayBackMotion
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -99,7 +101,7 @@ internal fun FilewayAlertDialog(
     val hazeState = LocalFilewayHazeState.current
     val inSeparateDialog = (LocalView.current.parent as? DialogWindowProvider) != null
     if (hazeState != null && !inSeparateDialog) {
-        val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+        val tablet = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useLargeDialogs
         var entered by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { entered = true }
         val progress by animateFloatAsState(
@@ -123,7 +125,10 @@ internal fun FilewayAlertDialog(
                 usePlatformDefaultWidth = false,
             ),
         ) {
-            BackHandler(enabled = properties.dismissOnBackPress) { onDismissRequest() }
+            val backMotion = remember { FilewayBackMotion() }
+            BackHandler(motion = backMotion, animate = properties.dismissOnBackPress) {
+                if (properties.dismissOnBackPress) onDismissRequest()
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -138,6 +143,7 @@ internal fun FilewayAlertDialog(
                 Surface(
                     modifier = modifier
                         .widthIn(min = 280.dp, max = if (tablet) 460.dp else 380.dp)
+                        .filewayBackMotion(backMotion, panel = true)
                         .graphicsLayer {
                             val scale = 0.94f + 0.06f * progress
                             scaleX = scale

@@ -1,6 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween

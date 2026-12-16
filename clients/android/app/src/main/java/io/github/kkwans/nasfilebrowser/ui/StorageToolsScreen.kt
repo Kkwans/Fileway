@@ -3,7 +3,7 @@ package io.github.kkwans.nasfilebrowser.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan

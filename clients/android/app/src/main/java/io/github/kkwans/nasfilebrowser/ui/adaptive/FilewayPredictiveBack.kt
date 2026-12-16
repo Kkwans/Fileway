@@ -2,12 +2,13 @@ package io.github.kkwans.nasfilebrowser.ui.adaptive
 
 import android.content.Context
 import androidx.activity.BackEventCompat
-import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
+import io.github.kkwans.nasfilebrowser.ui.LocalFilewayPageActive
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,7 +21,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -77,93 +77,103 @@ internal object PredictiveBackPreferences {
     }
 }
 
-/**
- * Container that intercepts system back gestures with Android predictive-back animations when
- * [enabled] is true, and falls back to standard immediate back handling when [enabled] is false.
- *
- * When idle (`progress == 0f`), no `graphicsLayer` scaling or clipping is applied so hardware
- * `SurfaceView` playback surfaces remain completely undisturbed.
- */
+/** One motion owner per screen or window. Descendant actions share the visible
+ * surface, but only the most recently enabled dispatcher callback consumes back. */
+internal class FilewayBackMotion {
+    val progress = Animatable(0f)
+    var edge by mutableIntStateOf(BackEventCompat.EDGE_LEFT)
+    var owner by androidx.compose.runtime.mutableStateOf<Any?>(null)
+}
+
+private val LocalMotion = staticCompositionLocalOf<FilewayBackMotion?> { null }
+
+internal fun Modifier.filewayBackMotion(
+    motion: FilewayBackMotion,
+    panel: Boolean = false,
+    bottom: Boolean = false,
+): Modifier = graphicsLayer {
+    val fraction = motion.progress.value.coerceIn(0f, 1f)
+    val scale = 1f - (if (panel) 0.06f else 0.08f) * fraction
+    scaleX = scale
+    scaleY = scale
+    translationX = if (panel) 0f else (if (motion.edge == BackEventCompat.EDGE_RIGHT) -1 else 1) * fraction * 28.dp.toPx()
+    translationY = if (bottom) 40.dp.toPx() * fraction else 0f
+    alpha = if (panel) 1f - 0.22f * fraction else 1f
+    clip = !panel && fraction > 0f
+    if (clip) shape = RoundedCornerShape((22f * fraction).dp)
+}
+
+@Composable
+internal fun FilewayBackHandler(
+    enabled: Boolean = true,
+    motion: FilewayBackMotion? = LocalMotion.current,
+    animate: Boolean = true,
+    onBack: () -> Unit,
+) {
+    val active = enabled && LocalFilewayPageActive.current
+    val stillActive by rememberUpdatedState(active)
+    val callback by rememberUpdatedState(onBack)
+    val useMotion = LocalPredictiveBackEnabled.current && animate && motion != null
+    val token = remember { Any() }
+    val scope = rememberCoroutineScope()
+    PredictiveBackHandler(enabled = active) { events ->
+        val target = motion?.takeIf { useMotion && android.animation.ValueAnimator.areAnimatorsEnabled() }
+        var started = false
+        try {
+            events.collect { event ->
+                if (target != null && stillActive) {
+                    started = true
+                    target.owner = token
+                    target.edge = event.swipeEdge
+                    target.progress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+            }
+            if (stillActive) callback()
+        } finally {
+            if (target != null && started && target.owner === token) {
+                scope.launch {
+                    if (target.owner === token) target.progress.animateTo(0f, spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium,
+                    ))
+                }
+            }
+        }
+    }
+    // A child can disappear on completion while its parent remains composed.
+    androidx.compose.runtime.DisposableEffect(motion, token) {
+        onDispose {
+            if (motion != null && motion.owner === token) {
+                motion.owner = null
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FilewayBackHost(
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val motion = remember { FilewayBackMotion() }
+    LaunchedEffect(active, motion.owner) {
+        if (!active || motion.owner == null) motion.progress.snapTo(0f)
+    }
+    CompositionLocalProvider(LocalMotion provides motion, LocalFilewayPageActive provides active) {
+        Box(modifier.fillMaxSize().filewayBackMotion(motion)) { content() }
+    }
+}
+
 @Composable
 fun FilewayPredictiveBackContainer(
     enabled: Boolean = LocalPredictiveBackEnabled.current,
+    active: Boolean = true,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val progressAnim = remember { Animatable(0f) }
-    var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(enabled) {
-        if (!enabled && progressAnim.value != 0f) {
-            progressAnim.snapTo(0f)
-        }
-    }
-
-    PredictiveBackHandler(enabled = enabled) { progressFlow ->
-        try {
-            progressFlow.collect { backEvent ->
-                swipeEdge = backEvent.swipeEdge
-                progressAnim.snapTo(backEvent.progress.coerceIn(0f, 1f))
-            }
-            onBack()
-            scope.launch {
-                progressAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                )
-            }
-        } catch (_: CancellationException) {
-            scope.launch {
-                progressAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                )
-            }
-        }
-    }
-
-    BackHandler(enabled = !enabled) {
-        onBack()
-    }
-
-    val progress = progressAnim.value.coerceIn(0f, 1f)
-    Box(modifier = modifier.fillMaxSize()) {
-        if (progress > 0.001f) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = (0.32f * (1f - progress * 0.55f)).coerceIn(0f, 0.32f))),
-            )
-        }
-        val contentModifier = if (progress > 0.001f) {
-            val direction = when (swipeEdge) {
-                BackEventCompat.EDGE_LEFT -> 1f
-                BackEventCompat.EDGE_RIGHT -> -1f
-                else -> 0f
-            }
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val scale = 1f - 0.10f * progress
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = direction * progress * 32.dp.toPx()
-                    shape = RoundedCornerShape((24f * progress).dp)
-                    clip = true
-                }
-        } else {
-            Modifier.fillMaxSize()
-        }
-        Box(modifier = contentModifier) {
-            content()
-        }
+    FilewayBackHost(modifier, active) {
+        FilewayBackHandler(animate = enabled, onBack = onBack)
+        content()
     }
 }

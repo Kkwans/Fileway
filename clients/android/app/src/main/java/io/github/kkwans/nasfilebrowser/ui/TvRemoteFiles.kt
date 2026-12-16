@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.Base64
 import android.util.LruCache
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape

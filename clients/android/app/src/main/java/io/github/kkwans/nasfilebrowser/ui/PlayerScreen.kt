@@ -13,7 +13,9 @@ import android.os.SystemClock
 import android.media.AudioManager
 import android.provider.Settings
 import android.provider.OpenableColumns
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackMotion
+import io.github.kkwans.nasfilebrowser.ui.adaptive.filewayBackMotion
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
@@ -2588,7 +2590,8 @@ internal fun formatTransferSpeed(bps: Long): String = when {
         }
         // This dialog owns its Back dispatcher and IME insets. Keep an edit's
         // first Back local to the keyboard, then return through the panel.
-        BackHandler {
+        val backMotion = remember { FilewayBackMotion() }
+        BackHandler(motion = backMotion, animate = !imeVisible) {
             val rootIme = androidx.core.view.ViewCompat.getRootWindowInsets(dialogView)
                 ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
             // Native insets hide before Compose's IME animation finishes. The
@@ -2612,6 +2615,7 @@ internal fun formatTransferSpeed(bps: Long): String = when {
             if (android.os.Build.VERSION.SDK_INT >= 29) panelWindow?.isNavigationBarContrastEnforced = false
         }
         Box(Modifier.requiredWidth(with(density) { panelWidth.toDp() })
+            .filewayBackMotion(backMotion, panel = true, bottom = !landscape && !floating)
             .heightIn(max = with(density) { panelHeight.toDp() })
             .semantics { contentDescription = "播放设置" }) {
             val panel = Modifier.fillMaxWidth().then(if (landscape && !floating) Modifier.fillMaxHeight() else Modifier)

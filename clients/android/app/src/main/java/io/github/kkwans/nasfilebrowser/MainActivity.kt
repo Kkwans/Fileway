@@ -36,6 +36,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletLayoutPreferences
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewayWindowLayout
 
 class MainActivity : ComponentActivity() {
+    internal val transientFeedback = io.github.kkwans.nasfilebrowser.ui.FilewayFeedback()
     private val model: ClientModel by viewModels()
     private lateinit var pictureInPicture: PlayerPictureInPicture
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -2,7 +2,9 @@ package io.github.kkwans.nasfilebrowser.ui
 
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackMotion
+import io.github.kkwans.nasfilebrowser.ui.adaptive.filewayBackMotion
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -159,10 +161,11 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                 imeDismissRequested = true; focus.clearFocus(); keyboard?.hide()
             } else leave()
         }
-        BackHandler { requestBack() }
+        val backMotion = remember { FilewayBackMotion() }
+        BackHandler(motion = backMotion, animate = canDismiss && !imeVisible) { requestBack() }
         val panelShape = if (bottomAttached) RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) else RoundedCornerShape(16.dp)
         Surface(
-            Modifier.requiredWidth(surfaceWidthDp)
+            Modifier.requiredWidth(surfaceWidthDp).filewayBackMotion(backMotion, panel = true, bottom = bottomAttached)
                 .then(if (stableHeight && heldHeight != null) Modifier.height(minOf(heldHeight, surfaceHeightDp)) else Modifier.heightIn(max = surfaceHeightDp))
                 .onSizeChanged { if (stableHeight && firstHeight == null && it.height > 0) firstHeight = it.height }
                 .filewayGlassFrame(panelShape),

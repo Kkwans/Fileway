@@ -194,7 +194,7 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
             else -> onBack()
         }
     }
-    androidx.activity.compose.BackHandler(enabled = menu == null && deletion == null && !directory && (selecting || openedWork != null)) { leave() }
+    io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler(enabled = menu == null && deletion == null && !directory && (selecting || openedWork != null)) { leave() }
     val windowLayout = LocalFilewayWindowLayout.current
     val dual = LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
     @Composable

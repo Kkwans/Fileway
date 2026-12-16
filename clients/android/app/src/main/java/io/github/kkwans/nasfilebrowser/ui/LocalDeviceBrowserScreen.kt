@@ -10,7 +10,7 @@ import android.os.StatFs
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
@@ -1113,7 +1113,7 @@ internal fun LocalDeviceBrowserScreen(
                     FilewayTextButton({
                         openPreferences.edit().putString(key, "ask").apply()
                         openRequest = null
-                        Toast.makeText(context, "下次打开此类文件时询问", Toast.LENGTH_SHORT).show()
+                        context.showFilewayFeedback("下次打开此类文件时询问")
                     }) { Text("以后每次询问") }
                 }
             }
@@ -1675,7 +1675,7 @@ private fun openLocalFileWithSystem(context: android.content.Context, file: File
         }
         context.startActivity(if (choose) Intent.createChooser(intent, "打开文件") else intent)
     }.onFailure {
-        Toast.makeText(context, "没有可打开此文件的应用", Toast.LENGTH_SHORT).show()
+        context.showFilewayFeedback("没有可打开此文件的应用")
     }.isSuccess
 }
 

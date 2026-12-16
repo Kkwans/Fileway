@@ -335,7 +335,7 @@ import kotlinx.coroutines.launch
                                         )
                                     }
                                     item { CacheSettingsPanel(model) { message ->
-                                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                                        context.showFilewayFeedback(message)
                                     } }
                                 }
                                 "network" -> {
@@ -393,7 +393,7 @@ import kotlinx.coroutines.launch
                     )
                 }
                 item { CacheSettingsPanel(model) { message ->
-                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    context.showFilewayFeedback(message)
                 } }
                 item {
                     AppearanceThemeSettingsGroup(model = model)
@@ -528,7 +528,7 @@ private fun VideoPlaybackSettingsGroup(
                 model.playbackPreferences.saveHudSettings(next)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                android.widget.Toast.makeText(context, "无法保存画面信息设置，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                context.showFilewayFeedback("无法保存画面信息设置，请重试")
             }
         }
     }
@@ -547,7 +547,7 @@ private fun VideoPlaybackSettingsGroup(
                                     model.playbackPreferences.saveAutoPictureInPicture(enabled)
                                 } catch (error: Exception) {
                                     if (error is kotlinx.coroutines.CancellationException) throw error
-                                    android.widget.Toast.makeText(context, "无法保存画中画设置，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                                    context.showFilewayFeedback("无法保存画中画设置，请重试")
                                 }
                             }
                         },
@@ -1656,7 +1656,7 @@ private fun TabletLayoutCustomizationGroups(
                 navigation = false,
             ) {
                 TabletLayoutStore.resetAll(context)
-                android.widget.Toast.makeText(context, "已恢复默认平板布局与分栏比例", android.widget.Toast.LENGTH_SHORT).show()
+                context.showFilewayFeedback("已恢复默认平板布局与分栏比例")
             }
         }
     }

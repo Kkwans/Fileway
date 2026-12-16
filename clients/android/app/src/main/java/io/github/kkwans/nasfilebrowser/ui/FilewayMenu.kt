@@ -6,7 +6,9 @@ import android.os.Build
 import android.view.Gravity
 import android.view.ViewTreeObserver
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackMotion
+import io.github.kkwans.nasfilebrowser.ui.adaptive.filewayBackMotion
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -223,7 +225,8 @@ internal fun FilewayMenu(
                 usePlatformDefaultWidth = false,
             ),
         ) {
-            BackHandler { onDismissRequest() }
+            val backMotion = remember { FilewayBackMotion() }
+            BackHandler(motion = backMotion) { onDismissRequest() }
             val popupView = LocalView.current
             val position = remember(anchor, bounds, menuSize, direction) {
                 if (menuSize == IntSize.Zero) IntOffset(anchor.left, anchor.bottom)
@@ -247,6 +250,7 @@ internal fun FilewayMenu(
                         .width(with(density) { widthPx.toDp() })
                         .heightIn(max = with(density) { bounds.height.toDp() })
                         .onSizeChanged { menuSize = it }
+                        .filewayBackMotion(backMotion, panel = true)
                         .graphicsLayer {
                             val scale = 0.92f + 0.08f * progress
                             scaleX = scale
@@ -292,7 +296,9 @@ internal fun FilewayMenu(
         return
     }
 
-    Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)) {
+    Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true, dismissOnBackPress = false)) {
+        val backMotion = remember { FilewayBackMotion() }
+        BackHandler(motion = backMotion, onBack = onDismissRequest)
         val view = LocalView.current
         val window = (view.parent as? DialogWindowProvider)?.window
         var blurred by remember { mutableStateOf(false) }
@@ -339,7 +345,7 @@ internal fun FilewayMenu(
             observer?.addOnPreDrawListener(listener)
             onDispose { decor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(listener) }
         }
-        Surface(Modifier.width(with(density) { widthPx.toDp() }).heightIn(max = with(density) { bounds.height.toDp() }).filewayGlassFrame(MenuShape),
+        Surface(Modifier.filewayBackMotion(backMotion, panel = true).width(with(density) { widthPx.toDp() }).heightIn(max = with(density) { bounds.height.toDp() }).filewayGlassFrame(MenuShape),
             color = filewayGlassColor(blurred), shape = MenuShape, tonalElevation = 0.dp) {
         Column(Modifier.verticalScroll(scroll).padding(vertical = 8.dp)) {
         items.forEach { item ->

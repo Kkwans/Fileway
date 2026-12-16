@@ -41,8 +41,8 @@ import org.intellij.markdown.ast.getTextInNode
         val intent = markdownExternalIntent(uri)
         try {
             if (intent != null) context.startActivity(intent)
-            else android.widget.Toast.makeText(context, "此链接暂不支持打开", android.widget.Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) { android.widget.Toast.makeText(context, "无法打开链接", android.widget.Toast.LENGTH_SHORT).show() }
+            else context.showFilewayFeedback("此链接暂不支持打开")
+        } catch (_: Exception) { context.showFilewayFeedback("无法打开链接") }
     }
     val uriHandler = remember(context) { object : UriHandler { override fun openUri(uri: String) { open(uri) } } }
     val preview by produceState<MarkdownPreview?>(null, release.tag, release.notes) {

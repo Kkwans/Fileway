@@ -181,12 +181,13 @@ private val LocalLibraryChrome = staticCompositionLocalOf<LibraryChrome?> { null
 
 
 @Composable internal fun FilewayToast(message: String?) {
-    val context = LocalContext.current.applicationContext
+    val context = LocalContext.current
+    val active = LocalFilewayPageActive.current
     var shown by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(message) {
+    LaunchedEffect(message, active) {
         if (message == null) shown = null
-        else if (message.isNotBlank() && message != shown) {
-            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        else if (active && message.isNotBlank() && message != shown) {
+            context.showFilewayFeedback(message)
             shown = message
         }
     }

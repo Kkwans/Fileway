@@ -129,7 +129,7 @@ import kotlin.math.abs
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) { error.message ?: "保存失败，请重试" }
                     finally { saving = false }
-                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    context.showFilewayFeedback(message)
                 }
             }
         }

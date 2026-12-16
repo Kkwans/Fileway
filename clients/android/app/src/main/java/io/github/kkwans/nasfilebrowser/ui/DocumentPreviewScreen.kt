@@ -1,6 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui
 
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -143,7 +143,7 @@ import kotlin.math.roundToInt
                             "copy" -> state.text?.let { document ->
                                 if (document.text.length <= 131_072) {
                                     val message = try { clipboard.setText(AnnotatedString(document.text)); "已复制全文" } catch (_: Exception) { "无法复制，请选择正文后复制" }
-                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                                    context.showFilewayFeedback(message)
                                 }
                             }
                             "reload" -> controller.retry()

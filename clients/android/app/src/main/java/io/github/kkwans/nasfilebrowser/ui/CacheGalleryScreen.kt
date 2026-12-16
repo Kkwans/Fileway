@@ -1,6 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui
 
-import androidx.activity.compose.BackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -59,7 +59,7 @@ private enum class CacheImageOrder(val label: String) { NEWEST("时间：新到�
     var refresh by remember { mutableIntStateOf(0) }
     var viewing by remember { mutableStateOf<List<CachedImage>?>(null) }
     var initialPage by remember { mutableIntStateOf(0) }
-    fun toast(message: String) { android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show() }
+    fun toast(message: String) { context.showFilewayFeedback(message) }
     LaunchedEffect(refresh, cache.revision) {
         busy = true; error = null
         try {
@@ -173,7 +173,7 @@ private enum class CacheImageOrder(val label: String) { NEWEST("时间：新到�
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { "保存失败，请重试" }
                             finally { saving = false }
-                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                            context.showFilewayFeedback(message)
                         }
                     }
                 }, enabled = !saving) { FilewayIcon(R.drawable.ic_download, "保存缓存图片到相册",
