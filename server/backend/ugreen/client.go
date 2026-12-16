@@ -79,10 +79,11 @@ func New(cfg Config) (*Client, error) {
 		timeout = 30 * time.Second
 	}
 	transport := &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout: 10 * time.Second,
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: cfg.InsecureSkipVerify},
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: timeout,
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: cfg.InsecureSkipVerify},
 	}
 	return &Client{
 		baseURL:  "https://" + net.JoinHostPort(host, strconv.Itoa(port)),
@@ -157,7 +158,10 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, query url.Valu
 	if err := c.ensureToken(ctx); err != nil {
 		return err
 	}
-	err := c.doJSONOnce(ctx, method, path, query, body, c.token, out)
+	c.mu.Lock()
+	token := c.token
+	c.mu.Unlock()
+	err := c.doJSONOnce(ctx, method, path, query, body, token, out)
 	if !errors.Is(err, errTokenExpired) {
 		return err
 	}
@@ -165,7 +169,7 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, query url.Valu
 		return err
 	}
 	c.mu.Lock()
-	token := c.token
+	token = c.token
 	c.mu.Unlock()
 	return c.doJSONOnce(ctx, method, path, query, body, token, out)
 }
@@ -199,7 +203,14 @@ func (c *Client) doJSONOnce(ctx context.Context, method, path string, query url.
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	client := c.http
+	if method == http.MethodPost {
+		// Do not let a redirect resend a mutation (including its private path).
+		noRedirect := *client
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &noRedirect
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return errors.New("ugreen network request failed")
 	}
@@ -215,17 +226,20 @@ func (c *Client) doJSONOnce(ctx context.Context, method, path string, query url.
 		return errors.New("ugreen response too large")
 	}
 	var envelope struct {
-		Code int             `json:"code"`
+		Code *int            `json:"code"`
 		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return errors.New("ugreen response format invalid")
 	}
-	if envelope.Code == 1024 {
+	if envelope.Code == nil && method == http.MethodPost {
+		return errors.New("ugreen response code missing")
+	}
+	if envelope.Code != nil && *envelope.Code == 1024 {
 		return errTokenExpired
 	}
-	if envelope.Code != 200 && envelope.Code != 0 {
-		return &APIError{Code: envelope.Code, Op: path}
+	if envelope.Code != nil && *envelope.Code != 200 && *envelope.Code != 0 {
+		return &APIError{Code: *envelope.Code, Op: path}
 	}
 	if out == nil {
 		return nil

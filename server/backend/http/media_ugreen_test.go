@@ -42,6 +42,18 @@ func TestUGreenDetailBindsProgressToPlayedFile(t *testing.T) {
 	if view.ProgressFileID != 3 {
 		t.Fatalf("single-file progress was not bound: %#v", view)
 	}
+	for _, files := range [][]ugreen.FileInformation{
+		{{FileID: 3, Path: "/other"}},
+		{{FileID: 3, Path: "/played"}, {FileID: 4, Path: "/played"}},
+		{{FileID: 3, Path: "/played"}, {FileID: 3, Path: "/other"}},
+	} {
+		view = service.ugreenDetail(ugreen.MovieDetail{
+			Files: files, PlayStatus: ugreen.PlayStatus{CurrentPlayTime: 800, RecentlyPlayedFilePath: "/played"},
+		})
+		if view.ProgressFileID != 0 {
+			t.Fatal("ambiguous or missing version inherited progress")
+		}
+	}
 }
 
 func TestUGreenBrowseRequiresAdministrator(t *testing.T) {
@@ -54,7 +66,7 @@ func TestUGreenBrowseRequiresAdministrator(t *testing.T) {
 
 func TestUGreenPlaybackLeaseIsBoundToViewerAndDevice(t *testing.T) {
 	service := &ugreenService{}
-	lease, _, err := service.createPlayback(7, "device-a", "/volume1/private.mkv", 9, 3)
+	lease, _, err := service.createPlayback(ugreenPlayback{Viewer: 7, Device: "device-a", Path: "/volume1/private.mkv", VideoID: 9, LibraryID: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +78,9 @@ func TestUGreenPlaybackLeaseIsBoundToViewerAndDevice(t *testing.T) {
 	}
 	if _, ok := service.playback(lease, 7, "device-b"); ok {
 		t.Fatal("another device used lease")
+	}
+	if _, ok := service.playback(lease, 7, "device-a"); !ok {
+		t.Fatal("rejected access revoked the valid owner's lease")
 	}
 	service.mu.Lock()
 	value := service.playbacks[lease]

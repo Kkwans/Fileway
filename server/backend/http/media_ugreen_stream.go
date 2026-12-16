@@ -80,12 +80,19 @@ func (s *ugreenService) libraryPreviewView(value ugreen.LibraryPreview) ugreenLi
 	return ugreenLibraryPreviewView{ID: value.ID, Name: value.Name, VideoCount: value.VideoCount, Posters: posters, Backdrops: backdrops}
 }
 
-func (s *ugreenService) createPlayback(viewer uint, device, path string, videoID, libraryID int64) (string, time.Time, error) {
+func ugreenRandomID() (string, error) {
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(random[:]), nil
+}
+
+func (s *ugreenService) createPlayback(play ugreenPlayback) (string, time.Time, error) {
+	id, err := ugreenRandomID()
+	if err != nil {
 		return "", time.Time{}, err
 	}
-	id := base64.RawURLEncoding.EncodeToString(random[:])
 	expires := time.Now().Add(ugreenMediaLeaseTTL)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,7 +104,8 @@ func (s *ugreenService) createPlayback(viewer uint, device, path string, videoID
 			delete(s.playbacks, key)
 		}
 	}
-	s.playbacks[id] = ugreenPlayback{Path: path, VideoID: videoID, LibraryID: libraryID, Viewer: viewer, Device: device, ExpiresAt: expires}
+	play.Revision, play.ExpiresAt, play.Generation = s.revision, expires, 1
+	s.playbacks[id] = play
 	return id, expires, nil
 }
 
@@ -106,8 +114,11 @@ func (s *ugreenService) playback(id string, viewer uint, device string) (ugreenP
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	value, ok := s.playbacks[id]
-	if !ok || !now.Before(value.ExpiresAt) || value.Viewer != viewer || value.Device != device {
+	if !ok || !now.Before(value.ExpiresAt) || value.Revision != s.revision {
 		delete(s.playbacks, id)
+		return ugreenPlayback{}, false
+	}
+	if value.Viewer != viewer || value.Device != device {
 		return ugreenPlayback{}, false
 	}
 	return value, true
@@ -167,9 +178,13 @@ var mediaUGreenPlaybackHandler = ugreenRead(func(w http.ResponseWriter, r *http.
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "绿联影片编号无效", false)
 	}
 	var body struct {
-		FileID int64 `json:"fileId"`
+		FileID           int64  `json:"fileId"`
+		EpisodeID        int64  `json:"episodeId"`
+		ExpectedRevision *int64 `json:"expectedRevision"`
+		Version          string `json:"version"`
 	}
-	if decodeMediaScanBody(w, r, &body) != nil || body.FileID < 0 {
+	kind, err := ugreenKind(r)
+	if err != nil || decodeMediaScanBody(w, r, &body) != nil || body.FileID < 0 || body.EpisodeID < 0 {
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "请选择有效的播放文件", false)
 	}
 	service := ugreenServiceFrom(d)
@@ -177,35 +192,61 @@ var mediaUGreenPlaybackHandler = ugreenRead(func(w http.ResponseWriter, r *http.
 	if err != nil {
 		return ugreenError(w, err)
 	}
-	detail, err := client.MovieDetail(r.Context(), videoID, libraryID)
+	revision, verified := service.capability(client, d.user.ID)
+	if revision == 0 || body.ExpectedRevision != nil && *body.ExpectedRevision != revision {
+		return ugreenChanged(w)
+	}
+	if verified || kind != 0 {
+		if err := client.CheckLibrary(r.Context(), libraryID); err != nil {
+			return ugreenError(w, err)
+		}
+	}
+	detail, err := client.Detail(r.Context(), videoID, libraryID, kind)
 	if err != nil {
 		return ugreenError(w, err)
 	}
-	selected := -1
-	for i := range detail.Files {
-		if detail.Files[i].FileID == body.FileID {
-			selected = i
-			break
-		}
-	}
-	if selected < 0 && body.FileID == 0 && len(detail.Files) == 1 {
-		selected = 0
-	}
-	if selected < 0 {
+	file, ok := ugreenFindFile(detail.Files, body.FileID, body.EpisodeID)
+	if !ok {
 		return writeCatalogError(w, http.StatusBadRequest, "invalid_request", "请选择有效的播放文件", false)
 	}
-	file := detail.Files[selected]
+	if body.Version != "" && body.Version != ugreenVersion(detail.Video, file) {
+		return ugreenChanged(w)
+	}
 	if strings.TrimSpace(file.Path) == "" {
 		return writeCatalogError(w, http.StatusNotFound, "playback_unavailable", "绿联暂时未提供可播放文件", true)
 	}
-	lease, expires, err := service.createPlayback(d.user.ID, d.deviceSession, file.Path, videoID, libraryID)
+	service.control.Lock()
+	defer service.control.Unlock()
+	if rev, allowed := service.capability(client, d.user.ID); revision != rev || verified != allowed {
+		return ugreenChanged(w)
+	}
+	if err := providerPostCheck(d, true); err != nil {
+		return writeCatalogError(w, http.StatusForbidden, "forbidden", "当前账号无权访问绿联影视源", false)
+	}
+	play := ugreenPlayback{Viewer: d.user.ID, Device: d.deviceSession, Path: file.Path, VideoID: videoID, LibraryID: libraryID}
+	if body.ExpectedRevision != nil && body.Version != "" && body.FileID > 0 && body.EpisodeID == file.EpisodeID {
+		play.Kind, play.FileID, play.EpisodeID, play.Version = detail.Video.Type, file.FileID, file.EpisodeID, body.Version
+	}
+	lease, expires, err := service.createPlayback(play)
 	if err != nil {
 		return ugreenError(w, err)
 	}
+	canWrite := verified && detail.PlayStatus.HasCurrentPlayTime && play.Version != "" &&
+		ugreen.CanReport(detail.Video, file) && ugreenUniquePath(detail.Files, file.Path)
+	session, err := service.beginWatch(lease, expires, detail, file, canWrite)
+	if err != nil {
+		return ugreenError(w, err)
+	}
+	admission := ugreenAdmission{ExpiresAt: expires}
+	if play.Version != "" {
+		admission = greenAdmission(lease, 1, expires)
+	}
 	return renderJSON(w, r, struct {
-		URL       string    `json:"url"`
-		ExpiresAt time.Time `json:"expiresAt"`
-	}{URL: "/api/media-library/v1/ugreen/streams/" + lease, ExpiresAt: expires})
+		ugreenAdmission
+		URL           string `json:"url"`
+		ProgressWrite bool   `json:"progressWrite"`
+		SessionID     string `json:"sessionId,omitempty"`
+	}{ugreenAdmission: admission, URL: "/api/media-library/v1/ugreen/streams/" + lease, ProgressWrite: canWrite, SessionID: session})
 })
 
 var mediaUGreenStreamHandler = ugreenRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -218,11 +259,22 @@ var mediaUGreenStreamHandler = ugreenRead(func(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return ugreenError(w, err)
 	}
+	if revision, _ := service.capability(client, d.user.ID); revision == 0 || revision != playback.Revision {
+		return ugreenChanged(w)
+	}
+	if playback.Version != "" {
+		if err := playback.validate(r, client); err != nil {
+			return ugreenError(w, err)
+		}
+	}
 	response, err := client.OriginalFile(r.Context(), playback.Path, playback.VideoID, playback.LibraryID, r.Header.Get("Range"))
 	if err != nil {
 		return ugreenError(w, err)
 	}
 	defer response.Body.Close()
+	if _, ok := service.playback(mux.Vars(r)["lease"], d.user.ID, d.deviceSession); !ok || providerPostCheck(d, true) != nil {
+		return ugreenChanged(w)
+	}
 	for _, header := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
 		if value := response.Header.Get(header); value != "" {
 			w.Header().Set(header, value)

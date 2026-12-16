@@ -43,7 +43,16 @@ func (c *Client) streamOnce(ctx context.Context, method, path string, query url.
 	for key, values := range headers {
 		request.Header[key] = append([]string(nil), values...)
 	}
-	response, err := c.http.Do(request)
+	client := c.http
+	if path == "v1/video/details/downloadOriginalFile" {
+		// Client.Timeout also covers reading the body. A film can outlive it.
+		// Keep the transport's connect, TLS and response-header deadlines,
+		// then let the downstream request context own the stream lifetime.
+		stream := *client
+		stream.Timeout = 0
+		client = &stream
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, &APIError{Code: 503, Op: path}
 	}
@@ -71,6 +80,10 @@ func (c *Client) streamOnce(ctx context.Context, method, path string, query url.
 	}
 	if envelope.Code != 200 && envelope.Code != 0 {
 		return nil, &APIError{Code: envelope.Code, Op: path}
+	}
+	if path == "v1/video/details/downloadOriginalFile" {
+		// A JSON receipt may contain private upstream URLs. It is not media.
+		return nil, &APIError{Code: http.StatusBadGateway, Op: path}
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil

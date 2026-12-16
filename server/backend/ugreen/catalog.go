@@ -101,13 +101,34 @@ type FileInformation struct {
 	ClarityShow string `json:"clarity_show"`
 	Duration    int64  `json:"duration"`
 	Episode     int    `json:"episode"`
+	Season      int    `json:"season"`
+	EpisodeID   int64  `json:"ug_television_episode_id"`
+	EpisodeName string `json:"ep_name"`
 }
 
 type PlayStatus struct {
+	HasCurrentPlayTime     bool    `json:"-"`
 	CurrentPlayTime        int64   `json:"current_play_time"`
 	Progress               float64 `json:"progress"`
 	WatchStatus            int     `json:"watch_status"`
 	RecentlyPlayedFilePath string  `json:"recently_played_file_path"`
+}
+
+func (status *PlayStatus) UnmarshalJSON(raw []byte) error {
+	type fields PlayStatus
+	var value struct {
+		fields
+		Seconds *int64 `json:"current_play_time"`
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*status = PlayStatus(value.fields)
+	if value.Seconds != nil {
+		status.HasCurrentPlayTime = true
+		status.CurrentPlayTime = *value.Seconds
+	}
+	return nil
 }
 
 type MovieDetail struct {
@@ -123,6 +144,78 @@ type TVDetail struct {
 	Actors     []Actor           `json:"ug_actor_arr"`
 	Files      []FileInformation `json:"file_information"`
 	PlayStatus PlayStatus        `json:"play_status"`
+	Episodes   []struct {
+		ID      int64        `json:"ug_television_episode_id"`
+		Season  int          `json:"season"`
+		Episode int          `json:"episode"`
+		Name    string       `json:"ep_name"`
+		Files   episodeFiles `json:"file_info"`
+	} `json:"tv_info"`
+}
+
+type episodeFiles []FileInformation
+
+// Some responses encode a single edition as an object instead of an array.
+func (files *episodeFiles) UnmarshalJSON(data []byte) error {
+	type source struct {
+		FileInformation
+		FilePath string `json:"file_path"`
+	}
+	var sources []source
+	if len(data) > 0 && data[0] == '{' {
+		sources = make([]source, 1)
+		if err := json.Unmarshal(data, &sources[0]); err != nil {
+			return err
+		}
+	} else if err := json.Unmarshal(data, &sources); err != nil {
+		return err
+	}
+	for _, value := range sources {
+		if value.Path == "" {
+			value.Path = value.FilePath
+		}
+		*files = append(*files, value.FileInformation)
+	}
+	return nil
+}
+
+// Detail uses the TV endpoint only when requested. It does not accept a
+// caller-supplied folder. getTV itself does not take a library ID.
+func (c *Client) Detail(ctx context.Context, videoID, libraryID int64, kind int) (MovieDetail, error) {
+	var detail MovieDetail
+	var err error
+	if kind == 2 {
+		var tv TVDetail
+		tv, err = c.TVDetail(ctx, videoID, "")
+		detail = MovieDetail{Video: tv.Video, Actors: tv.Actors, PlayStatus: tv.PlayStatus}
+		for _, ep := range tv.Episodes {
+			for _, file := range ep.Files {
+				file.Season, file.Episode, file.EpisodeID, file.EpisodeName = ep.Season, ep.Episode, ep.ID, ep.Name
+				detail.Files = append(detail.Files, file)
+			}
+		}
+		if len(tv.Episodes) == 0 {
+			detail.Files = tv.Files
+		}
+	} else {
+		detail, err = c.MovieDetail(ctx, videoID, libraryID)
+	}
+	if err != nil {
+		return MovieDetail{}, err
+	}
+	v := detail.Video
+	if kind == 0 && (v.ID == 0 || v.LibraryID == 0) {
+		// Older getMovie responses may omit IDs. Explicitly typed requests
+		// and verified progress sessions require the full upstream identity.
+		if v.ID != 0 && v.ID != videoID || v.LibraryID != 0 && v.LibraryID != libraryID {
+			return MovieDetail{}, &APIError{Code: 409, Op: "detail"}
+		}
+		return detail, nil
+	}
+	if v.ID != videoID || v.LibraryID != libraryID || kind != 0 && v.Type != kind {
+		return MovieDetail{}, &APIError{Code: 409, Op: "detail"}
+	}
+	return detail, nil
 }
 
 type SearchWall struct {
