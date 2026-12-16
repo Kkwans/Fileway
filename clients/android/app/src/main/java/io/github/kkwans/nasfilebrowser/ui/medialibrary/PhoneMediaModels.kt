@@ -29,7 +29,8 @@ internal data class MediaPoster(val id: String, val title: String, val subtitle:
     val poster: MediaArtwork? = null, val backdrop: MediaArtwork? = null,
     val primaryRating: MediaRating? = null, val availability: String? = null,
     val cornerBadge: String? = null, val gridAnchor: String? = null,
-    val metaLine: String? = null, val summaryLine: String? = null)
+    val metaLine: String? = null, val summaryLine: String? = null,
+    val canPlay: Boolean = false, val series: Boolean = false)
 internal data class MediaContinue(val id: String, val item: MediaPoster, val progressLabel: String,
     val progress: Float? = null, val playable: Boolean = true, val removing: Boolean = false,
     val canStartOver: Boolean = true, val canRemove: Boolean = true)

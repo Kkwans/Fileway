@@ -231,12 +231,13 @@ internal fun PhoneMediaRoute(
             if (mediaTab == "libraries") restoringLibraryAnchor = null else restoringCategoryAnchor = null
         }
     }
+    fun featuredItem(id: String) = route.home?.hero?.items?.firstOrNull { key(it.ref) == id }
     fun playbackTitle(id: String?): String? = when {
         id == null -> null
         libraryId != null && detailId != null && key(repository.catalogRef(libraryId, detailId)) == id -> route.detail?.card?.title
         else -> route.episode(id)?.let {
             phoneMediaEpisodePlaybackTitle(route.detail?.card?.title.orEmpty(), it.episodeNumber, it.card.title)
-        }
+        } ?: featuredItem(id)?.title
     }
     DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
     LaunchedEffect(route) {
@@ -308,13 +309,18 @@ internal fun PhoneMediaRoute(
         val pending = pendingDirectPlay ?: return@LaunchedEffect
         val ref = if (libraryId != null && detailId != null && key(repository.catalogRef(libraryId, detailId)) == pending.first)
             repository.catalogRef(libraryId, detailId)
-        else route.episode(pending.first)?.ref
+        else route.episode(pending.first)?.ref ?: featuredItem(pending.first)?.ref
         if (ref == null) { pendingDirectPlay = null; return@LaunchedEffect }
         if (route.loadingSourcesFor(pending.first)) return@LaunchedEffect
         val directId = phoneMediaResolvedSource(route.sourcesFor(pending.first), preferredSource, currentSourceId(),
             route.hasMoreSourcesFor(pending.first))?.let(::variantKey)
         if (directId != null) {
-            route.variant(directId)?.let { onPlayback(it, pending.second, null, playbackTitle(pending.first)) }
+            route.variant(directId)?.let { variant ->
+                val checkpoint = if (pending.second) null else watching.items.firstOrNull {
+                    it.variant.ref == ref && it.variant.variantId == variant.variantId
+                }
+                onPlayback(variant, pending.second, checkpoint, playbackTitle(pending.first))
+            }
             pendingDirectPlay = null
         } else if (!route.loadingSourcesFor(pending.first)) {
             pendingDirectPlay = null
@@ -414,7 +420,7 @@ internal fun PhoneMediaRoute(
         val detailRef = if (libraryId != null && detailId != null) repository.catalogRef(libraryId, detailId) else null
         fun source(id: String, fromStart: Boolean = false, playDirect: Boolean = false) {
             val ref = if (detailRef != null && key(detailRef) == id) detailRef
-            else route.episode(id)?.ref
+            else route.episode(id)?.ref ?: featuredItem(id)?.ref
             if (ref != null) {
                 if (playDirect) {
                     val directId = phoneMediaResolvedSource(route.sourcesFor(id), preferredSource, currentSourceId(),
@@ -646,7 +652,8 @@ internal fun PhoneMediaRoute(
                 watching.items.firstOrNull { it.id == intent.id && watching.removing != it.id }?.let {
                     onPlayback(it.variant, intent.fromStart, it, it.displayTitle)
                 }
-            } else if (intent.kind == MediaTargetKind.ITEM && route.detail?.detail?.item?.kind == MediaItemKind.SERIES) {
+            } else if (intent.kind == MediaTargetKind.ITEM && detailRef != null && key(detailRef) == intent.id &&
+                route.detail?.detail?.item?.kind == MediaItemKind.SERIES) {
                 val selectedEpisode = preferredSource?.let(route::variant)?.ref?.takeIf { selected -> route.episodes.any { it.ref == selected } }
                 val continuing = watching.items.firstOrNull { checkpoint -> checkpoint.card.ref == detailRef &&
                     (route.episodes.isEmpty() || route.episodes.any { it.ref == checkpoint.variant.ref }) }
@@ -1408,6 +1415,7 @@ internal fun poster(card: MediaCatalogCard): MediaPoster {
         cornerBadge = badge,
         metaLine = metaLine.takeIf(String::isNotBlank),
         summaryLine = summaryLine,
+        canPlay = card.actions.can(MediaCatalogAction.PLAY), series = card.structureKind == MediaItemKind.SERIES,
     )
 }
 
