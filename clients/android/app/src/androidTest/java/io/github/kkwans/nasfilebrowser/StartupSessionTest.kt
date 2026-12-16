@@ -54,7 +54,8 @@ class StartupSessionTest {
         val holders = mutableListOf<ViewModelStore>()
         suspend fun newModel(): ClientModel = withContext(Dispatchers.Main) {
             val holder = ViewModelStore().also(holders::add)
-            ClientModel(app).also { holder.put("startup", it); it.foreground(true) }
+            ViewModelProvider(holder, ViewModelProvider.AndroidViewModelFactory(app))["startup", ClientModel::class.java]
+                .also { it.foreground(true) }
         }
         suspend fun ready(model: ClientModel, path: String) = withTimeout(15_000) {
             model.state.first { it.connected && !it.busy && !it.startupPending && it.path == path }

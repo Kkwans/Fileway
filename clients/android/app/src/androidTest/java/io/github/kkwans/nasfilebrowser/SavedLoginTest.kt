@@ -126,14 +126,15 @@ class SavedLoginTest {
             try {
                 assertEquals("owned-directory", reopened.verification.getJSONArray("items").getString(0))
                 assertEquals(
-                    listOf("/api/resources/:old", "/api/renew:old", "/api/renew:fresh", "/api/resources/:fresh"),
+                    listOf("/api/resources/:old", "/api/renew:old", "/api/resources/:fresh"),
                     server.requests.toList(),
                 )
             } finally { reopened.api.close() }
         }
     }
-    @Test fun nativeRejectedRenewalRecoversOnceOnlyWithRememberedPassword() = runBlocking {
+    @Test fun nativeRejectedReadRecoversOnceOnlyWithRememberedPassword() = runBlocking {
         RenewalServer(401).use { server ->
+            server.rejectOld = true
             val (profile, account) = account(server.address)
             store.rememberPassword(profile, account, "owned-password")
             val saved = restoreSavedSession(store, profile, account)
@@ -141,14 +142,15 @@ class SavedLoginTest {
                 assertEquals(7L, saved.api.identity.id)
                 assertEquals(token(7, 20), store.token(profile, account))
                 assertEquals("owned-password", store.password(profile, account))
-                assertEquals(listOf("/api/renew:old", "/api/login:none", "/api/resources/:fresh"), server.requests.toList())
+                assertEquals(listOf("/api/resources/:old", "/api/login:none", "/api/resources/:fresh"), server.requests.toList())
             } finally { saved.api.close() }
         }
         RenewalServer(401).use { server ->
+            server.rejectOld = true
             val (profile, account) = account(server.address)
             val failure = runCatching { restoreSavedSession(store, profile, account) }.exceptionOrNull()
             assertTrue(failure is ServiceException && failure.status == 401)
-            assertEquals(listOf("/api/renew:old"), server.requests.toList())
+            assertEquals(listOf("/api/resources/:old"), server.requests.toList())
             assertEquals(token(), store.token(profile, account))
         }
     }
@@ -160,10 +162,14 @@ class SavedLoginTest {
                 val saved = restoreSavedSession(store, profile, account)
                 try {
                     assertEquals("owned-directory", saved.verification.getJSONArray("items").getString(0))
+                    // Cold start authenticates the directory first. ClientModel renews
+                    // separately only after it has accepted this verified session.
+                    assertEquals(listOf("/api/resources/:old"), server.requests.toList())
+                    saved.api.refreshAuthentication()
                     assertEquals(SessionHealthCode.RENEWAL_FAILED, saved.api.sessionHealth.value?.code)
                     assertEquals(token(), store.token(profile, account))
                     assertEquals("owned-password", store.password(profile, account))
-                    assertEquals(listOf("/api/renew:old", "/api/resources/:old"), server.requests.toList())
+                    assertEquals(listOf("/api/resources/:old", "/api/renew:old"), server.requests.toList())
                 } finally { saved.api.close() }
             }
         }
@@ -173,7 +179,7 @@ class SavedLoginTest {
             val failure = runCatching { restoreSavedSession(store, profile, account) }.exceptionOrNull()
             assertTrue(failure is ServiceException && failure.status == 403)
             assertEquals(token(), store.token(profile, account))
-            assertEquals(listOf("/api/renew:old", "/api/resources/:old"), server.requests.toList())
+            assertEquals(listOf("/api/resources/:old"), server.requests.toList())
         }
     }
     private inner class RenewalServer(
