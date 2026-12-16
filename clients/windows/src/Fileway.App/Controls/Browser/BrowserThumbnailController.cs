@@ -22,7 +22,7 @@ internal sealed class BrowserThumbnailController : IDisposable
     private readonly Dictionary<SelectorItem, ContainerState> _containers = [];
     private readonly Dictionary<ListViewBase, ScrollViewer> _scrolls = [];
     private readonly SemaphoreSlim _parallel = new(4, 4);
-    private readonly LinkedList<(RemoteFile File, SoftwareBitmapSource Source)> _recentPreviews = [];
+    private readonly LinkedList<(RemoteFile File, WriteableBitmap Source)> _recentPreviews = [];
     private readonly CancellationToken _lifetime;
     private IThumbnailContentService? _service;
     private ConnectionSession? _session;
@@ -176,7 +176,7 @@ internal sealed class BrowserThumbnailController : IDisposable
         return false;
     }
 
-    private static void ShowPreview(ContainerState state, SoftwareBitmapSource source)
+    private static void ShowPreview(ContainerState state, WriteableBitmap source)
     {
         state.Image!.Source = source;
         state.Image.Visibility = Visibility.Visible;
@@ -216,8 +216,7 @@ internal sealed class BrowserThumbnailController : IDisposable
             using var bitmap = await Task.Run(() => DecodeAsync(service, state.Resource, token), token);
             if (!Current(state, request)) return;
             // WinUI source creation/upload is the only image work performed on the UI thread.
-            var source = new SoftwareBitmapSource();
-            await source.SetBitmapAsync(bitmap);
+            var source = CopyPreview(bitmap);
             if (!Current(state, request)) return;
             if (_recentPreviews.Count >= RetainedPreviewLimit) _recentPreviews.RemoveLast();
             _recentPreviews.AddFirst((state.Row.File, source));
@@ -233,6 +232,17 @@ internal sealed class BrowserThumbnailController : IDisposable
             --_outstanding;
             DisposeDrainedSemaphore();
         }
+    }
+
+    // A SoftwareBitmapSource can ask for the original frame again when a recycled
+    // item reattaches. Cache independent premultiplied BGRA pixels, never a view
+    // of a decoder frame whose lifetime ends when the request completes.
+    internal static WriteableBitmap CopyPreview(SoftwareBitmap bitmap)
+    {
+        var result = new WriteableBitmap(bitmap.PixelWidth, bitmap.PixelHeight);
+        bitmap.CopyToBuffer(result.PixelBuffer);
+        result.Invalidate();
+        return result;
     }
 
     internal static async Task<SoftwareBitmap> DecodeAsync(IThumbnailContentService service, RemoteResourceRef resource, CancellationToken token)
