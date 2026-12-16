@@ -24,7 +24,11 @@ class FavoritesUiTest {
     @Test fun serverCollectionRefreshesAndFileActionsUseTheSameRecord(): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
-        val source = ClientSearchTest.Fixture(listOf("sample.png"))
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val source = ClientSearchTest.Fixture(listOf("sample.png"), responseOverride = { method, uri, _ ->
+            if (method == "GET" && uri.path == "/api/favorites") reads.incrementAndGet()
+            null
+        })
         source.favoriteGroups.put(JSONObject().put("id", "movie-group").put("name", "电影").put("order", 0).put("color", "#3F72D8"))
         source.favoriteRecords.put(JSONObject().put("id", "web-owned-id").put("path", "/sample.png").put("name", "网页已有收藏").put("order", 0).put("groupId", "movie-group"))
         val store = ProfileStore(ClientDatabase.get(instrumentation.targetContext), CredentialVault(instrumentation.targetContext))
@@ -50,10 +54,18 @@ class FavoritesUiTest {
             action("资料导航").click()
             text("收藏"); text("网页已有收藏")
             assertEquals("web-owned-id", model.favorites.state.value.items.single().id)
-            // Simulate an edit made by another client in the same server record.
+            // Wait for initial loading and the pull-to-refresh acknowledgement to
+            // settle. A gesture during that animation is intentionally ignored.
+            withTimeout(5000) { model.favorites.state.first { it.loaded && !it.loading && !it.changing } }
+            device.waitForIdle()
+            val beforeRefresh = reads.get()
             source.favoriteRecords.getJSONObject(0).put("name", "网页端更新的名称")
-            device.swipe(device.displayWidth / 2, device.displayHeight / 3,
-                device.displayWidth / 2, device.displayHeight * 4 / 5, 34)
+            assertTrue(device.swipe(device.displayWidth / 2, device.displayHeight / 3,
+                device.displayWidth / 2, device.displayHeight * 4 / 5, 34))
+            withTimeout(5000) {
+                while (reads.get() == beforeRefresh) delay(25)
+            }
+            assertEquals("One gesture should issue one list read", beforeRefresh + 1, reads.get())
             text("网页端更新的名称")
             action("文件导航").click(); text("sample.png").click()
             action("取消收藏").click()
