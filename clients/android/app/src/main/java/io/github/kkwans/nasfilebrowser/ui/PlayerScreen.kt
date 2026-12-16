@@ -1037,7 +1037,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 )
                             }
                             downloadItem?.let { item ->
-                                val percent = if (item.expectedSize > 0) (downloadedBytes.toDouble() * 100 / item.expectedSize).toInt().coerceIn(0, 100) else 0
+                                val percent = when {
+                                    item.complete -> 100
+                                    item.expectedSize > 0 -> (downloadedBytes.toDouble() * 100 / item.expectedSize).toInt().coerceIn(0, 99)
+                                    else -> null
+                                }
+                                val downloadedLabel = if (percent == null) "已下载 ${readableSize(downloadedBytes)}" else "已下载 $percent%"
                                 val coverage = if (item.complete) "已全部下载" else downloadedUntil?.let { "可离线播放至 ${clock(it)}" } ?: "可播放范围暂未知"
                                 Row(
                                     Modifier
@@ -1046,12 +1051,13 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         .padding(horizontal = 8.dp)
                                         .semantics {
                                             contentDescription = "文件下载进度"
-                                            stateDescription = "已下载 $percent%，$coverage"
-                                            progressBarRangeInfo = ProgressBarRangeInfo(percent / 100f, 0f..1f)
+                                            stateDescription = "$downloadedLabel，$coverage"
+                                            progressBarRangeInfo = if (percent == null) ProgressBarRangeInfo.Indeterminate
+                                                else ProgressBarRangeInfo(percent / 100f, 0f..1f)
                                         },
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("已下载 $percent%", color = LocalContentColor.current.copy(alpha = .72f), fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text(downloadedLabel, color = LocalContentColor.current.copy(alpha = .72f), fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
                                     Text(coverage, color = LocalContentColor.current.copy(alpha = .72f), fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1)
                                 }
                             }

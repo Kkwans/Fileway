@@ -44,6 +44,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneSpec
 import io.github.kkwans.nasfilebrowser.ui.adaptive.rememberFilewaySplitWorkspaceState
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage
 import io.github.kkwans.nasfilebrowser.ui.designsystem.filewaySelectionColors
 import java.io.File
 import java.util.Locale
@@ -198,24 +199,18 @@ Column(Modifier.fillMaxSize()) {
                 },
             )
         }
-        state.error?.let { message -> Text(message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
+        state.error?.let { message -> Text(formatFriendlyDownloadError(message), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
         FilewayToast(state.notice)
-        LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机下载列表" }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp + navBottomPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (records.isEmpty()) item {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    FilewaySettingsCard(
-                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(vertical = 16.dp),
-                        contentPadding = PaddingValues(28.dp),
-                    ) {
-                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TaskIconTray(R.drawable.ic_download, size = 56.dp, iconSize = 26.dp)
-                            Text(if (state.items.isEmpty()) "把文件带在身边" else "这里还没有${filter}的文件", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-                            Text("从影视中心或文件详情中下载。下载中的视频可边下边播，完成的图片和视频可离线打开。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            FilewayTonalButton({ model.tab("files") }) { Text("浏览服务器文件") }
-                        }
-                    }
-                }
-            }
+        if (records.isEmpty()) {
+            FilewayCenteredEmptyStage(
+                icon = R.drawable.ic_download,
+                title = if (state.items.isEmpty()) "还没有下载记录" else "没有符合条件的下载",
+                description = if (state.items.isEmpty()) "从文件详情或影视中心下载后，即可在这里离线打开。" else "切换筛选条件，或查看全部下载记录。",
+                actionLabel = if (state.items.isEmpty()) "浏览文件" else "查看全部下载",
+                onAction = { if (state.items.isEmpty()) model.tab("files") else filter = "全部" },
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottomPadding).semantics { contentDescription = "本机下载列表" },
+            )
+        } else LazyColumn(Modifier.weight(1f).semantics { contentDescription = "本机下载列表" }, contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp + navBottomPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (mediaWorks.isNotEmpty()) {
                 item(key = "media-heading") {
                     Text(
@@ -864,9 +859,11 @@ private fun downloadStatusPresentation(item: DownloadRecord, unknownZip: Boolean
     else -> "下载失败" to TaskStatusTone.ERROR
 }
 
-internal fun formatFriendlyDownloadError(raw: String): String {
+internal fun formatFriendlyDownloadError(raw: String): String = formatTransferFailure(raw, "下载")
+
+internal fun formatTransferFailure(raw: String, action: String): String {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return "下载失败，请稍后重试"
+    if (trimmed.isEmpty()) return "${action}失败，请稍后重试"
     val lower = trimmed.lowercase(Locale.ROOT)
     return when {
         lower.contains("sockettimeoutexception") || lower.contains("timeout") || lower.contains("timed out") ->
@@ -886,7 +883,7 @@ internal fun formatFriendlyDownloadError(raw: String): String {
             !lower.contains("java.") &&
             !lower.contains("okhttp") &&
             !lower.contains("errno") -> trimmed
-        else -> "下载失败，请稍后重试"
+        else -> "${action}失败，请稍后重试"
     }
 }
 

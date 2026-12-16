@@ -111,7 +111,7 @@ Column(Modifier.fillMaxSize()) {
                 },
             )
         }
-        state.error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
+        state.error?.let { Text(formatTransferFailure(it, "上传"), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
         FilewayToast(state.notice)
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         if (items.isEmpty()) {
@@ -171,7 +171,7 @@ Column(Modifier.fillMaxSize()) {
                     focused = useDual && infoId == item.id && !selection.active,
                     progressFraction = if (!item.complete && item.canResume) fraction else null,
                     progressLabel = progressLine,
-                    errorText = item.error.takeIf { it.isNotEmpty() },
+                    errorText = item.error.takeIf { it.isNotEmpty() }?.let { formatTransferFailure(it, "上传") },
                     trailing = {
                         if (!selection.active) {
                             FilewayTaskActionStrip(
@@ -238,7 +238,7 @@ Column(Modifier.fillMaxSize()) {
                         metrics = metrics,
                         progressFraction = fraction,
                         progressHeadline = listOfNotNull(headline, speed).joinToString(" · "),
-                        errorText = activeRow.error.takeIf { it.isNotEmpty() } ?: state.error?.takeIf { it != activeRow.error },
+                        errorText = (activeRow.error.takeIf { it.isNotEmpty() } ?: state.error?.takeIf { it != activeRow.error })?.let { formatTransferFailure(it, "上传") },
                         extraContent = {
                             FilewaySettingsCard(
                                 modifier = Modifier.fillMaxWidth(),
