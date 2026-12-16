@@ -71,6 +71,11 @@ jobs:
             go vet ./...
             if ($LASTEXITCODE -ne 0) { throw 'Host vet failed' }
           } finally { Pop-Location }
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+      - name: Enable the pinned pnpm for the bundled Web UI
+        run: corepack enable pnpm
       - name: Compile native x64 application
         run: ./eng/Build-Windows.ps1 -ToolsRoot $env:FILEWAY_TOOLS_ROOT -ArtifactsRoot $env:FILEWAY_ARTIFACTS_ROOT -NuGetPackagesRoot $env:FILEWAY_NUGET_PACKAGES -Configuration Release
       - name: Test Windows infrastructure
