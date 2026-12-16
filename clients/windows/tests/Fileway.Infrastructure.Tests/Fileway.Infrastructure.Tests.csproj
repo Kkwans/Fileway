@@ -39,5 +39,6 @@
     <Using Include="Xunit" />
     <Compile Include="..\..\src\Fileway.App\TextEditPolicy.cs" Link="Policies\TextEditPolicy.cs" />
     <Compile Include="..\..\src\Fileway.App\BatchTransferPolicy.cs" Link="Policies\BatchTransferPolicy.cs" />
+    <Compile Include="..\..\src\Fileway.App\BatchRenamePolicy.cs" Link="Policies\BatchRenamePolicy.cs" />
   </ItemGroup>
 </Project>

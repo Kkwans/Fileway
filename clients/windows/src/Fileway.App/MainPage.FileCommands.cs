@@ -192,28 +192,55 @@ public sealed partial class MainPage
     private async Task RenameBatchAsync(FileRow[] rows, ConnectionSession session, RemoteResourceRef directory, long generation)
     {
         if (FileManagement is not { } management || rows.Length > 500) { SetNotice("无法批量重命名", "一次最多选择 500 个同目录项目。", InfoBarSeverity.Warning); return; }
-        var caption = (Style)Application.Current.Resources["FwCaptionTextStyle"];
-        var fields = rows.Select(row => new TextBox { Text = row.Name, MaxLength = 255, Style = (Style)Application.Current.Resources["FwTextBoxStyle"] }).ToArray();
-        var hint = new TextBlock { Text = "可直接修改原名称；命名规则与单个重命名一致，提交前会先预览冲突。", Style = caption, TextWrapping = TextWrapping.Wrap };
-        var names = new StackPanel { Spacing = 8, MinWidth = 380, MaxWidth = 480 };
-        names.Children.Add(hint);
-        for (int index = 0; index < fields.Length; index++)
-            names.Children.Add(Fileway.App.Controls.DialogOrdering.FieldRow(rows[index].Name, fields[index], 132));
-        var edit = new ContentDialog { Title = $"批量重命名 {rows.Length} 个项目", Content = new ScrollViewer { Content = names, MaxHeight = Fileway.App.Controls.DialogOrdering.ContentMaxHeight(this, 360), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, PrimaryButtonText = "预览", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None };
-        foreach (var field in fields) field.TextChanged += (_, _) => edit.IsPrimaryButtonEnabled = fields.All(f => ValidNewName(f.Text));
-        if (await ShowBrowserDialogAsync(edit) != ContentDialogResult.Primary || !SameBrowser(session, directory, generation) || !CanWrite(p => p.Rename)) return;
+        var editor = new BatchRenameEditor(this, rows.Select(row => row.File).ToArray());
+        var draftId = Guid.NewGuid();
+        bool Current() => SameBrowser(session, directory, generation) && _session?.Permissions.Rename == true &&
+            !HasUnresolvedWrite && ReferenceEquals(FileManagement, management);
         _fileWriteBusy = true; UpdateBrowserCommands();
         try
         {
-            var draft = new BatchRenameDraft(Guid.NewGuid(), rows.Select((row, index) => new BatchRenameItem(row.File.Resource, fields[index].Text)).ToArray());
-            var preview = await management.PreviewBatchRenameAsync(draft, _lifetime.Token);
-            if (!SameBrowser(session, directory, generation)) return;
-            var summary = new TextBlock { Text = string.Join("\n", preview.Items.Select(item => $"{item.Source.DisplayName} → {item.Target.DisplayName}" + (item.Valid ? "" : $"\n  {item.Error?.Message ?? item.Status ?? "无效"}"))), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxWidth = 480 };
-            var confirm = new ContentDialog { Title = preview.Valid ? "确认批量重命名" : "请修改命名冲突", Content = new ScrollViewer { Content = summary, MaxHeight = Fileway.App.Controls.DialogOrdering.ContentMaxHeight(this, 360), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, PrimaryButtonText = "执行重命名", IsPrimaryButtonEnabled = preview.Valid && preview.Executable is not null, CloseButtonText = "取消", DefaultButton = ContentDialogButton.None };
-            if (await ShowBrowserDialogAsync(confirm) != ContentDialogResult.Primary || preview.Executable is not { } executable || !SameBrowser(session, directory, generation) || _session?.Permissions.Rename != true || HasUnresolvedWrite) return;
-            var result = await management.ExecuteBatchRenameAsync(executable, _lifetime.Token);
-            var items = result.Items.Select(item => new FileOperationItemResult(item.Source, result.Executed && item.Status == "completed" ? FileOperationItemOutcome.Confirmed : result.Outcome == OperationOutcome.OutcomeUnknown ? FileOperationItemOutcome.OutcomeUnknown : item.Error is not null ? FileOperationItemOutcome.Failed : FileOperationItemOutcome.NotAttempted, item.Error, result.Receipt)).ToArray();
-            await PresentFileWriteAsync(session, directory, generation, "批量重命名", new FileOperationResult(result.Outcome, Error: result.Error, Items: items, Receipt: result.Receipt));
+            while (Current())
+            {
+                if (await ShowBrowserDialogAsync(editor.Dialog) != ContentDialogResult.Primary || !Current()) return;
+                var draft = new BatchRenameDraft(draftId, editor.Changes);
+                var preview = await management.PreviewBatchRenameAsync(draft, _lifetime.Token);
+                if (!Current() || preview.DraftId != draftId || preview.Account != session.Account || preview.SessionId != session.Id) return;
+                var summary = new StackPanel { Spacing = 8, MaxWidth = 460 };
+                summary.Children.Add(new TextBlock { Text = $"更改 {draft.Items.Count} 项 · 保留原名 {rows.Length - draft.Items.Count} 项", TextWrapping = TextWrapping.Wrap });
+                if (preview.Error is { } failure)
+                    summary.Children.Add(new TextBlock { Text = failure.Message, TextWrapping = TextWrapping.Wrap });
+                summary.Children.Add(new TextBlock
+                {
+                    Text = string.Join("\n", preview.Items.Select(item => $"{item.Source.DisplayName} → {item.Target.DisplayName}" +
+                        (item.Valid ? "" : $"\n  {item.Error?.Message ?? item.Status ?? "无效"}"))),
+                    FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                });
+                var confirm = new ContentDialog
+                {
+                    Title = preview.Valid ? "确认批量重命名" : "请修改命名冲突",
+                    Content = BatchPreview(summary), PrimaryButtonText = preview.Valid ? "执行重命名" : "",
+                    IsPrimaryButtonEnabled = preview.Valid && preview.Executable is not null,
+                    SecondaryButtonText = "返回修改", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
+                };
+                var choice = await ShowBrowserDialogAsync(confirm);
+                if (choice == ContentDialogResult.Secondary) continue;
+                if (choice != ContentDialogResult.Primary || !preview.Valid || preview.Executable is not { } executable ||
+                    executable.Account != session.Account || executable.SessionId != session.Id || !Current()) return;
+                BatchRenameResult result;
+                try { result = await management.ExecuteBatchRenameAsync(executable, _lifetime.Token); }
+                catch (Exception error) when (error is not FilewayException)
+                {
+                    throw new FilewayException(new(ErrorCode.OutcomeUnknown, "未能确认批量重命名结果，请先核实操作记录，勿重复提交。"), error);
+                }
+                var items = result.Items.Select(item => new FileOperationItemResult(item.Source,
+                    result.Outcome == OperationOutcome.OutcomeUnknown ? FileOperationItemOutcome.OutcomeUnknown :
+                    result.Executed && item.Status == "completed" ? FileOperationItemOutcome.Confirmed :
+                    item.Error is not null ? FileOperationItemOutcome.Failed : FileOperationItemOutcome.NotAttempted,
+                    item.Error)).ToArray();
+                await PresentFileWriteAsync(session, directory, generation, "批量重命名",
+                    new FileOperationResult(result.Outcome, Error: result.Error, Items: items, Receipt: result.Receipt));
+                return;
+            }
         }
         catch (Exception error) { PresentWriteException(session, directory, generation, "批量重命名", error); }
         finally { _fileWriteBusy = false; UpdateBrowserCommands(); }
