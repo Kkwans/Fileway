@@ -155,7 +155,7 @@ public sealed partial class MainPage
         }
     }
 
-    private const int MaximumUploadTreeFiles = 1000;
+    private const int MaximumUploadTreeFiles = BatchTransferPolicy.MaximumUploads;
 
     private async void UploadFolder_Click(object sender, RoutedEventArgs args)
     {
@@ -188,6 +188,7 @@ public sealed partial class MainPage
                 if (CurrentDestination()) ShowUploadMessage("无法打开文件夹选择器", "文件夹选择器未能打开。请重试，或把文件夹拖入窗口上传。");
                 return;
             }
+            _deferBatchRefresh = true;
             await SubmitUploadTreeAsync(service, context, session, parent, generation, viewGeneration, folderPath);
         }
         catch (OperationCanceledException) { }
@@ -197,194 +198,190 @@ public sealed partial class MainPage
         }
         finally
         {
-            _uploadPickerOpen = false; _uploadCommandBusy = false;
-            if (!_disposed) UpdateUploadContext();
+            await FinishBatchUploadAsync(session, parent, generation);
         }
     }
 
-    /// <summary>Shared confirm-and-submit flow for a named local folder (picker or drop).</summary>
     private async Task SubmitUploadTreeAsync(IUploadService service, UploadContext context, ConnectionSession session,
         RemoteResourceRef parent, long generation, long viewGeneration, string folderPath)
     {
-        bool CurrentDestination() => viewGeneration == _uploadViewGeneration && IsCurrentUploadContext(context)
-            && SameBrowser(session, parent, generation) && _session?.Permissions.Create == true && !HasUnresolvedWrite;
-        Guid? submittingBatch = null;
+        var directory = Path.TrimEndingDirectorySeparator(folderPath);
+        var folderLabel = Path.GetFileName(directory);
+        if (!Path.IsPathFullyQualified(folderPath) || Path.GetPathRoot(folderPath) is not { } volume ||
+            string.Equals(directory, Path.TrimEndingDirectorySeparator(volume), StringComparison.OrdinalIgnoreCase) ||
+            !BatchTransferPolicy.CanPreserveName(folderLabel))
+        {
+            ShowUploadMessage("无法保留此文件夹", "请选择一个名称可原样保存的具体文件夹。");
+            return;
+        }
+        var plan = await ScanUploadAsync((progress, token) => BatchTransferPolicy.InspectTree(directory, progress, token));
+        if (plan is null) return;
+        await ConfirmAndSubmitUploadsAsync(service, context, session, parent, generation, viewGeneration, plan, folderLabel);
+    }
+
+    private async Task<LocalUploadPlan?> ScanUploadAsync(Func<IProgress<int>, CancellationToken, LocalUploadPlan> scan)
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = cancel.Token;
+        var status = new TextBlock { Text = "正在检查本地文件和目录…", TextWrapping = TextWrapping.Wrap };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 300 };
+        panel.Children.Add(new ProgressBar { IsIndeterminate = true });
+        panel.Children.Add(status);
+        var progress = new Progress<int>(count => { if (!token.IsCancellationRequested) status.Text = $"已检查 {count} 项…"; });
+        var work = Task.Run(() => scan(progress, token), token);
+        var dialog = new ContentDialog { Title = "准备上传", Content = panel, CloseButtonText = "取消" };
+        _uploadDialog = dialog;
+        bool finished = false;
+        dialog.Opened += async (_, _) =>
+        {
+            try { await work; }
+            catch (Exception) { /* The owning flow observes scan failures below. */ }
+            if (token.IsCancellationRequested || !ReferenceEquals(_uploadDialog, dialog)) return;
+            finished = true;
+            dialog.Hide();
+        };
         try
         {
-            if (!CurrentDestination()) return;
-            var localDirectory = Path.TrimEndingDirectorySeparator(folderPath);
-            var folderLabel = Path.GetFileName(localDirectory);
-            if (!Path.IsPathFullyQualified(folderPath) || Path.GetPathRoot(folderPath) is not { } volume ||
-                string.Equals(localDirectory, Path.TrimEndingDirectorySeparator(volume), StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(folderLabel))
-            {
-                if (CurrentDestination()) ShowUploadMessage("请选择具体文件夹", "请选择磁盘或共享中的一个文件夹。");
-                return;
-            }
-            if (!CanPreserveDirectoryName(folderLabel) ||
-                (File.GetAttributes(localDirectory) & FileAttributes.ReparsePoint) != 0)
-            {
-                if (CurrentDestination()) ShowUploadMessage("无法保留此文件夹", "请选择名称可原样保存且不是链接的文件夹。");
-                return;
-            }
-            var (files, emptyDirectories, failures, truncated) = EnumerateLocalUploadTree(localDirectory, MaximumUploadTreeFiles);
-            long total = 0;
-            foreach (var (path, _) in files)
-                try { total = checked(total + new FileInfo(path).Length); } catch (IOException) { }
-            var content = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 440 };
-            content.Children.Add(new TextBlock { Text = folderLabel, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            var destinationLabel = parent.DisplayPath.TrimEnd('/') + "/" + folderLabel;
-            var emptySummary = emptyDirectories.Count > 0 ? $" · {emptyDirectories.Count} 个空目录" : "";
-            content.Children.Add(new TextBlock { Text = $"上传到：{destinationLabel}\n共 {files.Count} 个文件 · {DownloadPresentationPolicy.FormatBytes(total)}{emptySummary}", TextWrapping = TextWrapping.Wrap });
-            content.Children.Add(new TextBlock { Text = "保留源文件夹及内部结构。同名文件夹合并；同名文件报告冲突，保留已有文件。", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
-            if (truncated) content.Children.Add(new TextBlock { Text = $"枚举达到上限（{MaximumUploadTreeFiles} 个文件），超出部分未包含。", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
-            foreach (var failure in failures.Take(8))
-                content.Children.Add(new TextBlock { Text = failure + "：无法读取或保留名称，未包含。", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
-            if (failures.Count > 8) content.Children.Add(new TextBlock { Text = $"另有 {failures.Count - 8} 个项目未包含。", FontSize = 12 });
-            var confirm = new ContentDialog { Title = "确认上传文件夹", Content = content, PrimaryButtonText = "开始上传", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
-                IsPrimaryButtonEnabled = files.Count > 0 || emptyDirectories.Count > 0 || failures.Count == 0 };
-            _uploadDialog = confirm;
-            ContentDialogResult confirmed;
-            try { confirmed = await ShowBrowserDialogAsync(confirm); }
-            finally { if (ReferenceEquals(_uploadDialog, confirm)) _uploadDialog = null; }
-            if (confirmed != ContentDialogResult.Primary || !CurrentDestination()) return;
-            _uploadErrorTitle = _uploadErrorMessage = null;
-            _uploadCommandBusy = true; UpdateUploadContext();
-            var batchId = Guid.NewGuid();
-            _submittingFolderBatch = submittingBatch = batchId;
-            var batch = new UploadBatchInfo(batchId, folderLabel, files.Count, total, IsFolder: true);
-            var destination = await service.EnsureRemoteTreeAsync(context, parent, folderLabel, _lifetime.Token);
-            if (!CurrentDestination()) return;
-            var parents = new Dictionary<string, RemoteResourceRef>(StringComparer.OrdinalIgnoreCase) { [""] = destination };
-            var deadDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int unconfirmedDirectories = 0;
-            foreach (var relative in emptyDirectories)
-            {
-                if (!CurrentDestination()) break;
-                try { await service.EnsureRemoteTreeAsync(context, destination, relative, _lifetime.Token); }
-                catch (Exception error) when (error is not OperationCanceledException) { unconfirmedDirectories++; }
-            }
-            int added = 0, ordinal = 0;
-            foreach (var (path, relative) in files)
-            {
-                if (!CurrentDestination()) break;
-                string relativeDirectory = Path.GetDirectoryName(relative) ?? "";
-                if (deadDirectories.Any(dead => relativeDirectory.StartsWith(dead + "\\", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(relativeDirectory, dead, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-                try
-                {
-                    if (!parents.TryGetValue(relativeDirectory, out var targetParent))
-                    {
-                        targetParent = await service.EnsureRemoteTreeAsync(context, destination, relativeDirectory, _lifetime.Token);
-                        parents[relativeDirectory] = targetParent;
-                    }
-                    if (!CurrentDestination()) break;
-                    var item = await service.SubmitAsync(new UploadSubmission(Guid.NewGuid(), context, targetParent, path, batchId, ordinal++, batch), _lifetime.Token);
-                    if (IsCurrentUploadContext(context))
-                    {
-                        _uploadOrigins[item.Snapshot.Task] = new UploadOrigin(session, parent, generation);
-                        AcceptUploadItem(item);
-                    }
-                    added++;
-                }
-                catch (Exception error) when (error is not OperationCanceledException)
-                {
-                    // One failing directory must not poison its siblings; its remaining files are
-                    // skipped without resubmitting an unconfirmed draft.
-                    deadDirectories.Add(relativeDirectory);
-                }
-            }
-            if (IsCurrentUploadContext(context))
-            {
-                // The remote folder tree exists as soon as the first file is accepted;
-                // refresh once so the new folder appears without waiting for every file.
-                if (!await RefreshOriginAsync(session, parent, generation) || !IsCurrentUploadContext(context)) return;
-                foreach (var item in _uploadItems.Values)
-                    if (item.Batch?.Id == batchId && _uploadOrigins.TryGetValue(item.Snapshot.Task, out var origin) &&
-                        origin.Generation == generation)
-                        _uploadOrigins[item.Snapshot.Task] = origin with { Generation = _generation };
-                var unconfirmed = files.Count - added;
-                if (unconfirmed == 0 && unconfirmedDirectories == 0)
-                {
-                    if (added == 0) SetNotice("文件夹已创建", string.Empty, InfoBarSeverity.Success);
-                }
-                else
-                    SetNotice("文件夹上传", $"已提交 {added} 个文件。{unconfirmed} 个文件、{unconfirmedDirectories} 个空目录未确认，请核实结果。", InfoBarSeverity.Warning);
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error)
-        {
-            if (CurrentDestination()) ShowUploadError("文件夹上传未完成", error);
+            if (!work.IsCompleted) await ShowBrowserDialogAsync(dialog);
+            else finished = true;
+            if (!finished) return null;
+            return await work;
         }
         finally
         {
-            if (submittingBatch is not null && _submittingFolderBatch == submittingBatch)
-                _submittingFolderBatch = null;
-            _uploadPickerOpen = false; _uploadCommandBusy = false;
+            cancel.Cancel();
+            if (ReferenceEquals(_uploadDialog, dialog)) _uploadDialog = null;
+        }
+    }
+
+    private async Task ConfirmAndSubmitUploadsAsync(IUploadService service, UploadContext context, ConnectionSession session,
+        RemoteResourceRef parent, long generation, long viewGeneration, LocalUploadPlan plan, string? folder,
+        int received = 0, int folders = 0)
+    {
+        bool Current() => viewGeneration == _uploadViewGeneration && IsCurrentUploadContext(context)
+            && SameBrowser(session, parent, generation) && _session?.Permissions.Create == true && !HasUnresolvedWrite;
+        if (!Current())
+        {
+            if (!_disposed) SetNotice("上传目标已变化", "本批未提交，请重新选择目标。", InfoBarSeverity.Warning);
+            return;
+        }
+        var files = plan.Files;
+        bool blocked = BatchTransferPolicy.BlocksBatch(files.Count, MaximumUploadTreeFiles, plan.IncompleteAt is not null);
+        bool canSubmit = !blocked && (files.Count > 0 || folder is not null && (plan.Directories.Count > 0 || plan.Excluded.Count == 0));
+        var content = new StackPanel { Spacing = 10, MinWidth = 320, MaxWidth = 460 };
+        void Line(string message) => content.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        Line("上传到 " + (folder is null ? parent.DisplayPath : parent.DisplayPath.TrimEnd('/') + "/" + folder));
+        if (folder is null)
+            Line($"收到 {received} 项 · {folders} 个文件夹另行确认");
+        else
+            Line($"已列出 {plan.Directories.Count} 个子目录，其中 {plan.EmptyDirectories} 个为空。另有 {plan.UnreadableDirectories} 个目录无法完整读取。");
+        Line($"发现 {files.Count} 个可读文件 · {DownloadPresentationPolicy.FormatBytes(plan.TotalBytes)}");
+        if (blocked)
+        {
+            Line($"本次可提交 0 个文件。每批最多 {MaximumUploadTreeFiles} 个文件，目录检查最多 {BatchTransferPolicy.MaximumTreeEntries:N0} 项。请减少选择或拆分目录后再试。");
+            if (plan.IncompleteAt is { } stopped) Line($"检查在 {stopped} 处停止，剩余数量未知。整批均未包含。");
+        }
+        else Line($"可提交 {files.Count} 个文件 · 未包含 {plan.Excluded.Count} 项（含同名 {plan.Conflicts} 项）");
+        Line("已存在的目录会合并。同名文件会报告冲突，保留原文件。");
+        AddBatchDetails(content, blocked ? "未包含的已知文件" : "文件清单",
+            files.Select(file => (folder is null ? file.Path : file.Relative) + " · " + DownloadPresentationPolicy.FormatBytes(file.Bytes)));
+        AddBatchDetails(content, blocked ? "未包含的已知目录" : "目录清单", plan.Directories);
+        AddBatchDetails(content, "未包含及原因", plan.Excluded);
+        var dialog = new ContentDialog
+        {
+            Title = blocked ? "请分批上传" : folder is null ? "确认拖入上传" : "确认上传文件夹",
+            Content = BatchPreview(content), PrimaryButtonText = canSubmit ? "开始上传" : "",
+            CloseButtonText = canSubmit ? "取消" : "关闭", DefaultButton = ContentDialogButton.None,
+        };
+        _uploadDialog = dialog;
+        ContentDialogResult choice;
+        try { choice = await ShowBrowserDialogAsync(dialog); }
+        finally { if (ReferenceEquals(_uploadDialog, dialog)) _uploadDialog = null; }
+        if (choice != ContentDialogResult.Primary || !canSubmit) return;
+
+        _uploadErrorTitle = _uploadErrorMessage = null;
+        _uploadCommandBusy = true;
+        UpdateUploadContext();
+        var id = Guid.NewGuid();
+        _submittingFolderBatch = id;
+        var batch = folder is null ? null : new UploadBatchInfo(id, folder, files.Count, plan.TotalBytes, IsFolder: true);
+        var directories = folder is null ? Array.Empty<string>() : plan.Directories.Prepend("").ToArray();
+        var report = new BatchAdmission(directories.Select(path => "目录 " + (path.Length == 0 ? folder : path))
+            .Concat(files.Select(file => folder is null ? file.Path : file.Relative)));
+        var parents = new Dictionary<string, RemoteResourceRef>(StringComparer.OrdinalIgnoreCase) { [""] = parent };
+        try
+        {
+            // BFS order ensures each level is created/verified once. Never replay an
+            // uncertain ancestor as part of a new child path.
+            foreach (var relative in directories)
+            {
+                if (!Current()) break;
+                try
+                {
+                    var ancestor = parents[Path.GetDirectoryName(relative) ?? ""];
+                    parents[relative] = await service.EnsureRemoteTreeAsync(context, ancestor,
+                        relative.Length == 0 ? folder! : Path.GetFileName(relative), _lifetime.Token);
+                    _batchRefreshNeeded = true;
+                    report.Accept();
+                }
+                catch (Exception error) { report.Fail(error, ErrorMessage(error)); break; }
+            }
+            for (int index = 0; report.Accepted >= directories.Length && index < files.Count && Current(); index++)
+            {
+                var (path, relative, _) = files[index];
+                var requestId = Guid.NewGuid();
+                var submission = new UploadSubmission(requestId, context, parents[Path.GetDirectoryName(relative) ?? ""], path, id, index, batch);
+                UploadItem? item;
+                try { item = await service.SubmitAsync(submission, _lifetime.Token); }
+                catch (Exception error)
+                {
+                    item = await FindSubmittedUploadAsync(service, context, requestId);
+                    if (item is null) { report.Fail(error, ErrorMessage(error)); break; }
+                }
+                report.Accept();
+                if (IsCurrentUploadContext(context))
+                {
+                    _uploadOrigins[item.Snapshot.Task] = new UploadOrigin(session, parent, generation);
+                    AcceptUploadItem(item);
+                }
+            }
+            if (!IsCurrentUploadContext(context))
+            {
+                if (!_disposed) SetNotice("上传会话已变化", report.Summary, InfoBarSeverity.Warning);
+                return;
+            }
+            if (!report.Complete)
+                await ShowBatchReportAsync("已停止提交上传", report, upload: true);
+            else if (plan.Excluded.Count != 0)
+                SetNotice("已提交部分上传", $"已提交 {files.Count} 个文件，未包含 {plan.Excluded.Count} 项。", InfoBarSeverity.Warning);
+            else if (folder is null || files.Count == 0)
+                SetNotice(folder is null ? $"已提交 {files.Count} 个文件" : "文件夹已创建", "", InfoBarSeverity.Success);
+        }
+        finally
+        {
+            if (_submittingFolderBatch == id) _submittingFolderBatch = null;
+            _uploadCommandBusy = false;
             if (!_disposed) UpdateUploadContext();
         }
     }
 
-    /// <summary>Bounded local enumeration for a confirmed upload; reparse points are never traversed.</summary>
-    private static (List<(string Path, string Relative)> Files, List<string> EmptyDirectories, List<string> Failures, bool Truncated)
-        EnumerateLocalUploadTree(string root, int maximum)
+    private async Task<UploadItem?> FindSubmittedUploadAsync(IUploadService service, UploadContext context, Guid id)
     {
-        var files = new List<(string Path, string Relative)>();
-        var emptyDirectories = new List<string>();
-        var failures = new List<string>();
-        bool truncated = false;
-        var pending = new Queue<(string Directory, string Relative)>();
-        pending.Enqueue((root, ""));
-        while (pending.Count != 0 && !truncated)
+        try
         {
-            var (directory, relative) = pending.Dequeue();
-            try
+            string? cursor = null;
+            while (IsCurrentUploadContext(context))
             {
-                var hasEntries = false;
-                foreach (var entry in System.IO.Directory.EnumerateFileSystemEntries(directory))
-                {
-                    string name = Path.GetFileName(entry);
-                    var relativeEntry = relative.Length == 0 ? name : Path.Combine(relative, name);
-                    System.IO.FileAttributes attributes;
-                    try { attributes = System.IO.File.GetAttributes(entry); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                    {
-                        failures.Add(relativeEntry);
-                        hasEntries = true;
-                        continue;
-                    }
-                    if ((attributes & System.IO.FileAttributes.Directory) != 0)
-                    {
-                        // Reparse points (junctions/links) are never traversed: their content is
-                        // outside the confirmed folder and may recurse infinitely.
-                        if ((attributes & System.IO.FileAttributes.ReparsePoint) != 0) continue;
-                        hasEntries = true;
-                        if (!CanPreserveDirectoryName(name))
-                        {
-                            failures.Add(relativeEntry);
-                            continue;
-                        }
-                        if (files.Count >= maximum) { truncated = true; break; }
-                        pending.Enqueue((entry, relativeEntry));
-                    }
-                    else
-                    {
-                        hasEntries = true;
-                        if (files.Count >= maximum) { truncated = true; break; }
-                        files.Add((entry, relativeEntry));
-                    }
-                }
-                if (!hasEntries && relative.Length > 0) emptyDirectories.Add(relative);
+                var page = await service.ListAsync(context, cursor, 30, _lifetime.Token);
+                if (!IsCurrentUploadContext(context)) break;
+                if (page.Items.FirstOrDefault(item => item.Snapshot.Task == new TransferTaskRef(context.Account, id)) is { } hit) return hit;
+                if (page.NextCursor is null || page.NextCursor == cursor) break;
+                cursor = page.NextCursor;
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { failures.Add(relative.Length == 0 ? "(文件夹根目录)" : relative); }
         }
-        return (files, emptyDirectories, failures, truncated);
+        catch (Exception) { /* No proof of admission. Keep the request unresolved. */ }
+        return null;
     }
-
-    private static bool CanPreserveDirectoryName(string name) => name.Length > 0 && name == name.Trim().TrimEnd('.');
 
     private void FilesArea_DragOver(object sender, DragEventArgs args)
     {
@@ -434,79 +431,91 @@ public sealed partial class MainPage
         var generation = _generation;
         var viewGeneration = _uploadViewGeneration;
         var deferral = args.GetDeferral();
+        _uploadPickerOpen = true;
+        _deferBatchRefresh = true;
+        UpdateUploadContext();
         try
         {
             var items = await args.DataView.GetStorageItemsAsync();
             var files = new List<string>();
             var folders = new List<string>();
+            var skipped = new List<string>();
             foreach (var item in items)
             {
-                if (string.IsNullOrEmpty(item.Path)) continue;
-                if (item is Windows.Storage.StorageFolder) folders.Add(item.Path);
-                else files.Add(item.Path);
+                string label = $"第 {files.Count + folders.Count + skipped.Count + 1} 项";
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Name)) label = item.Name;
+                    var path = item.Path;
+                    if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+                        skipped.Add(label + "：没有可读取的本地路径");
+                    else if (item is Windows.Storage.StorageFolder) folders.Add(path);
+                    else if (item is Windows.Storage.StorageFile) files.Add(path);
+                    else skipped.Add(label + "：不支持的项目类型");
+                }
+                catch (Exception) { skipped.Add(label + "：未能读取拖入的项目"); }
             }
-            if (files.Count != 0)
-                await SubmitDroppedFilesAsync(service, context, session, parent, generation, viewGeneration, files);
-            foreach (var folderPath in folders)
+            if (items.Count == 0)
+            {
+                if (IsCurrentUploadContext(context)) ShowUploadMessage("未收到文件", "拖放来源没有提供可读取的项目。");
+                return;
+            }
+            if (!SameBrowser(session, parent, generation) || !IsCurrentUploadContext(context))
+            {
+                if (!_disposed) SetNotice("上传目标已变化", $"{items.Count} 项均未提交。", InfoBarSeverity.Warning);
+                return;
+            }
+            if (files.Count != 0 || skipped.Count != 0)
+            {
+                var plan = await ScanUploadAsync((_, token) => BatchTransferPolicy.InspectFiles(files, token));
+                if (plan is null) return;
+                plan.Excluded.AddRange(skipped);
+                await ConfirmAndSubmitUploadsAsync(service, context, session, parent, generation, viewGeneration,
+                    plan, null, items.Count, folders.Count);
+            }
+            for (int i = 0; i < folders.Count; i++)
             {
                 if (viewGeneration != _uploadViewGeneration || !IsCurrentUploadContext(context) ||
-                    _session?.Permissions.Create != true) break;
-                await SubmitUploadTreeAsync(service, context, session, parent, generation, viewGeneration, folderPath);
+                    !SameBrowser(session, parent, generation) || _session?.Permissions.Create != true || HasUnresolvedWrite)
+                {
+                    if (!_disposed) SetNotice("拖入上传已停止", $"另有 {folders.Count - i} 个文件夹尚未提交。", InfoBarSeverity.Warning);
+                    break;
+                }
+                await SubmitUploadTreeAsync(service, context, session, parent, generation, viewGeneration, folders[i]);
             }
         }
-        catch (Exception) { /* 拖放是非权威入口；单项失败由任务自身状态在传输中心呈现。 */ }
-        finally { deferral.Complete(); }
+        catch (Exception error)
+        {
+            if (IsCurrentUploadContext(context)) ShowUploadError("拖入上传未完成，请先核对传输中心", error);
+        }
+        finally
+        {
+            deferral.Complete();
+            await FinishBatchUploadAsync(session, parent, generation);
+        }
     }
 
-    private async Task SubmitDroppedFilesAsync(IUploadService service, UploadContext context, ConnectionSession session,
-        RemoteResourceRef parent, long generation, long viewGeneration, List<string> files)
+    private bool _deferBatchRefresh;
+    private bool _batchRefreshNeeded;
+
+    private async Task FinishBatchUploadAsync(ConnectionSession session, RemoteResourceRef parent, long generation)
     {
-        bool CurrentDestination() => viewGeneration == _uploadViewGeneration && IsCurrentUploadContext(context)
-            && SameBrowser(session, parent, generation) && _session?.Permissions.Create == true && !HasUnresolvedWrite;
-        if (files.Count > MaximumUploadTreeFiles) files = files[..MaximumUploadTreeFiles];
-        long total = 0;
-        foreach (var path in files)
-            try { total = checked(total + new FileInfo(path).Length); } catch (IOException) { }
-        var content = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 440 };
-        content.Children.Add(new TextBlock { Text = $"上传 {files.Count} 个文件 · {DownloadPresentationPolicy.FormatBytes(total)}", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        content.Children.Add(new TextBlock { Text = $"上传到：{parent.DisplayPath}\n同名项目停止并报告冲突，不覆盖现有文件。", TextWrapping = TextWrapping.Wrap });
-        foreach (var path in files.Take(12))
-        {
-            long bytes = 0;
-            try { bytes = new FileInfo(path).Length; } catch (IOException) { }
-            content.Children.Add(new TextBlock { Text = Path.GetFileName(path) + " · " + DownloadPresentationPolicy.FormatBytes(bytes), TextWrapping = TextWrapping.Wrap, FontSize = 12 });
-        }
-        if (files.Count > 12) content.Children.Add(new TextBlock { Text = $"其余 {files.Count - 12} 个文件略。", FontSize = 12 });
-        var confirm = new ContentDialog { Title = "确认上传拖入的文件", Content = content, PrimaryButtonText = "开始上传", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
-            IsPrimaryButtonEnabled = files.Count > 0 };
-        _uploadDialog = confirm;
-        ContentDialogResult confirmed;
-        try { confirmed = await ShowBrowserDialogAsync(confirm); }
-        finally { if (ReferenceEquals(_uploadDialog, confirm)) _uploadDialog = null; }
-        if (confirmed != ContentDialogResult.Primary || !CurrentDestination() || files.Count == 0) return;
-        _uploadErrorTitle = _uploadErrorMessage = null;
-        _uploadCommandBusy = true; UpdateUploadContext();
-        var batchId = Guid.NewGuid();
-        int added = 0, unconfirmed = 0;
-        foreach (var path in files)
-        {
-            if (!CurrentDestination()) break;
-            try
-            {
-                var item = await service.SubmitAsync(new UploadSubmission(Guid.NewGuid(), context, parent, path, batchId, added), _lifetime.Token);
-                if (IsCurrentUploadContext(context))
-                {
-                    _uploadOrigins[item.Snapshot.Task] = new UploadOrigin(session, parent, generation);
-                    AcceptUploadItem(item);
-                }
-                added++;
-            }
-            catch (Exception) { unconfirmed++; }
-        }
-        if (IsCurrentUploadContext(context))
-            SetNotice("拖入上传", $"已提交 {added} 个文件。" + (unconfirmed > 0 ? $"{unconfirmed} 个文件未确认提交，请到传输中心核实，勿重复提交。" : ""), unconfirmed > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
-        _uploadCommandBusy = false;
+        var refresh = _batchRefreshNeeded;
+        _deferBatchRefresh = _batchRefreshNeeded = false;
+        _uploadPickerOpen = _uploadCommandBusy = false;
         if (!_disposed) UpdateUploadContext();
+        if (!refresh || !SameBrowser(session, parent, generation)) return;
+        try
+        {
+            if (!await RefreshOriginAsync(session, parent, generation)) return;
+            foreach (var (task, origin) in _uploadOrigins.ToArray())
+                if (origin.Generation == generation && origin.Parent == parent && origin.Session.Id == session.Id)
+                    _uploadOrigins[task] = origin with { Generation = _generation };
+        }
+        catch (Exception error)
+        {
+            if (!_disposed && _session?.Id == session.Id) ShowUploadError("上传已提交，目录刷新未完成", error);
+        }
     }
 
     private void Upload_TaskChanged(object? sender, UploadItem item) => DispatcherQueue.TryEnqueue(() =>
@@ -537,7 +546,7 @@ public sealed partial class MainPage
     {
         if (item.Status != UploadStatus.Completed || !item.Snapshot.RemotePublished) return;
         // A reload changes the origin generation used while admitting a folder tree.
-        if (_submittingFolderBatch is not null) return;
+        if (_deferBatchRefresh) { _batchRefreshNeeded = true; return; }
         if (!_uploadOrigins.TryGetValue(item.Snapshot.Task, out var origin)
             || !SameBrowser(origin.Session, origin.Parent, origin.Generation)) return;
         // A folder batch only needs one refresh: wait until no member is still uploading,
@@ -627,7 +636,7 @@ public sealed partial class MainPage
         SetUploadNoticeActionLabel("上传记录");
         UploadDetailsButton.Visibility = Visibility.Visible;
         UploadDetailsButton.IsEnabled = !_uploadCommandBusy;
-        UploadNotice.Title = complete ? "文件夹上传已完成" : "文件夹上传有待处理项";
+        UploadNotice.Title = complete ? $"文件夹中已提交的 {completed} 个文件上传完成" : "文件夹上传有待处理项";
         UploadNotice.Message = string.Empty;
         UploadNotice.Severity = complete ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
         ShowToast(UploadNotice, batch.Id.ToString() + UploadNotice.Title);

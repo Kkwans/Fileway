@@ -38,5 +38,6 @@
     <ProjectReference Include="..\..\src\Fileway.Playback\Fileway.Playback.csproj" />
     <Using Include="Xunit" />
     <Compile Include="..\..\src\Fileway.App\TextEditPolicy.cs" Link="Policies\TextEditPolicy.cs" />
+    <Compile Include="..\..\src\Fileway.App\BatchTransferPolicy.cs" Link="Policies\BatchTransferPolicy.cs" />
   </ItemGroup>
 </Project>

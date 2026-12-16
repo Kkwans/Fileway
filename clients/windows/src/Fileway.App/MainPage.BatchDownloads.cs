@@ -1,13 +1,12 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 
 namespace Fileway.App;
 
 public sealed partial class MainPage
 {
-    private const int MaximumBatchItems = 100;
+    private const int MaximumBatchItems = BatchTransferPolicy.MaximumDownloads;
 
     private async Task DownloadBatchSelectionAsync()
     {
@@ -17,8 +16,6 @@ public sealed partial class MainPage
         var files = selection.Where(row => !row.IsDirectory).Select(row => row.Resource).ToArray();
         var directories = selection.Where(row => row.IsDirectory).Select(row => row.Resource).ToArray();
         if (files.Length == 0 && directories.Length == 0) return;
-        if (files.Length + directories.Length > MaximumBatchItems)
-        { SetNotice($"每次最多下载 {MaximumBatchItems} 项", string.Empty, InfoBarSeverity.Warning); return; }
         var generation = _generation; var view = _downloadViewGeneration;
         bool Current() => view == _downloadViewGeneration && IsCurrentDownloadContext(context) &&
             SameBrowser(session, directory, generation) && _session?.Permissions.Download == true &&
@@ -27,13 +24,50 @@ public sealed partial class MainPage
         var treeDrafts = new List<DownloadPreview>();
         var treeEntries = new List<(RemoteResourceRef Root, DownloadTreeEntry Entry)>();
         bool confirmedBatch = false;
-        bool truncated = false;
+        var incomplete = new List<string>();
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // A slow metadata preflight must not disable pause/cancel for existing tasks.
         _downloadPreparing = true; UpdateDownloadContext();
         try
         {
             long total = 0;
+            if (BatchTransferPolicy.BlocksBatch(selection.Length, MaximumBatchItems))
+            {
+                await ShowDownloadLimitAsync(selection.Length, files.Length,
+                    selection.Select(row => row.Resource.DisplayName), directories.Select(root => root.DisplayName + "：未展开"));
+                return;
+            }
+            // Preflight the combined selection before creating any drafts. A truncated
+            // tree has no safe continuation cursor; the whole selection stays untouched.
+            for (int index = 0; index < directories.Length; index++)
+            {
+                if (!Current()) return;
+                var root = directories[index];
+                try
+                {
+                    var enumeration = await service.EnumerateTreeAsync(context, root, _lifetime.Token);
+                    if (!Current()) return;
+                    foreach (var entry in enumeration.Files) treeEntries.Add((root, entry));
+                    foreach (var failed in enumeration.FailedDirectories)
+                        failures.Add(root.DisplayName + (failed == "/" ? "" : "\\" + failed.Replace('/', '\\')) + "：无法完整列出");
+                    if (enumeration.Truncated) incomplete.Add(root.DisplayName + "：未完整展开，剩余数量未知");
+                    else if (enumeration.Files.Count == 0 && enumeration.FailedDirectories.Count == 0)
+                        failures.Add(root.DisplayName + "：没有可下载文件，空目录不会创建");
+                }
+                catch (Exception error)
+                {
+                    if (BatchPreflightFatal(error)) throw;
+                    failures.Add(root.DisplayName + "：" + ErrorMessage(error));
+                }
+                if (BatchTransferPolicy.BlocksBatch(files.Length + treeEntries.Count, MaximumBatchItems, incomplete.Count != 0))
+                {
+                    incomplete.AddRange(directories.Skip(index + 1).Select(d => d.DisplayName + "：未展开"));
+                    await ShowDownloadLimitAsync(selection.Length, files.Length + treeEntries.Count,
+                        files.Select(file => file.DisplayName).Concat(treeEntries.Select(pair => pair.Root.DisplayName + "\\" +
+                            pair.Entry.RelativePath.Replace('/', '\\'))), failures.Concat(incomplete));
+                    return;
+                }
+            }
             foreach (var source in files)
             {
                 if (!Current()) return;
@@ -51,29 +85,7 @@ public sealed partial class MainPage
                     failures.Add(source.DisplayName + "：" + ErrorMessage(error));
                 }
             }
-            // Directory selections enumerate a bounded tree first; enumeration never starts transfers.
-            foreach (var root in directories)
-            {
-                if (!Current()) return;
-                DownloadTreeEnumeration? enumeration = null;
-                try { enumeration = await service.EnumerateTreeAsync(context, root, _lifetime.Token); }
-                catch (Exception error)
-                {
-                    if (BatchPreflightFatal(error)) throw;
-                    failures.Add(root.DisplayName + "：" + ErrorMessage(error));
-                }
-                if (enumeration is null || !Current()) continue;
-                foreach (var entry in enumeration.Files) treeEntries.Add((root, entry));
-                foreach (var failed in enumeration.FailedDirectories)
-                    failures.Add(root.DisplayName + (failed == "/" ? "" : "/" + failed.Replace('/', '\\')) + "：无法列出，该子目录未包含。");
-                if (enumeration.Truncated) truncated = true;
-            }
             if (!Current()) return;
-            if (previews.Count + treeEntries.Count > MaximumBatchItems)
-            {
-                int slots = Math.Max(0, MaximumBatchItems - previews.Count);
-                if (slots < treeEntries.Count) { treeEntries = treeEntries[..slots]; truncated = true; }
-            }
             if (treeEntries.Count != 0)
             {
                 var batchId = Guid.NewGuid();
@@ -105,11 +117,13 @@ public sealed partial class MainPage
             var caption = (Style)Application.Current.Resources["FwCaptionTextStyle"];
             var panel = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 480 };
             var heading = new StackPanel { Spacing = 4 };
-            heading.Children.Add(new TextBlock { Text = $"可添加 {addable} 个文件 · {DownloadPresentationPolicy.FormatBytes(total)}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            heading.Children.Add(new TextBlock { Text = $"已选 {selection.Length} 项 · 可添加 {addable} 个文件 · {DownloadPresentationPolicy.FormatBytes(total)}",
+                TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             heading.Children.Add(new TextBlock { Text = "按顺序下载，同名文件会保留并报告冲突。" +
                 (treeDrafts.Count > 0 ? " 保留目录层级，已映射 Windows 不支持的名称。" : ""),
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Style = caption });
             panel.Children.Add(heading);
+            AddBatchDetails(panel, "未包含及原因", failures);
             if (commonDirectory is not null)
             {
                 var destinationField = new StackPanel { Spacing = 2 };
@@ -117,13 +131,10 @@ public sealed partial class MainPage
                 destinationField.Children.Add(new TextBlock { Text = commonDirectory, FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                 panel.Children.Add(destinationField);
             }
-            if (truncated) panel.Children.Add(new TextBlock { Text = "枚举达到上限，仅包含前列条目；请选择更具体的子目录分批下载。", TextWrapping = TextWrapping.Wrap, FontSize = 12, Style = caption });
-            if (previews.Count + treeDrafts.Count + failures.Count < files.Length + treeEntries.Count)
-                panel.Children.Add(new TextBlock { Text = "另有部分条目未完成预检，本次不会添加。", TextWrapping = TextWrapping.Wrap, FontSize = 12, Style = caption });
             if (addable > 0)
             {
                 var entries = new StackPanel { Spacing = 10 };
-                foreach (var preview in previews.Take(12).Concat(treeDrafts.Take(24)))
+                foreach (var preview in previews.Concat(treeDrafts))
                 {
                     var entry = new StackPanel { Spacing = 2 };
                     var relativeName = commonDirectory is null ? preview.Name :
@@ -132,18 +143,7 @@ public sealed partial class MainPage
                     if (commonDirectory is null) entry.Children.Add(new TextBlock { Text = preview.DestinationDisplayPath, FontSize = 12, TextWrapping = TextWrapping.Wrap, Style = caption, IsTextSelectionEnabled = true });
                     entries.Children.Add(entry);
                 }
-                int hidden = Math.Max(0, previews.Count - 12) + Math.Max(0, treeDrafts.Count - 24);
-                if (hidden > 0) entries.Children.Add(new TextBlock { Text = $"其余 {hidden} 个文件略。", FontSize = 12, Style = caption });
                 panel.Children.Add(entries);
-            }
-            if (failures.Count > 0)
-            {
-                panel.Children.Add(new TextBlock { Text = $"未添加 {failures.Count} 项", FontSize = 12, Style = caption });
-                var failuresPanel = new StackPanel { Spacing = 8 };
-                foreach (var failure in failures.Take(12))
-                    failuresPanel.Children.Add(new TextBlock { Text = failure, TextWrapping = TextWrapping.Wrap, FontSize = 12, Style = caption, IsTextSelectionEnabled = true });
-                if (failures.Count > 12) failuresPanel.Children.Add(new TextBlock { Text = $"另有 {failures.Count - 12} 条失败/跳过项未列出。", FontSize = 12, Style = caption });
-                panel.Children.Add(failuresPanel);
             }
             var confirm = new ContentDialog { Title = "确认批量下载", PrimaryButtonText = "添加到下载队列", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
                 IsPrimaryButtonEnabled = addable > 0, Content = new ScrollViewer { Content = panel, MaxHeight = Fileway.App.Controls.DialogOrdering.ContentMaxHeight(this, 400), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
@@ -152,38 +152,51 @@ public sealed partial class MainPage
             ContentDialogResult choice;
             try { choice = await ShowBrowserDialogAsync(confirm); }
             finally { if (ReferenceEquals(_downloadDialog, confirm)) _downloadDialog = null; }
-            if (choice != ContentDialogResult.Primary || !Current()) return;
+            if (choice != ContentDialogResult.Primary) return;
+            if (!Current())
+            {
+                if (!_disposed) SetNotice("下载目标或选择已变化", $"{addable} 个文件均未提交。", InfoBarSeverity.Warning);
+                return;
+            }
             confirmedBatch = true;
             var feedback = new BatchDownloadFeedback();
-            int added = 0, unconfirmed = 0;
-            foreach (var preview in previews.Concat(treeDrafts))
+            var drafts = previews.Concat(treeDrafts).ToArray();
+            var report = new BatchAdmission(drafts.Select(draft => draft.Source.DisplayPath));
+            foreach (var preview in drafts)
             {
-                // Confirmation freezes these drafts. Browsing another directory must not
-                // discard the rest of an accepted batch; account/session/permission still fence it.
+                // Confirmation freezes the original target. Browsing elsewhere does not
+                // authorize a different destination, account or activation.
                 if (!IsCurrentDownloadContext(context) || _session?.Permissions.Download != true) break;
-                _batchDownloadToastTasks[new TransferTaskRef(context.Account, preview.Draft.Id)] = feedback;
-                try
+                var task = new TransferTaskRef(context.Account, preview.Draft.Id);
+                _batchDownloadToastTasks[task] = feedback;
+                DownloadItem? item;
+                try { item = await service.SubmitAsync(preview, _lifetime.Token); }
+                catch (Exception error)
                 {
-                    var item = await service.SubmitAsync(preview, _lifetime.Token);
-                    if (IsCurrentDownloadContext(context)) AcceptDownloadItem(item);
-                    added++;
+                    item = await FindSubmittedDownloadAsync(service, context, task);
+                    if (item is null)
+                    {
+                        _batchDownloadToastTasks.Remove(task);
+                        report.Fail(error, ErrorMessage(error));
+                        break;
+                    }
                 }
-                catch (Exception error) when (error is OperationCanceledException or FilewayException { Error.Code: ErrorCode.Canceled })
-                {
-                    unconfirmed++;
-                    break;
-                }
-                catch (Exception) { unconfirmed++; } // Never automatically replay an unconfirmed draft.
+                report.Accept();
+                if (IsCurrentDownloadContext(context)) AcceptDownloadItem(item);
             }
             feedback.AdmissionFinished = true;
-            if (IsCurrentDownloadContext(context))
+            if (!IsCurrentDownloadContext(context))
             {
-                var complete = added == addable && !feedback.HasAttention;
-                var title = unconfirmed > 0
-                    ? added + unconfirmed < addable ? $"已停止，{unconfirmed} 项下载待核实" : $"{unconfirmed} 项下载待核实"
-                    : complete ? $"已添加 {added} 项下载"
-                    : feedback.HasAttention ? "批量下载有待处理项" : added > 0 ? "部分下载未添加" : "下载未添加";
-                _pendingBatchDownloadNotices.Enqueue((context, title, complete ? InfoBarSeverity.Success : InfoBarSeverity.Warning));
+                if (!_disposed) SetNotice("下载会话已变化", report.Summary, InfoBarSeverity.Warning);
+            }
+            else if (!report.Complete)
+                await ShowBatchReportAsync("已停止提交下载", report, upload: false);
+            else
+            {
+                var title = feedback.HasAttention ? "批量下载有待处理项" : failures.Count == 0
+                    ? $"已添加 {report.Accepted} 项下载" : $"已添加 {report.Accepted} 项下载，未包含 {failures.Count} 项";
+                _pendingBatchDownloadNotices.Enqueue((context, title, !feedback.HasAttention && failures.Count == 0
+                    ? InfoBarSeverity.Success : InfoBarSeverity.Warning));
             }
         }
         catch (OperationCanceledException) { }
@@ -194,6 +207,39 @@ public sealed partial class MainPage
                 ShowDownloadError("批量下载未完成", error);
         }
         finally { if (view == _downloadViewGeneration) _downloadPreparing = false; if (!_disposed) UpdateDownloadContext(); }
+    }
+
+    private async Task ShowDownloadLimitAsync(int selected, int files, IEnumerable<string> names, IEnumerable<string> issues)
+    {
+        var panel = new StackPanel { Spacing = 10, MaxWidth = 460 };
+        panel.Children.Add(new TextBlock { Text = $"收到 {selected} 项，已知 {files} 个文件。本次可提交 0 个，整批未包含。",
+            TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = $"每批最多选择 {MaximumBatchItems} 项，展开目录后最多 {MaximumBatchItems} 个文件。请减少选择或进入子目录分批下载。",
+            TextWrapping = TextWrapping.Wrap });
+        AddBatchDetails(panel, "未完整展开的目录及原因", issues);
+        AddBatchDetails(panel, "未包含的已知项目", names);
+        var dialog = new ContentDialog { Title = "请分批下载", Content = BatchPreview(panel), CloseButtonText = "关闭" };
+        _downloadDialog = dialog;
+        try { await ShowBrowserDialogAsync(dialog); }
+        finally { if (ReferenceEquals(_downloadDialog, dialog)) _downloadDialog = null; }
+    }
+
+    private async Task<DownloadItem?> FindSubmittedDownloadAsync(IDownloadService service, DownloadContext context, TransferTaskRef task)
+    {
+        try
+        {
+            string? cursor = null;
+            while (IsCurrentDownloadContext(context))
+            {
+                var page = await service.ListAsync(context, cursor, 30, _lifetime.Token);
+                if (!IsCurrentDownloadContext(context)) break;
+                if (page.Items.FirstOrDefault(item => item.Snapshot.Task == task) is { } hit) return hit;
+                if (page.NextCursor is null || page.NextCursor == cursor) break;
+                cursor = page.NextCursor;
+            }
+        }
+        catch (Exception) { /* A failed read is not permission to replay the draft. */ }
+        return null;
     }
 
     private static string? FindBatchDownloadDirectory(string[] destinations)
