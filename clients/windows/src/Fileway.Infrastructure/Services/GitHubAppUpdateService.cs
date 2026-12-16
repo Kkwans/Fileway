@@ -9,38 +9,57 @@ namespace Fileway.Infrastructure.Services;
 public sealed partial class GitHubAppUpdateService : IAppUpdateService
 {
     private const string Project = "https://github.com/Kkwans/Fileway";
-    private static readonly Uri Catalog = new("https://api.github.com/repos/Kkwans/Fileway/releases?per_page=100");
+    private const int PageSize = 100;
+    internal const int MaximumPages = 5;
+    private const string Catalog = "https://api.github.com/repos/Kkwans/Fileway/releases";
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
         Timeout = Timeout.InfiniteTimeSpan,
         MaxResponseContentBufferSize = 4 * 1024 * 1024,
     };
+    private readonly HttpClient _client;
+
+    public GitHubAppUpdateService() : this(Http) { }
+
+    internal GitHubAppUpdateService(HttpClient client) => _client = client;
 
     public async Task<WindowsRelease?> GetLatestWindowsReleaseAsync(CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        using var request = new HttpRequestMessage(HttpMethod.Get, Catalog);
-        request.Headers.UserAgent.ParseAdd("Fileway-Windows");
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         try
         {
-            using var response = await Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            await using var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-            using var document = await JsonDocument.ParseAsync(body, cancellationToken: timeout.Token).ConfigureAwait(false);
-            if (document.RootElement.ValueKind != JsonValueKind.Array)
-                throw new JsonException("Unexpected public release catalog.");
             WindowsRelease? latest = null;
-            foreach (var row in document.RootElement.EnumerateArray())
+            for (int page = 1; page <= MaximumPages; page++)
             {
-                var candidate = ParseRelease(row);
-                if (candidate is not null && (latest is null || candidate.Version > latest.Version ||
-                    candidate.Version == latest.Version && latest.Preview && !candidate.Preview))
-                    latest = candidate;
+                // Never follow server-provided URLs. All pages share the same deadline and fixed origin.
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{Catalog}?per_page={PageSize}&page={page}"));
+                request.Headers.UserAgent.ParseAdd("Fileway-Windows");
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+                request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+                using var response = await _client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                if (response.StatusCode != System.Net.HttpStatusCode.OK) throw new JsonException();
+                await using var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                using var document = await JsonDocument.ParseAsync(body, cancellationToken: timeout.Token).ConfigureAwait(false);
+                var rows = document.RootElement;
+                if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > PageSize)
+                    throw new JsonException("Unexpected public release catalog.");
+                foreach (var row in rows.EnumerateArray())
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    if (row.ValueKind != JsonValueKind.Object) throw new JsonException();
+                    var candidate = ParseRelease(row);
+                    if (candidate is not null && (latest is null || candidate.Version > latest.Version ||
+                        candidate.Version == latest.Version && latest.Preview && !candidate.Preview))
+                        latest = candidate;
+                }
+                bool hasNext = response.Headers.TryGetValues("Link", out var links) &&
+                    links.Any(link => link.Contains("rel=\"next\"", StringComparison.OrdinalIgnoreCase));
+                if (!hasNext && (rows.GetArrayLength() < PageSize || links is not null)) return latest;
             }
-            return latest;
+            throw new FilewayException(new(ErrorCode.ResponseTooLarge,
+                $"已检查 {MaximumPages} 页公开发布，未能确认目录是否完整。请前往项目主页核对 Windows 版本。"));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -65,23 +84,28 @@ public sealed partial class GitHubAppUpdateService : IAppUpdateService
         var tag = Text(row, "tag_name");
         if (tag is null) return null;
         var match = Tag().Match(tag);
-        if (!match.Success || !Version.TryParse(match.Groups["version"].Value, out var version)) return null;
+        if (!match.Success || !Version.TryParse(match.Groups["version"].Value, out var version) ||
+            match.Groups["version"].Value != version.ToString() ||
+            !row.TryGetProperty("prerelease", out var prerelease) || prerelease.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            return null;
+        WindowsRelease? release = null;
         foreach (var asset in assets.EnumerateArray())
         {
             var name = Text(asset, "name");
-            if (name is null || !Installer().IsMatch(name) || Installer().Match(name).Groups["version"].Value != version.ToString() ||
+            if (name is null || Installer().Match(name).Groups["version"].Value != version.ToString() ||
                 Text(asset, "state") != "uploaded" || !asset.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number ||
                 !size.TryGetInt64(out var length) || length <= 0)
                 continue;
             // Do not use an untrusted html_url or offer a link to a direct executable.
             var expectedAsset = $"{Project}/releases/download/{tag}/{name}";
-            if (!string.Equals(Text(asset, "browser_download_url"), expectedAsset, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(Text(asset, "browser_download_url"), expectedAsset, StringComparison.Ordinal))
                 continue;
             bool preview = match.Groups["preview"].Success || name.Contains("-preview", StringComparison.OrdinalIgnoreCase) ||
-                row.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True;
-            return new(version, preview, new Uri($"{Project}/releases/tag/{tag}"));
+                prerelease.ValueKind == JsonValueKind.True;
+            release = new(version, preview, new Uri($"{Project}/releases/tag/{tag}"));
+            if (!preview) return release;
         }
-        return null;
+        return release;
     }
 
     private static string? Text(JsonElement element, string property) =>

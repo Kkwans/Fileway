@@ -17,13 +17,20 @@
         </Grid>
         <Border Background="{ThemeResource FwSurfaceBrush}" BorderBrush="{ThemeResource FwStrokeBrush}"
                 BorderThickness="1" CornerRadius="10" Padding="14,10">
-            <Grid>
+            <Grid RowSpacing="6" ColumnSpacing="8">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="版本" VerticalAlignment="Center"/>
                     <TextBlock x:Name="VersionText" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
-                <TextBlock Grid.Column="1" Text="本地未签名预览" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="复制构建信息" x:Name="CopyBuild" Click="CopyBuild_Click"
+                        AutomationProperties.AutomationId="CopyWindowsBuild" ToolTipService.ToolTip="复制版本、构建标识和本机包来源"
+                        Style="{StaticResource FwSecondaryButtonStyle}"/>
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" x:Name="BuildText" Style="{StaticResource FwCaptionTextStyle}"
+                           AutomationProperties.AutomationId="WindowsBuildId" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" x:Name="SourceText" Style="{StaticResource FwCaptionTextStyle}"
+                           AutomationProperties.AutomationId="WindowsPackageSource" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
             </Grid>
         </Border>
         <Border Style="{StaticResource FwFormCardStyle}">
@@ -38,13 +45,13 @@
                                 Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.AutomationId="CheckAppUpdate"/>
                     </StackPanel>
                 </Grid>
-                <TextBlock Text="版本来源：栖卷在 GitHub 上的公开 Windows x64 发布。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+                <TextBlock Text="手动检查 GitHub 上的 Windows x64 正式版和预览版。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="UpdateStatus" Text="可手动检查可用版本。" TextWrapping="Wrap"
                            AutomationProperties.AutomationId="AppUpdateStatus" AutomationProperties.LiveSetting="Polite"/>
                 <ProgressBar x:Name="UpdateProgress" IsIndeterminate="False" Visibility="Collapsed"/>
             </StackPanel>
         </Border>
-        <TextBlock Text="文件浏览、预览与传输均在本机完成；登录凭据保存在当前 Windows 用户下。"
+        <TextBlock Text="登录凭据保存在当前 Windows 用户下。"
                    Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
         <Grid ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
