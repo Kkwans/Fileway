@@ -132,6 +132,9 @@ internal class PhoneMediaRouteState(
     private var filesJob: Job? = null
     private var collectionsJob: Job? = null
     private var collectionHubJob: Job? = null
+    var hubInitialized by mutableStateOf(false)
+        private set
+    private val visitedCollections = linkedMapOf<MediaCatalogCollectionRef, MediaCatalogCollection>()
     private var collectionWorksJob: Job? = null
     private var personWorksJob: Job? = null
     private var creditsJob: Job? = null
@@ -260,6 +263,7 @@ internal class PhoneMediaRouteState(
         while (catalogPages.size > 8) catalogPages.remove(catalogPages.keys.first())
         if (previousLibrary != value.libraryId) {
             collectionHubJob?.cancel()
+            hubInitialized = false
             collectionHub = emptyList()
             collectionHubCursor = null
             collectionHubProblem = null
@@ -302,6 +306,11 @@ internal class PhoneMediaRouteState(
     }
 
     fun invalidateCatalog() {
+        collectionHubJob?.cancel()
+        hubInitialized = false
+        collectionHubLoading = false
+        collectionHubCursor = null
+        visitedCollections.clear()
         catalogPages.clear()
         catalogCursor = null
         catalogInvalidated = true
@@ -432,9 +441,19 @@ internal class PhoneMediaRouteState(
         }
     }
 
+    /** Older servers expose NFO collections only through an exact search. Retain
+     * that authorized result for this route, never infer membership from titles. */
+    fun rememberCollection(value: MediaCatalogCollection) {
+        visitedCollections[value.ref] = value
+        if (libraryFilter == null || value.ref.libraryId == libraryFilter) {
+            collectionHub = (collectionHub + value).distinctBy { it.ref }
+        }
+    }
+
     fun loadCollectionHub(reset: Boolean) {
         if (!supported || collectionHubJob?.isActive == true || (!reset && collectionHubCursor == null)) return
         val library = libraryFilter
+        hubInitialized = true
         val query = MediaCatalogQuery(libraryId = library, limit = 40)
         val initialCursor = if (reset) null else collectionHubCursor
         val groups = linkedMapOf<MediaCatalogCollectionRef, Pair<String, MutableList<MediaCatalogCard>>>()
@@ -450,8 +469,9 @@ internal class PhoneMediaRouteState(
         }
         if (reset) {
             collectionHubCursor = null
-            collectionHub = localCache?.peekCollections(repository.scope, library).orEmpty()
+            collectionHub = (collectionHub + localCache?.peekCollections(repository.scope, library).orEmpty()).distinctBy { it.ref }
         } else collectionHub.forEach { add(it.ref, it.name, it.preview) }
+        visitedCollections.values.forEach { add(it.ref, it.name, it.preview) }
         collectionHubLoading = true
         collectionHubProblem = null
         collectionHubJob = scope.launch {
@@ -480,6 +500,7 @@ internal class PhoneMediaRouteState(
                         }
                         is MediaReadResult.Failure -> {
                             if (result.error.invalidatesVisibleData()) {
+                                visitedCollections.clear()
                                 collectionHub = emptyList()
                                 collectionHubCursor = null
                                 localCache?.putCollections(repository, library, emptyList())
@@ -492,9 +513,10 @@ internal class PhoneMediaRouteState(
                         }
                     }
                 } while (cursor != null && pages < 3 && groups.size < 12 && collectionHubProblem == null)
+                visitedCollections.values.forEach { add(it.ref, it.name, it.preview) }
                 collectionHub = snapshot()
                 collectionHubCursor = cursor
-                if (reset) localCache?.putCollections(repository, library, collectionHub)
+                if (reset) localCache?.putCollections(repository, library, collectionHub.filterNot { it.ref in visitedCollections })
             } finally {
                 if (coroutineContext[Job]?.isActive == true && libraryFilter == library) collectionHubLoading = false
             }

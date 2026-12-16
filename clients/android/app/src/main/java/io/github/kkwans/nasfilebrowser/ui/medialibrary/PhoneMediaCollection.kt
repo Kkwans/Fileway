@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
@@ -98,7 +99,7 @@ internal fun PhoneMediaCollectionResult(
             CollectionPosterCollage(
                 collection = collection,
                 imageLoader = imageLoader,
-                modifier = Modifier.width(120.dp).height(76.dp),
+                modifier = Modifier.fillMaxWidth(if (LocalDensity.current.fontScale > 1.2f) 0.28f else 0.34f).widthIn(max = 120.dp).height(76.dp),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -318,7 +319,12 @@ internal fun PhoneMediaCollectionWorks(
                 val gridState = rememberLazyGridState()
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                val heroHeight = (maxHeight * 0.50f).coerceIn(280.dp, 460.dp)
+                val heroHeight = when {
+                    maxHeight < 480.dp -> 164.dp
+                    heroArt == null -> if (boxWidth < 600.dp) 184.dp else 210.dp
+                    boxWidth < 600.dp -> (boxWidth * 0.76f).coerceIn(222.dp, 342.dp)
+                    else -> (maxHeight * 0.50f).coerceIn(280.dp, 460.dp)
+                }
                 PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
                     onAction(PhoneMediaAction.LoadMore("collection-works"))
                 }
@@ -395,7 +401,7 @@ internal fun PhoneMediaCollectionWorks(
                                     shape = CircleShape,
                                     color = Color.Black.copy(alpha = 0.36f),
                                     border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(20.dp), tint = Color.White)

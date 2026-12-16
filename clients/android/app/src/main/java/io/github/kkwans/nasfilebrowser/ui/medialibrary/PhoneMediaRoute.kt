@@ -184,6 +184,7 @@ internal fun PhoneMediaRoute(
     var sourceSelection by remember(route) { mutableStateOf<PhoneMediaSourceSelection?>(null) }
     var preferredSource by remember(route, navigation.detail) { mutableStateOf<String?>(null) }
     var pendingDirectPlay by remember(route) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var collectionLookup by remember(route) { mutableStateOf<Job?>(null) }
     var episodeJumpBusy by remember(route) { mutableStateOf(false) }
     var episodeJumpProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
     var mediaDownloadBusy by remember(route) { mutableStateOf(false) }
@@ -248,8 +249,8 @@ internal fun PhoneMediaRoute(
     }
     val showingCollections = (mediaTab == "libraries" && libraryCollectionsActive) ||
         (mediaTab == "categories" && categoryCollectionsActive)
-    LaunchedEffect(route, route.supported, route.selection.libraryId, showingCollections) {
-        if (showingCollections && route.supported && route.collectionHub.isEmpty() && !route.collectionHubLoading)
+    LaunchedEffect(route, route.supported, route.selection.libraryId, showingCollections, route.hubInitialized) {
+        if (showingCollections && route.supported && !route.hubInitialized)
             route.loadCollectionHub(reset = true)
     }
     LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
@@ -332,6 +333,7 @@ internal fun PhoneMediaRoute(
 
     fun back() {
         pendingDirectPlay = null
+        collectionLookup?.cancel()
         if (navigation.current == null && filtersOpen && mediaTab != "home") filtersOpen = false
         else if (route.sourceRef != null) route.closeSources()
         else if (navigation.current != null) navigation = navigation.pop()
@@ -503,32 +505,27 @@ internal fun PhoneMediaRoute(
                 navigation = navigation.push(PhoneMediaDestination.Collection(intent.libraryId, intent.collectionId, name))
             }
             is PhoneMediaAction.OpenCollectionByName -> {
-                val targetName = intent.name.trim()
-                if (targetName.isNotEmpty()) {
-                    val direct = route.detail?.card?.officialCollection?.takeIf {
-                        it.name.equals(targetName, ignoreCase = true) ||
-                            it.name.contains(targetName, ignoreCase = true) ||
-                            targetName.contains(it.name, ignoreCase = true)
-                    }?.let { it.ref to it.name } ?: (route.collections + route.collectionHub).firstOrNull {
-                        it.name.equals(targetName, ignoreCase = true) ||
-                            it.name.contains(targetName, ignoreCase = true) ||
-                            targetName.contains(it.name, ignoreCase = true)
-                    }?.let { it.ref to it.name }
+                val target = intent.name.trim()
+                val origin = navigation.current as? PhoneMediaDestination.Detail
+                if (origin != null && target.isNotEmpty()) {
+                    collectionLookup?.cancel()
+                    val direct = route.detail?.card?.takeIf { it.ref == detailRef }?.officialCollection?.takeIf {
+                        it.ref.libraryId == origin.libraryId && it.name.equals(target, ignoreCase = true)
+                    }
                     if (direct != null) {
-                        navigation = navigation.push(PhoneMediaDestination.Collection(direct.first.libraryId, direct.first.collectionId, direct.second))
+                        navigation = navigation.push(PhoneMediaDestination.Collection(origin.libraryId, direct.ref.collectionId, direct.name))
                     } else {
-                        scope.launch {
-                            val result = when (val scoped = repository.searchCollections(targetName, libraryId = libraryId, limit = 10)) {
-                                is MediaReadResult.Success if scoped.value.items.isNotEmpty() -> scoped
-                                else -> repository.searchCollections(targetName, libraryId = null, limit = 10)
-                            }
-                            val matched = (result as? MediaReadResult.Success)?.value?.items?.let { list ->
-                                list.firstOrNull { it.name.equals(targetName, ignoreCase = true) } ?: list.firstOrNull()
+                        collectionLookup = scope.launch {
+                            val result = repository.searchCollections(target, libraryId = origin.libraryId, limit = 10)
+                            if (!isActive || navigation.current != origin || result.scope != repository.scope) return@launch
+                            val matched = (result as? MediaReadResult.Success)?.value?.items?.singleOrNull {
+                                it.ref.libraryId == origin.libraryId && it.name.equals(target, ignoreCase = true)
                             }
                             if (matched != null) {
+                                route.rememberCollection(matched)
                                 navigation = navigation.push(PhoneMediaDestination.Collection(matched.ref.libraryId, matched.ref.collectionId, matched.name))
                             } else {
-                                feedback.showSnackbar("未找到合集「$targetName」")
+                                feedback.showSnackbar(if (result is MediaReadResult.Failure) "合集加载失败，请重试" else "当前媒体库中没有唯一匹配的合集")
                             }
                         }
                     }
@@ -971,6 +968,7 @@ internal fun PhoneMediaRoute(
 
         AnimatedContent(
             targetState = overlay,
+            contentKey = { it?.identity() },
             transitionSpec = {
                 if (targetState != null && initialState == null) {
                     (fadeIn(tween(240)) + slideInHorizontally(tween(240)) { it / 12 }) togetherWith fadeOut(tween(180))
@@ -989,7 +987,6 @@ internal fun PhoneMediaRoute(
                 val editor = destination as? PhoneMediaDestination.Editor
                 val collection = destination as? PhoneMediaDestination.Collection
                 val personPage = destination as? PhoneMediaDestination.Person
-                CompositionLocalProvider(LocalFilewayPageActive provides active) {
                 FilewayPredictiveBackContainer(
                     active = active && route.sourceRef == null && !downloadDirectory && !downloadPlanVisible,
                     onBack = ::handleSubpageBack,
@@ -1120,7 +1117,6 @@ internal fun PhoneMediaRoute(
                         }
                     }
                 }
-            }
             }
         }
         route.sourceRef?.let { ref ->
@@ -1357,6 +1353,16 @@ private sealed interface MediaOverlay {
     data class Manager(val library: String?, val section: MediaLibraryManagerSection, val create: Boolean) : MediaOverlay
     data class Credits(val library: String, val item: String) : MediaOverlay
     data class Content(val destination: PhoneMediaDestination) : MediaOverlay
+}
+
+// A refreshed name or a different season is still the same saved page.
+private fun MediaOverlay.identity(): Any {
+    val target = (this as? MediaOverlay.Content)?.destination
+    return when (target) {
+        is PhoneMediaDestination.Collection -> Triple("collection", target.libraryId, target.collectionId)
+        is PhoneMediaDestination.Person -> Triple("person", target.libraryId, target.personId)
+        else -> this
+    }
 }
 
 private fun collectionPosterKey(ref: MediaCatalogCollectionRef) = "collection/${ref.libraryId}/${ref.collectionId}"

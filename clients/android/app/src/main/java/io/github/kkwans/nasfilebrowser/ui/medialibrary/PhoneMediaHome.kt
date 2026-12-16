@@ -276,6 +276,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val phoneTopBar: @Composable (Modifier) -> Unit = { barModifier ->
                 val isPhone = !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail
                 val showTopSourceCapsule = showSourceSwitcher && isPhone && (page == PhoneMediaPage.HOME || page == PhoneMediaPage.LIBRARIES)
+                val showSearchField = page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading) &&
+                    canvasWidth >= (if (showTopSourceCapsule) 408.dp else 356.dp) * density.fontScale.coerceAtLeast(1f)
                 val topBarModifier = when {
                     !isPhoneImmersive -> Modifier.fillMaxWidth().hazeBlur(HazeInput.Sources(homeHazeState), phoneBarStyle)
                     scrollCollapse > 0.08f -> Modifier.fillMaxWidth().hazeBlur(HazeInput.Sources(homeHazeState), phoneBarStyle)
@@ -301,7 +303,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 onSelect = onSelectSource,
                                 onDarkBackdrop = overDarkHero,
                             )
-                            if (page != PhoneMediaPage.HOME || !(state.canSearch || state.capabilitiesLoading)) {
+                            if (!showSearchField) {
                                 Spacer(Modifier.weight(1f))
                             }
                         } else {
@@ -311,7 +313,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     PhoneMediaPage.LIBRARIES -> "媒体库"
                                     PhoneMediaPage.CATEGORIES -> "分类"
                                 },
-                                Modifier.then(if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) Modifier else Modifier.weight(1f))
+                                Modifier.then(if (showSearchField) Modifier else Modifier.weight(1f))
                                     .semantics { heading() },
                                 style = PhoneMediaType.pageTitle,
                                 color = headerForeground,
@@ -319,7 +321,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (page == PhoneMediaPage.HOME && (state.canSearch || state.capabilitiesLoading)) {
+                        if (showSearchField) {
                             PhoneMediaGlassPill(
                                 onClick = if (state.canSearch) ({ onAction(PhoneMediaAction.Search) }) else null,
                                 onDarkBackdrop = overDarkHero,
@@ -443,7 +445,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
                     contentPadding = PaddingValues(start = horizontalInset, end = horizontalInset,
                         top = if (edgeToEdgeHero) 0.dp else topBarHeight + (if (page == PhoneMediaPage.HOME) 10.dp else 4.dp), bottom = 24.dp + navBottom),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (compactHero && page == PhoneMediaPage.HOME) 10.dp else 14.dp)) {
                     if (page != PhoneMediaPage.HOME) {
                         item(key = "browse-toolbar", span = { GridItemSpan(maxLineSpan) }) {
                             Column(Modifier.requiredWidth(canvasWidth)) {
@@ -495,9 +497,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                                     onAction = onAction,
                                                 )
                                                 state.featured.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("featured")) }) }
-                                                if (!edgeToEdgeHero && isLightTheme) {
-                                                    Spacer(Modifier.height(6.dp))
-                                                }
                                             }
                                         }
                                     }
@@ -781,7 +780,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
 
 @Composable private fun PhoneFeaturedSkeleton(heroHeight: androidx.compose.ui.unit.Dp = 210.dp, edgeToEdge: Boolean = false) {
     val shimmer = rememberMediaShimmerBrush()
-    val shape = RoundedCornerShape(if (edgeToEdge) 0.dp else 22.dp)
+    val shape = RoundedCornerShape(if (edgeToEdge) 0.dp else 18.dp)
     Box(Modifier.fillMaxWidth().height(heroHeight).clip(shape).background(shimmer)) {
         Column(
             Modifier.align(Alignment.BottomStart).padding(horizontal = if (edgeToEdge) 20.dp else 16.dp, vertical = 20.dp),
@@ -873,7 +872,7 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
             Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }, shape = heroShape,
                 border = if (edgeToEdge) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 colors = CardDefaults.cardColors(containerColor = deepCinemaBlue)) {
-                Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape)) {
+                Box(Modifier.fillMaxWidth().height(heroHeight).clip(heroShape).semantics { contentDescription = entry.title }) {
                     if (compact) {
                         val ground = lerp(deepCinemaBlue, blendedTone, 0.58f)
                         Box(Modifier.fillMaxSize().background(ground))

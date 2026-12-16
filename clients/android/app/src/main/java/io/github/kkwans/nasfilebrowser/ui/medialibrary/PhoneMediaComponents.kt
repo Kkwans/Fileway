@@ -143,7 +143,6 @@ internal fun EditorialArtworkPlaceholder(
     val idx = (title.hashCode() and 0x7FFFFFFF) % palettes.size
     val tone = palettes[idx]
     val ink = if (light) Color(0xFF242B38) else Color.White.copy(alpha = 0.90f)
-    val subInk = if (light) Color(0xFF535E72) else Color.White.copy(alpha = 0.60f)
 
     Box(
         modifier
@@ -303,8 +302,8 @@ internal fun EditorialArtworkPlaceholder(
     val shape = if (framed) RoundedCornerShape(PhoneMediaRadius.poster) else RectangleShape
     Box(modifier.clip(shape).then(if (scale == ContentScale.Fit && !framed) Modifier else Modifier.background(colors.surfaceContainerLow)),
         contentAlignment = alignment) {
-        if (!loaded) {
-            if (fallback != null && !isLoading) {
+        if (imageAlpha < 1f) {
+            if (fallback != null && !isLoading && !loaded) {
                 fallback()
             } else {
                 EditorialArtworkPlaceholder(
@@ -631,7 +630,7 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? {
         Text(
             item.title,
             Modifier.padding(top = 6.dp).fillMaxWidth(),
-            style = PhoneMediaType.action,
+            style = PhoneMediaType.action.copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
