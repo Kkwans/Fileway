@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -109,10 +110,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             Box(Modifier.matchParentSize().background(canvas))
             val split = false
             val workWidth = maxWidth
+            val heroArt = state.backdrop ?: state.poster
+            var heroUnavailable by remember(state.scopeKey, state.id, heroArt?.catalog?.assetId,
+                heroArt?.catalog?.revision, heroArt?.endpoint, heroArt?.request) { mutableStateOf(false) }
             val heroHeight = if (isTabletCinematic) {
                 if (maxWidth >= 840.dp && maxWidth > maxHeight) (maxHeight * .65f).coerceIn(380.dp, 620.dp)
                 else (maxHeight * 0.56f).coerceIn(360.dp, 500.dp)
-            } else if (state.backdrop != null) {
+            } else if (heroUnavailable) 180.dp
+            else if (state.backdrop != null) {
                 (maxHeight * 0.48f).coerceIn(300.dp, 440.dp)
             } else if (state.poster != null) 300.dp else 180.dp
             val activeWorkScroll = listState
@@ -188,6 +193,8 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                             onFullTitle = { fullTitle = !fullTitle },
                             tabletCard = false,
                             tone = animatedDetailTone,
+                            heroUnavailable = heroUnavailable,
+                            onHeroUnavailable = { heroUnavailable = true },
                             onArtworkBitmap = { bmp ->
                                 if (detailHeroTone == null) {
                                     detailToneScope.launch {
@@ -554,7 +561,7 @@ private fun DetailContentSkeleton(
             .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(Modifier.fillMaxWidth().height(heroHeight).background(shimmer)) {
+        Box(Modifier.fillMaxWidth().height(heroHeight)) {
             Column(
                 modifier = Modifier
                     .align(if (isTabletCinematic) Alignment.BottomStart else Alignment.BottomCenter)
@@ -729,6 +736,47 @@ internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.
 }
 
 @Composable
+private fun DetailTitle(
+    state: PhoneMediaDetailState,
+    imageLoader: ImageLoader,
+    color: Color,
+    logoSize: Modifier,
+    fullTitle: Boolean = false,
+    onFullTitle: (() -> Unit)? = null,
+    startAligned: Boolean = false,
+) {
+    val art = state.titleArtwork
+    val alignment = if (startAligned) Alignment.CenterStart else Alignment.Center
+    var ready by remember(state.scopeKey, state.id, art, imageLoader) { mutableStateOf(false) }
+    var overflows by remember(state.title) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth(), contentAlignment = alignment) {
+        if (art == null || !ready) {
+            Text(
+                state.title,
+                style = if (startAligned) phoneMediaTextStyle(34, 42, FontWeight.Bold) else PhoneDetailType.title,
+                color = color, maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                textAlign = if (startAligned) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.semantics { heading() }.then(if (onFullTitle != null && (overflows || fullTitle))
+                    Modifier.clickable(onClickLabel = if (fullTitle) "收起片名" else "展开片名", onClick = onFullTitle) else Modifier),
+                onTextLayout = { if (!fullTitle) overflows = it.hasVisualOverflow },
+            )
+        }
+        if (art != null) {
+            // Pending and failed requests take no layout space. Only a decoded
+            // title image may replace the readable, accessible text heading.
+            MediaImage(
+                art, imageLoader,
+                if (ready) logoSize.semantics { heading() } else Modifier.matchParentSize().alpha(0f),
+                description = state.title.takeIf { ready },
+                framed = false, showPlaceholder = false,
+                scale = androidx.compose.ui.layout.ContentScale.Fit, alignment = alignment,
+                onLoadedChange = { ready = it },
+            )
+        }
+    }
+}
+
+@Composable
 private fun TabletCinematicDetailHero(
     state: PhoneMediaDetailState,
     imageLoader: ImageLoader,
@@ -743,18 +791,17 @@ private fun TabletCinematicDetailHero(
     val heroArt = state.backdrop ?: state.poster
     Box(Modifier.fillMaxWidth().height(heroHeight)) {
         val heroGuard = if (canvas.luminance() > 0.5f) Color(0xFF0E1117) else canvas
+        Box(Modifier.fillMaxSize().background(heroGuard))
         if (heroArt != null) {
             MediaImage(
                 heroArt,
                 imageLoader,
                 Modifier.fillMaxSize(),
-                framed = false,
+                framed = false, showPlaceholder = false,
                 alignment = BiasAlignment(0f, -0.20f),
                 maxDecodePx = 1440,
                 onBitmapLoaded = onArtworkBitmap,
             )
-        } else {
-            Box(Modifier.fillMaxSize().background(heroGuard))
         }
         // Left-to-right atmospheric readability scrim (NetEase Filmly / Apple TV style)
         Box(
@@ -794,35 +841,8 @@ private fun TabletCinematicDetailHero(
                 .padding(start = inset, end = inset, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.titleArtwork != null) {
-                MediaImage(
-                    state.titleArtwork,
-                    imageLoader,
-                    Modifier.fillMaxWidth().widthIn(max = 360.dp).height(84.dp),
-                    description = state.title,
-                    framed = false,
-                    scale = androidx.compose.ui.layout.ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    fallback = {
-                        Text(
-                            state.title,
-                            style = phoneMediaTextStyle(34, 42, FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-            } else {
-                Text(
-                    text = state.title,
-                    style = phoneMediaTextStyle(34, 42, FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() },
-                )
-            }
+            DetailTitle(state, imageLoader, Color.White,
+                Modifier.widthIn(max = 360.dp).fillMaxWidth().height(84.dp), startAligned = true)
             state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
                 Text(
                     text = it,
@@ -1041,6 +1061,8 @@ private fun DetailHero(
     onFullTitle: () -> Unit,
     tabletCard: Boolean = false,
     tone: Color = PhoneMediaInk.defaultHeroTone,
+    heroUnavailable: Boolean,
+    onHeroUnavailable: () -> Unit,
     onArtworkBitmap: (android.graphics.Bitmap) -> Unit = {},
 ) {
     val canvas = MaterialTheme.colorScheme.background
@@ -1052,34 +1074,18 @@ private fun DetailHero(
         ) {
             val showcaseArt = state.poster ?: state.backdrop
             val isPoster = state.poster != null
-            Surface(
-                modifier = if (isPoster) Modifier.width(196.dp).aspectRatio(2f / 3f) else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            ) {
-                MediaImage(showcaseArt, imageLoader, Modifier.fillMaxSize(), framed = false, onBitmapLoaded = onArtworkBitmap)
+            if (showcaseArt != null) {
+                val size = if (isPoster) Modifier.width(196.dp).aspectRatio(2f / 3f) else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                MediaImage(showcaseArt, imageLoader, size.clip(RoundedCornerShape(16.dp)),
+                    framed = false, showPlaceholder = false, onBitmapLoaded = onArtworkBitmap)
             }
             Column(
                 Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (state.titleArtwork != null) {
-                    MediaImage(state.titleArtwork, imageLoader, Modifier.fillMaxWidth(.72f).height(64.dp),
-                        description = state.title, framed = false, scale = androidx.compose.ui.layout.ContentScale.Fit,
-                        fallback = { Text(state.title, style = PhoneDetailType.title, textAlign = androidx.compose.ui.text.style.TextAlign.Center) })
-                } else {
-                    Text(
-                        state.title,
-                        style = PhoneDetailType.title,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = if (fullTitle) Int.MAX_VALUE else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.semantics { heading() }.clickable { onFullTitle() },
-                    )
-                }
+                DetailTitle(state, imageLoader, MaterialTheme.colorScheme.onBackground,
+                    Modifier.fillMaxWidth(.72f).height(64.dp), fullTitle, onFullTitle)
                 state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
                     Text(it, style = PhoneDetailType.metadata, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
@@ -1093,14 +1099,15 @@ private fun DetailHero(
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(heroHeight)) {
-            if (state.backdrop != null) {
+            if (!heroUnavailable && state.backdrop != null) {
                 MediaImage(
                     state.backdrop,
                     imageLoader,
                     Modifier.fillMaxSize(),
-                    framed = false,
+                    framed = false, showPlaceholder = false,
                     alignment = BiasAlignment(0f, -0.20f),
                     maxDecodePx = 1440,
+                    onUnavailable = onHeroUnavailable,
                     onBitmapLoaded = onArtworkBitmap,
                 )
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
@@ -1115,37 +1122,24 @@ private fun DetailHero(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(38.dp)
                         .background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to canvas.copy(alpha = 0.52f), 1f to canvas))
                 )
-            } else if (state.poster != null) {
+            } else if (!heroUnavailable && state.poster != null) {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0.0f to tone.copy(alpha = 0.55f),
                     0.65f to tone.copy(alpha = 0.18f),
                     1.0f to canvas,
                 )))
-                Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 68.dp).width(114.dp).aspectRatio(2f / 3f),
-                    shape = RoundedCornerShape(PhoneMediaRadius.card),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)),
-                ) {
-                    MediaImage(state.poster, imageLoader, Modifier.fillMaxSize(), framed = false, maxDecodePx = 540, onBitmapLoaded = onArtworkBitmap)
-                }
+                MediaImage(state.poster, imageLoader,
+                    Modifier.align(Alignment.TopCenter).padding(top = 68.dp).width(114.dp).aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(PhoneMediaRadius.card)),
+                    framed = false, showPlaceholder = false, maxDecodePx = 540,
+                    onUnavailable = onHeroUnavailable, onBitmapLoaded = onArtworkBitmap)
             }
             val titleColor = if (state.backdrop != null) Color.White else MaterialTheme.colorScheme.onBackground
             val subtitleColor = if (state.backdrop != null) Color.White.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = inset, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                var overflows by remember(state.title) { mutableStateOf(false) }
-                if (state.titleArtwork != null) MediaImage(state.titleArtwork, imageLoader,
-                    Modifier.fillMaxWidth(if (state.isSeries) .4f else .68f).height(96.dp),
-                    description = state.title, framed = false, scale = androidx.compose.ui.layout.ContentScale.Fit,
-                    fallback = { Text(state.title, style = PhoneDetailType.title, color = titleColor, modifier = Modifier.semantics { heading() }) })
-                else {
-                    Text(state.title, style = PhoneDetailType.title, color = titleColor,
-                        maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.semantics { heading() }.then(if (overflows || fullTitle)
-                            Modifier.clickable(onClickLabel = if (fullTitle) "收起片名" else "展开片名", onClick = onFullTitle) else Modifier),
-                        onTextLayout = { if (!fullTitle) overflows = it.hasVisualOverflow })
-                }
+                DetailTitle(state, imageLoader, titleColor,
+                    Modifier.fillMaxWidth(.72f).height(82.dp), fullTitle, onFullTitle)
                 state.originalTitle?.takeIf { state.titleArtwork == null && it.isNotBlank() && it != state.title }?.let {
                     Text(it, style = PhoneDetailType.metadata, color = subtitleColor)
                 }
@@ -1268,7 +1262,7 @@ private fun DetailMoreMenu(state: PhoneMediaDetailState, menu: Boolean, onMenu: 
         if (menu) io.github.kkwans.nasfilebrowser.ui.FileOperationSheet("更多操作", { onMenu(false) }) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MediaImage(state.poster, imageLoader, Modifier.width(48.dp).aspectRatio(2f / 3f))
+                    MediaImage(state.poster, imageLoader, Modifier.width(48.dp).aspectRatio(2f / 3f), showPlaceholder = false)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(state.title, style = PhoneMediaType.itemTitle)
                         if (state.metadata.isNotBlank()) Text(state.metadata, style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)

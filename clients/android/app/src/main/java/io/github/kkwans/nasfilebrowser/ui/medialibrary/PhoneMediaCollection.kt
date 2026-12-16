@@ -337,8 +337,7 @@ internal fun PhoneMediaCollectionWorks(
                                     Modifier.fillMaxSize(),
                                     framed = false,
                                     alignment = BiasAlignment(0f, -0.35f),
-                                    placeholderTitle = name,
-                                    placeholderStyle = EditorialArtworkStyle.LANDSCAPE,
+                                    showPlaceholder = false,
                                     onBitmapLoaded = { bmp ->
                                         if (heroTone == null) {
                                             toneScope.launch {
@@ -348,12 +347,6 @@ internal fun PhoneMediaCollectionWorks(
                                             }
                                         }
                                     },
-                                )
-                            } else {
-                                EditorialArtworkPlaceholder(
-                                    title = name,
-                                    style = EditorialArtworkStyle.LANDSCAPE,
-                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                             Box(

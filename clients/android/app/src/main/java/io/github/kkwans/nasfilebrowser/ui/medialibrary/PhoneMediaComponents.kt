@@ -207,11 +207,14 @@ internal fun EditorialArtworkPlaceholder(
     placeholderStyle: EditorialArtworkStyle = if (person) EditorialArtworkStyle.AVATAR else EditorialArtworkStyle.POSTER,
     onLoadedChange: ((Boolean) -> Unit)? = null,
     fallback: (@Composable () -> Unit)? = null,
+    showPlaceholder: Boolean = true,
+    onUnavailable: (() -> Unit)? = null,
     onBitmapLoaded: ((android.graphics.Bitmap) -> Unit)? = null) {
     val binding = LocalMediaArtworkBinding.current
     val context = LocalContext.current
     val currentOnBitmap by rememberUpdatedState(onBitmapLoaded)
     val currentOnLoadedChange by rememberUpdatedState(onLoadedChange)
+    val currentOnUnavailable by rememberUpdatedState(onUnavailable)
     val needSoftwareBitmap = onBitmapLoaded != null
     val resolvedEndpoint = remember(artwork?.catalog, artwork?.endpoint, binding) {
         val owner = binding ?: return@remember null
@@ -225,8 +228,11 @@ internal fun EditorialArtworkPlaceholder(
     val memoryKey = remember(baseDiskKey, needSoftwareBitmap) {
         baseDiskKey?.let { if (needSoftwareBitmap) "$it|sw" else it }
     }
-    val memoryCachedRequest = remember(memoryKey, loader, needSoftwareBitmap, artwork?.request, maxDecodePx) {
-        if (artwork?.request != null || memoryKey == null) return@remember null
+    // A larger decode or an eviction between lookup and draw can turn a
+    // memory hit into a miss. Retry the real source once, never the key string.
+    var memoryMiss by remember(memoryKey, loader, maxDecodePx) { mutableStateOf(false) }
+    val memoryCachedRequest = remember(memoryKey, loader, needSoftwareBitmap, artwork?.request, maxDecodePx, memoryMiss) {
+        if (memoryMiss || artwork?.request != null || memoryKey == null) return@remember null
         if (loader.memoryCache?.get(MemoryCache.Key(memoryKey)) != null) {
             ImageRequest.Builder(context).data(memoryKey)
                 .memoryCacheKey(memoryKey)
@@ -240,8 +246,10 @@ internal fun EditorialArtworkPlaceholder(
         } else null
     }
     var leasedRequest by remember(baseDiskKey, memoryKey, binding, needSoftwareBitmap, maxDecodePx) { mutableStateOf<ImageRequest?>(null) }
-    var leaseFailed by remember(baseDiskKey, binding) { mutableStateOf(false) }
-    LaunchedEffect(baseDiskKey, memoryKey, resolvedEndpoint, binding, needSoftwareBitmap, memoryCachedRequest, maxDecodePx) {
+    var leaseFailed by remember(baseDiskKey, binding, maxDecodePx) { mutableStateOf(false) }
+    var diskMiss by remember(baseDiskKey, binding, maxDecodePx) { mutableStateOf(false) }
+    var fromDisk by remember(baseDiskKey, binding, maxDecodePx) { mutableStateOf(false) }
+    LaunchedEffect(baseDiskKey, memoryKey, resolvedEndpoint, binding, needSoftwareBitmap, memoryCachedRequest, maxDecodePx, diskMiss) {
         if (artwork?.request != null || memoryCachedRequest != null) return@LaunchedEffect
         val owner = binding ?: return@LaunchedEffect
         val endpoint = resolvedEndpoint ?: return@LaunchedEffect
@@ -250,7 +258,10 @@ internal fun EditorialArtworkPlaceholder(
         var lease: PreviewLease? = null
         var snapshot: DiskCache.Snapshot? = null
         try {
-            snapshot = withContext(Dispatchers.IO) { runCatching { loader.diskCache?.openSnapshot(diskKey) }.getOrNull() }
+            snapshot = if (diskMiss) null else withContext(Dispatchers.IO) {
+                runCatching { loader.diskCache?.openSnapshot(diskKey) }.getOrNull()
+            }
+            fromDisk = snapshot != null
             if (snapshot != null) {
                 leasedRequest = ImageRequest.Builder(context).data(snapshot.data.toFile())
                     .memoryCacheKey(memKey)
@@ -268,7 +279,7 @@ internal fun EditorialArtworkPlaceholder(
                 .memoryCacheKey(memKey)
                 .diskCacheKey(diskKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(if (diskMiss) CachePolicy.WRITE_ONLY else CachePolicy.ENABLED)
                 .size(maxDecodePx, maxDecodePx)
                 .precision(Precision.INEXACT)
                 .crossfade(260)
@@ -292,6 +303,9 @@ internal fun EditorialArtworkPlaceholder(
     var loaded by remember(request) { mutableStateOf(false) }
     var failed by remember(request) { mutableStateOf(false) }
     LaunchedEffect(loaded) { currentOnLoadedChange?.invoke(loaded) }
+    LaunchedEffect(failed, leaseFailed) {
+        if (failed || leaseFailed) currentOnUnavailable?.invoke()
+    }
     val isLoading = !loaded && !failed && !leaseFailed && (request != null || (binding != null && resolvedEndpoint != null))
     val imageAlpha by animateFloatAsState(
         targetValue = if (loaded) 1f else 0f,
@@ -300,20 +314,17 @@ internal fun EditorialArtworkPlaceholder(
     )
     val colors = MaterialTheme.colorScheme
     val shape = if (framed) RoundedCornerShape(PhoneMediaRadius.poster) else RectangleShape
-    Box(modifier.clip(shape).then(if (scale == ContentScale.Fit && !framed) Modifier else Modifier.background(colors.surfaceContainerLow)),
+    Box(modifier.clip(shape).then(if (!showPlaceholder || scale == ContentScale.Fit && !framed) Modifier else Modifier.background(colors.surfaceContainerLow)),
         contentAlignment = alignment) {
-        if (imageAlpha < 1f) {
-            if (fallback != null && !isLoading && !loaded) {
-                fallback()
-            } else {
-                EditorialArtworkPlaceholder(
-                    title = placeholderTitle.orEmpty(),
-                    subtitle = placeholderSubtitle.orEmpty(),
-                    style = placeholderStyle,
-                    shimmer = isLoading,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        if (showPlaceholder && imageAlpha < 1f) {
+            if (fallback != null && !isLoading && !loaded) fallback()
+            else EditorialArtworkPlaceholder(
+                title = placeholderTitle.orEmpty(),
+                subtitle = placeholderSubtitle.orEmpty(),
+                style = placeholderStyle,
+                shimmer = isLoading,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         request?.let {
             AsyncImage(model = request, imageLoader = loader, contentDescription = description,
@@ -323,7 +334,14 @@ internal fun EditorialArtworkPlaceholder(
                     currentOnBitmap?.let { callback ->
                         (state.result.image as? BitmapImage)?.bitmap?.let(callback)
                     }
-                }, onError = { loaded = false; failed = true })
+                }, onError = {
+                    loaded = false
+                    when {
+                        memoryCachedRequest != null -> memoryMiss = true
+                        fromDisk && !diskMiss -> diskMiss = true
+                        else -> failed = true
+                    }
+                })
         }
     }
 }
