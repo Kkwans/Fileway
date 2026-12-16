@@ -617,7 +617,7 @@ public sealed class ImageWindow : Window, IAsyncDisposable
                 _ = new RecentOpenRecording(_recentAccess, resource, generation).ConfirmOpenedAsync(generation, token);
             StartPrefetch(index);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || _closed || generation != _generation) { }
         catch (Exception exception)
         {
             if (_closed || generation != _generation || token.IsCancellationRequested) return;
@@ -633,9 +633,16 @@ public sealed class ImageWindow : Window, IAsyncDisposable
             SetImageDetails(index, "");
             UpdateZoomLabel();
             // A decode failure is about this file, not the connection; blaming the server sends the user away.
-            var detail = exception is FilewayException or System.Threading.Tasks.TaskCanceledException
-                ? MainPage.ErrorMessage(exception)
-                : "文件内容无法解码，可能已损坏，或不是受支持的图片格式。";
+            var detail = exception switch
+            {
+                FilewayException { Error.Code: ErrorCode.ResponseTooLarge } size =>
+                    size.Error.Message + " 可返回文件列表下载原图后查看。",
+                FilewayException { Error.Code: ErrorCode.PermissionDenied } => "当前账号无权读取原图，请核对下载权限。",
+                FilewayException => MainPage.ErrorMessage(exception),
+                OperationCanceledException or TimeoutException => "读取图片未完成，请重试或切换到其他图片。",
+                System.Net.Http.HttpRequestException or UnauthorizedAccessException => MainPage.ErrorMessage(exception),
+                _ => "文件内容无法解码，可能已损坏，或不是受支持的图片格式。",
+            };
             _viewer.ShowError("图片打不开", detail);
         }
         finally

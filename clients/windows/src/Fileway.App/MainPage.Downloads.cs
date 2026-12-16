@@ -598,7 +598,7 @@ public sealed partial class MainPage
         if (!canRetry) view.RetryPreview = null;
         var reviewingRetry = view.RetryPreview is not null;
         view.Name.Text = DownloadPolicy.DestinationName(item) ?? item.Name;
-        view.Destination.Text = (reviewingRetry ? "原保存位置：" : "保存到：") + item.DestinationDisplayPath;
+        view.Destination.Text = (reviewingRetry ? "原保存位置：" : "保存到：") + item.DestinationDisplayPath + "\n本机副本，修改不会自动上传。";
         view.RetryReview.Visibility = reviewingRetry ? Visibility.Visible : Visibility.Collapsed;
         view.RetryDestination.Text = view.RetryPreview?.DestinationDisplayPath ?? string.Empty;
         view.ProgressCard.Visibility = reviewingRetry ? Visibility.Collapsed : Visibility.Visible;

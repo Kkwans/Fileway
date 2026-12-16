@@ -58,12 +58,12 @@ public sealed partial class MainPage
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(new TextBlock
             {
-                Text = $"先下载并保留本地副本，再用 {applicationName} 打开。",
+                Text = $"先下载并保留本机副本，再用 {applicationName} 打开。对本机副本的修改不会自动上传。",
                 TextWrapping = TextWrapping.Wrap,
             });
             content.Children.Add(new TextBlock
             {
-                Text = preview.DestinationDisplayPath,
+                Text = $"源文件  {preview.Source.DisplayPath}\n本机副本  {preview.DestinationDisplayPath}",
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
                 Style = (Style)Application.Current.Resources["FwCaptionTextStyle"],
@@ -122,20 +122,26 @@ public sealed partial class MainPage
             if (!CanOpen()) return;
             if (!verified)
             {
-                SetNotice("本地文件校验未通过", string.Empty, InfoBarSeverity.Warning);
+                SetNotice("本机副本校验未通过", "未交给外部应用，请在传输中心核对文件。", InfoBarSeverity.Warning);
                 return;
             }
             if (applicationPath is not null && !IsAvailableApplication(applicationPath))
             {
-                SetNotice("指定应用不可用，本地副本已保存", string.Empty, InfoBarSeverity.Warning);
+                SetNotice("指定应用不可用，本机副本已保存", "可从传输中心查看保存位置。", InfoBarSeverity.Warning);
                 return;
             }
-            var opened = applicationPath is not null
-                ? LaunchSelectedApplication(applicationPath, result.DestinationDisplayPath)
-                : await LaunchDefaultApplicationAsync(result.DestinationDisplayPath, CanOpen);
+            bool opened;
+            try
+            {
+                opened = applicationPath is not null
+                    ? LaunchSelectedApplication(applicationPath, result.DestinationDisplayPath)
+                    : await LaunchDefaultApplicationAsync(result.DestinationDisplayPath, CanOpen);
+            }
+            catch (Exception) { opened = false; }
             if (!CanOpen()) return;
             var title = !opened ? "应用未能打开文件" : applicationPath is not null ? "已交给指定应用" : "已交给系统应用";
-            SetNotice(title, string.Empty, opened ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            SetNotice(title, opened ? "正在使用本机副本，修改不会自动上传。" : "下载已完成，可从传输中心查看本机副本的位置。",
+                opened ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         }
         finally { _pendingExternalDownloadOpens.Remove(task); }
     }
@@ -160,7 +166,7 @@ public sealed partial class MainPage
         var panel = new StackPanel { Spacing = 8, MinWidth = 344, MaxWidth = 440 };
         panel.Children.Add(new TextBlock
         {
-            Text = "使用外部应用时，先确认下载位置，再打开本地副本。",
+            Text = "使用外部应用时，先确认下载位置，再打开本机副本。修改不会自动上传。",
             TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["FwCaptionTextStyle"],
         });
         var choices = new List<(OpenWithCategory Category, ChoiceBox Box)>();

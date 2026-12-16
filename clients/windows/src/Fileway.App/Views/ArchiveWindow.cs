@@ -71,6 +71,11 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
     private readonly StackPanel _empty;
     private readonly TextBlock _emptyTitle;
     private readonly TextBlock _emptyDescription;
+    private readonly Button _reload = new()
+    {
+        Content = "重新读取", Style = SurfaceGeometry.Style("FwSecondaryButtonStyle"),
+        HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed,
+    };
     private readonly Grid _root;
     private readonly Grid _windowRoot;
     private readonly KeyboardAccelerator _selectAll;
@@ -93,6 +98,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
     private bool _busy;
     private bool _confirming;
     private bool _compactColumns;
+    private long _previewGeneration;
     private ElementTheme _theme = ElementTheme.Default;
 
     public ArchiveWindow(IArchiveBrowseService service, ILocalStorageSettingsService settings, RemoteResourceRef archive)
@@ -194,6 +200,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         {
             Text = "压缩包里没有可显示的文件。",
             FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
             LineHeight = 20,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -226,6 +233,10 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         });
         emptyPanel.Children.Add(_emptyTitle);
         emptyPanel.Children.Add(_emptyDescription);
+        AutomationProperties.SetAutomationId(_reload, "RetryArchiveLoad");
+        ToolTipService.SetToolTip(_reload, "重新读取压缩包目录，不会执行解压");
+        _reload.Click += async (_, _) => { if (!_closed && !_progress.IsActive && _session is null) await LoadAsync(); };
+        emptyPanel.Children.Add(_reload);
         _empty = emptyPanel;
         _list.VerticalAlignment = VerticalAlignment.Top;
         var listHost = new Grid { Margin = new Thickness(ContentInset, 0, ContentInset, 0) };
@@ -430,6 +441,9 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
 
     private async Task LoadAsync()
     {
+        _reload.Visibility = _empty.Visibility = Visibility.Collapsed;
+        _empty.IsHitTestVisible = false;
+        UpdateCommands();
         _progress.IsActive = true;
         _progress.Visibility = Visibility.Visible;
         _summary.Text = "正在读取压缩包…";
@@ -440,24 +454,42 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
             _session = session;
             NavigateTo("");
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (_closed || _lifetime.IsCancellationRequested) { }
         catch (Exception error)
         {
             if (_closed) return;
             _summary.Text = "压缩包未打开";
             _listHeader.Visibility = Visibility.Collapsed;
-            ShowBanner(error is FilewayException fileway ? fileway.Error.Message : "压缩包未能打开，请检查连接后重试。", error: true);
+            bool retry = _session is null && error is (FilewayException { Error.Code: ErrorCode.NetworkUnavailable or
+                ErrorCode.Timeout or ErrorCode.Busy or ErrorCode.Canceled } or TimeoutException or OperationCanceledException or System.Net.Http.HttpRequestException);
+            _emptyTitle.Text = "未能读取压缩包";
+            _emptyDescription.Text = error switch
+            {
+                FilewayException { Error.Code: ErrorCode.PermissionDenied } => "当前账号无权读取此压缩包，请核对下载权限。",
+                FilewayException { Error.Code: ErrorCode.ProtocolMismatch } invalid => invalid.Error.Message + " 可下载后使用其他应用检查。",
+                FilewayException known => known.Error.Message,
+                _ when retry => "读取未完成，请检查连接后重试。",
+                _ => "无法浏览此文件，请下载后使用支持该格式的应用打开。",
+            };
+            _reload.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+            _empty.IsHitTestVisible = retry;
+            _empty.Visibility = Visibility.Visible;
         }
         finally
         {
-            _progress.IsActive = false;
-            _progress.Visibility = Visibility.Collapsed;
+            if (!_closed)
+            {
+                _progress.IsActive = false;
+                _progress.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
     private void NavigateTo(string prefix)
     {
         if (_closed || _busy || _confirming || _session is not { } session) return;
+        ++_previewGeneration;
+        _banner.Visibility = Visibility.Collapsed;
         _prefix = prefix;
         _rows.Clear();
         _list.Items.Clear();
@@ -768,7 +800,9 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
     private async Task PreviewAsync(ArchiveRow row)
     {
         if (_session is not { } session || _busy || _confirming || _closed) return;
-        var prefix = _prefix;
+        var generation = ++_previewGeneration;
+        bool Current() => !_closed && !_busy && !_confirming && generation == _previewGeneration;
+        _banner.Visibility = Visibility.Collapsed;
         var extension = Path.GetExtension(row.Name).ToLowerInvariant();
         try
         {
@@ -780,7 +814,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
                     return;
                 }
                 var bytes = await session.ReadEntryAsync(row.Entry.Index, 4L * 1024 * 1024, _lifetime.Token);
-                if (_closed || _busy || _confirming || _prefix != prefix) return;
+                if (!Current()) return;
                 var (text, encoding) = FilewayClientServices.DecodeText(bytes.Bytes);
                 var resource = PreviewResource(row);
                 var content = new TextContent(resource, bytes.Bytes.LongLength, text, encoding);
@@ -798,7 +832,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
                     return;
                 }
                 var bytes = await session.ReadEntryAsync(row.Entry.Index, 32L * 1024 * 1024, _lifetime.Token);
-                if (_closed || _busy || _confirming || _prefix != prefix) return;
+                if (!Current()) return;
                 var resource = PreviewResource(row);
                 var window = new ImageWindow(new ArchiveImageContentService(bytes.Bytes), resource);
                 TrackPreview(window);
@@ -808,10 +842,10 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
             }
             ShowBanner("该类型暂不支持预览，可解压后打开。", error: false);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (_closed || _lifetime.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (_closed || _busy || _confirming || _prefix != prefix) return;
+            if (!Current()) return;
             ShowBanner(error is FilewayException fileway ? fileway.Error.Message : "预览未能打开，请重试。", error: true);
         }
     }
@@ -934,6 +968,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         }
 
         var observed = new List<ArchiveExtractItem>();
+        ++_previewGeneration;
         string? extractTarget = null;
         bool reporting = false;
         _confirming = true;

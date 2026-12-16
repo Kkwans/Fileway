@@ -72,6 +72,7 @@ public sealed class PdfWindow : Window, IAsyncDisposable
     private bool _started;
     private bool _closed;
     private bool _rendering;
+    private bool _retryLoad;
     private bool _updatingZoom;
     private bool _zoomQueued;
     private bool _resetScrollPending;
@@ -95,7 +96,12 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         AutomationProperties.SetAutomationId(_pageLabel, "PdfPageLabel");
         AutomationProperties.SetAutomationId(_notice, "PdfNotice");
         AutomationProperties.SetAutomationId(_retry, "PdfRetryRender");
-        _retry.Click += (_, _) => { if (_failedIndex is { } index) StartRender(index); };
+        _retry.Click += (_, _) =>
+        {
+            if (_closed || !_work.IsCompleted) return;
+            if (_failedIndex is { } index) StartRender(index);
+            else if (_retryLoad) _work = LoadAsync();
+        };
         _notice.ActionButton = _retry;
         FloatingNotice.Attach(_notice, automatic: false);
 
@@ -365,6 +371,8 @@ public sealed class PdfWindow : Window, IAsyncDisposable
     {
         MemoryStream? bytes = null;
         IRandomAccessStream? stream = null;
+        _retryLoad = false;
+        HideNotice();
         SetProgress(true);
         try
         {
@@ -376,7 +384,7 @@ public sealed class PdfWindow : Window, IAsyncDisposable
             if (_closed) return;
             if (document.IsPasswordProtected)
             {
-                ShowNotice("此 PDF 受密码保护，暂不支持在预览中打开。", InfoBarSeverity.Informational);
+                ShowNotice("此 PDF 受密码保护，请下载后使用支持密码的应用打开。", InfoBarSeverity.Informational);
                 return;
             }
             if (document.PageCount is 0)
@@ -397,17 +405,27 @@ public sealed class PdfWindow : Window, IAsyncDisposable
             stream = null;
             await RenderAsync(document, 0);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (_closed || _lifetime.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (!_closed)
-                ShowNotice(error is FilewayException fileway ? fileway.Error.Message : "PDF 未能打开，文件可能损坏或格式不受支持。", InfoBarSeverity.Error);
+            if (_closed) return;
+            _retryLoad = error is FilewayException { Error.Code: ErrorCode.NetworkUnavailable or ErrorCode.Timeout or
+                ErrorCode.Busy or ErrorCode.Canceled } or TimeoutException or OperationCanceledException or System.Net.Http.HttpRequestException;
+            var message = error switch
+            {
+                FilewayException { Error.Code: ErrorCode.ResponseTooLarge } size => size.Error.Message + " 请下载后查看。",
+                FilewayException { Error.Code: ErrorCode.PermissionDenied } => "当前账号无权读取此 PDF，请核对下载权限。",
+                FilewayException known => known.Error.Message,
+                _ when _retryLoad => "读取 PDF 未完成，请检查连接后重试。",
+                _ => "无法打开此 PDF，可能受密码保护、文件损坏或格式不受支持。请下载后使用其他应用查看。",
+            };
+            ShowNotice(message, InfoBarSeverity.Error);
         }
         finally
         {
             stream?.Dispose();
             bytes?.Dispose();
-            if (!_closed) SetProgress(false);
+            if (!_closed) { SetProgress(false); UpdateCommands(); }
         }
     }
 
@@ -471,7 +489,8 @@ public sealed class PdfWindow : Window, IAsyncDisposable
     {
         _notice.Severity = severity;
         _notice.Message = message;
-        _retry.Visibility = _failedIndex is null ? Visibility.Collapsed : Visibility.Visible;
+        _retry.Visibility = _failedIndex is not null || _retryLoad ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(_retry, _retryLoad ? "重新读取 PDF" : "重新渲染此页");
         _notice.Visibility = Visibility.Visible;
         _notice.IsOpen = true;
     }
@@ -494,7 +513,7 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         _previous.IsEnabled = ready && _visibleIndex > 0;
         _next.IsEnabled = ready && _document is { } document && _visibleIndex + 1 < document.PageCount;
         _fit.IsEnabled = _actual.IsEnabled = ready;
-        _retry.IsEnabled = !_rendering && _failedIndex.HasValue;
+        _retry.IsEnabled = !_rendering && (_failedIndex.HasValue || _retryLoad);
         SetZoomMode(_zoom);
     }
 }
