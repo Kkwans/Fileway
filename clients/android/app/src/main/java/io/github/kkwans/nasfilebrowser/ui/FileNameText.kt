@@ -23,16 +23,30 @@ import androidx.compose.ui.unit.Constraints
     maxLines: Int, centered: Boolean, modifier: Modifier = Modifier, minLines: Int = 1) {
     val nameStyle = style.copy(lineBreak = LineBreak.Paragraph)
     val alignment = if (centered) TextAlign.Center else TextAlign.Start
-    if (maxLines == Int.MAX_VALUE) {
-        // A waterfall caption takes its full natural height, including the extension.
-        Text(name, modifier.fillMaxWidth(), style = nameStyle, color = color,
-            minLines = minLines, softWrap = true, overflow = TextOverflow.Clip, textAlign = alignment)
-        return
-    }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
+        if (maxLines == Int.MAX_VALUE) {
+            val display = remember(name, width, nameStyle, measurer, density.density, density.fontScale) {
+                val dot = name.lastIndexOf('.')
+                if (dot <= 0 || name.length - dot !in 2..13) name else {
+                    val layout = measurer.measure(name, style = nameStyle, constraints = Constraints(maxWidth = width))
+                    if (layout.lineCount < 2) name else {
+                        val before = layout.getLineStart(layout.lineCount - 2)
+                        val last = layout.getLineStart(layout.lineCount - 1)
+                        val split = extensionOrphanBreak(name.substring(before), last - before) { part ->
+                            measurer.measure(part, style = nameStyle, softWrap = false).size.width <= width
+                        }
+                        if (split == null) name else name.substring(0, before + split) + "\n" + name.substring(before + split)
+                    }
+                }
+            }
+            Text(display, Modifier.fillMaxWidth().clearAndSetSemantics { text = AnnotatedString(name) },
+                style = nameStyle, color = color, minLines = minLines, softWrap = true,
+                overflow = TextOverflow.Clip, textAlign = alignment)
+            return@BoxWithConstraints
+        }
         val measured = measurer.measure(name, style = nameStyle, constraints = Constraints(maxWidth = width),
             maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         val split = if (maxLines == 2 && measured.lineCount == 2 && !measured.isLineEllipsized(1)) {

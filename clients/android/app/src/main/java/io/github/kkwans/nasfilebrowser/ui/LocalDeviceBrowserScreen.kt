@@ -438,12 +438,11 @@ internal fun LocalDeviceBrowserScreen(
         }
     }
 
-    val storageStats = remember(currentRootPath, hasAccess) {
-        if (!hasAccess) null
-        else runCatching {
-            val stat = StatFs(currentRootPath)
-            stat.availableBytes to stat.totalBytes
-        }.getOrNull()
+    val storageStats by produceState<Pair<Long, Long>?>(null, currentRootPath, hasAccess, refreshTick) {
+        if (!hasAccess) value = null
+        else value = withContext(Dispatchers.IO) {
+            runCatching { StatFs(currentRootPath).let { it.availableBytes to it.totalBytes } }.getOrNull()
+        }
     }
     val storageSummary = remember(storageStats) {
         storageStats?.let { (avail, total) ->
@@ -651,6 +650,9 @@ internal fun LocalDeviceBrowserScreen(
     val bodyContent: @Composable (Modifier) -> Unit = { bodyModifier ->
         Column(bodyModifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val showingSubdirBack = activeTab == LocalWorkspaceTab.FILES && canNavigateUp
+            val capacityBelow = !selecting && activeTab == LocalWorkspaceTab.FILES && hasAccess && !useRail &&
+                (windowLayout.widthDp < (if (showingSubdirBack) 424 else 370) *
+                    androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f))
             Surface(color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.statusBarsPadding()) {
                     FilewayTopAppBar(
@@ -660,7 +662,12 @@ internal fun LocalDeviceBrowserScreen(
                             LocalWorkspaceTab.FAVORITES -> "收藏"
                             LocalWorkspaceTab.TAGS -> "标签"
                         },
-                        if (selecting) "长按可多选文件" else if (activeTab == LocalWorkspaceTab.FILES) (storageSummary ?: "本机存储") else "本机存储",
+                        when {
+                            selecting -> "长按可多选文件"
+                            capacityBelow || !hasAccess -> null
+                            activeTab == LocalWorkspaceTab.FILES -> storageSummary
+                            else -> "本机存储"
+                        },
                         if (selecting) R.drawable.art_close else if (showingSubdirBack) R.drawable.ic_arrow_back else null,
                         if (selecting) "退出多选" else if (showingSubdirBack) "返回上一级" else "",
                         if (selecting) ({ selecting = false; selectedPaths = emptySet() }) else if (showingSubdirBack) ::navigateBackInsideWorkspace else null,
@@ -706,6 +713,10 @@ internal fun LocalDeviceBrowserScreen(
                 }
             }
 
+            if (capacityBelow && storageSummary != null) {
+                Text(storageSummary, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (!hasAccess) {
                 LocalStoragePermissionPrompt(
                     onRequest = {
