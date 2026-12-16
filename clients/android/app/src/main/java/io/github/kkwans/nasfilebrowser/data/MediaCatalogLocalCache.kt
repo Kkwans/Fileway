@@ -60,8 +60,12 @@ class MediaCatalogLocalCache(
     ): List<MediaCatalogEpisode>? =
         episodesMemory.get(episodesKey(scopeHash(sessionScope), itemId, seasonId))
 
-    fun peekCollections(sessionScope: MediaSessionScope): List<MediaCatalogCollection>? =
-        collectionsMemory.get(scopeHash(sessionScope))
+    private fun collectionKey(hash: String, libraryId: String?) = "$hash|" + (libraryId ?: "*")
+    private fun collectionFile(hash: String, libraryId: String?) =
+        File(scopeDir(hash), "collections-${sha256(collectionKey(hash, libraryId))}.json")
+
+    fun peekCollections(sessionScope: MediaSessionScope, libraryId: String?): List<MediaCatalogCollection>? =
+        collectionsMemory.get(collectionKey(scopeHash(sessionScope), libraryId))
 
     // --- Suspend reads with disk backfill ---
 
@@ -121,13 +125,14 @@ class MediaCatalogLocalCache(
         return loaded
     }
 
-    suspend fun getCollections(repository: MediaLibraryRepository): List<MediaCatalogCollection>? {
+    suspend fun getCollections(repository: MediaLibraryRepository, libraryId: String?): List<MediaCatalogCollection>? {
         val hash = scopeHash(repository.scope)
-        collectionsMemory.get(hash)?.let { return it }
-        val loaded = readFromDisk(File(scopeDir(hash), "collections.json")) { json ->
+        val key = collectionKey(hash, libraryId)
+        collectionsMemory.get(key)?.let { return it }
+        val loaded = readFromDisk(collectionFile(hash, libraryId)) { json ->
             deserializeCollections(json.getJSONArray("items"), repository)
         } ?: return null
-        collectionsMemory.put(hash, loaded)
+        collectionsMemory.put(key, loaded)
         return loaded
     }
 
@@ -183,20 +188,20 @@ class MediaCatalogLocalCache(
         persistAsync(File(scopeDir(hash), fileName), payload)
     }
 
-    fun putCollections(repository: MediaLibraryRepository, items: List<MediaCatalogCollection>) {
+    fun putCollections(repository: MediaLibraryRepository, libraryId: String?, items: List<MediaCatalogCollection>) {
         val hash = scopeHash(repository.scope)
         val snapshot = items.toList()
-        collectionsMemory.put(hash, snapshot)
+        collectionsMemory.put(collectionKey(hash, libraryId), snapshot)
         val payload = runCatching {
             JSONObject().put("items", serializeCollections(snapshot, repository))
         }.getOrNull() ?: return
-        persistAsync(File(scopeDir(hash), "collections.json"), payload)
+        persistAsync(collectionFile(hash, libraryId), payload)
     }
 
     fun clearScope(sessionScope: MediaSessionScope) {
         val hash = scopeHash(sessionScope)
         homeMemory.remove(hash)
-        collectionsMemory.remove(hash)
+        removePrefixed(collectionsMemory, "$hash|")
         removePrefixed(catalogMemory, "$hash|")
         removePrefixed(detailMemory, "$hash|")
         removePrefixed(episodesMemory, "$hash|")

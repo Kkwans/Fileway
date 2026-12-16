@@ -258,6 +258,13 @@ internal class PhoneMediaRouteState(
             catalogPages[selection] = CatalogPageCache(catalog, catalogCursor, catalogPageState, catalogProblem)
         }
         while (catalogPages.size > 8) catalogPages.remove(catalogPages.keys.first())
+        if (previousLibrary != value.libraryId) {
+            collectionHubJob?.cancel()
+            collectionHub = emptyList()
+            collectionHubCursor = null
+            collectionHubProblem = null
+            collectionHubLoading = false
+        }
         selection = value
         val cached = catalogPages[value]
         val localMem = if (cached == null) localCache?.peekCatalog(repository.scope, value.libraryId, value.kind, value.sort, value.cacheFilterKey()) else null
@@ -426,115 +433,71 @@ internal class PhoneMediaRouteState(
     }
 
     fun loadCollectionHub(reset: Boolean) {
-        if (!supported || (!reset && (collectionHubLoading || collectionHubCursor == null))) return
-        collectionHubJob?.cancel()
+        if (!supported || collectionHubJob?.isActive == true || (!reset && collectionHubCursor == null)) return
+        val library = libraryFilter
+        val query = MediaCatalogQuery(libraryId = library, limit = 40)
         val initialCursor = if (reset) null else collectionHubCursor
-        val accumulated = linkedMapOf<MediaCatalogCollectionRef, Pair<String, MutableList<MediaCatalogCard>>>()
-        if (reset) {
-            localCache?.peekCollections(repository.scope)?.forEach { col ->
-                val bucket = accumulated.getOrPut(col.ref) { col.name to mutableListOf() }
-                col.preview.forEach { card ->
-                    if (bucket.second.none { key(it.ref) == key(card.ref) }) bucket.second.add(card)
-                }
-            }
-            (catalog + home?.rows.orEmpty().flatMap { it.items }).forEach { card ->
-                val group = card.officialCollection ?: return@forEach
-                val bucket = accumulated.getOrPut(group.ref) { group.name to mutableListOf() }
-                if (bucket.second.none { key(it.ref) == key(card.ref) }) {
-                    bucket.second.add(card)
-                }
-            }
-            if (accumulated.isNotEmpty()) {
-                collectionHub = accumulated.entries.map { (ref, pair) ->
-                    MediaCatalogCollection(ref, pair.first, pair.second)
-                }.sortedByDescending { it.preview.size }
-            }
-            collectionHubCursor = null
-        } else {
-            collectionHub.forEach { existing ->
-                accumulated[existing.ref] = existing.name to existing.preview.toMutableList()
+        val groups = linkedMapOf<MediaCatalogCollectionRef, Pair<String, MutableList<MediaCatalogCard>>>()
+        fun add(ref: MediaCatalogCollectionRef, name: String, cards: List<MediaCatalogCard>) {
+            if (library != null && ref.libraryId != library) return
+            val bucket = groups.getOrPut(ref) { name to mutableListOf() }.second
+            cards.forEach { card ->
+                if (card.ref.libraryId == ref.libraryId && bucket.none { it.ref == card.ref }) bucket.add(card)
             }
         }
-        collectionHubLoading = collectionHub.isEmpty()
+        fun snapshot() = groups.map { (ref, group) ->
+            MediaCatalogCollection(ref, group.first, group.second.toList())
+        }
+        if (reset) {
+            collectionHubCursor = null
+            collectionHub = localCache?.peekCollections(repository.scope, library).orEmpty()
+        } else collectionHub.forEach { add(it.ref, it.name, it.preview) }
+        collectionHubLoading = true
         collectionHubProblem = null
-        val expectedLibrary = libraryFilter
-        val baseQuery = selection.query().copy(
-            libraryId = expectedLibrary,
-            structureKind = null,
-            matchState = null,
-            genre = null,
-            country = null,
-            yearFrom = null,
-            yearTo = null,
-            watchState = null,
-            identificationSource = null,
-            favorite = false,
-            limit = 40,
-        )
         collectionHubJob = scope.launch {
-            if (reset) {
-                localCache?.getCollections(repository)?.let { diskCols ->
-                    if (libraryFilter == expectedLibrary && diskCols.isNotEmpty()) {
-                        diskCols.forEach { col ->
-                            val bucket = accumulated.getOrPut(col.ref) { col.name to mutableListOf() }
-                            col.preview.forEach { card ->
-                                if (bucket.second.none { key(it.ref) == key(card.ref) }) bucket.second.add(card)
-                            }
-                        }
-                        collectionHub = accumulated.entries.map { (ref, pair) ->
-                            MediaCatalogCollection(ref, pair.first, pair.second)
-                        }.sortedByDescending { it.preview.size }
-                        collectionHubLoading = false
-                    }
+            try {
+                if (reset && collectionHub.isEmpty()) {
+                    val cached = localCache?.getCollections(repository, library)
+                    coroutineContext.ensureActive()
+                    if (libraryFilter != library) return@launch
+                    if (!cached.isNullOrEmpty()) collectionHub = cached
                 }
-            }
-            var nextCursor = initialCursor
-            var pagesRead = 0
-            val maxPages = if (reset) 3 else 1
-            var lastProblem: MediaProblem? = null
-            do {
-                when (val result = repository.catalog(baseQuery, cursor = nextCursor)) {
-                    is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                        val page = result.value
-                        page.items.forEach { card ->
-                            val group = card.officialCollection ?: return@forEach
-                            val bucket = accumulated.getOrPut(group.ref) { group.name to mutableListOf() }
-                            if (bucket.second.none { key(it.ref) == key(card.ref) }) {
-                                bucket.second.add(card)
+                var cursor = initialCursor
+                var pages = 0
+                do {
+                    val result = repository.catalog(query, cursor = cursor)
+                    coroutineContext.ensureActive()
+                    if (libraryFilter != library || result.scope != repository.scope) return@launch
+                    when (result) {
+                        is MediaReadResult.Success -> {
+                            val page = result.value
+                            page.items.forEach { card ->
+                                card.officialCollection?.let { add(it.ref, it.name, listOf(card)) }
                             }
+                            cursor = page.nextCursor
+                            collectionHubProblem = pageProblem(page.state, cursor != null)
+                            pages++
                         }
-                        nextCursor = page.nextCursor
-                        lastProblem = pageProblem(page.state, page.nextCursor != null)
-                    } else {
-                        nextCursor = null
+                        is MediaReadResult.Failure -> {
+                            if (result.error.invalidatesVisibleData()) {
+                                collectionHub = emptyList()
+                                collectionHubCursor = null
+                                localCache?.putCollections(repository, library, emptyList())
+                            } else {
+                                if (pages > 0) collectionHub = snapshot()
+                                collectionHubCursor = cursor
+                            }
+                            collectionHubProblem = problem(result.error, "无法加载系列合集")
+                            return@launch
+                        }
                     }
-                    is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                        if (result.error.invalidatesVisibleData()) {
-                            accumulated.clear()
-                            collectionHub = emptyList()
-                            collectionHubCursor = null
-                        }
-                        if (accumulated.isEmpty()) {
-                            lastProblem = problem(result.error, "无法加载系列合集")
-                        }
-                        nextCursor = null
-                    } else {
-                        nextCursor = null
-                    }
-                }
-                coroutineContext.ensureActive()
-                pagesRead++
-            } while (nextCursor != null && pagesRead < maxPages && accumulated.size < 12)
-            if (libraryFilter != expectedLibrary) return@launch
-            collectionHub = accumulated.entries.map { (ref, pair) ->
-                MediaCatalogCollection(ref, pair.first, pair.second)
-            }.sortedByDescending { it.preview.size }
-            if (reset && collectionHub.isNotEmpty()) {
-                localCache?.putCollections(repository, collectionHub)
+                } while (cursor != null && pages < 3 && groups.size < 12 && collectionHubProblem == null)
+                collectionHub = snapshot()
+                collectionHubCursor = cursor
+                if (reset) localCache?.putCollections(repository, library, collectionHub)
+            } finally {
+                if (coroutineContext[Job]?.isActive == true && libraryFilter == library) collectionHubLoading = false
             }
-            collectionHubCursor = nextCursor
-            collectionHubProblem = lastProblem
-            collectionHubLoading = false
         }
     }
 
@@ -547,7 +510,7 @@ internal class PhoneMediaRouteState(
 
     fun closeCollection() {
         collectionWorksJob?.cancel()
-        collection = null; collectionName = ""; collectionWorks = emptyList(); collectionWorksCursor = null; collectionWorksProblem = null
+        collection = null; collectionName = ""; collectionWorks = emptyList(); collectionWorksCursor = null; collectionWorksProblem = null; collectionWorksLoading = false
     }
 
     fun loadCollectionWorks(reset: Boolean) {
@@ -558,7 +521,10 @@ internal class PhoneMediaRouteState(
         if (reset) { collectionWorks = emptyList(); collectionWorksCursor = null }
         collectionWorksLoading = true; collectionWorksProblem = null
         collectionWorksJob = scope.launch {
-            when (val result = repository.collectionWorks(ref, cursor = cursor)) {
+            val result = repository.collectionWorks(ref, cursor = cursor)
+            coroutineContext.ensureActive()
+            if (collection != ref) return@launch
+            when (result) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     collectionWorks = (if (reset) page.items else collectionWorks + page.items).distinctBy { key(it.ref) }

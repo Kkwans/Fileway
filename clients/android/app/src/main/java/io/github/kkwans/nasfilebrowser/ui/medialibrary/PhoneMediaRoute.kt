@@ -245,6 +245,12 @@ internal fun PhoneMediaRoute(
     LaunchedEffect(route.selection, mediaTab) {
         when (mediaTab) { "libraries" -> librarySelection = route.selection; "categories" -> categorySelection = route.selection }
     }
+    val showingCollections = (mediaTab == "libraries" && libraryCollectionsActive) ||
+        (mediaTab == "categories" && categoryCollectionsActive)
+    LaunchedEffect(route, route.supported, route.selection.libraryId, showingCollections) {
+        if (showingCollections && route.supported && route.collectionHub.isEmpty() && !route.collectionHubLoading)
+            route.loadCollectionHub(reset = true)
+    }
     LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
     LaunchedEffect(route, route.home?.state, lifecycle) {
         if (lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
@@ -449,9 +455,7 @@ internal fun PhoneMediaRoute(
             PhoneMediaAction.Collections -> {
                 if (mediaTab == "libraries") libraryCollectionsActive = true
                 else if (mediaTab == "categories") categoryCollectionsActive = true
-                if (route.collectionHub.isEmpty() && !route.collectionHubLoading) {
-                    route.loadCollectionHub(reset = true)
-                }
+
             }
             PhoneMediaAction.CloseSearch -> navigation = navigation.closeSearch()
             is PhoneMediaAction.UpdateSearchQuery -> {
@@ -723,8 +727,8 @@ internal fun PhoneMediaRoute(
                 "sources" -> route.loadSources(reset = true)
                 "search" -> route.retrySearch()
                 "person-works" -> route.loadPersonWorks(reset = true)
-                "collection-works" -> route.loadCollectionWorks(reset = true)
-                "collection-hub" -> route.loadCollectionHub(reset = true)
+                "collection-works" -> route.loadCollectionWorks(reset = route.collectionWorksCursor == null)
+                "collection-hub" -> route.loadCollectionHub(reset = route.collectionHubCursor == null)
                 "user-state" -> route.retryUserState()
                 "credits" -> route.loadCredits(reset = true)
                 else -> Unit
@@ -929,7 +933,7 @@ internal fun PhoneMediaRoute(
                     MediaCatalogHomeState.SERVICE_UNAVAILABLE -> MediaProblem("影视目录暂不可用", "服务器暂时无法提供目录。", "重试")
                     else -> null
                 },
-                collectionsSelected = (mediaTab == "libraries" && libraryCollectionsActive) || (mediaTab == "categories" && categoryCollectionsActive),
+                collectionsSelected = showingCollections,
                 collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading, route.collectionHubProblem, route.collectionHubCursor != null),
             ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
                 onLibrary = { libraryCollectionsActive = false; selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
@@ -939,23 +943,27 @@ internal fun PhoneMediaRoute(
             }
         }
 
-        val activeOverlayKey: String? = when {
-            navigation.current == PhoneMediaDestination.Downloads -> "downloads"
-            ugreenOpen -> "ugreen"
-            settings != null -> "settings/$settings"
-            matchDestination != null -> "match/${matchDestination.libraryId}/${matchDestination.itemId}"
-            editorDestination != null -> "editor/${editorDestination.libraryId}/${editorDestination.itemId}"
-            managing -> "managing/$managingLibraryId/$managingSection/$createLibrary"
-            navigation.current == PhoneMediaDestination.Credits && detailId != null && libraryId != null -> "credits/$libraryId/$detailId"
-            navigation.current is PhoneMediaDestination.Detail && detailId != null -> "detail/$libraryId/$detailId"
-            collectionDestination != null -> "collection/${collectionDestination.libraryId}/${collectionDestination.collectionId}"
-            personDestination != null -> "person/${personDestination.libraryId}/${personDestination.personId}"
-            navigation.current is PhoneMediaDestination.Search -> "search"
+        // Both destinations coexist during AnimatedContent transitions. Never render the
+        // outgoing slot from the live stack, or it will register the incoming page twice.
+        val overlay = when {
+            navigation.current == PhoneMediaDestination.Downloads -> MediaOverlay.Content(PhoneMediaDestination.Downloads)
+            ugreenOpen -> MediaOverlay.UGreen
+            settings != null -> MediaOverlay.Settings(settings.orEmpty())
+            matchDestination != null -> MediaOverlay.Content(matchDestination)
+            editorDestination != null -> MediaOverlay.Content(editorDestination)
+            managing -> MediaOverlay.Manager(managingLibraryId, managingSection, createLibrary)
+            navigation.current == PhoneMediaDestination.Credits && detailDestination != null ->
+                MediaOverlay.Credits(detailDestination.libraryId, detailDestination.itemId)
+            navigation.current is PhoneMediaDestination.Detail && detailDestination != null ->
+                MediaOverlay.Content(detailDestination.copy(seasonId = null))
+            collectionDestination != null -> MediaOverlay.Content(collectionDestination)
+            personDestination != null -> MediaOverlay.Content(personDestination)
+            navigation.current is PhoneMediaDestination.Search -> MediaOverlay.Search
             else -> null
         }
 
         AnimatedContent(
-            targetState = activeOverlayKey,
+            targetState = overlay,
             transitionSpec = {
                 if (targetState != null && initialState == null) {
                     (fadeIn(tween(240)) + slideInHorizontally(tween(240)) { it / 12 }) togetherWith fadeOut(tween(180))
@@ -966,23 +974,31 @@ internal fun PhoneMediaRoute(
                 }
             },
             label = "mediaSubpageOverlay",
-        ) { overlayKey ->
-            if (overlayKey != null) {
+        ) { page ->
+            if (page != null) {
+                val active = page == overlay && LocalFilewayPageActive.current
+                val destination = (page as? MediaOverlay.Content)?.destination
+                val match = destination as? PhoneMediaDestination.Match
+                val editor = destination as? PhoneMediaDestination.Editor
+                val collection = destination as? PhoneMediaDestination.Collection
+                val personPage = destination as? PhoneMediaDestination.Person
+                CompositionLocalProvider(LocalFilewayPageActive provides active) {
                 FilewayPredictiveBackContainer(
+                    active = active && route.sourceRef == null && !downloadDirectory && !downloadPlanVisible,
                     onBack = ::handleSubpageBack,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    if (navigation.current == PhoneMediaDestination.Downloads) {
+                    if (destination == PhoneMediaDestination.Downloads) {
                         PhoneMediaDownloads(downloads, session.account.key, ::back, onOpenDownload, subpage)
-                    } else if (ugreenOpen) {
+                    } else if (page == MediaOverlay.UGreen) {
                         Column(detailCanvas) {
                             PhoneMediaUGreenScreen(session, repository, imageLoader, { ugreenOpen = false }, onUGreenPlayback,
                                 ugreenReturnVideo, onUGreenReturnConsumed, display,
                                 onEpisodeNumbers = { action(PhoneMediaAction.SetEpisodeNumbers(it)) })
                         }
-                    } else if (settings != null) {
-                        Column(if (settings == "provider") subpage else settingsSubpage) {
-                            if (settings == "provider") PhoneMediaProviderSettings(repository, ::closeSettings)
+                    } else if (page is MediaOverlay.Settings) {
+                        Column(if (page.section == "provider") subpage else settingsSubpage) {
+                            if (page.section == "provider") PhoneMediaProviderSettings(repository, ::closeSettings)
                             else PhoneMediaSettings(::closeSettings, { openLibraryManager(null) }, { settings = "provider" },
                                 route.home?.libraries.orEmpty(), ::openLibraryFromSettings, route.home?.state,
                                 preferences = preferences, canManageLibraries = canManageSession && (route.home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true || route.home?.libraries.orEmpty().any { it.role == MediaLibraryRole.OWNER }),
@@ -990,8 +1006,8 @@ internal fun PhoneMediaRoute(
                                 onMembers = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.MEMBERS) }) else null,
                                 onScanHistory = if (canManageSession) ({ openLibraryManager(it, MediaLibraryManagerSection.SCAN_HISTORY) }) else null)
                         }
-                    } else if (matchDestination != null) {
-                        val ref = repository.catalogRef(matchDestination.libraryId, matchDestination.itemId)
+                    } else if (match != null) {
+                        val ref = repository.catalogRef(match.libraryId, match.itemId)
                         Column(subpage) {
                             PhoneMediaMatchRoute(repository, ref, imageLoader, onBack = ::back, onMatched = {
                                 navigation = navigation.pop()
@@ -999,17 +1015,17 @@ internal fun PhoneMediaRoute(
                                 route.invalidateCatalog()
                                 restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
                                 route.refreshHome()
-                            }, initialRefresh = matchDestination.refresh)
+                            }, initialRefresh = match.refresh)
                         }
-                    } else if (editorDestination != null) {
-                        val ref = repository.catalogRef(editorDestination.libraryId, editorDestination.itemId)
+                    } else if (editor != null) {
+                        val ref = repository.catalogRef(editor.libraryId, editor.itemId)
                         PhoneMediaMetadataEditor(repository, ref, imageLoader, ::back, onSaved = {
                             navigation = navigation.pop(); route.loadDetail(); route.invalidateCatalog(); route.refreshHome()
                             restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
                         }, modifier = subpage)
-                    } else if (managing) {
+                    } else if (page is MediaOverlay.Manager) {
                         Column(subpage) {
-                            pages.SaveableStateProvider("media-manager/${session.owner}/${managingLibraryId}/${managingSection}/${createLibrary}") {
+                            pages.SaveableStateProvider("media-manager/${session.owner}/${page.library}/${page.section}/${page.create}") {
                                 PhoneMediaLibraryManager(session, repository, { managing = false; managingLibraryId = null; settings = null }, route::refreshHome,
                                     onProvider = { settings = "provider" },
                                     onReviewItem = { ref -> navigation = navigation.push(PhoneMediaDestination.Match(ref.libraryId, ref.itemId)) },
@@ -1018,28 +1034,31 @@ internal fun PhoneMediaRoute(
                                         route.chooseLibrary(id); route.refreshHome()
                                     },
                                     onUGreen = { managing = false; managingLibraryId = null; settings = null; ugreenOpen = true },
-                                    createInitially = createLibrary, initiallySelectedLibraryId = managingLibraryId, initialSection = managingSection)
+                                    createInitially = page.create, initiallySelectedLibraryId = page.library, initialSection = page.section)
                             }
                         }
-                    } else if (navigation.current == PhoneMediaDestination.Credits && detailId != null && libraryId != null) {
-                        pages.SaveableStateProvider("media-credits/$libraryId/$detailId") {
+                    } else if (page is MediaOverlay.Credits) {
+                        pages.SaveableStateProvider("media-credits/${page.library}/${page.item}") {
                             PhoneMediaCredits(route.detail?.card?.title.orEmpty(), route.credits.map { credit ->
                                 MediaCredit(credit.id, credit.name, formatCreditRoleLabel(credit.kind, credit.role, credit.roles),
                                     portrait = credit.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, personId = credit.personId)
                             }, route.creditsLoading, route.creditsProblem, route.creditsCursor != null, imageLoader, ::back, action, subpage)
                         }
-                    } else if (navigation.current is PhoneMediaDestination.Detail && detailId != null) {
-                        pages.SaveableStateProvider("media-detail/$libraryId/$detailId") {
-                            val visibleRef = libraryId?.let { repository.catalogRef(it, detailId) }
+                    } else if (destination is PhoneMediaDestination.Detail) {
+                        val pageLibrary = destination.libraryId
+                        val pageItem = destination.itemId
+                        pages.SaveableStateProvider("media-detail/$pageLibrary/$pageItem") {
+                            val visibleRef = repository.catalogRef(pageLibrary, pageItem)
                             val isSeriesDetail = route.detail?.detail?.item?.kind == MediaItemKind.SERIES
                             val matchingCheckpoint = watching.items.firstOrNull { checkpoint ->
                                 checkpoint.card.ref == visibleRef &&
                                     (!isSeriesDetail || route.episodes.isEmpty() || route.episodes.any { it.ref == checkpoint.variant.ref })
                             }
-                            val details = route.detailState(session.owner, "$libraryId/$detailId", preferredSource, matchingCheckpoint)
-                            LaunchedEffect(details.sourceItemId) {
+                            val details = route.detailState(session.owner, "$pageLibrary/$pageItem", preferredSource, matchingCheckpoint)
+                            LaunchedEffect(active, details.sourceItemId) {
+                                if (!active) return@LaunchedEffect
                                 val id = details.sourceItemId ?: return@LaunchedEffect
-                                val sourceRef = if (visibleRef != null && id == key(visibleRef)) visibleRef else route.episode(id)?.ref
+                                val sourceRef = if (id == key(visibleRef)) visibleRef else route.episode(id)?.ref
                                 if (route.sourcesFor(id).isEmpty() && !route.loadingSourcesFor(id) && route.sourceProblem(id) == null)
                                     sourceRef?.let(route::preloadSources)
                             }
@@ -1049,15 +1068,15 @@ internal fun PhoneMediaRoute(
                                     downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem),
                                 imageLoader, action, detailCanvas, rememberLazyListState(), display)
                         }
-                    } else if (collectionDestination != null) {
-                        pages.SaveableStateProvider("media-collection/${collectionDestination.libraryId}/${collectionDestination.collectionId}") {
+                    } else if (collection != null) {
+                        pages.SaveableStateProvider("media-collection/${collection.libraryId}/${collection.collectionId}") {
                             Box(detailCanvas) {
                                 PhoneMediaCollectionWorks(route.collectionName, route.collectionWorks.map(::poster), route.collectionWorksLoading,
                                     route.collectionWorksProblem, route.collectionWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
                             }
                         }
-                    } else if (personDestination != null) {
-                        val person = MediaCatalogPersonRef(personDestination.libraryId, personDestination.personId)
+                    } else if (personPage != null) {
+                        val person = MediaCatalogPersonRef(personPage.libraryId, personPage.personId)
                         val result = route.people.firstOrNull { it.ref == person }
                         val portraitEndpoint = result?.portraitEndpoint ?: (route.credits.firstOrNull { it.personId == person.personId }
                             ?: route.detail?.detail?.credits?.items?.firstOrNull { it.personId == person.personId })?.portraitEndpoint
@@ -1081,7 +1100,7 @@ internal fun PhoneMediaRoute(
                                 )
                             }
                         }
-                    } else if (navigation.current is PhoneMediaDestination.Search) {
+                    } else if (page == MediaOverlay.Search) {
                         pages.SaveableStateProvider("media-search/${session.owner}") {
                             Box(subpage) {
                                 PhoneMediaSearch(route.searchQuery, route.searchedQuery.isNotBlank(), route.searchMode,
@@ -1094,6 +1113,7 @@ internal fun PhoneMediaRoute(
                         }
                     }
                 }
+            }
             }
         }
         route.sourceRef?.let { ref ->
@@ -1321,6 +1341,15 @@ internal fun phoneMediaContinueTitle(displayTitle: String): Pair<String, String?
 private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
     val (title, subtitle) = phoneMediaContinueTitle(entry.displayTitle)
     return poster(entry.card.copy(title = title)).copy(subtitle = subtitle ?: summary(entry.card, null))
+}
+
+private sealed interface MediaOverlay {
+    data object UGreen : MediaOverlay
+    data object Search : MediaOverlay
+    data class Settings(val section: String) : MediaOverlay
+    data class Manager(val library: String?, val section: MediaLibraryManagerSection, val create: Boolean) : MediaOverlay
+    data class Credits(val library: String, val item: String) : MediaOverlay
+    data class Content(val destination: PhoneMediaDestination) : MediaOverlay
 }
 
 private fun collectionPosterKey(ref: MediaCatalogCollectionRef) = "collection/${ref.libraryId}/${ref.collectionId}"
