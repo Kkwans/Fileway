@@ -39,7 +39,7 @@ internal class DocumentEditUiTest : LibraryUiHarness() {
         val controller = DocumentEditController(instrumentation.targetContext, scope, { it === owner }, onCreated = { _, _ -> created++ }, reader = fixture.reader)
         activity.scenario.onActivity { host ->
             model = ViewModelProvider(host)[io.github.kkwans.nasfilebrowser.app.ClientModel::class.java]
-            host.setContent { ClientTheme(darkTheme = false) { LibraryTheme { DocumentEditorScreen(controller) { closed++ } } } }
+            host.setContent { ClientTheme(darkTheme = false) { LibraryTheme { DocumentEditorScreen(controller, onClose = { closed++ }) } } }
         }
         try {
             main { controller.bind(owner); controller.open(fixture.file, decodeDocumentText(fixture.files.getValue(fixture.sourceWire)), owner.api.id) }

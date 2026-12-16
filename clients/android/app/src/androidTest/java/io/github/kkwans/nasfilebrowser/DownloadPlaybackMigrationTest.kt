@@ -10,6 +10,7 @@ import io.github.kkwans.nasfilebrowser.download.MediaDownloadMigration
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
