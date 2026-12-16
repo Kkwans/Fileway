@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import io.github.kkwans.nasfilebrowser.data.checkOperation
+import io.github.kkwans.nasfilebrowser.data.operationFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -216,14 +218,14 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
     LaunchedEffect(favorite.id, sourceScope, attempt) {
         loading = true; error = null
         try {
-            check(favorite.openable) { "收藏的原始路径无法确认，请先刷新收藏" }
-            check(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
+            checkOperation(favorite.openable) { "收藏的原始路径无法确认，请先刷新收藏" }
+            checkOperation(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
             val result = model.resourceMetadata(ResourceRef(favorite.path, favorite.wirePath, libraryBasename(favorite.path), false, "", 0))
-            check(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
+            checkOperation(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
             resource = result
         } catch (failure: Exception) {
             if (failure is kotlinx.coroutines.CancellationException) throw failure
-            error = failure.message ?: "文件信息暂时无法读取"
+            error = operationFeedback(failure, "文件信息暂时无法读取")
         } finally { loading = false }
     }
     LaunchedEffect(state.scope, state.items) {
@@ -267,14 +269,14 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
     LaunchedEffect(favorite.id, sourceScope, attempt) {
         loading = true; error = null
         try {
-            check(favorite.openable) { "收藏的原始路径无法确认，请先刷新收藏" }
-            check(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
+            checkOperation(favorite.openable) { "收藏的原始路径无法确认，请先刷新收藏" }
+            checkOperation(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
             val result = model.resourceMetadata(ResourceRef(favorite.path, favorite.wirePath, libraryBasename(favorite.path), false, "", 0))
-            check(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
+            checkOperation(model.favorites.state.value.scope == sourceScope) { "收藏来源已切换" }
             resource = result
         } catch (failure: Exception) {
             if (failure is kotlinx.coroutines.CancellationException) throw failure
-            error = failure.message ?: "文件信息暂时无法读取"
+            error = operationFeedback(failure, "文件信息暂时无法读取")
         } finally { loading = false }
     }
     val file = resource ?: ResourceRef(favorite.path, favorite.wirePath, libraryBasename(favorite.path), false, "", 0)

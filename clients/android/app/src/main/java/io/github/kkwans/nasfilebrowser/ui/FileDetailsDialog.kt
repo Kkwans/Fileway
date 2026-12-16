@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.data.DirectorySize
+import io.github.kkwans.nasfilebrowser.data.operationFeedback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
@@ -114,7 +115,7 @@ internal val LocalFileDetailsActionsEnabled = staticCompositionLocalOf { true }
     LaunchedEffect(file.mediaKey, model, readMetadata, retry) {
         if (readMetadata && model != null && file.downloadId.isEmpty() && !model.isTemporaryContent(file)) {
             try { fetching = true; fetched = model.resourceMetadata(file); resolved = true; metadataError = null }
-            catch (failure: Exception) { if (failure is CancellationException) throw failure; metadataError = failure.message ?: "元数据暂时无法读取" }
+            catch (failure: Exception) { if (failure is CancellationException) throw failure; metadataError = operationFeedback(failure, "元数据暂时无法读取") }
             finally { fetching = false }
         }
     }
@@ -136,7 +137,7 @@ internal val LocalFileDetailsActionsEnabled = staticCompositionLocalOf { true }
                     else if (model != null) sizing = scope.launch {
                         folders = 0; sizeError = null; size = null
                         try { size = model.directorySize(metadata) { folders = it } }
-                        catch (failure: Exception) { if (failure is CancellationException) throw failure; sizeError = failure.message ?: "统计失败，请重试" }
+                        catch (failure: Exception) { if (failure is CancellationException) throw failure; sizeError = operationFeedback(failure, "统计失败，请重试") }
                         finally { sizing = null }
                     }
                 }.semantics { contentDescription = if (sizing?.isActive == true) "停止统计文件夹大小" else "统计或重新统计文件夹大小" },

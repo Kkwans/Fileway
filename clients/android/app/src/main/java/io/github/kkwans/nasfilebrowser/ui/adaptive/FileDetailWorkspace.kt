@@ -108,6 +108,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import io.github.kkwans.nasfilebrowser.data.DirectorySize
+import io.github.kkwans.nasfilebrowser.data.operationFeedback
 import io.github.kkwans.nasfilebrowser.data.PreviewLease
 import io.github.kkwans.nasfilebrowser.ui.FileOperationLocation
 import io.github.kkwans.nasfilebrowser.ui.FileTypeIcon
@@ -1256,7 +1257,7 @@ private fun TabletFileInspectorDetails(
                 metadataError = null
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                metadataError = failure.message ?: "元数据暂时无法读取"
+                metadataError = operationFeedback(failure, "元数据暂时无法读取")
             } finally {
                 fetching = false
             }
@@ -1369,7 +1370,7 @@ private fun TabletFileInspectorDetails(
                                                     size = model.directorySize(metadata) { folders = it }
                                                 } catch (failure: Exception) {
                                                     if (failure is CancellationException) throw failure
-                                                    sizeError = failure.message ?: "统计失败，请重试"
+                                                    sizeError = operationFeedback(failure, "统计失败，请重试")
                                                 } finally {
                                                     sizing = null
                                                 }

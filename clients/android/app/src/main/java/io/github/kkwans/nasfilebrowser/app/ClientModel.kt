@@ -1997,24 +1997,24 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         } finally { withContext(kotlinx.coroutines.NonCancellable) { lease.release() } }
     }
     suspend fun resourceMetadata(file: ResourceRef): ResourceRef {
-        val bound = context ?: error("请先连接服务器")
+        val bound = context ?: throw OperationProblem("请先连接服务器")
         check(file.downloadId.isEmpty() && !isTemporaryContent(file)) { "本机文件不读取服务器元数据" }
         val wire = file.wirePath.ifEmpty { SearchResult.encodePath(file.path) }
         val row = bound.api.request("GET", "/api/resources$wire?metadata=1")
         currentCoroutineContext().ensureActive()
-        check(context === bound && generation == bound.generation) { "文件来源已切换" }
-        check(resourceWireBytes(row.optString("wirePath")).contentEquals(resourceWireBytes(wire))) { "文件来源已变化，请刷新核对" }
+        checkOperation(context === bound && generation == bound.generation) { "文件来源已切换" }
+        checkOperation(resourceWireBytes(row.optString("wirePath")).contentEquals(resourceWireBytes(wire))) { "文件来源已变化，请刷新核对" }
         return file.copy(wirePath=file.wirePath.ifEmpty{row.getString("wirePath")},name = row.getString("name"), directory = row.getBoolean("isDir"), type = row.optString("type"),
             size = row.getLong("size"), modified = row.optString("modified"), created = row.optString("created"))
     }
     internal suspend fun directorySize(file: ResourceRef, progress: (Int) -> Unit): DirectorySize {
-        val bound = context ?: error("请先连接服务器")
+        val bound = context ?: throw OperationProblem("请先连接服务器")
         check(file.directory && file.downloadId.isEmpty() && !isTemporaryContent(file))
         return measureDirectorySize(file, { endpoint ->
-            check(context === bound && generation == bound.generation) { "文件来源已切换" }
+            checkOperation(context === bound && generation == bound.generation) { "文件来源已切换" }
             bound.api.request("GET", endpoint).also {
                 currentCoroutineContext().ensureActive()
-                check(context === bound && generation == bound.generation) { "文件来源已切换" }
+                checkOperation(context === bound && generation == bound.generation) { "文件来源已切换" }
             }
         }, progress)
     }
@@ -2299,7 +2299,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     suspend fun saveImageToAlbum(file: ResourceRef) {
         val account = if (file.downloadId.isNotEmpty()) "local-downloads" else cacheAccount()
         val key = cache.key(account, file.mediaKey, "${file.size}/${file.modified}/${ImageQuality.ORIGINAL.name}")
-        val image = cache.cachedImages(account).firstOrNull { it.key == key } ?: error("原图尚未缓存，请等待原图加载后保存")
+        val image = cache.cachedImages(account).firstOrNull { it.key == key } ?: throw OperationProblem("原图尚未缓存，请等待原图加载后保存")
         cache.saveCachedImageToAlbum(image)
     }
     suspend fun image(file: ResourceRef, quality: ImageQuality): Pair<PreviewLease, ResourceRef> {

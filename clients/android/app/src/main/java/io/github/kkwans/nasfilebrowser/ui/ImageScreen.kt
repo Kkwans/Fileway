@@ -127,7 +127,7 @@ import kotlin.math.abs
                 scope.launch {
                     val message = try { model.saveImageToAlbum(current); "已保存到相册" }
                     catch (cancelled: CancellationException) { throw cancelled }
-                    catch (error: Exception) { error.message ?: "保存失败，请重试" }
+                    catch (error: Exception) { operationFeedback(error, "无法保存到相册，请检查存储空间后重试") }
                     finally { saving = false }
                     context.showFilewayFeedback(message)
                 }
