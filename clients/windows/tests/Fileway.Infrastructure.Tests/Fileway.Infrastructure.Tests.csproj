@@ -37,5 +37,6 @@
     <ProjectReference Include="..\..\src\Fileway.Infrastructure\Fileway.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Fileway.Playback\Fileway.Playback.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="..\..\src\Fileway.App\TextEditPolicy.cs" Link="Policies\TextEditPolicy.cs" />
   </ItemGroup>
 </Project>

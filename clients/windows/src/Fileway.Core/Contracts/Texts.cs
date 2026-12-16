@@ -17,6 +17,8 @@ public sealed record TextContent(RemoteResourceRef Resource, long DeclaredLength
 /// </summary>
 public sealed record TextEditExpectation(long Size, string ModifiedRaw)
 {
+    /// <summary>Encoding observed at read time, including any byte order mark.</summary>
+    public string EncodingName { get; init; } = "UTF-8";
     public override string ToString() => "TextEditExpectation (private observation redacted)";
 }
 
@@ -35,7 +37,7 @@ public interface ITextContentService
     /// Conditional text save: the server stages the bytes and publishes only if its current
     /// observation still equals <paramref name="expected"/>. A changed source throws
     /// SourceChanged instead of overwriting. A confirmed write may lack a fresh observation
-    /// for further edits. The text is written as UTF-8.
+    /// for further edits. Preserve the observed encoding and BOM when round-trippable.
     /// </summary>
     Task<TextSaveResult> SaveAsync(RemoteResourceRef resource, TextEditExpectation expected,
         string newText, CancellationToken cancellationToken);

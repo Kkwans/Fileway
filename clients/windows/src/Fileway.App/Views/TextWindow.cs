@@ -95,7 +95,8 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private string _encodingName = "UTF-8";
     private CsvGridParser.Grid? _grid;
     private string _rawText = "";
-    private string _lineEnding = "\r\n";
+    private string _lineEndings = "";
+    private string _draft = "";
     private bool _showRendered = true;
     private bool _showTable = true;
     private bool _closed;
@@ -155,7 +156,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _copyButton = ViewerAction("copy", "复制全文", CopyAll);
         _editButton = ViewerAction("pencil-simple", "编辑文本", EnterEditMode);
         _saveButton = ViewerAction("floppy-disk", "保存修改", () => _ = SaveAsync(), "FwPrimaryButtonStyle");
-        _discardButton = ViewerAction("x", "放弃修改", DiscardEdit);
+        _discardButton = ViewerAction("x", "放弃修改", () => _ = DiscardEditAsync());
         AutomationProperties.SetAutomationId(_copyButton, "CopyTextButton");
         AutomationProperties.SetAutomationId(_editButton, "EditTextButton");
         AutomationProperties.SetAutomationId(_saveButton, "SaveTextButton");
@@ -205,12 +206,21 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         BuildFindPopup();
 
         _bannerText = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var bannerContent = new Grid { ColumnSpacing = 12 };
+        bannerContent.ColumnDefinitions.Add(new ColumnDefinition());
+        bannerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bannerContent.Children.Add(_bannerText);
+        Grid.SetColumn(_verifyButton, 1);
+        bannerContent.Children.Add(_verifyButton);
+        AutomationProperties.SetAutomationId(_verifyButton, "VerifyTextSaveButton");
+        ToolTipService.SetToolTip(_verifyButton, "重新读取服务器文件并比对，不会再次保存");
+        _verifyButton.Click += (_, _) => _ = VerifySaveAsync();
         _banner = new Border
         {
             Visibility = Visibility.Collapsed,
             Padding = new Thickness(20, 10, 16, 10),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = _bannerText,
+            Child = bannerContent,
         };
         Grid.SetRow(_banner, 1);
         _root.Children.Add(_banner);
@@ -264,7 +274,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         AppWindow.Closing += (window, closingArgs) =>
         {
             if (_saving || _switchingMarkdown) { closingArgs.Cancel = true; return; }
-            if (_closed || !_editing || (!_dirty && !_visualEditing)) return;
+            if (_closed || !_editing || (!_dirty && !_visualEditing && _pendingSave is null)) return;
             closingArgs.Cancel = true;
             if (!_confirmingClose) _ = ConfirmDiscardAndCloseAsync();
         };
@@ -505,9 +515,9 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         try
         {
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(_rawText);
+            package.SetText(_editing ? _draft : _rawText);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-            ShowToast("已复制全文。");
+            ShowToast(_editing ? "已复制草稿。" : "已复制全文。");
         }
         catch (Exception) { ShowBanner("复制未能完成，请重试。", error: true); }
     }
@@ -541,7 +551,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             }
             else
             {
-                var draft = NormalizeLineEndings(_text.Text);
+                var draft = _draft;
                 if (!await editor.LoadAsync(draft, _lifetime.Token))
                 {
                     if (!_closed) ShowBanner("此文档有未能往返保留的结构。可继续在源码中编辑。", error: false);
@@ -584,12 +594,12 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 editor.SetEditable(false);
                 _visualDraft = await editor.SnapshotAsync(_lifetime.Token);
                 _dirty = IsEdited(_visualDraft);
-                if (!_dirty) { _editing = false; Close(); return; }
+                if (!_dirty && _pendingSave is null) { _editing = false; Close(); return; }
             }
             var confirm = new ContentDialog
             {
                 XamlRoot = _text.XamlRoot, RequestedTheme = _text.ActualTheme,
-                Title = "有未保存的修改", Content = "关闭将放弃本次编辑，且不会写入服务器。",
+                Title = "关闭并放弃本地草稿？", Content = DiscardWarning,
                 PrimaryButtonText = "放弃并关闭", CloseButtonText = "返回编辑", DefaultButton = ContentDialogButton.Close,
             };
             DialogOrdering.FocusCloseButton(confirm);
@@ -632,7 +642,9 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 ? Visibility.Visible : Visibility.Collapsed;
             codeOptions.IsEnabled = ready;
         }
-        _copyButton.Visibility = !_editing ? Visibility.Visible : Visibility.Collapsed;
+        SetViewerActionIcon(_copyButton, "copy", _editing ? "复制当前草稿" : "复制全文");
+        _verifyButton.Visibility = _pendingSave is null ? Visibility.Collapsed : Visibility.Visible;
+        _verifyButton.IsEnabled = ready;
         _copyButton.IsEnabled = ready;
         _editButton.Visibility = !_editing ? Visibility.Visible : Visibility.Collapsed;
         _editButton.IsEnabled = ready && _expectation is not null;
@@ -647,7 +659,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         if (_editing) view = _dirty ? "编辑中 · 未保存" : "编辑中";
         _mode.Text = view;
         var access = _editing ? "" : _expectation is null ? " · 只读" : " · 可编辑";
-        var summary = $"{_encodingName} · {DownloadPresentationPolicy.FormatBytes(_contentLength)}{access}";
+        var summary = $"{_encodingName} · {_lineEndings} · {DownloadPresentationPolicy.FormatBytes(_contentLength)}{access}";
         if (_summary.Text != summary)
         {
             _summary.Text = summary;
@@ -664,6 +676,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             return;
         }
         _editing = true;
+        _draft = _rawText;
         _dirty = false;
         _emptyState.Visibility = Visibility.Collapsed;
         if (_showRendered && _markdownEditor is { IsReady: true, View.Visibility: Visibility.Visible } markdown)
@@ -685,9 +698,29 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _text.Focus(FocusState.Programmatic);
     }
 
-    private void DiscardEdit()
+    private async Task DiscardEditAsync()
     {
         if (!_editing || _saving || _confirmingClose || _switchingMarkdown) return;
+        if (_dirty || _visualEditing || _pendingSave is not null)
+        {
+            _confirmingClose = true;
+            UpdateCommands();
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = _text.XamlRoot, RequestedTheme = _text.ActualTheme,
+                    Title = "放弃本地草稿？", Content = DiscardWarning,
+                    PrimaryButtonText = "放弃草稿", CloseButtonText = "返回编辑", DefaultButton = ContentDialogButton.Close,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || _closed) return;
+            }
+            catch (Exception) { if (!_closed) ShowBanner("未能确认放弃操作，草稿已保留。", error: true); return; }
+            finally { _confirmingClose = false; if (!_closed) UpdateCommands(); }
+        }
+        bool stale = _pendingSave is not null;
+        _pendingSave = null;
+        _draft = _rawText;
         _text.IsReadOnly = true;
         _visualEditing = false;
         _editing = false;
@@ -696,49 +729,52 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         if (_markdownEditor is not null) _ = ReloadMarkdownAsync(_rawText);
         ApplyViewMode();
         UpdateCommands();
-        _banner.Visibility = Visibility.Collapsed;
+        if (stale) ShowBanner("本地草稿已放弃。当前显示编辑前的内容，请重新打开查看服务器版本。", error: false);
+        else _banner.Visibility = Visibility.Collapsed;
         FocusContent();
     }
 
-    private bool ContentEncodingIsLegacy() => _encodingName is not ("UTF-8" or "UTF-8 BOM");
-
-    private string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal)
-        .Replace('\r', '\n').Replace("\n", _lineEnding, StringComparison.Ordinal);
-
-    private bool IsEdited(string draft) => !string.Equals(NormalizeLineEndings(draft),
-        NormalizeLineEndings(_rawText), StringComparison.Ordinal);
+    private bool IsEdited(string draft)
+    {
+        _draft = TextEditPolicy.Normalize(draft) == TextEditPolicy.Normalize(_rawText)
+            ? _rawText : TextEditPolicy.Restore(_draft, draft);
+        return _draft != _rawText;
+    }
 
     private async Task SaveAsync()
     {
         if (!_loaded || !_editing || (!_dirty && !_visualEditing) || _expectation is not { } expected ||
             _closed || _saving || _confirmingClose || _switchingMarkdown) return;
         _saving = true;
+        string? attempted = null;
         _text.IsReadOnly = true;
         UpdateCommands();
         try
         {
-            var editedText = _text.Text;
             if (_visualEditing && _markdownEditor is { } editor)
             {
                 editor.SetEditable(false);
-                editedText = _visualDraft = await editor.SnapshotAsync(_lifetime.Token);
-                _dirty = IsEdited(editedText);
-                if (!_dirty) return;
+                _visualDraft = await editor.SnapshotAsync(_lifetime.Token);
+                _dirty = IsEdited(_visualDraft);
             }
-            editedText = NormalizeLineEndings(editedText);
-            bool reencode = ContentEncodingIsLegacy();
+            else _dirty = IsEdited(_text.Text);
+            if (!_dirty) return;
+            var editedText = _draft;
             var panel = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 420 };
-            panel.Children.Add(new TextBlock { Text = "保存对服务器上文件的修改？" + (reencode ? "\n原文件不是 UTF-8：保存将以 UTF-8 重写。" : ""), TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = $"保留原编码 {_encodingName}。原文换行为 {_lineEndings}，保存为 {TextEditPolicy.LineEndings(editedText)}。" +
+                (_encodingName.StartsWith("GB18030", StringComparison.Ordinal) ? "\nGB18030 是根据内容推测的编码，请先确认文字显示正确。" : ""), TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = "若期间文件已在服务器上被修改，保存会被拒绝且不会覆盖。", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap });
             var confirm = new ContentDialog { XamlRoot = _text.XamlRoot, RequestedTheme = _text.ActualTheme, Title = "保存修改", Content = panel, PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
             var choice = await confirm.ShowAsync();
             if (choice != ContentDialogResult.Primary || !_editing || _closed) return;
             ShowBanner("正在保存…", error: false);
+            attempted = editedText;
             var result = await _service.SaveAsync(_resource, expected, editedText, _lifetime.Token);
+            attempted = null;
             if (_closed) return;
             _expectation = result.NextExpectation;
             _rawText = editedText;
-            _encodingName = "UTF-8";
+            _lineEndings = TextEditPolicy.LineEndings(editedText);
             _contentLength = result.SavedSize;
             if (_isTable) _grid = CsvGridParser.Parse(_rawText, CsvGridParser.DetectDelimiter(_rawText, _resource.DisplayName));
             _dirty = false;
@@ -751,18 +787,30 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             UpdateCommands();
             FocusContent();
             if (result.NextExpectation is null)
-                ShowBanner("修改已保存。重新打开后可继续编辑。", error: false);
+            {
+                _pendingSave = new PendingSave(editedText, SaveState.Confirmed);
+                ShowBanner("服务器已确认保存，尚未取得匹配的新版本。可重新核对。", error: false);
+            }
             else
             {
                 _banner.Visibility = Visibility.Collapsed;
                 ShowToast("修改已保存。");
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (attempted is null) { }
         catch (Exception error)
         {
             if (_closed) return;
-            if (error is FilewayException { Error.Code: ErrorCode.SourceChanged or ErrorCode.OutcomeUnknown }) _expectation = null;
+            if (attempted is not null && error is not FilewayException { Error.Code: ErrorCode.InvalidRequest or
+                ErrorCode.ResponseTooLarge or ErrorCode.PermissionDenied or ErrorCode.Busy })
+            {
+                _expectation = null;
+                bool conflict = error is FilewayException { Error.Code: ErrorCode.SourceChanged, Error.HttpStatus: 409 };
+                _pendingSave = new PendingSave(attempted, conflict ? SaveState.Conflict : SaveState.Unknown);
+                ShowBanner(conflict ? "服务器版本已变化，保存被拒绝。草稿已保留，可复制或核对服务器版本。"
+                    : "保存结果未知，服务器可能已收到修改。草稿已保留，请先核对，勿重复提交。", error: true);
+                return;
+            }
             var message = error switch
             {
                 FilewayException fileway => fileway.Error.Message,
@@ -890,9 +938,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             var content = await _service.OpenAsync(_resource, _lifetime.Token);
             if (_closed) return;
             _rawText = content.Text;
-            var firstLf = content.Text.IndexOf('\n');
-            _lineEnding = firstLf >= 0 ? (firstLf > 0 && content.Text[firstLf - 1] == '\r' ? "\r\n" : "\n")
-                : content.Text.Contains('\r') ? "\r" : Environment.NewLine;
+            _lineEndings = TextEditPolicy.LineEndings(content.Text);
             _text.Text = content.Text;
             _contentLength = content.DeclaredLength;
             _loaded = true;
@@ -902,6 +948,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 _grid = CsvGridParser.Parse(content.Text, delimiter);
             }
             _expectation = content.Edit;
+            if (TextEditPolicy.Normalize(_text.Text) != TextEditPolicy.Normalize(_rawText)) _expectation = null;
             _encodingName = content.EncodingName;
             _text.TextChanged += (_, _) =>
             {
@@ -913,6 +960,8 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 if (ReferenceEquals(_findSurface, _text)) RequestFind(0, debounce: true);
             };
             _banner.Visibility = Visibility.Collapsed;
+            if (content.Edit is not null && _expectation is null)
+                ShowBanner("编辑器无法完整表示原文，已切换为只读。可复制全文后另存副本。", error: false);
             if (_codeLanguage is { } language && content.Text.Length != 0 && !new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
                 StartCodePreview(language);
             if (_isMarkdown && !new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
