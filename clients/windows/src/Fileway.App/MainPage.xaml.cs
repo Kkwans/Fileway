@@ -135,6 +135,7 @@ public sealed partial class MainPage : Page, IDisposable
         InitializeApplicationMenus();
         InitializeSettings();
         ApplyBrowserPresentation();
+        Localization.CultureChanged += ApplyLocalization;
         Loaded += (_, _) => { ApplyTheme(); UpdateThumbnailContext(); };
         Unloaded += (_, _) => _thumbnailController.SetContext(null, null);
     }
@@ -259,6 +260,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         FileGrid.LayoutUpdated -= FileGrid_LayoutUpdated;
+        Localization.CultureChanged -= ApplyLocalization;
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
         _remoteClipboard.Clear();
         DisposePresentation();
@@ -785,8 +787,6 @@ public sealed partial class MainPage : Page, IDisposable
     {
         Localization.Language = language;
         UpdateLanguageMenuChecks();
-        // Reopen flows re-render on next navigation; visible surfaces refresh via the event.
-        ApplyLocalization();
     }
 
     private void UpdateLanguageMenuChecks()
@@ -823,8 +823,6 @@ public sealed partial class MainPage : Page, IDisposable
         if (ChangePasswordButton is not null) ChangePasswordButton.Text = T("修改密码…");
         if (FavoriteActionButton is not null) FavoriteActionButton.Text = T("收藏");
         if (TagActionButton is not null) TagActionButton.Text = T("标记");
-        Localization.CultureChanged -= ApplyLocalization;
-        Localization.CultureChanged += ApplyLocalization;
     }
 
     private async Task OpenSelectedAsync()
