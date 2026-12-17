@@ -78,6 +78,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private readonly ScreenboxVolumeControl _inlineVolumeControl;
     private ScreenboxTrackPicker? _trackPicker;
     private FlyoutBase? _activeFlyout;
+    private Flyout? _subtitleStyleFlyout;
     private double? _pendingRate;
     private double? _pendingVolume;
     private bool _rateRunning;
@@ -294,6 +295,11 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             Notice.IsOpen = false;
         }
         _snapshot = snapshot;
+        // A style editor's capabilities belong to the source it was opened for.
+        // Close only that editor once the new identity is current; leave the
+        // live track picker and unrelated playback settings alone.
+        if (sourceChanged && _subtitleStyleFlyout is { } subtitleStyle)
+            CloseSettingsFlyout(subtitleStyle);
         bool refresh = !_painted || sourceChanged;
         _painted = true;
         bool statusChanged = refresh || previous.Status != snapshot.Status;
@@ -1090,7 +1096,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         void Apply()
         {
             ShowSliderValues();
-            if (!double.IsFinite(delay.Value)) return;
+            if (!ReferenceEquals(_subtitleStyleFlyout, flyout) || !double.IsFinite(delay.Value)) return;
             var editable = !caps.PreservesScriptStyle || preserve.IsChecked != true;
             position.IsEnabled = margins.IsEnabled = caps.CanPosition;
             size.IsEnabled = font.IsEnabled = caps.CanChangeFont && editable;
@@ -1113,7 +1119,11 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         position.ValueChanged += (_, _) => Apply(); size.ValueChanged += (_, _) => Apply(); scale.ValueChanged += (_, _) => Apply();
         delay.ValueChanged += (_, _) => Apply(); margins.Toggled += (_, _) => Apply();
         preserve.Checked += (_, _) => Apply(); preserve.Unchecked += (_, _) => Apply();
-        ShowFlyout(flyout, sender as FrameworkElement ?? SubtitleStyleButton);
+        _subtitleStyleFlyout = flyout;
+        ShowFlyout(flyout, sender as FrameworkElement ?? SubtitleStyleButton, () =>
+        {
+            if (ReferenceEquals(_subtitleStyleFlyout, flyout)) _subtitleStyleFlyout = null;
+        });
         var families = await InstalledFonts.GetAsync();
         if (_disposed || _activeFlyout != flyout) return;
         var names = DefaultFontChoices.Concat(families).ToArray();
