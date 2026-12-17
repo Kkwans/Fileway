@@ -88,9 +88,56 @@ internal static class NasTaskPresentationPolicy
         string items = task.TotalItems > 0
             ? $"{Number(task.ProcessedItems)} / {Number(task.TotalItems)} 项"
             : $"已处理 {Number(task.ProcessedItems)} 项";
-        return task.TotalBytes > 0
-            ? $"{items} · {Number(task.ProcessedBytes)} / {Number(task.TotalBytes)} 字节"
-            : items;
+        string? bytes = task.TotalBytes > 0
+            ? CompactBytes(task.ProcessedBytes, task.TotalBytes)
+            : task.ProcessedBytes > 0 ? CompactBytes(task.ProcessedBytes, null) : null;
+
+        // Use the same precedence as the progress bar (byte totals, then item totals).
+        // A display label must not invent completion from rounded or contradictory counts.
+        bool beyondReported = task.TotalItems > 0 && task.ProcessedItems > task.TotalItems ||
+            task.TotalBytes > 0 && task.ProcessedBytes > task.TotalBytes;
+        string? prefix = !HasKnownStatus(task) ? null : beyondReported ? "超出预计总量" : Percentage(task);
+        return prefix is null ? bytes is null ? items : $"{bytes} · {items}"
+            : bytes is null ? $"{prefix} · {items}" : $"{prefix} · {bytes} · {items}";
+    }
+
+    internal static string ExactProgressText(ServerTask task) =>
+        "服务器计数（原始值）\n"
+        + $"项目：{Number(task.ProcessedItems)} / " + (task.TotalItems > 0 ? Number(task.TotalItems) : "总数未报告")
+        + $"\n字节：{Number(task.ProcessedBytes)} / " + (task.TotalBytes > 0 ? Number(task.TotalBytes) : "总量未报告");
+
+    private static string? Percentage(ServerTask task)
+    {
+        long total = task.TotalBytes > 0 ? task.TotalBytes : task.TotalItems;
+        if (total <= 0) return null;
+        long done = task.TotalBytes > 0 ? task.ProcessedBytes : task.ProcessedItems;
+        var percent = 100m * done / total;
+        return percent is > 0 and < 1 ? "<1%" :
+            decimal.Floor(percent).ToString("0", CultureInfo.CurrentCulture) + "%";
+    }
+
+    private static string CompactBytes(long done, long? total)
+    {
+        (decimal size, string unit) = Math.Max(done, total ?? 0) switch
+        {
+            >= 1_000_000_000_000_000_000L => (1_000_000_000_000_000_000m, "EB"),
+            >= 1_000_000_000_000_000L => (1_000_000_000_000_000m, "PB"),
+            >= 1_000_000_000_000L => (1_000_000_000_000m, "TB"),
+            >= 1_000_000_000L => (1_000_000_000m, "GB"),
+            >= 1_000_000L => (1_000_000m, "MB"),
+            >= 1_000L => (1_000m, "KB"),
+            _ => (1m, "B"),
+        };
+        string Format(long value)
+        {
+            decimal scaled = value / size;
+            string threshold = 0.01m.ToString("0.00", CultureInfo.CurrentCulture);
+            if (scaled > 0 && scaled < 0.01m) return "<" + threshold;
+            return scaled.ToString("0.##", CultureInfo.CurrentCulture);
+        }
+        return total is { } known
+            ? $"{Format(done)} / {Format(known)} {unit}"
+            : $"已处理 {Format(done)} {unit}";
     }
 
     internal static double? ProgressFraction(ServerTask task)

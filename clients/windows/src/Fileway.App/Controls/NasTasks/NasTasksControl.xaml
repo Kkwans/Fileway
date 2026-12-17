@@ -92,7 +92,10 @@
       <StackPanel x:Name="TaskDetails" Spacing="10" Visibility="Collapsed">
        <TextBlock x:Name="DetailStatus" FontWeight="SemiBold" TextWrapping="Wrap"/>
        <Border x:Name="DetailProgressTrack" Height="6" CornerRadius="3" Background="{ThemeResource FwStrokeBrush}"><ProgressBar x:Name="DetailProgress" Minimum="0" Maximum="100" Height="4" VerticalAlignment="Center" Background="Transparent" CornerRadius="2" AutomationProperties.Name="服务器任务进度"/></Border>
-       <TextBlock x:Name="DetailProgressText" TextWrapping="Wrap"/><TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="DetailTimes" TextWrapping="Wrap"/>
+       <TextBlock x:Name="DetailProgressText" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
+       <TextBlock x:Name="DetailProgressExact" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"
+                  IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular"/>
+       <TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="DetailTimes" TextWrapping="Wrap"/>
        <TextBlock x:Name="DetailPaths" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
        <TextBlock x:Name="DetailError" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
        <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="服务器未提供逐项执行结果。已处理数量不能说明哪些文件已成功。" TextWrapping="Wrap"/>

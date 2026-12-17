@@ -325,6 +325,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             DetailProgress.Value = (fraction ?? 0) * 100;
             DetailProgress.IsIndeterminate = fraction is null && active;
             DetailProgressText.Text = NasTaskPresentationPolicy.ProgressText(task);
+            DetailProgressExact.Text = NasTaskPresentationPolicy.ExactProgressText(task);
             DetailTimes.Text = "创建：" + NasTaskRow.FormatTime(task.CreatedAt) +
                 (task.StartedAt is { } started ? "\n开始：" + NasTaskRow.FormatTime(started) : string.Empty) +
                 (task.FinishedAt is { } finished ? "\n结束：" + NasTaskRow.FormatTime(finished) : string.Empty);
