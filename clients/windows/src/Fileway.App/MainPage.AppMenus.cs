@@ -198,9 +198,7 @@ public sealed partial class MainPage
         MenuWindowsIconsItem.IsChecked = _browserPreferences.ViewMode == BrowserViewMode.WindowsIcons;
         MenuDetailsViewItem.IsChecked = _browserPreferences.ViewMode == BrowserViewMode.Details;
         MenuCompactListItem.IsChecked = _browserPreferences.ViewMode == BrowserViewMode.CompactList;
-        MenuSystemThemeItem.IsChecked = _applicationTheme == ElementTheme.Default;
-        MenuLightThemeItem.IsChecked = _applicationTheme == ElementTheme.Light;
-        MenuDarkThemeItem.IsChecked = _applicationTheme == ElementTheme.Dark;
+        RefreshThemeMenu();
         RefreshCloseBehavior();
 
         PathLocationHost.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
@@ -256,13 +254,38 @@ public sealed partial class MainPage
         SettingsPane.SetCloseBehavior(MenuCloseToTrayItem.IsChecked, app.TrayAvailable);
     }
 
+    private void RefreshThemeMenu()
+    {
+        MenuSystemThemeItem.IsChecked = _applicationTheme == ElementTheme.Default;
+        MenuLightThemeItem.IsChecked = _applicationTheme == ElementTheme.Light;
+        MenuDarkThemeItem.IsChecked = _applicationTheme == ElementTheme.Dark;
+    }
+
     private void ApplicationTheme_Click(object sender, RoutedEventArgs args)
     {
-        if (_disposed) return;
-        if (sender is not RadioMenuFlyoutItem { Tag: string value } || !Enum.TryParse<ElementTheme>(value, out var theme)) return;
+        if (sender is RadioMenuFlyoutItem { Tag: string value } && Enum.TryParse<ElementTheme>(value, out var theme))
+            RequestApplicationTheme(theme);
+    }
+
+    private void RequestApplicationTheme(ElementTheme theme)
+    {
+        if (_disposed || !Enum.IsDefined(theme) || theme == _applicationTheme) return;
+
+        // Radio controls change before raising Click/Checked. Publish a new window
+        // theme only after the atomic write; undo both optimistic choices on failure.
+        const string errorTitle = "主题未保存";
+        if (!UiPreferences.TrySaveTheme(theme))
+        {
+            RefreshThemeMenu();
+            if (SettingsPane.Visibility == Visibility.Visible) SettingsPane.SetThemeChoice(_applicationTheme);
+            SetNotice(errorTitle, "已保留原主题，请检查本机设置文件和写入权限。", InfoBarSeverity.Error);
+            return;
+        }
+
         _applicationTheme = theme;
         ApplyTheme();
-        UiPreferences.SaveTheme(theme);
+        if (SettingsPane.Visibility == Visibility.Visible) SettingsPane.SetThemeChoice(theme);
+        if (Notice.IsOpen && Notice.Title == errorTitle) Notice.IsOpen = false;
     }
 
     private async void KeyboardHelp_Click(object sender, RoutedEventArgs args)

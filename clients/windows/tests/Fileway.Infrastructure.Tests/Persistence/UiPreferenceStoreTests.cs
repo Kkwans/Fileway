@@ -65,7 +65,7 @@ public sealed class UiPreferenceStoreTests : IDisposable
         _store.CinemaNumbersChanged += (_, _) => events++;
         Assert.Equal(new CinemaPreferences(), _store.ReadCinema(Key));
         Assert.False(_store.TryGetOfflineCopies(Key, out _));
-        _store.SaveTheme("Dark");
+        Assert.False(_store.TrySaveTheme("Dark"));
         _store.SaveSidebarCollapsed(true);
         _store.SaveWindowState(null, maximized: true);
         _store.RememberCinemaWindow(Key, new(1, 2, 3, 4), maximized: true, changedSource: true);
@@ -86,7 +86,7 @@ public sealed class UiPreferenceStoreTests : IDisposable
     [InlineData(false)]
     public void ExclusiveReadAndDeniedReplacementDoNotPublishOrLoseData(bool denyRead)
     {
-        _store.SaveTheme("Light");
+        Assert.True(_store.TrySaveTheme("Light"));
         Assert.True(_store.TryRecordOfflineCopy(Key, Receipt(), out _));
         var original = File.ReadAllBytes(FileName);
         int events = 0;
@@ -99,7 +99,7 @@ public sealed class UiPreferenceStoreTests : IDisposable
             Assert.False(_store.SetCinemaNumbers(Key, true));
             Assert.False(_store.TryRecordOfflineCopy(Key, Receipt("B.mp4"), out var preview));
             Assert.Empty(preview);
-            _store.SaveTheme("Dark");
+            Assert.False(_store.TrySaveTheme("Dark"));
             Assert.Equal(0, events);
             Assert.Empty(_root.EnumerateFiles("*.tmp"));
         }
@@ -109,6 +109,23 @@ public sealed class UiPreferenceStoreTests : IDisposable
         Assert.True(_store.TryGetOfflineCopies(Key, out var persisted));
         Assert.Equal("A.mp4", Assert.Single(persisted).Path);
         Assert.Equal("Light", Reopen().Theme);
+    }
+
+    [Fact]
+    public void ThemeRetryAfterDeniedReplacementPreservesOtherSettingsAndFutureFields()
+    {
+        File.WriteAllText(FileName, """{"theme":"Light","sidebarCollapsed":true,"future":{"value":3}}""");
+        using (var held = new FileStream(FileName, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.False(_store.TrySaveTheme("Dark"));
+
+        Assert.Equal("Light", Reopen().Theme);
+        Assert.Empty(_root.EnumerateFiles("*.tmp"));
+        Assert.True(_store.TrySaveTheme("Dark"));
+        Assert.Equal("Dark", Reopen().Theme);
+        Assert.True(Reopen().SidebarCollapsed);
+        using var restored = JsonDocument.Parse(File.ReadAllBytes(FileName));
+        Assert.Equal(3, restored.RootElement.GetProperty("future").GetProperty("value").GetInt32());
+        Assert.Empty(_root.EnumerateFiles("*.tmp"));
     }
 
     [Fact]
@@ -155,7 +172,7 @@ public sealed class UiPreferenceStoreTests : IDisposable
     [Fact]
     public void ReopeningAfterUnavailableDataNeverErasesUnseenFieldsOrEntries()
     {
-        _store.SaveTheme("Dark");
+        Assert.True(_store.TrySaveTheme("Dark"));
         Assert.True(_store.SaveCinemaDisplay(Key, new(), new(PosterWidth: 214, Numbers: true), out _));
         Assert.True(_store.TryRecordOfflineCopy(Key, Receipt(), out _));
         CinemaPreferences fallback;

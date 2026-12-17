@@ -21,12 +21,7 @@ public sealed partial class MainPage
         SettingsPane.ServerSharesRequested += (_, _) => ShareManager_Click(this, new RoutedEventArgs());
         SettingsPane.LocalServerRequested += (_, _) => LocalServer_Click(this, new RoutedEventArgs());
         SettingsPane.AboutRequested += (_, _) => AboutApplication_Click(this, new RoutedEventArgs());
-        SettingsPane.ThemeRequested += (_, theme) =>
-        {
-            _applicationTheme = theme;
-            ApplyTheme();
-            UiPreferences.SaveTheme(theme);
-        };
+        SettingsPane.ThemeRequested += (_, theme) => RequestApplicationTheme(theme);
         SettingsPane.TrayRequested += (_, on) => ((App)Application.Current).TrySetCloseToTray(on);
         SettingsPane.PopupMaterialRequested += (_, material) =>
         {

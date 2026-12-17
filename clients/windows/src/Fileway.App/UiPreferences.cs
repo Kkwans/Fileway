@@ -29,7 +29,7 @@ internal static class UiPreferences
 
     internal static ElementTheme LoadTheme() =>
         Enum.TryParse<ElementTheme>(Store.Theme, out var theme) && Enum.IsDefined(theme) ? theme : ElementTheme.Default;
-    internal static void SaveTheme(ElementTheme theme) => Store.SaveTheme(theme.ToString());
+    internal static bool TrySaveTheme(ElementTheme theme) => Store.TrySaveTheme(theme.ToString());
 
     internal static PopupMaterial LoadPopupMaterial() =>
         Enum.TryParse<PopupMaterial>(Store.PopupMaterial, out var material) && Enum.IsDefined(material)

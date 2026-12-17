@@ -94,10 +94,8 @@ public sealed partial class SettingsControl : UserControl
         LightPreview.Content ??= Preview(ElementTheme.Light);
         DarkPreview.Content ??= Preview(ElementTheme.Dark);
         SystemPreview.Content ??= Preview(ElementTheme.Default);
+        SetThemeChoice(theme);
         _loading = true;
-        var choice = theme switch { ElementTheme.Light => LightChoice, ElementTheme.Dark => DarkChoice, _ => SystemChoice };
-        choice.IsChecked = true;
-        UpdatePreviews();
         ReadPresentationSettings();
         PopupMaterialBox.SelectedIndex = (int)popupMaterial;
         PopupMaterialError.IsOpen = false;
@@ -106,6 +104,16 @@ public sealed partial class SettingsControl : UserControl
         UpdateSections();
         _loading = false;
         RefreshPopupMaterialFallback();
+    }
+
+    internal void SetThemeChoice(ElementTheme theme)
+    {
+        var choice = theme switch { ElementTheme.Light => LightChoice, ElementTheme.Dark => DarkChoice, _ => SystemChoice };
+        var wasLoading = _loading;
+        _loading = true;
+        try { choice.IsChecked = true; }
+        finally { _loading = wasLoading; }
+        UpdatePreviews();
     }
 
     private void ReadPresentationSettings()

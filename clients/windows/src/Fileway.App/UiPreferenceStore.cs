@@ -156,7 +156,7 @@ internal sealed class UiPreferenceStore
         return new WindowState(settings.Window, settings.Maximized);
     }
 
-    internal void SaveTheme(string theme) => TryUpdate(settings => { settings.Theme = theme; return true; });
+    internal bool TrySaveTheme(string theme) => TryUpdate(settings => { settings.Theme = theme; return true; });
     internal void SaveSidebarCollapsed(bool collapsed) => TryUpdate(settings => { settings.SidebarCollapsed = collapsed; return true; });
     internal void SaveWindowState(WindowBounds? bounds, bool maximized) =>
         TryUpdate(settings =>
