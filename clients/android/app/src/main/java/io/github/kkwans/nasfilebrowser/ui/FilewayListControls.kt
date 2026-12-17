@@ -24,16 +24,14 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FilewayRefresh(refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier.fillMaxSize(), content: @Composable BoxScope.() -> Unit) {
     var acknowledged by remember { mutableStateOf(false) }
-    var started by remember { mutableLongStateOf(0) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refreshing) {
-        if (refreshing) { if (!acknowledged) started = android.os.SystemClock.uptimeMillis(); acknowledged = true }
-        else if (acknowledged) { delay((500 - (android.os.SystemClock.uptimeMillis() - started)).coerceAtLeast(0)); acknowledged = false }
-    }
+    // Only a user pull needs a local acknowledgement. Initial loads and
+    // background updates must release the gesture as soon as their work ends.
     PullToRefreshBox(isRefreshing = refreshing || acknowledged, onRefresh = {
         if (!acknowledged && !refreshing) {
-            acknowledged = true; started = android.os.SystemClock.uptimeMillis(); onRefresh()
-            scope.launch { delay(500); if (!refreshing) acknowledged = false }
+            acknowledged = true
+            scope.launch { delay(500); acknowledged = false }
+            onRefresh()
         }
     }, modifier = modifier, content = content)
 }

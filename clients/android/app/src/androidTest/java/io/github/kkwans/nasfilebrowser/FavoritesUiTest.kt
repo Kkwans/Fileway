@@ -54,19 +54,28 @@ class FavoritesUiTest {
             action("资料导航").click()
             text("收藏"); text("网页已有收藏")
             assertEquals("web-owned-id", model.favorites.state.value.items.single().id)
-            // Wait for initial loading and the pull-to-refresh acknowledgement to
-            // settle. A gesture during that animation is intentionally ignored.
+            // Pull immediately after the first result. Waiting for UI idle here
+            // masks the race between initial loading and a user's first gesture.
             withTimeout(5000) { model.favorites.state.first { it.loaded && !it.loading && !it.changing } }
-            device.waitForIdle()
             val beforeRefresh = reads.get()
             source.favoriteRecords.getJSONObject(0).put("name", "网页端更新的名称")
             assertTrue(device.swipe(device.displayWidth / 2, device.displayHeight / 3,
                 device.displayWidth / 2, device.displayHeight * 4 / 5, 34))
             withTimeout(5000) {
-                while (reads.get() == beforeRefresh) delay(25)
+                model.favorites.state.first { !it.loading && it.items.singleOrNull()?.name == "网页端更新的名称" }
             }
-            assertEquals("One gesture should issue one list read", beforeRefresh + 1, reads.get())
-            text("网页端更新的名称")
+            // UIAutomator can retain the old TextView for a stable LazyColumn key.
+            // Read the live nodes before asserting the replacement is visible.
+            val screen = android.graphics.Rect(0, 0, device.displayWidth, device.displayHeight)
+            withTimeout(5000) {
+                while (true) {
+                    val rows = freshAccessibilityBounds(instrumentation, screen)
+                    if (rows != null && rows.any { it.visible && it.text == "网页端更新的名称" } &&
+                        rows.none { it.visible && it.text == "网页已有收藏" }) break
+                    delay(50)
+                }
+            }
+            assertEquals("One pull should issue one list read", beforeRefresh + 1, reads.get())
             action("文件导航").click(); text("sample.png").click()
             action("取消收藏").click()
             withTimeout(5000) { model.favorites.state.first { !it.changing && it.items.isEmpty() } }
