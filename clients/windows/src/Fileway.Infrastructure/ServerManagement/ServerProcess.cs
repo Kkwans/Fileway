@@ -87,7 +87,7 @@ internal static partial class ServerProcess
             bool created = CreateProcessW(executable, CommandLine(executable, arguments), nint.Zero, nint.Zero, true,
                 CreateNewConsole | CreateUnicodeEnvironment, (nint)block, workingDirectory, ref startup, out information);
             if (!created)
-                throw new IOException($"Cannot create the local server process (Win32 error {Marshal.GetLastWin32Error()}).");
+                throw LocalServerFailureText.ProcessCreationFailed(Marshal.GetLastWin32Error());
         }
         using var thread = new SafeFileHandle(information.Thread, true);
         GC.KeepAlive(diagnostics);
@@ -227,7 +227,7 @@ internal static partial class ServerProcess
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         nint handle = CreateFileW(path, FileAppendData | GenericRead, ShareReadWriteDelete, ref attributes, OpenAlways, FileAttributeNormal, nint.Zero);
         if (handle == nint.Zero || handle == -1)
-            throw new IOException($"Cannot open the local server log file (Win32 error {Marshal.GetLastWin32Error()}).");
+            throw LocalServerFailureText.LogOpenFailed(Marshal.GetLastWin32Error());
         return new SafeFileHandle(handle, true);
     }
 

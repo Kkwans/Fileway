@@ -491,9 +491,10 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            document.LastError = error.Message;
+            FilewayException failure = LocalServerFailureText.StartFailure(error);
+            document.LastError = failure.Error.Message;
             _layout.WriteDocument(document);
-            throw new FilewayException(new ErrorInfo(ErrorCode.LocalStorageUnavailable, error.Message, Retryable: true), error);
+            throw failure;
         }
 
         _owned?.Dispose();
@@ -797,7 +798,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
             ? LocalServerLayout.InvalidSharedFolder
             : string.IsNullOrEmpty(document.LastError)
                 ? null
-                : new ErrorInfo(document.LastExitCode is null or 0 ? ErrorCode.Unknown : ErrorCode.HostExited, document.LastError!, Retryable: true);
+                : new ErrorInfo(document.LastExitCode is null or 0 ? ErrorCode.Unknown : ErrorCode.HostExited, LocalServerFailureText.DescribeRecorded(document.LastError!), Retryable: true);
         return new LocalServerStatus(state, deployment, Endpoint(document), ours ? document.ProcessId : null,
             startedAt, uptime, receipt?.Version, MatchesStartup(document), document.AutoRestart,
             document.RestartAttempts, document.LastExitCode, error, _detected);
