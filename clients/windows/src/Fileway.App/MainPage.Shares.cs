@@ -564,6 +564,16 @@ public sealed partial class MainPage
             TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle"),
         };
         var content = new StackPanel { Spacing = 2 };
+        var progressLabel = new TextBlock
+        {
+            Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 6), Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetLiveSetting(progressLabel, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(progressLabel, "ShareManagerReadStatus");
+        var header = new StackPanel { Spacing = 0 };
+        header.Children.Add(summary);
+        header.Children.Add(progressLabel);
         var empty = new TextBlock
         {
             Text = "尚无分享。", Style = SurfaceGeometry.Style("FwCaptionTextStyle"), Visibility = Visibility.Collapsed,
@@ -573,15 +583,31 @@ public sealed partial class MainPage
         content.Children.Add(empty);
         var dialog = new ContentDialog
         {
-            Title = "分享管理", Content = ShareDialogLayout(summary, content, feedback, 380, 560, DialogOrdering.ContentMaxHeight(this, 480)),
+            Title = "分享管理", Content = ShareDialogLayout(header, content, feedback, 380, 560, DialogOrdering.ContentMaxHeight(this, 480)),
             PrimaryButtonText = "刷新", CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None,
         };
+        bool hasSnapshot = false;
         long revision = 0;
+        void SetListProgress(bool active)
+        {
+            var label = !active ? "" : hasSnapshot ? "正在刷新分享…" : "正在读取分享…";
+            progressLabel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if (progressLabel.Text == label) return;
+            progressLabel.Text = label;
+            if (active)
+                Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(progressLabel)?
+                    .RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        }
         async Task RefreshLinks()
         {
             if (!DialogCurrent()) return;
             var requestRevision = ++revision;
             dialog.IsPrimaryButtonEnabled = false;
+            // Keep usable previous rows. An old zero-result message is not a
+            // current result when the read is in progress or has failed.
+            empty.Visibility = Visibility.Collapsed;
+            feedback.ClearDetail();
+            SetListProgress(true);
             try
             {
                 IReadOnlyList<ShareLink> links;
@@ -598,14 +624,23 @@ public sealed partial class MainPage
                 PruneConfirmedShareDeletions(session.Account, links);
                 feedback.ClearDetail();
                 RenderShareLinks(linksHost, empty, links, service, RefreshLinks, DialogCurrent, feedback);
+                hasSnapshot = true;
             }
             finally
             {
-                if (DialogCurrent() && requestRevision == revision) dialog.IsPrimaryButtonEnabled = true;
+                if (DialogCurrent() && requestRevision == revision)
+                {
+                    SetListProgress(false);
+                    dialog.IsPrimaryButtonEnabled = true;
+                }
             }
         }
         dialog.Opened += (_, _) => _ = RefreshLinks();
-        dialog.Closed += (_, _) => closed = true;
+        dialog.Closed += (_, _) =>
+        {
+            closed = true;
+            SetListProgress(false);
+        };
         dialog.PrimaryButtonClick += async (_, click) => { click.Cancel = true; await RefreshLinks(); };
         _shareDialog = dialog;
         _shareCurrentSource = Current;
