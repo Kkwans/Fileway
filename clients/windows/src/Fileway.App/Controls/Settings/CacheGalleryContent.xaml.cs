@@ -20,6 +20,9 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
     private int _page;
     private bool _busy;
     private string _summary = string.Empty;
+    private string _summaryNote = string.Empty;
+    private int _columns = 3;
+    private double _viewportHeight = double.PositiveInfinity;
     private Button? _viewed;
 
     public CacheGalleryContent(ILocalCacheGalleryService service, AccountKey account, Func<bool> isCurrent, CancellationToken lifetime)
@@ -52,7 +55,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
         RefreshButton.IsEnabled = PreviousButton.IsEnabled = NextButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
         Progress.IsIndeterminate = true;
-        StatusText.Text = "正在读取本机缓存…";
+        SetStatus("正在读取本机缩略图…");
         Tiles.Children.Clear();
         Tiles.Visibility = Visibility.Collapsed;
         try
@@ -72,7 +75,8 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
                     if (!IsCurrent) return;
                     var bitmap = await DecodeAsync(bytes, _token);
                     if (!IsCurrent) return;
-                    AddTile(item, bitmap, index++);
+                    AddTile(item, bitmap, index, _page * PageSize + index + missing + 1);
+                    index++;
                 }
                 catch (Exception)
                 {
@@ -81,12 +85,15 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
                 }
             }
             _summary = gallery.Images.Count == 0
-                ? "还没有可浏览的缩略图。浏览文件时成功载入的图片缩略图会出现在这里。"
+                ? "还没有缩略图"
                 : gallery.Truncated
-                    ? $"最近 {gallery.Images.Count} 张 · 第 {_page + 1} / {pages} 页"
-                    : $"{gallery.Images.Count} 张缩略图 · 第 {_page + 1} / {pages} 页";
-            if (missing > 0) _summary += $"。本页 {missing} 张已清理或无法读取，请刷新。";
-            StatusText.Text = _summary;
+                    ? $"最近 {gallery.Images.Count} 张缩略图"
+                    : $"{gallery.Images.Count} 张缩略图";
+            if (pages > 1) _summary += $" · 第 {_page + 1} / {pages} 页";
+            _summaryNote = gallery.Images.Count == 0
+                ? "浏览文件时成功载入的图片缩略图会出现在这里。"
+                : missing > 0 ? $"本页 {missing} 张已清理或无法读取，可以刷新。" : string.Empty;
+            SetStatus(_summary, _summaryNote);
             Tiles.Visibility = index > 0 ? Visibility.Visible : Visibility.Collapsed;
             Pager.Visibility = pages > 1 ? Visibility.Visible : Visibility.Collapsed;
             PreviousButton.IsEnabled = _page > 0;
@@ -98,7 +105,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
             if (!IsCurrent) return;
             _gallery = null;
             Pager.Visibility = Visibility.Collapsed;
-            StatusText.Text = "本机缓存暂不可读取，请检查缓存目录后重试。";
+            SetStatus("暂时无法读取缩略图", "请检查本机缓存目录后重试。");
             RefreshButton.Content = "重试";
         }
         finally
@@ -129,35 +136,88 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
         return bitmap;
     }
 
-    private void AddTile(LocalCacheImage item, BitmapImage bitmap, int index)
+    private void SetStatus(string title, string? note = null)
     {
-        int ordinal = _page * PageSize + index + 1;
-        var caption = $"缓存缩略图 {ordinal}，{item.LastUsed.ToLocalTime():g}，{DownloadPresentationPolicy.FormatBytes(item.Bytes)}";
+        StatusText.Text = title;
+        StatusNote.Text = note ?? string.Empty;
+        StatusNote.Visibility = string.IsNullOrEmpty(note) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void GalleryLayout_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var width = args.NewSize.Width;
+        if (width <= 0 || Tiles is null || PreviewImage is null) return;
+
+        // Keep a usable thumbnail lane without rebuilding tile instances or moving keyboard focus.
+        var columns = width < 356 ? 2 : 3;
+        if (columns != _columns)
+        {
+            _columns = columns;
+            if (columns == 3) Tiles.ColumnDefinitions.Add(new ColumnDefinition());
+            else Tiles.ColumnDefinitions.RemoveAt(2);
+            for (int index = 0; index < Tiles.Children.Count; index++)
+                if (Tiles.Children[index] is FrameworkElement tile) PositionTile(tile, index);
+        }
+        UpdatePreviewHeight(width);
+    }
+
+    internal void SetViewportHeight(double height)
+    {
+        _viewportHeight = height;
+        if (GalleryLayout.ActualWidth > 0) UpdatePreviewHeight(GalleryLayout.ActualWidth);
+    }
+
+    private void PreviewHeader_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (GalleryLayout.ActualWidth > 0) UpdatePreviewHeight(GalleryLayout.ActualWidth);
+    }
+
+    private void UpdatePreviewHeight(double width)
+    {
+        if (PreviewSurface is not { Visibility: Visibility.Visible }) return;
+        // Measure the rendered headings rather than assuming one line or
+        // a fixed font size. Keep scrolling available in extremely short windows.
+        var padding = PreviewSurface.Padding.Top + PreviewSurface.Padding.Bottom +
+            PreviewSurface.BorderThickness.Top + PreviewSurface.BorderThickness.Bottom;
+        var used = BackButton.ActualHeight + StatusHeading.ActualHeight + 2 * GalleryLayout.Spacing + padding;
+        PreviewImage.Height = Math.Min(Math.Clamp(width * .60, 160, 310), Math.Max(92, _viewportHeight - used - 3));
+    }
+
+    private void PositionTile(FrameworkElement tile, int index)
+    {
+        Grid.SetRow(tile, index / _columns);
+        Grid.SetColumn(tile, index % _columns);
+    }
+
+    private void AddTile(LocalCacheImage item, BitmapImage bitmap, int index, int ordinal)
+    {
+        var caption = $"缩略图 {ordinal}";
+        var details = $"{item.LastUsed.ToLocalTime():g} · {DownloadPresentationPolicy.FormatBytes(item.Bytes)}";
         var button = new Button
         {
             Style = (Style)Application.Current.Resources["FwSecondaryButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Height = 84,
+            Height = 108,
             IsEnabled = false,
-            Padding = new Thickness(4),
-            Content = new Image { Source = bitmap, Stretch = Stretch.Uniform, Height = 72 },
+            Padding = new Thickness(6),
+            Content = new Image { Source = bitmap, Stretch = Stretch.Uniform, Height = 96 },
         };
-        AutomationProperties.SetName(button, caption);
+        AutomationProperties.SetName(button, $"{caption}，{details}");
         AutomationProperties.SetAutomationId(button, $"CacheImage{index + 1}");
-        ToolTipService.SetToolTip(button, caption);
+        ToolTipService.SetToolTip(button, $"{caption} · {details}");
         button.Click += (_, _) =>
         {
             if (!IsCurrent) return;
             _viewed = button;
             PreviewImage.Source = bitmap;
             PreviewSurface.Visibility = BackButton.Visibility = Visibility.Visible;
-            Tiles.Visibility = GalleryActions.Visibility = Visibility.Collapsed;
-            StatusText.Text = caption;
+            Tiles.Visibility = GalleryActions.Visibility = GalleryIntroduction.Visibility = Visibility.Collapsed;
+            SetStatus(caption, details);
+            UpdatePreviewHeight(GalleryLayout.ActualWidth);
             BackButton.Focus(FocusState.Programmatic);
         };
-        Grid.SetRow(button, index / 3);
-        Grid.SetColumn(button, index % 3);
+        PositionTile(button, index);
         Tiles.Children.Add(button);
     }
 
@@ -165,8 +225,8 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
     {
         PreviewImage.Source = null;
         PreviewSurface.Visibility = BackButton.Visibility = Visibility.Collapsed;
-        Tiles.Visibility = GalleryActions.Visibility = Visibility.Visible;
-        StatusText.Text = _summary;
+        Tiles.Visibility = GalleryActions.Visibility = GalleryIntroduction.Visibility = Visibility.Visible;
+        SetStatus(_summary, _summaryNote);
         _viewed?.Focus(FocusState.Programmatic);
         _viewed = null;
     }

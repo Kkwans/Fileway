@@ -27,22 +27,39 @@ public sealed partial class MainPage
         }
         bool IsCurrent() => !_disposed && _session is { } current && current.Id == session.Id && current.Permissions.Download;
         using var gallery = new CacheGalleryContent(service, session.Account, IsCurrent, _lifetime.Token);
+        var scroll = new ScrollViewer
+        {
+            Content = gallery, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        void UpdateLayout()
+        {
+            scroll.Width = Math.Clamp(ActualWidth - 112, 238, 448);
+            scroll.MaxHeight = DialogOrdering.ContentMaxHeight(this, 500, reserved: 205, minimum: 125);
+            gallery.SetViewportHeight(scroll.MaxHeight);
+        }
+
+        UpdateLayout();
         var dialog = new ContentDialog
         {
             Title = "缓存图库",
-            Content = new ScrollViewer
-            {
-                Content = gallery, MaxHeight = DialogOrdering.ContentMaxHeight(this, 460),
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            },
+            Content = scroll,
             CloseButtonText = "关闭",
             PrimaryButtonText = "管理缓存…",
         };
         _cacheGalleryDialog = dialog;
         _cacheGalleryCurrent = IsCurrent;
+        void WindowSizeChanged(object sender, SizeChangedEventArgs args) => UpdateLayout();
+        SizeChanged += WindowSizeChanged;
         ContentDialogResult result;
         try { result = await ShowBrowserDialogAsync(dialog); }
-        finally { _cacheGalleryDialog = null; _cacheGalleryCurrent = null; }
+        finally
+        {
+            SizeChanged -= WindowSizeChanged;
+            _cacheGalleryDialog = null;
+            _cacheGalleryCurrent = null;
+        }
         if (result == ContentDialogResult.Primary && IsCurrent())
             await ShowStorageSettingsAsync(showUsage: true);
     }
