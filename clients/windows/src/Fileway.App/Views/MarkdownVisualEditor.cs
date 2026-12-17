@@ -17,6 +17,10 @@ internal sealed class MarkdownVisualEditor : IDisposable
     private CoreWebView2Find? _finder;
     private TaskCompletionSource<bool>? _loaded;
     private TaskCompletionSource<string>? _snapshot;
+    private TaskCompletionSource<bool>? _format;
+    private int _formatRequest;
+    private bool _editable;
+    internal enum Format { Bold, Italic, OrderedList, BulletList }
     private int _documentId, _requestId;
     private int? _findRequest;
     private bool _findStarted;
@@ -53,6 +57,8 @@ internal sealed class MarkdownVisualEditor : IDisposable
         if (!_started) { _started = true; _ = InitializeAsync(); }
         if (!await _connected.Task.WaitAsync(TimeSpan.FromSeconds(18), token) || _disposed) return false;
         ClearFind();
+        _editable = false;
+        _format?.TrySetResult(false);
         IsReady = false;
         Headings = [];
         OutlineTruncated = false;
@@ -110,7 +116,27 @@ internal sealed class MarkdownVisualEditor : IDisposable
 
     internal void SetEditable(bool value)
     {
+        _editable = !_disposed && IsReady && value;
         if (IsReady) Send(new { kind = "editable", id = _documentId, value });
+    }
+
+    internal async Task<bool> FormatAsync(Format format, CancellationToken token)
+    {
+        if (_disposed || !IsReady || !_editable || _format is not null) return false;
+        var action = format switch
+        {
+            Format.Bold => "bold",
+            Format.Italic => "italic",
+            Format.OrderedList => "ordered",
+            Format.BulletList => "bullet",
+            _ => null,
+        };
+        if (action is null) return false;
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _format = result;
+        Send(new { kind = "format", id = _documentId, request = ++_formatRequest, action });
+        try { return await result.Task.WaitAsync(TimeSpan.FromSeconds(5), token); }
+        finally { if (ReferenceEquals(result, _format)) _format = null; }
     }
 
     internal void SetTheme(bool dark)
@@ -224,6 +250,13 @@ internal sealed class MarkdownVisualEditor : IDisposable
                 case "outline" when IsReady:
                     ReadOutline(message);
                     break;
+                case "formatResult" when IsReady:
+                    if (message.TryGetProperty("request", out var formatId) && formatId.ValueKind == JsonValueKind.Number &&
+                        formatId.TryGetInt32(out var formatting) && formatting == _formatRequest &&
+                        message.TryGetProperty("applied", out var applied) &&
+                        applied.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        _format?.TrySetResult(applied.GetBoolean());
+                    break;
                 case "unsupported":
                 case "failed":
                     _loaded?.TrySetResult(false);
@@ -256,6 +289,7 @@ internal sealed class MarkdownVisualEditor : IDisposable
         _connected.TrySetResult(false);
         _loaded?.TrySetResult(false);
         _snapshot?.TrySetException(new InvalidOperationException("Markdown editor stopped."));
+        _format?.TrySetResult(false);
         IsReady = false;
         Failed?.Invoke();
     }
@@ -267,6 +301,7 @@ internal sealed class MarkdownVisualEditor : IDisposable
         _connected.TrySetResult(false);
         _loaded?.TrySetResult(false);
         _snapshot?.TrySetCanceled();
+        _format?.TrySetCanceled();
         if (_core is { } core) core.WebMessageReceived -= Receive;
         if (_finder is { } finder)
         {

@@ -12,6 +12,8 @@ const editorEntries = [
     .map((name) => "@milkdown/crepe/theme/common/" + name + ".css"),
   "@milkdown/crepe/theme/frame.css",
   "@milkdown/kit/core",
+  "@milkdown/kit/preset/commonmark",
+  "@milkdown/kit/prose/state",
   "remark-gfm",
   "remark-parse",
   "unified",

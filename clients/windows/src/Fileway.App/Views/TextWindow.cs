@@ -296,7 +296,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         root_Loaded();
         AppWindow.Closing += (window, closingArgs) =>
         {
-            if (_saving || _switchingMarkdown) { closingArgs.Cancel = true; return; }
+            if (_saving || _switchingMarkdown || _formatInFlight) { closingArgs.Cancel = true; return; }
             if (_closed || !_editing || (!_dirty && !_visualEditing && _pendingSave is null)) return;
             closingArgs.Cancel = true;
             if (!_confirmingClose) _ = ConfirmDiscardAndCloseAsync();
@@ -564,7 +564,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             UpdateCommands();
             return;
         }
-        if (_switchingMarkdown || _saving || _confirmingClose || _markdownEditor is not { IsConnected: true } editor) return;
+        if (_switchingMarkdown || _saving || _confirmingClose || _formatInFlight || _markdownEditor is not { IsConnected: true } editor) return;
         _switchingMarkdown = true;
         _text.IsReadOnly = true;
         UpdateCommands();
@@ -653,7 +653,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
 
     private void UpdateCommands()
     {
-        var ready = _loaded && !_closed && !_saving && !_confirmingClose && !_switchingMarkdown;
+        var ready = _loaded && !_closed && !_saving && !_confirmingClose && !_switchingMarkdown && !_formatInFlight;
         _findButton.IsEnabled = ready;
         var rendered = _renderScroll.Visibility == Visibility.Visible || _markdownEditor?.View.Visibility == Visibility.Visible;
         var table = _tableScroll.Visibility == Visibility.Visible;
@@ -697,6 +697,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         }
         _discardButton.Visibility = _editing ? Visibility.Visible : Visibility.Collapsed;
         _discardButton.IsEnabled = ready;
+        RefreshMarkdownFormats();
         if (!_loaded) return;
         UpdateFindSurface();
         RefreshOutlineLayout();
@@ -792,7 +793,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private async Task SaveAsync()
     {
         if (!_loaded || !_editing || (!_dirty && !_visualEditing) || _expectation is not { } expected ||
-            _closed || _saving || _confirmingClose || _switchingMarkdown) return;
+            _closed || _saving || _confirmingClose || _switchingMarkdown || _formatInFlight) return;
         _saving = true;
         string? attempted = null;
         _text.IsReadOnly = true;

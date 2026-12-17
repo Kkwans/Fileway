@@ -10,10 +10,15 @@ public sealed partial class TextWindow
 {
     private static string MarkdownCopy(string chinese, string english) => Localization.IsEnglish ? english : chinese;
 
+    private FrameworkElement? _formatGroup;
+    private readonly List<Button> _formatButtons = [];
+    private bool _formatInFlight;
+
     private Grid BuildMarkdownToolbar(StackPanel left)
     {
         left.Children.Add(CreateOutlineButton());
         left.Children.Add(_renderButton);
+        left.Children.Add(BuildMarkdownFormats());
         left.Children.Add(new Border
         {
             Width = 1, Height = 16, Margin = new Thickness(4, 0, 4, 0),
@@ -49,6 +54,93 @@ public sealed partial class TextWindow
         Grid.SetColumn(mutations, 1);
         commands.Children.Add(mutations);
         return commands;
+    }
+
+    private FrameworkElement BuildMarkdownFormats()
+    {
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(group, "MarkdownFormatCommands");
+        AutomationProperties.SetName(group, MarkdownCopy("文字格式", "Text formatting"));
+        group.Children.Add(new Border
+        {
+            Width = 1, Height = 16, Margin = new Thickness(4, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center, Style = SurfaceGeometry.Style("FwDividerStrongStyle"),
+        });
+        Add(MarkdownVisualEditor.Format.Bold, "MarkdownBold", "B", MarkdownCopy("加粗", "Bold"), bold: true);
+        Add(MarkdownVisualEditor.Format.Italic, "MarkdownItalic", "I", MarkdownCopy("斜体", "Italic"), italic: true);
+        Add(MarkdownVisualEditor.Format.OrderedList, "MarkdownOrderedList", "≡", MarkdownCopy("有序列表", "Numbered list"), list: "1");
+        Add(MarkdownVisualEditor.Format.BulletList, "MarkdownBulletList", "≡", MarkdownCopy("无序列表", "Bulleted list"), list: "•");
+        return _formatGroup = group;
+
+        void Add(MarkdownVisualEditor.Format action, string id, string symbol, string name,
+            bool bold = false, bool italic = false, string? list = null)
+        {
+            var glyph = new TextBlock
+            {
+                Text = symbol, FontSize = 18,
+                FontWeight = bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
+                FontStyle = italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            UIElement visual = glyph;
+            if (list is not null)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                row.Children.Add(new TextBlock { Text = list, FontSize = 10, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(glyph);
+                visual = row;
+            }
+            var button = new Button
+            {
+                Content = visual, Style = SurfaceGeometry.Style("FwTextIconButtonStyle"),
+                Width = 36, Height = 36, MinHeight = 36, Padding = new Thickness(0),
+            };
+            AutomationProperties.SetAutomationId(button, id);
+            AutomationProperties.SetName(button, name);
+            ToolTipService.SetToolTip(button, name);
+            button.Click += (_, _) => _ = ApplyMarkdownFormatAsync(action);
+            _formatButtons.Add(button);
+            group.Children.Add(button);
+        }
+    }
+
+    private void RefreshMarkdownFormats()
+    {
+        if (_formatGroup is null) return;
+        var active = !_closed && _editing && _visualEditing &&
+            _markdownEditor is { IsReady: true, View.Visibility: Visibility.Visible, View.Opacity: 1 };
+        _formatGroup.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        var enabled = active && !_saving && !_confirmingClose && !_switchingMarkdown && !_formatInFlight;
+        foreach (var button in _formatButtons) button.IsEnabled = enabled;
+    }
+
+    private async Task ApplyMarkdownFormatAsync(MarkdownVisualEditor.Format action)
+    {
+        if (_closed || !_editing || !_visualEditing || _saving || _confirmingClose || _switchingMarkdown ||
+            _formatInFlight || _markdownEditor is not { IsReady: true } editor) return;
+        _formatInFlight = true;
+        UpdateCommands();
+        try
+        {
+            // Restore native WebView focus, not just the contenteditable DOM.
+            // Unlike a direct click inside the browser, this command starts
+            // from the WinUI chrome in a different focus scope.
+            editor.View.Focus(FocusState.Programmatic);
+            var applied = await editor.FormatAsync(action, _lifetime.Token);
+            if (!applied && !_closed && _visualEditing && ReferenceEquals(_markdownEditor, editor))
+                ShowToast(MarkdownCopy("当前选区无法应用此格式。", "This format can't be applied to the current selection."));
+        }
+        catch (OperationCanceledException) when (_closed) { }
+        catch (Exception)
+        {
+            if (!_closed && _visualEditing && ReferenceEquals(_markdownEditor, editor))
+                ShowBanner(MarkdownCopy("未能确认格式命令。请查看当前草稿，不要重复提交。", "Could not confirm the format. Check the draft before retrying."), error: true);
+        }
+        finally
+        {
+            _formatInFlight = false;
+            if (!_closed) UpdateCommands();
+        }
     }
 
     private static Border BuildMarkdownStatus(Grid metadata)

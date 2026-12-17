@@ -4,7 +4,9 @@ import { cursor } from "@milkdown/crepe/feature/cursor";
 import { listItem } from "@milkdown/crepe/feature/list-item";
 import { table } from "@milkdown/crepe/feature/table";
 import { toolbar } from "@milkdown/crepe/feature/toolbar";
-import { editorViewCtx } from "@milkdown/kit/core";
+import { commandsCtx, editorViewCtx } from "@milkdown/kit/core";
+import { TextSelection } from "@milkdown/kit/prose/state";
+import { toggleStrongCommand, toggleEmphasisCommand, wrapInOrderedListCommand, wrapInBulletListCommand } from "@milkdown/kit/preset/commonmark";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -99,6 +101,13 @@ function attachCodeControlLabels(view, labels) {
   };
 }
 
+const formatActions = new Map([
+  ["bold", toggleStrongCommand],
+  ["italic", toggleEmphasisCommand],
+  ["ordered", wrapInOrderedListCommand],
+  ["bullet", wrapInBulletListCommand],
+]);
+
 const maximumOutlineHeadings = 256;
 const maximumOutlineTitle = 256;
 
@@ -159,6 +168,7 @@ function snapshot(state) {
 
 async function openDocument(message) {
   if (current) {
+    current.removeFormatSelection?.();
     current.removeCodeControlLabels?.();
     await current.editor.destroy();
   }
@@ -202,6 +212,27 @@ async function openDocument(message) {
     element.setAttribute("aria-label", labels.editorName);
     documentState.removeCodeControlLabels = attachCodeControlLabels(view, labels);
     documentState.outline = prepareOutline(element);
+    const rememberRange = () => {
+      if (current !== documentState || editor.readonly || document.activeElement !== element) return;
+      const range = window.getSelection();
+      if (!range?.anchorNode || !range.focusNode ||
+          !element.contains(range.anchorNode) || !element.contains(range.focusNode)) return;
+      try {
+        documentState.formatSelection = {
+          anchor: view.posAtDOM(range.anchorNode, range.anchorOffset),
+          head: view.posAtDOM(range.focusNode, range.focusOffset),
+          document: view.state.doc,
+        };
+      } catch {
+        documentState.formatSelection = null;
+      }
+    };
+    document.addEventListener("selectionchange", rememberRange);
+    element.addEventListener("blur", rememberRange, true);
+    documentState.removeFormatSelection = () => {
+      document.removeEventListener("selectionchange", rememberRange);
+      element.removeEventListener("blur", rememberRange, true);
+    };
     element.setAttribute("aria-multiline", "true");
     element.setAttribute("aria-readonly", "true");
   });
@@ -221,6 +252,31 @@ async function receive(message) {
     return;
   }
   if (!current || message.id !== current.id) return;
+  if (message.kind === "format") {
+    if (!Number.isInteger(message.request)) return;
+    // Milkdown initializes each command key when it mounts the plugin.
+    // Resolve it only after this editor has loaded, not during module import.
+    const command = formatActions.get(message.action)?.key;
+    let applied = false;
+    if (command && !current.editor.readonly) current.editor.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      if (!view.editable) return;
+      // A native toolbar takes HWND focus, which can leave ProseMirror's
+      // most recent DOM selection uncommitted when the browser blurs.
+      // Capture its live selection before blur, then map back into this same
+      // document with a non-editing transaction. Never modify the DOM here.
+      const previous = current.formatSelection;
+      view.focus();
+      if (previous && previous.document === view.state.doc &&
+          previous.anchor <= view.state.doc.content.size && previous.head <= view.state.doc.content.size) {
+        const selection = TextSelection.between(view.state.doc.resolve(previous.anchor), view.state.doc.resolve(previous.head));
+        if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection));
+      }
+      applied = ctx.get(commandsCtx).call(command);
+    });
+    channel.postMessage({ kind: "formatResult", id: current.id, request: message.request, applied });
+    return;
+  }
   if (message.kind === "outlineJump") {
     if (!current.editor.readonly || !Number.isInteger(message.index)) return;
     const entry = current.outline.headings[message.index];
@@ -229,6 +285,7 @@ async function receive(message) {
   }
   if (message.kind === "editable") {
     current.editor.setReadonly(!message.value);
+    current.formatSelection = null;
     current.editor.editor.action((ctx) => ctx.get(editorViewCtx).dom.setAttribute("aria-readonly", String(!message.value)));
   }
   if (message.kind === "focus") current.editor.editor.action((ctx) => ctx.get(editorViewCtx).focus());
