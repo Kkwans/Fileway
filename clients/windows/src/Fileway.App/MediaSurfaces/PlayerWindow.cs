@@ -19,8 +19,6 @@ namespace Fileway.App.MediaSurfaces;
 /// <summary>Native video owner and lifecycle; a separate owned WinUI window hosts the HUD.</summary>
 internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlaybackWindowControl
 {
-    private const int MiniWidthDip = 384;
-    private const int MiniHeightDip = 216;
     private readonly IPlaybackSession _session;
     private readonly ICinemaEpisodeSession? _cinemaEpisodes;
     private CinemaVersion? _shownCinemaVersion;
@@ -30,6 +28,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     private long _sourceRequest;
     private CancellationTokenSource? _qualityRead;
     private RemoteResourceRef? _sequenceOrigin;
+    private bool _prefetchStarted;
     private CancellationTokenSource? _pickerRead;
     private CancellationTokenSource? _sequenceRead;
     private bool _switchingNeighbor;
@@ -176,6 +175,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         _overlay.VideoPointerReleased += point => HandleVideoGesture(false, point, PlaybackVideoInputSurface.Hud);
         _overlay.VideoPointerCanceled += () => CancelVideoInput(PlaybackVideoInputSurface.Hud);
         _overlay.VideoKeyboardInput += () => CancelVideoGestures();
+        _overlay.ManualMoveApplied += SyncManualMove;
         NativeVideoWindow.ShowWindow(_child, 0);
         ShowState("正在打开媒体", "正在准备播放…", loading: true);
         _video.SizeChanged += (_, _) => UpdateBounds();
@@ -343,16 +343,12 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         var result = NativeVideoWindow.DefSubclassProc(window, message, wParam, lParam);
         if (window == _window && (message is 0x02e0 or 0x007e)) FullscreenDisplayChanged();
         if (window == _window && (message is 0x0003 or 0x0005 or 0x02e0 or 0x0018))
-            DispatcherQueue.TryEnqueue(UpdateBounds);
+            UpdateBounds();
         if (message == 0x0024 && !_disposed && !FullscreenGeometry)
         {
             var limits = Marshal.PtrToStructure<NativeVideoWindow.MinMaxInfo>(lParam);
-            var scale = NativeVideoWindow.GetDpiForWindow(window) / 96d;
-            limits.MinimumTrackSize = new NativeVideoWindow.NativePoint
-            {
-                X = (int)Math.Round((_miniMode ? MiniWidthDip : 480) * scale),
-                Y = (int)Math.Round((_miniMode ? MiniHeightDip : 270) * scale),
-            };
+            var minimum = PlaybackWindowBounds.Minimum(NativeVideoWindow.GetDpiForWindow(window), _miniMode);
+            limits.MinimumTrackSize = new NativeVideoWindow.NativePoint { X = minimum.Width, Y = minimum.Height };
             var monitor = NativeVideoWindow.MonitorFromWindow(_window, 2);
             var info = new NativeVideoWindow.MonitorInfo { Size = Marshal.SizeOf<NativeVideoWindow.MonitorInfo>() };
             if (NativeVideoWindow.GetMonitorInfoW(monitor, ref info))
@@ -468,18 +464,10 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     private nint HitTestFrame(NativeVideoWindow.NativePoint point)
     {
         if (FullscreenGeometry) return 1;
-        if (!NativePlayerOverlay.IsZoomed(_window) && NativePlayerOverlay.GetWindowRect(_window, out var bounds))
+        if (!_miniMode)
         {
-            var dpi = NativeVideoWindow.GetDpiForWindow(_window);
-            var edge = Math.Max(1, NativeVideoWindow.GetSystemMetricsForDpi(32, dpi) + NativeVideoWindow.GetSystemMetricsForDpi(92, dpi));
-            var left = point.X < bounds.Left + edge;
-            var right = point.X >= bounds.Right - edge;
-            var top = point.Y < bounds.Top + edge;
-            var bottom = point.Y >= bounds.Bottom - edge;
-            if (top) return left ? 13 : right ? 14 : 12;
-            if (bottom) return left ? 16 : right ? 17 : 15;
-            if (left) return 10;
-            if (right) return 11;
+            var hit = NativePlayerOverlay.HitTestResize(_window, point);
+            if (hit != 1) return hit;
         }
         return _overlay?.IsTitleDragPoint(point) == true ? 2 : 1; // HTCAPTION / HTCLIENT.
     }
@@ -520,11 +508,21 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
     {
         if (!_disposed && !_boundsTimer.IsRunning) _boundsTimer.Start();
     }
-    private void ApplyBoundsFrame()
+    private void SyncManualMove()
+    {
+        // The HUD drag timer already limits the owner to one move per frame.
+        // Apply the measured physical geometry after SetWindowPos returns, not
+        // from inside WM_MOVE and not one additional 16 ms timer later.
+        if (_disposed || _detached || _closing || _fullscreenApplyingFrame) return;
+        _boundsTimer.Stop();
+        ApplyBoundsFrame(motion: true);
+    }
+
+    private void ApplyBoundsFrame(bool motion = false)
     {
         var diagnostics = _responsiveness;
         var started = diagnostics?.Timestamp ?? 0;
-        try { RestoreAudioSizedVideoWindow(); UpdateBoundsCore(); }
+        try { RestoreAudioSizedVideoWindow(); UpdateBoundsCore(motion); }
         catch (Exception) when (_fullscreenApplyingFrame)
         {
             _fullscreenBoundsFailed = true;
@@ -532,7 +530,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         finally { diagnostics?.RecordDuration(PlaybackDiagnosticEvent.BoundsDuration, started); }
     }
 
-    private void UpdateBoundsCore()
+    private void UpdateBoundsCore(bool motion = false)
     {
         if (_disposed || _child == 0) return;
         if (!NativePlayerOverlay.GetClientRect(_window, out var client) || client.Right <= client.Left || client.Bottom <= client.Top)
@@ -546,18 +544,24 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         if (_videoBounds is not { } previous || !previous.Equals(videoBounds))
         {
             _videoBounds = videoBounds;
-            if (!NativeVideoWindow.MoveWindow(_child, videoBounds.X, videoBounds.Y, videoBounds.Width, videoBounds.Height, true))
+            // MoveWindow(repaint: true) forces synchronous UpdateWindow on every drag
+            // frame. Let the compositor coalesce repaints, preserving z-order and focus.
+            var start = _responsiveness?.Timestamp ?? 0;
+            if (!NativeVideoWindow.SetWindowPos(_child, 0, videoBounds.X, videoBounds.Y, videoBounds.Width, videoBounds.Height, 0x0214))
             {
                 _videoBounds = null;
                 if (_fullscreenApplyingFrame) throw FullscreenFailure();
             }
+            _responsiveness?.RecordDuration(PlaybackDiagnosticEvent.VideoChildResizeDuration, start);
         }
         UpdateVideoVisibility();
         _overlay.SetWindowMaximized(NativePlayerOverlay.IsZoomed(_window));
         if (NativePlayerOverlay.GetWindowRect(_child, out var bounds))
         {
-            if (_fullscreenApplyingFrame) _overlay.SyncMotionBounds(bounds, !_detached);
+            var start = _responsiveness?.Timestamp ?? 0;
+            if (_fullscreenApplyingFrame || motion) _overlay.SyncMotionBounds(bounds, !_detached);
             else _overlay.SyncBounds(bounds, !_detached);
+            _responsiveness?.RecordDuration(PlaybackDiagnosticEvent.OverlaySyncDuration, start);
         }
         else if (_fullscreenApplyingFrame) throw FullscreenFailure();
     }
@@ -616,14 +620,15 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
 
     private void ApplySnapshotCore(PlaybackSnapshot snapshot)
     {
-        if (_disposed || _detached || !_snapshotDispatcher.Owns(snapshot) || !_snapshotDispatcher.Owns(_session.Snapshot)
+        if (_disposed || _detached || !_snapshotDispatcher.Owns(snapshot)
             || (_closing && !PlaybackSnapshotDispatcher.IsLifecycleSnapshot(snapshot))) return;
-        if (!SameSource(snapshot.Origin, _session.Snapshot.Origin)) return;
+        var latest = _session.Snapshot;
+        if (!_snapshotDispatcher.Owns(latest) || !SameSource(snapshot.Origin, latest.Origin)) return;
         if (_cinemaEpisodes is { } cinema)
         {
             // Folder origins are null for every cinema episode. Never let a queued end
             // notification advance the new episode a second time.
-            snapshot = _session.Snapshot;
+            snapshot = latest;
             var current = cinema.ActiveVersion;
             if (!ReferenceEquals(current, _shownCinemaVersion))
             {
@@ -640,10 +645,19 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         // A repeated progress snapshot must not stop/start the loading animation.
         var waiting = snapshot.Error is null && _hasFrame && snapshot.Status is PlaybackStatus.Seeking or PlaybackStatus.Buffering;
         if (waiting && _bufferingSince is null) { _bufferingSince = TimeProvider.System.GetTimestamp(); _bufferingTimer.Start(); }
-        if (!waiting) { _bufferingSince = null; _bufferingTimer.Stop(); }
+        if (!waiting && _bufferingSince is not null) { _bufferingSince = null; _bufferingTimer.Stop(); }
         var transientLoading = waiting && _bufferingSince is { } since && TimeProvider.System.GetElapsedTime(since) >= TimeSpan.FromMilliseconds(500);
         _overlay.ApplySnapshot(snapshot, transientLoading);
         ObserveVideoSequence(IsAudioPresentation || snapshot.Download is not null ? null : snapshot.Origin);
+        if (!_prefetchStarted && _sequenceOrigin is { } media && _sequenceRead is { } read &&
+            snapshot.Status is PlaybackStatus.Playing or PlaybackStatus.Paused && snapshot.ConfirmedPosition is not null)
+        {
+            // Folder enumeration must never contend with lease acquisition or initial buffering.
+            _prefetchStarted = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (ReferenceEquals(_sequenceRead, read) && IsCurrentSource(media)) _ = PrefetchEpisodesAsync(media);
+            });
+        }
         if (snapshot.Status == PlaybackStatus.Playing) _advanceAttempted = false;
         // Stop retains any prior failure metadata. Closing must still happen.
         if (_systemMedia is { } systemMedia)
@@ -701,6 +715,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
                 break;
             default:
                 _hasFrame = true;
+                if (!_showingState) break;
                 _showingState = false;
                 _state.Visibility = Visibility.Collapsed;
                 _progress.IsIndeterminate = false;
@@ -714,6 +729,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         // Retain the last rendered frame during seek/buffering. The separate HUD
         // only shows its loading indicator after the 500 ms presentation delay.
         CancelVideoGestures();
+        if (!_showingState) return;
         _showingState = false;
         _state.Visibility = Visibility.Collapsed;
         _progress.IsIndeterminate = false;
@@ -866,11 +882,13 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
             _sizeBeforeMini = WindowSizeInDips();
             SaveWindowSize();
             _miniMode = true;
+            _overlay.SetMiniMode(true);
             _miniWasTopmost = presenter.IsAlwaysOnTop;
             presenter.IsAlwaysOnTop = true;
             presenter.IsResizable = false;
-            var width = Math.Min((int)Math.Round(MiniWidthDip * scale), work.Width);
-            var height = Math.Min((int)Math.Round(MiniHeightDip * scale), work.Height);
+            var minimum = PlaybackWindowBounds.Minimum(dpi, mini: true);
+            var width = Math.Min(minimum.Width, work.Width);
+            var height = Math.Min(minimum.Height, work.Height);
             var inset = (int)Math.Round(24 * scale);
             AppWindow.MoveAndResize(new RectInt32(
                 work.X + Math.Max(0, work.Width - width - inset),
@@ -879,6 +897,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         else
         {
             _miniMode = false;
+            _overlay.SetMiniMode(false);
             presenter.IsAlwaysOnTop = _miniWasTopmost;
             presenter.IsResizable = true;
             int width = Math.Clamp((int)Math.Round(_sizeBeforeMini.Width * scale), 1, work.Width);
@@ -1057,6 +1076,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         _sequenceRead = null;
         _pickerRead?.Cancel();
         _sequenceOrigin = origin;
+        _prefetchStarted = false;
         if (origin is not null) Title = origin.DisplayName + " · " + AppBranding.DisplayName;
         _episodeCache = null;
         _episodeRead = null;
@@ -1066,7 +1086,6 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         if (Active && origin is not null && _remoteEpisodes is not null)
         {
             _sequenceRead = CancellationTokenSource.CreateLinkedTokenSource(_watchCancellation.Token);
-            _ = PrefetchEpisodesAsync(origin);
         }
     }
 
@@ -1192,7 +1211,12 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
             }
             var selected = await _overlay.PlayerControls.PickDirectoryItemAsync(subtitles, Load, read.Token);
             if (selected is null || !IsCurrentSource(origin) || read.IsCancellationRequested || selected.Account != origin.Account) return;
-            if (subtitles) await _session.AddSubtitleAsync(new RemotePlaybackInput(selected), read.Token);
+            if (subtitles)
+            {
+                await _session.AddSubtitleAsync(new RemotePlaybackInput(selected), read.Token);
+                if (!read.IsCancellationRequested && IsCurrentSource(origin))
+                    _overlay.PlayerControls.ShowNotice("已提交字幕文件 · " + selected.DisplayName, informational: true);
+            }
             else await SwitchSourceAsync(origin, selected);
         }
         catch (OperationCanceledException) when (read.IsCancellationRequested) { }
@@ -1263,7 +1287,12 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
                 if (IsCurrentSubtitleRequest(generation, origin))
                     loading = _session.AddSubtitleAsync(new LocalPlaybackInput(file.Path, properties.Name), cancellation);
             });
-            if (loading is not null) await loading;
+            if (loading is not null)
+            {
+                await loading;
+                if (IsCurrentSubtitleRequest(generation, origin))
+                    _overlay.PlayerControls.ShowNotice("已提交字幕文件 · " + properties.Name, informational: true);
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -1384,9 +1413,6 @@ internal static class NativeVideoWindow
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     internal static extern nint CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
-    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool MoveWindow(nint window, int x, int y, int width, int height, [MarshalAs(UnmanagedType.Bool)] bool repaint);
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);

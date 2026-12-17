@@ -21,10 +21,12 @@ namespace Fileway.App.MediaSurfaces;
 internal sealed class PlayerSettingsWindow : Window, IDisposable
 {
     private const double MinimumMenuViewport = 160;
-    private readonly Grid _root = new() { RequestedTheme = ElementTheme.Dark };
-    private readonly SolidColorBrush _transparentBackground = new(Microsoft.UI.Colors.Transparent);
+    private readonly Grid _root;
+    private readonly SolidColorBrush _transparentBackground;
+    private readonly AccessibilitySettings _accessibility;
+    private long _presentation;
     private readonly FrameworkElement _presenter;
-    private readonly FrameworkElement? _playerMenuContent;
+    private FrameworkElement? _playerMenuContent;
     private readonly SettingsAcrylicBackdrop _backdrop;
     private readonly NativeVideoWindow.SubclassProc _procedure;
     private readonly KeyEventHandler _keyHandler;
@@ -38,6 +40,8 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
     private bool _trackLayoutQueued;
     private bool _subclassed;
     private bool _shown;
+    internal bool IsParked => !_closed && !_closing && !_released && !_shown && _reusable && _onClosed == null;
+    private readonly bool _reusable;
     private bool _closing;
     private bool _closed;
     private bool _released;
@@ -55,8 +59,11 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
         bool wrapContent = true, bool lightDismiss = true, bool movable = false)
     {
         _responsiveness = responsiveness;
+        _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 1); // WinUI Window constructed.
         _owner = owner; _lightDismiss = lightDismiss; _movable = movable;
-        _root.RequestedTheme = theme;
+        _accessibility = new AccessibilitySettings();
+        _root = new Grid { RequestedTheme = theme };
+        _transparentBackground = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _backdrop = new SettingsAcrylicBackdrop(theme, isDetailSurface: !wrapContent, SetAcrylicAvailable);
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(onClosed);
@@ -79,15 +86,16 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
             if (_presenter is FlyoutPresenter && content is ScreenboxTrackPicker or ScreenboxSpeedControl)
             {
                 _playerMenuContent = content;
+                _reusable = !movable && lightDismiss && wrapContent;
                 // Give the menu's own scrollable region a finite viewport.
                 ScrollViewer.SetHorizontalScrollMode(_presenter, ScrollMode.Disabled);
                 ScrollViewer.SetHorizontalScrollBarVisibility(_presenter, ScrollBarVisibility.Disabled);
                 ScrollViewer.SetVerticalScrollMode(_presenter, ScrollMode.Disabled);
                 ScrollViewer.SetVerticalScrollBarVisibility(_presenter, ScrollBarVisibility.Disabled);
             }
-            SetAcrylicAvailable(false);
-            _root.Children.Add(_presenter);
-            Content = _root;
+            _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 2); // Presenter ready.
+            // Configure the hidden owner and native frame before attaching the
+            // player tree. Frame/style changes must not lay out a live menu.
             if (AppWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.SetBorderAndTitleBar(false, false);
@@ -106,7 +114,13 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
             SetDwmAttribute(20, theme == ElementTheme.Dark ? 1 : 0);
             SetDwmAttribute(33, 2); // DWMWCP_ROUND; DWM retains its native shadow.
             SetDwmAttribute(34, unchecked((int)0xfffffffeu)); // DWMWA_COLOR_NONE.
-            UpdatePopupMaterial();
+            _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 3); // Native frame ready.
+            SetAcrylicAvailable(false);
+            _root.Children.Add(_presenter);
+            Content = _root;
+            _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 4); // Content attached.
+            UpdatePopupMaterialCore(fallbackReady: true);
+            _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 5); // Backdrop requested.
             _root.AddHandler(UIElement.KeyDownEvent, _keyHandler, true);
             if (_playerMenuContent is not null) _root.PreviewKeyDown += PlayerMenu_PreviewKeyDown;
             _root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Root_PointerPressed), true);
@@ -130,7 +144,9 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
 
     internal nint Hwnd => _closed ? 0 : _window;
 
-    private void UpdatePopupMaterial()
+    private void UpdatePopupMaterial() => UpdatePopupMaterialCore(fallbackReady: false);
+
+    private void UpdatePopupMaterialCore(bool fallbackReady)
     {
         if (_closed || _closing || _released) return;
         var material = Controls.PopupMaterials.Effective;
@@ -142,16 +158,16 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
                 if (!_backdrop.IsAttached)
                 {
                     // Keep a readable surface even when composition connects on a later layout pass.
-                    SetAcrylicAvailable(false);
-                    SystemBackdrop = null;
+                    if (!fallbackReady) SetAcrylicAvailable(false);
+                    if (SystemBackdrop is not null) SystemBackdrop = null;
                     SystemBackdrop = _backdrop;
                 }
                 return;
             }
-            catch (Exception) { /* An optional backdrop must not disable this window. */ }
+            catch (Exception) { fallbackReady = false; } // An optional backdrop must not disable this window.
         }
 
-        SetAcrylicAvailable(false);
+        if (!fallbackReady) SetAcrylicAvailable(false);
         if (SystemBackdrop is not null)
         {
             try { SystemBackdrop = null; }
@@ -169,10 +185,11 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
         }
 
         var theme = _root.RequestedTheme == ElementTheme.Default ? _root.ActualTheme : _root.RequestedTheme;
-        var fallback = new AccessibilitySettings().HighContrast
+        var fallback = _accessibility.HighContrast
             ? new UISettings().GetColorValue(UIColorType.Background)
             : Controls.ThemePalette.Color("FwOwnedPanelFallbackColor", theme);
-        _root.Background = new SolidColorBrush(fallback);
+        if (_root.Background is not SolidColorBrush current || current.Color != fallback)
+            _root.Background = new SolidColorBrush(fallback);
     }
 
     internal void ShowCentered()
@@ -369,8 +386,12 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
 
     private void Tracks_LayoutChanged(object? sender, EventArgs args)
     {
-        if (_trackLayoutQueued || _closed || _closing) return;
-        _trackLayoutQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, RefreshTrackLayout);
+        if (_trackLayoutQueued || !_shown || _closed || _closing) return;
+        var presentation = _presentation;
+        _trackLayoutQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (presentation == _presentation) RefreshTrackLayout();
+        });
     }
 
     private void RefreshTrackLayout()
@@ -390,11 +411,58 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
         }
     }
 
+    // Keep at most one empty native speed/track shell per overlay. Never retain
+    // a command, selection, session callback or focus target from its previous use.
+    internal void Reuse(FrameworkElement content, Action onClosed)
+    {
+        VerifyThread();
+        if (!IsParked || content is not (ScreenboxSpeedControl or ScreenboxTrackPicker))
+            throw new InvalidOperationException("设置窗口不处于可复用状态。");
+        _presentation++;
+        _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 6); // Parked shell.
+        _onClosed = onClosed;
+        _playerMenuContent = content;
+        ((FlyoutPresenter)_presenter).Content = content;
+        _root.InvalidateMeasure();
+    }
+
+    internal void Dismiss()
+    {
+        if (_closed || _closing || IsParked) return;
+        if (!_reusable || !_shown) { Close(); return; }
+        VerifyThread();
+        _shown = false;
+        // A queued layout, close or light-dismiss belongs to one opening, not
+        // to the native HWND that may already host a different menu next turn.
+        _presentation++;
+        _trackLayoutQueued = false;
+        try
+        {
+            AppWindow.Hide();
+            if (_playerMenuContent is ScreenboxTrackPicker picker)
+                picker.TrackLayoutChanged -= Tracks_LayoutChanged;
+            _returnFocusTarget = null;
+            _pictureBounds = null;
+            _playerMenuContent = null;
+            ((FlyoutPresenter)_presenter).Content = null;
+        }
+        catch (Exception) { Close(); return; }
+        var callback = _onClosed;
+        _onClosed = null;
+        callback?.Invoke();
+    }
+
     private void Window_Activated(object sender, WindowActivatedEventArgs args)
     {
         _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsActivation, (int)args.WindowActivationState);
         if (_lightDismiss && _shown && args.WindowActivationState == WindowActivationState.Deactivated)
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, DismissIfOutside);
+        {
+            var presentation = _presentation;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (presentation == _presentation) DismissIfOutside();
+            });
+        }
     }
 
     private void DismissIfOutside()
@@ -408,14 +476,14 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
             if (current == _window || root == _window) return;
             current = NativeVideoWindow.GetWindow(root == 0 ? current : root, 4); // GW_OWNER: keep IME/ComboBox popups alive.
         }
-        Close();
+        Dismiss();
     }
 
     private void Root_KeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Handled || args.Key != VirtualKey.Escape) return;
         args.Handled = true;
-        Close();
+        Dismiss();
     }
 
     private void PlayerMenu_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
@@ -430,7 +498,7 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
         var target = _returnFocusTarget;
         var restoreFocus = target is not null && NativePlayerOverlay.GetForegroundWindow() == _window;
         if (restoreFocus) NativePlayerOverlay.SetForegroundWindow(_owner);
-        Close();
+        Dismiss();
         if (restoreFocus && NativePlayerOverlay.GetForegroundWindow() == _owner &&
             target is { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible })
             target.Focus(FocusState.Keyboard);
@@ -469,7 +537,11 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
         if (message == 0x0086) return NativeVideoWindow.DefSubclassProc(window, message, wParam, -1);
         if (message == 0x0010 && !_closing)
         {
-            DispatcherQueue.TryEnqueue(CloseWithAnchorFocus);
+            var presentation = _presentation;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (presentation == _presentation && !_closed && !IsParked) CloseWithAnchorFocus();
+            });
             return 0;
         }
         if (message == 0x0082)
@@ -512,7 +584,7 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
         _released = true;
         Controls.PopupMaterials.Changed -= UpdatePopupMaterial;
         _root.RemoveHandler(UIElement.KeyDownEvent, _keyHandler);
-        if (_playerMenuContent is not null) _root.PreviewKeyDown -= PlayerMenu_PreviewKeyDown;
+        _root.PreviewKeyDown -= PlayerMenu_PreviewKeyDown;
         if (_playerMenuContent is ScreenboxTrackPicker trackPicker)
             trackPicker.TrackLayoutChanged -= Tracks_LayoutChanged;
         _returnFocusTarget = null;

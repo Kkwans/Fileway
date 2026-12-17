@@ -32,9 +32,13 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     private int _resizeHit;
     private bool _resizeEntered;
     private (int X, int Y) _resizeOrigin;
-    private NativePlayerOverlay.Rect _resizeBounds;
+    private PlaybackWindowBounds _resizeBounds;
+    private (int X, int Y)? _lastDragDelta;
+    private PlaybackWindowBounds? _lastDragRequest;
+    private bool _miniMode;
     private readonly KeyEventHandler _gestureKeyHandler;
     private PlayerSettingsWindow? _settingsWindow;
+    private PlayerSettingsWindow? _parkedSettings;
     private readonly UISettings _policySettings = new();
     private readonly AccessibilitySettings _policyAccessibility = new();
     private bool _ownerFullscreen;
@@ -166,6 +170,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     internal event Action<NativeVideoWindow.NativePoint>? VideoPointerReleased;
     internal event Action? VideoPointerCanceled;
     internal event Action? VideoKeyboardInput;
+    internal event Action? ManualMoveApplied;
 
     internal bool OwnsInputWindow(nint window)
     {
@@ -220,10 +225,12 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
 
     private void BeginWindowPress(int hit, NativeVideoWindow.NativePoint screen, uint? pointerId = null)
     {
-        if (!NativePlayerOverlay.GetWindowRect(_owner, out var bounds)) return;
+        if (_ownerFullscreen || (_miniMode && hit != 2) || !NativePlayerOverlay.GetWindowRect(_owner, out var bounds)) return;
         _resizeHit = hit;
         _resizeOrigin = (screen.X, screen.Y);
-        _resizeBounds = bounds;
+        _resizeBounds = new(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+        _lastDragDelta = (0, 0);
+        _lastDragRequest = _resizeBounds;
         _resizePointerId = pointerId;
         ResizeTimer.Start();
     }
@@ -241,18 +248,19 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
 
     private void ResizeTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (_disposed || (NativePlayerOverlay.GetAsyncKeyState(0x01) & 0x8000) == 0)
-        {
-            FinishResizePress();
-            return;
-        }
-        if (!NativePlayerOverlay.GetPhysicalCursorPos(out var now)) return;
-        ApplyResizeDrag(now.X - _resizeOrigin.X, now.Y - _resizeOrigin.Y);
+        if (_disposed || _resizeHit == 0) { sender.Stop(); return; }
+        var pressed = (NativePlayerOverlay.GetAsyncKeyState(0x01) & 0x8000) != 0;
+        // Native drags can end outside the HUD. Flush the last sample of an
+        // active drag, but never turn a completed click into a late move.
+        if ((pressed || _resizeEntered) && NativePlayerOverlay.GetPhysicalCursorPos(out var now))
+            ApplyResizeDrag(now.X - _resizeOrigin.X, now.Y - _resizeOrigin.Y);
+        if (!pressed) FinishResizePress();
     }
 
     private void ApplyResizeDrag(int dx, int dy)
     {
-        if (!_resizeEntered && dx == 0 && dy == 0) return;
+        if (_lastDragDelta == (dx, dy)) return;
+        _lastDragDelta = (dx, dy);
         if (!_resizeEntered)
         {
             _resizeEntered = true;
@@ -270,30 +278,28 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
                 int width = restored.Right - restored.Left;
                 int restoredLeft = current.Item1 - (int)Math.Round(width * horizontalAnchor);
                 int restoredTop = current.Item2 - Math.Min(32, Math.Max(0, _resizeOrigin.Y - _resizeBounds.Top));
-                _ = NativeVideoWindow.SetWindowPos(_owner, 0, restoredLeft, restoredTop, 0, 0, 0x0015);
-                _resizeBounds = new NativePlayerOverlay.Rect { Left = restoredLeft, Top = restoredTop, Right = restoredLeft + width, Bottom = restoredTop + restored.Bottom - restored.Top };
+                if (!NativeVideoWindow.SetWindowPos(_owner, 0, restoredLeft, restoredTop, 0, 0, 0x0015))
+                {
+                    restoredLeft = restored.Left;
+                    restoredTop = restored.Top;
+                }
+                _resizeBounds = new(restoredLeft, restoredTop, restoredLeft + width, restoredTop + restored.Bottom - restored.Top);
                 _resizeOrigin = current;
+                _lastDragDelta = (0, 0);
+                ManualMoveApplied?.Invoke();
                 return;
             }
-            _ = NativeVideoWindow.SetWindowPos(_owner, 0, _resizeBounds.Left + dx, _resizeBounds.Top + dy, 0, 0, 0x0015);
+            if (!NativeVideoWindow.SetWindowPos(_owner, 0, _resizeBounds.Left + dx, _resizeBounds.Top + dy, 0, 0, 0x0015))
+                _lastDragDelta = null;
+            else ManualMoveApplied?.Invoke();
             return;
         }
-        var dpi = NativeVideoWindow.GetDpiForWindow(_owner);
-        var minWidth = Math.Max(1, NativeVideoWindow.GetSystemMetricsForDpi(34, dpi)); // SM_CXMINTRACK
-        var minHeight = Math.Max(1, NativeVideoWindow.GetSystemMetricsForDpi(35, dpi)); // SM_CYMINTRACK
-        var (left, top, right, bottom) = (_resizeBounds.Left, _resizeBounds.Top, _resizeBounds.Right, _resizeBounds.Bottom);
-        if (_resizeHit is 10 or 13 or 16) left = Math.Min(left + dx, right - minWidth);
-        if (_resizeHit is 11 or 14 or 17) right = Math.Max(right + dx, left + minWidth);
-        if (_resizeHit is 12 or 13 or 14) top = Math.Min(top + dy, bottom - minHeight);
-        if (_resizeHit is 15 or 16 or 17) bottom = Math.Max(bottom + dy, top + minHeight);
-        _ = NativeVideoWindow.SetWindowPos(_owner, 0, left, top, right - left, bottom - top, 0x0014);
-    }
-
-    private bool TryReleaseResizePress(Pointer pointer)
-    {
-        if (_resizePointerId != pointer.PointerId) return false;
-        FinishResizePress();
-        return true;
+        var requested = _resizeBounds.Resize(_resizeHit, dx, dy, NativeVideoWindow.GetDpiForWindow(_owner));
+        if (_lastDragRequest == requested) return;
+        var (left, top, right, bottom) = requested;
+        if (NativeVideoWindow.SetWindowPos(_owner, 0, left, top, right - left, bottom - top, 0x0014))
+            _lastDragRequest = requested;
+        else _lastDragDelta = null;
     }
 
     private void FinishResizePress()
@@ -315,14 +321,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         screen = new NativeVideoWindow.NativePoint { X = (int)Math.Round(point.X * scale), Y = (int)Math.Round(point.Y * scale) };
         if (!NativeVideoWindow.ClientToScreen(_window, ref screen)) return false;
         if (_ownerFullscreen) return true;
-        if (!NativePlayerOverlay.IsZoomed(_owner) && NativePlayerOverlay.GetWindowRect(_owner, out var bounds))
-        {
-            var dpi = NativeVideoWindow.GetDpiForWindow(_owner);
-            var edge = Math.Max(1, NativeVideoWindow.GetSystemMetricsForDpi(32, dpi) + NativeVideoWindow.GetSystemMetricsForDpi(92, dpi));
-            var left = screen.X < bounds.Left + edge; var right = screen.X >= bounds.Right - edge;
-            var top = screen.Y < bounds.Top + edge; var bottom = screen.Y >= bounds.Bottom - edge;
-            hit = top ? left ? 13 : right ? 14 : 12 : bottom ? left ? 16 : right ? 17 : 15 : left ? 10 : right ? 11 : 1;
-        }
+        if (!_miniMode) hit = NativePlayerOverlay.HitTestResize(_owner, screen);
         if (hit == 1 && _controls.GetTitleBarDragBounds().Contains(point)) hit = 2;
         return true;
     }
@@ -342,8 +341,12 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
 
     private void Controls_VideoPointerReleased(object sender, PointerRoutedEventArgs args)
     {
-        if (TryReleaseResizePress(args.Pointer))
+        if (_resizePointerId == args.Pointer.PointerId)
         {
+            if (args.GetCurrentPoint(_controls).Properties.IsLeftButtonPressed) return;
+            if (TryWindowPointer(args, out var end, out _))
+                ApplyResizeDrag(end.X - _resizeOrigin.X, end.Y - _resizeOrigin.Y);
+            FinishResizePress();
             args.Handled = true;
             return;
         }
@@ -360,7 +363,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
 
     private void Controls_VideoPointerCanceled(object sender, PointerRoutedEventArgs args)
     {
-        TryReleaseResizePress(args.Pointer);
+        if (_resizePointerId == args.Pointer.PointerId) FinishResizePress();
         if (_videoPointerId != args.Pointer.PointerId) return;
         _videoPointerId = null; VideoPointerCanceled?.Invoke();
     }
@@ -408,14 +411,25 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         if (_disposed) { onClosed(); return; }
         CloseNativeSettings();
         PlayerSettingsWindow? popup = null;
+        bool completed = false;
+        void Complete()
+        {
+            if (completed) return;
+            completed = true;
+            if (ReferenceEquals(_settingsWindow, popup)) _settingsWindow = null;
+            if (!_disposed && popup is { IsParked: true }) _parkedSettings = popup;
+            onClosed();
+        }
         try
         {
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateBegin);
-            popup = new PlayerSettingsWindow(_window, content, style, () =>
+            if (_parkedSettings is { IsParked: true } shell && content is ScreenboxSpeedControl or ScreenboxTrackPicker)
             {
-                if (ReferenceEquals(_settingsWindow, popup)) _settingsWindow = null;
-                onClosed();
-            }, _responsiveness);
+                _parkedSettings = null;
+                popup = shell;
+                popup.Reuse(content, Complete);
+            }
+            else popup = new PlayerSettingsWindow(_window, content, style, Complete, _responsiveness);
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateEnd);
             _settingsWindow = popup;
             popup.ShowAt(anchor, pictureBounds: _controls.SettingsPictureBounds);
@@ -424,7 +438,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         {
             if (ReferenceEquals(_settingsWindow, popup)) _settingsWindow = null;
             popup?.Dispose();
-            onClosed();
+            Complete();
             _controls.ReportError("设置窗口未能打开，请关闭后重试。");
             System.Diagnostics.Trace.TraceError($"Playback settings host failed: {exception.GetType().Name}; HRESULT=0x{exception.HResult:X8}");
         }
@@ -434,7 +448,8 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     {
         var popup = _settingsWindow;
         _settingsWindow = null;
-        popup?.Dispose();
+        if (_disposed) popup?.Dispose();
+        else popup?.Dismiss();
     }
 
     internal void SetWindowMaximized(bool maximized)
@@ -474,29 +489,34 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         if (_disposed) return;
         var visible = _controls.ControlsVisible && _ownerVisible
             && !NativePlayerOverlay.IsIconic(_owner) && NativePlayerOverlay.IsWindowVisible(_owner);
-        if (_windowVisible != visible)
-        {
-            SynchronizePointerPosition();
-            // An empty visible owned HWND can retain activation and obstruct
-            // foreground recovery. Hide it and return focus only within this group.
-            if (!visible && NativePlayerOverlay.GetForegroundWindow() == _window)
-                NativePlayerOverlay.SetForegroundWindow(_owner);
-            _windowVisible = visible;
-            _responsiveness?.Record(PlaybackDiagnosticEvent.OverlayVisibility, visible ? 1 : 0);
-        }
         if (!visible)
         {
-            _controls.CloseTransportToolTips();
-            NativeVideoWindow.ShowWindow(_window, 0);
+            SetMaterialVisible(false);
             return;
         }
-        // The native region bounds the translucent gradients to the chrome bars; popups live in their
-        // own owned HWNDs and are never clipped by the owner's region.
-        if (UpdateMaterialRegion()) NativeVideoWindow.ShowWindow(_window, 4);
+        // Never expose an unbounded acrylic window. A failed mask is retried on the next update.
+        if (UpdateMaterialRegion()) SetMaterialVisible(true);
         var highContrast = _policyAccessibility.HighContrast;
         if (_materialHighContrast == highContrast) return;
         _materialHighContrast = highContrast;
         _controls.SetMaterialAvailable(true, highContrast);
+    }
+
+    private void SetMaterialVisible(bool visible)
+    {
+        // ShowWindow can send synchronous layout/activation messages even when
+        // the HWND is already visible. Verify state on restore and on retries.
+        if (_windowVisible == visible && NativePlayerOverlay.IsWindowVisible(_window) == visible) return;
+        SynchronizePointerPosition();
+        if (!visible)
+        {
+            _controls.CloseTransportToolTips();
+            if (NativePlayerOverlay.GetForegroundWindow() == _window)
+                NativePlayerOverlay.SetForegroundWindow(_owner);
+        }
+        NativeVideoWindow.ShowWindow(_window, visible ? 4 : 0);
+        _windowVisible = NativePlayerOverlay.IsWindowVisible(_window);
+        _responsiveness?.Record(PlaybackDiagnosticEvent.OverlayVisibility, _windowVisible == true ? 1 : 0);
     }
 
     private bool UpdateMaterialRegion()
@@ -517,22 +537,23 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         if (_materialRegion == regionKey) return true;
         var region = NativePlayerOverlay.CreateRectRgn(0, 0, width, topPixels);
         var footer = NativePlayerOverlay.CreateRectRgn(0, height - bottomPixels, width, height);
-        var previewRegion = NativePlayerOverlay.CreateRectRgn(previewLeft, previewTop, previewRight, previewBottom);
-        if (region == 0 || footer == 0 || previewRegion == 0)
+        var hasPreview = previewRight > previewLeft && previewBottom > previewTop;
+        var previewRegion = hasPreview ? NativePlayerOverlay.CreateRectRgn(previewLeft, previewTop, previewRight, previewBottom) : 0;
+        if (region == 0 || footer == 0 || (hasPreview && previewRegion == 0))
         {
             if (region != 0) NativePlayerOverlay.DeleteObject(region);
             if (footer != 0) NativePlayerOverlay.DeleteObject(footer);
             if (previewRegion != 0) NativePlayerOverlay.DeleteObject(previewRegion);
-            NativeVideoWindow.ShowWindow(_window, 0);
+            SetMaterialVisible(false);
             return false;
         }
         try
         {
             if (NativePlayerOverlay.CombineRgn(region, region, footer, 2) == 0
-                || NativePlayerOverlay.CombineRgn(region, region, previewRegion, 2) == 0
+                || (hasPreview && NativePlayerOverlay.CombineRgn(region, region, previewRegion, 2) == 0)
                 || NativePlayerOverlay.SetWindowRgn(_window, region, true) == 0)
             {
-                NativeVideoWindow.ShowWindow(_window, 0);
+                SetMaterialVisible(false);
                 return false;
             }
             region = 0; // A successful SetWindowRgn transfers ownership to USER32.
@@ -542,7 +563,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         finally
         {
             NativePlayerOverlay.DeleteObject(footer);
-            NativePlayerOverlay.DeleteObject(previewRegion);
+            if (previewRegion != 0) NativePlayerOverlay.DeleteObject(previewRegion);
             if (region != 0) NativePlayerOverlay.DeleteObject(region);
         }
     }
@@ -655,9 +676,17 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
             : AppBranding.IsChinese ? " 播放控制" : " playback controls");
     }
 
+    internal void SetMiniMode(bool miniMode)
+    {
+        if (_disposed) return;
+        FinishResizePress();
+        _miniMode = miniMode;
+    }
+
     internal void SetFullscreen(bool fullscreen)
     {
         if (_disposed) return;
+        FinishResizePress();
         // Only the video owner has a fullscreen presenter. The HUD follows its
         // actual physical bounds; a second fullscreen presenter competes with it.
         _windowBounds = null;
@@ -733,12 +762,31 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         // All values are physical pixels from the owner's actual video HWND.
         // Preserve z-order while moving, especially when the owner is inactive.
         var windowBounds = new RectInt32(bounds.Left, bounds.Top, Math.Max(1, bounds.Right - bounds.Left), Math.Max(1, bounds.Bottom - bounds.Top));
-        if (_windowBounds is not { } previous || !previous.Equals(windowBounds))
+        if (_windowBounds is { } old && old.Width == windowBounds.Width && old.Height == windowBounds.Height &&
+            !old.Equals(windowBounds) && _activatedOnce)
+        {
+            // Translation alone does not require resizing the XAML content island. Keep
+            // the cached bounds invalid if a synchronous DPI transition changes the size.
+            _windowBounds = windowBounds;
+            var begin = _responsiveness?.Timestamp ?? 0;
+            if (!NativeVideoWindow.SetWindowPos(_window, 0, windowBounds.X, windowBounds.Y, 0, 0, 0x0215))
+                AppWindow.MoveAndResize(windowBounds);
+            _responsiveness?.RecordDuration(PlaybackDiagnosticEvent.HudMoveDuration, begin);
+            // Region coordinates are local to the HWND. Translation cannot
+            // change them. WM_DPICHANGED invalidates _windowBounds synchronously;
+            // material and preview changes have their own invalidations.
+            if (_windowBounds is not null && _materialRegion is not null && _materialHighContrast is not null
+                && _windowVisible == _controls.ControlsVisible
+                && NativePlayerOverlay.IsWindowVisible(_window) == _controls.ControlsVisible) return;
+        }
+        else if (_windowBounds is not { } previous || !previous.Equals(windowBounds))
         {
             _windowBounds = windowBounds;
             // AppWindow also updates the XAML content island. SetWindowPos alone
             // can leave the controls arranged at their old windowed dimensions.
+            var begin = _responsiveness?.Timestamp ?? 0;
             AppWindow.MoveAndResize(windowBounds);
+            _responsiveness?.RecordDuration(PlaybackDiagnosticEvent.HudResizeDuration, begin);
         }
         if (allowInitialActivation && !_activatedOnce && NativePlayerOverlay.GetForegroundWindow() == _owner)
         {
@@ -770,6 +818,17 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
 
     private nint WindowProcedureCore(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint reference)
     {
+        if (!_disposed && _resizeHit != 0)
+        {
+            if (message == 0x001f || (message == 0x001c && wParam == 0)) FinishResizePress(); // Cancel mode or app deactivation.
+            else if (message == 0x00a2) // WM_NCLBUTTONUP carries exact release coordinates.
+            {
+                var end = NativePlayerOverlay.PointFromLParam(lParam);
+                ApplyResizeDrag(end.X - _resizeOrigin.X, end.Y - _resizeOrigin.Y);
+                FinishResizePress();
+                return 0;
+            }
+        }
         if (!_disposed && message == 0x00a3 && wParam == 2 && !_ownerFullscreen)
         {
             FinishResizePress();
@@ -807,16 +866,10 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
                 X = unchecked((short)(lParam.ToInt64() & 0xffff)),
                 Y = unchecked((short)((lParam.ToInt64() >> 16) & 0xffff)),
             };
-            if (!_ownerFullscreen && !NativePlayerOverlay.IsZoomed(_owner)
-                && NativePlayerOverlay.GetWindowRect(_owner, out var bounds))
+            if (!_ownerFullscreen && !_miniMode)
             {
-                var dpi = NativeVideoWindow.GetDpiForWindow(_owner);
-                var edge = Math.Max(1, NativeVideoWindow.GetSystemMetricsForDpi(32, dpi) + NativeVideoWindow.GetSystemMetricsForDpi(92, dpi));
-                if (point.X < bounds.Left + edge || point.X >= bounds.Right - edge
-                    || point.Y < bounds.Top + edge || point.Y >= bounds.Bottom - edge)
-                    return point.Y < bounds.Top + edge ? (point.X < bounds.Left + edge ? 13 : point.X >= bounds.Right - edge ? 14 : 12)
-                        : point.Y >= bounds.Bottom - edge ? (point.X < bounds.Left + edge ? 16 : point.X >= bounds.Right - edge ? 17 : 15)
-                        : point.X < bounds.Left + edge ? 10 : 11;
+                var hit = NativePlayerOverlay.HitTestResize(_owner, point);
+                if (hit != 1) return hit;
             }
             NativePlayerOverlay.ScreenToClient(window, ref point);
             var scale = _controls.XamlRoot.RasterizationScale;
@@ -861,6 +914,8 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         Controls.PopupMaterials.Changed -= UpdatePopupBackdropFactory;
         _resizeTimer?.Stop();
         CloseNativeSettings();
+        _parkedSettings?.Dispose();
+        _parkedSettings = null;
         NativeVideoWindow.ShowWindow(_window, 0);
         NativeVideoWindow.RemoveWindowSubclass(_window, _procedure, 2);
         _controls.CloseRequested -= Controls_CloseRequested;
@@ -903,6 +958,15 @@ internal static class NativePlayerOverlay
     internal static extern bool GetClientRect(nint window, out Rect rectangle);
     [DllImport("user32.dll", ExactSpelling = true)] internal static extern int FillRect(nint dc, ref Rect rectangle, nint brush);
     [DllImport("gdi32.dll", ExactSpelling = true)] internal static extern nint GetStockObject(int index);
+    internal static int HitTestResize(nint owner, NativeVideoWindow.NativePoint point)
+    {
+        if (IsZoomed(owner) || !GetWindowRect(owner, out var bounds)) return 1;
+        var dpi = NativeVideoWindow.GetDpiForWindow(owner);
+        var edge = Math.Max(1, NativeVideoWindow.GetSystemMetricsForDpi(32, dpi) + NativeVideoWindow.GetSystemMetricsForDpi(92, dpi));
+        var frame = new PlaybackWindowBounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+        return frame.HitTestResize(point.X, point.Y, edge);
+    }
+
     internal static NativeVideoWindow.NativePoint PointFromLParam(nint value) => new()
     {
         X = unchecked((short)(value.ToInt64() & 0xffff)),
