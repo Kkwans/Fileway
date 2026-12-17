@@ -615,6 +615,48 @@ public sealed class SearchResultsControllerTests
         if (typed) throw new FilewayException(new(code, "private host"));
         throw new IOException("private host");
     }
+    [Fact]
+    public async Task OpenContainingFolderValidatesParentOfTheOpaquePathInsteadOfTheDisplayAlias()
+    {
+        using var fixture = new Fixture();
+        var hit = Hit("alias.txt", "/scope/%FF/literal%252F.txt");
+        fixture.Services.Updates = [new([hit], 1, new(SearchEndReason.Completed, 1))];
+        await fixture.Controller.SearchAsync("alias", SearchScope.Recursive, Token);
+        var directory = new RemoteFile(new(Account, "/scope/%FF", "display only", "/somewhere"), true, 0, null);
+        fixture.Services.GetBehavior = (resource, _) => Task.FromResult(resource.WirePath == directory.Resource.WirePath
+            ? directory : new RemoteFile(resource, false, 1, null));
+        RemoteFile? opened = null;
+        await fixture.Controller.OpenAsync(hit, file => { opened = file; return Task.CompletedTask; }, containingFolder: true, Token);
+        Assert.Same(directory, opened);
+        Assert.Equal(["/scope/%FF/literal%252F.txt", "/scope/%FF"], fixture.Services.Gets.Select(call => call.Resource.WirePath));
+        Assert.Equal(0, fixture.Services.Writes);
+    }
+
+    [Theory]
+    [InlineData("wrong-directory")]
+    [InlineData("directory-is-file")]
+    [InlineData("retired-session")]
+    [InlineData("outside-base")]
+    public async Task UnsafeContainingFolderHandoffNeverNavigates(string failure)
+    {
+        using var fixture = new Fixture();
+        var hit = Hit("file.txt", failure == "outside-base" ? "/scope2/file.txt" : "/scope/file.txt");
+        fixture.Services.Updates = [new([hit], 1, new(SearchEndReason.Completed, 1))];
+        await fixture.Controller.SearchAsync("file", SearchScope.Recursive, Token);
+        fixture.Services.GetBehavior = (resource, _) =>
+        {
+            if (resource == hit.Resource) return Task.FromResult(new RemoteFile(resource, false, 1, null));
+            if (failure == "retired-session") ReplaceContext(fixture, "session");
+            if (failure == "wrong-directory") resource = resource with { WirePath = "/different" };
+            return Task.FromResult(new RemoteFile(resource, failure != "directory-is-file", 0, null));
+        };
+        int opens = 0;
+        await fixture.Controller.OpenAsync(hit, _ => { ++opens; return Task.CompletedTask; }, containingFolder: true, Token);
+        Assert.Equal(0, opens);
+        Assert.Equal(failure == "outside-base" ? 1 : 2, fixture.Services.Gets.Count);
+        Assert.Equal(0, fixture.Services.Writes);
+    }
+
     private static SearchHit Hit(string name = "file.txt", string? wire = null) => new(name, name, false, 1, null, null,
         new(Account, wire ?? "/scope/" + name, name, "/display/" + name), SearchPathConfidence.ServerWire);
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
