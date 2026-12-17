@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
 
@@ -15,6 +16,10 @@ public sealed partial class AboutContent : UserControl, IDisposable
     private readonly Version? _installed;
     private readonly CancellationTokenSource _cancellation;
     private readonly CancellationToken _token;
+    private readonly bool _english = Localization.IsEnglish;
+
+    internal string DialogName => _english ? "About Fileway" : "关于栖卷";
+    private string Label(string chinese, string english) => _english ? english : chinese;
 
     public AboutContent(string? version, IAppUpdateService updates, CancellationToken lifetime)
     {
@@ -24,12 +29,33 @@ public sealed partial class AboutContent : UserControl, IDisposable
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         _token = _cancellation.Token;
         InitializeComponent();
-        VersionText.Text = _installed?.ToString() ?? "未知";
+        ProductName.Text = Label("栖卷", "Fileway");
+        ProductDescription.Text = Label("Windows 原生文件客户端 · x64", "Native Windows app · x64");
+        BuildLabel.Text = Label("构建", "Build");
+        ModuleLabel.Text = Label("模块标识", "Module ID");
+        SourceLabel.Text = Label("包来源", "Source");
+        var unknown = Label("未知", "Unknown");
+        VersionText.Text = _installed?.ToString() ?? unknown;
+        AutomationProperties.SetName(VersionText, Label("版本 ", "Version ") + VersionText.Text);
+        AutomationProperties.SetLabeledBy(BuildText, BuildLabel);
+        AutomationProperties.SetLabeledBy(ModuleText, ModuleLabel);
+        AutomationProperties.SetLabeledBy(SourceText, SourceLabel);
+        CopyBuild.Content = Label("复制构建信息", "Copy build info");
+        ToolTipService.SetToolTip(CopyBuild, Label("复制版本、构建标识和本机包来源", "Copy the version, build ID and package source"));
+        UpdateLabel.Text = Label("应用更新", "Updates");
+        CheckButton.Content = Label("检查更新", "Check for updates");
+        ReleaseLink.Content = Label("查看发布", "View release");
+        UpdateStatus.Text = Label("手动检查 GitHub 上的正式版和预览版。", "Check GitHub for stable and preview releases.");
+        CredentialNote.Text = Label("登录凭据保存在当前 Windows 用户账户下。", "Sign-in credentials are stored for this Windows user.");
+        ProjectLink.Content = Label("项目主页", "Project home");
+        LicenseLink.Content = Label("许可证", "License");
+        CloseAbout.Content = Label("关闭", "Close");
         var assembly = typeof(AboutContent).Assembly;
         var build = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        BuildText.Text = $"构建  {build ?? version ?? "未知"}\n模块标识  {assembly.ManifestModule.ModuleVersionId:D}";
+        BuildText.Text = build ?? version ?? unknown;
+        ModuleText.Text = assembly.ManifestModule.ModuleVersionId.ToString("D");
         CopyBuild.IsEnabled = false;
-        SourceText.Text = "正在核对本机发行清单…";
+        SourceText.Text = Label("正在核对本机发行清单…", "Checking the local release manifest…");
         _ = LoadOriginAsync(version);
     }
 
@@ -38,18 +64,18 @@ public sealed partial class AboutContent : UserControl, IDisposable
         string origin;
         try { origin = await Task.Run(() => PackageOrigin(version), _token); }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { return; }
-        catch (Exception) { origin = "本机发行清单无法读取，来源未确认"; }
+        catch (Exception) { origin = Label("本机发行清单无法读取，来源未确认", "Manifest unreadable. Source unverified."); }
         if (_token.IsCancellationRequested) return;
-        SourceText.Text = "包来源  " + origin;
+        SourceText.Text = origin;
         CopyBuild.IsEnabled = true;
     }
 
-    private static string PackageOrigin(string? version)
+    private string PackageOrigin(string? version)
     {
         var stable = Path.Combine(AppContext.BaseDirectory, "RELEASE-PACKAGE.json");
         var preview = Path.Combine(AppContext.BaseDirectory, "PREVIEW-PACKAGE.json");
         bool official = File.Exists(stable);
-        const string unknown = "没有匹配的发行清单，来源未确认";
+        var unknown = Label("未找到匹配的发行清单，来源未确认", "No matching manifest. Source unverified.");
         if (official == File.Exists(preview) || !Version.TryParse(version, out var installed) || installed.Build < 0) return unknown;
         using var stream = File.OpenRead(official ? stable : preview);
         if (stream.Length > 4 * 1024 * 1024) return unknown;
@@ -71,9 +97,15 @@ public sealed partial class AboutContent : UserControl, IDisposable
         using var binary = File.OpenRead(Path.Combine(AppContext.BaseDirectory, module));
         if (record.GetProperty("length").GetInt64() != binary.Length ||
             !string.Equals(record.GetProperty("sha256").GetString(), Convert.ToHexString(SHA256.HashData(binary)), StringComparison.OrdinalIgnoreCase))
-            return "本机构建与发行清单不一致，来源未确认";
-        return official ? "正式发行包（清单标注未签名）" : $"本地预览包 {declared}（清单标注未签名）";
+            return Label("本机构建与发行清单不一致，来源未确认", "Manifest mismatch. Source unverified.");
+        return official
+            ? Label("正式发行包（清单标注未签名）", "Stable release (manifest: unsigned)")
+            : Label($"本地预览包 {declared}（清单标注未签名）", $"Local preview {declared} (manifest: unsigned)");
     }
+
+    private string BuildInformation() =>
+        $"{ProductName.Text} Windows x64 {VersionText.Text}\n{BuildLabel.Text}  {BuildText.Text}\n" +
+        $"{ModuleLabel.Text}  {ModuleText.Text}\n{SourceLabel.Text}  {SourceText.Text}";
 
     private async void CopyBuild_Click(object sender, RoutedEventArgs e)
     {
@@ -81,42 +113,43 @@ public sealed partial class AboutContent : UserControl, IDisposable
         try
         {
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText($"栖卷 Fileway Windows x64 {VersionText.Text}\n{BuildText.Text}\n{SourceText.Text}");
+            package.SetText(BuildInformation());
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-            CopyBuild.Content = "已复制";
+            CopyBuild.Content = Label("已复制", "Copied");
         }
-        catch (Exception) { CopyBuild.Content = "复制失败，请重试"; }
+        catch (Exception) { CopyBuild.Content = Label("复制失败，请重试", "Copy failed. Retry."); }
         try { await Task.Delay(TimeSpan.FromSeconds(2), _token); }
         catch (OperationCanceledException) { return; }
-        CopyBuild.Content = "复制构建信息";
+        CopyBuild.Content = Label("复制构建信息", "Copy build info");
         CopyBuild.IsEnabled = true;
     }
 
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
     {
         CheckButton.IsEnabled = false;
-        CheckButton.Content = "检查更新";
+        CheckButton.Content = Label("检查更新", "Check for updates");
         ReleaseLink.Visibility = Visibility.Collapsed;
         ReleaseLink.NavigateUri = null;
         UpdateProgress.Visibility = Visibility.Visible;
         UpdateProgress.IsIndeterminate = true;
-        UpdateStatus.Text = "正在检查 GitHub 公开发布…";
+        UpdateStatus.Text = Label("正在检查 GitHub 公开发布…", "Checking GitHub releases…");
         try
         {
             var release = await _updates.GetLatestWindowsReleaseAsync(_token);
             if (_token.IsCancellationRequested) return;
             if (release is null)
-                UpdateStatus.Text = "已检查公开发布，未找到符合要求的 Windows x64 安装包。";
+                UpdateStatus.Text = Label("未找到适用的 Windows x64 安装包。", "No compatible Windows x64 installer was found.");
             else
             {
                 string channel = release.Preview ? "预览版" : "正式版";
+                string kind = release.Preview ? "preview" : "stable";
                 UpdateStatus.Text = _installed is null
-                    ? $"公开{channel}为 {release.Version}，无法识别本机版本，请手动核对。"
+                    ? Label($"公开{channel}为 {release.Version}，本机版本未知。", $"Latest {kind}: {release.Version}. Local version unknown.")
                     : release.Version > _installed
-                        ? $"发现{channel} {release.Version}。请在发布页查看说明并手动下载。"
+                        ? Label($"发现{channel} {release.Version}，请在发布页核对后下载。", $"New {kind}: {release.Version}. Review the release page before downloading.")
                         : release.Version == _installed
-                            ? $"本机与公开{channel}同为 {release.Version}。同版本可能有不同构建，请对照发布说明核对构建标识。"
-                            : $"本机版本高于公开目录中的最新{channel} {release.Version}。";
+                            ? Label($"与公开{channel}同为 {release.Version}，请对照发布说明核对构建标识。", $"Same version as {kind} {release.Version}. Compare build IDs in the release notes.")
+                            : Label($"本机版本高于公开{channel} {release.Version}。", $"Newer than the latest {kind} release ({release.Version}).");
                 ReleaseLink.NavigateUri = release.ReleasePage;
                 ReleaseLink.Visibility = Visibility.Visible;
             }
@@ -125,8 +158,10 @@ public sealed partial class AboutContent : UserControl, IDisposable
         catch (Exception error)
         {
             if (_token.IsCancellationRequested) return;
-            UpdateStatus.Text = error is FilewayException known ? known.Error.Message : "检查更新未完成，请重试。";
-            CheckButton.Content = "重试";
+            UpdateStatus.Text = error is FilewayException known
+                ? _english ? UpdateError(known.Error.Code) : known.Error.Message
+                : Label("检查更新未完成，请重试。", "Could not check for updates. Try again.");
+            CheckButton.Content = Label("重试", "Retry");
         }
         finally
         {
@@ -138,6 +173,15 @@ public sealed partial class AboutContent : UserControl, IDisposable
             }
         }
     }
+
+    private static string UpdateError(ErrorCode code) => code switch
+    {
+        ErrorCode.Timeout => "The update check timed out. Check your connection and retry.",
+        ErrorCode.NetworkUnavailable => "Could not reach GitHub. Try again later.",
+        ErrorCode.ProtocolMismatch => "Could not read the GitHub release catalog. Try again later.",
+        ErrorCode.ResponseTooLarge => "Could not verify the complete list of releases. Check GitHub.",
+        _ => "Could not check for updates. Try again.",
+    };
 
     public void Dispose()
     {

@@ -285,13 +285,13 @@ public sealed partial class MainPage
         using var content = new Fileway.App.Controls.AboutContent(version, new Fileway.Infrastructure.Services.GitHubAppUpdateService(), _lifetime.Token);
         var dialog = new ContentDialog
         {
-            Title = "关于栖卷",
             Content = new ScrollViewer
             {
-                Content = content, MaxHeight = Fileway.App.Controls.DialogOrdering.ContentMaxHeight(this, 530),
+                Content = content, MaxHeight = Fileway.App.Controls.DialogOrdering.ContentMaxHeight(this, 530, reserved: 128),
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             },
         };
+        AutomationProperties.SetName(dialog, content.DialogName);
         content.CloseRequested += (_, _) => dialog.Hide();
         await ShowBrowserDialogAsync(dialog);
     }
