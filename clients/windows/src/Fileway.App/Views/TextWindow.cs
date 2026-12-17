@@ -501,6 +501,19 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
+    internal (string Name, string Reason)? ConnectionProtection()
+    {
+        if (_closed) return null;
+        var reason = _saving || _switchingMarkdown || _confirmingClose || _formatInFlight
+            ? "文档操作尚未完成"
+            : _pendingSave?.State == SaveState.Unknown ? "保存结果待核实"
+            : _editing && _pendingSave?.State == SaveState.Conflict ? "保存被拒绝，草稿仍在"
+            : _editing && !_text.IsReadOnly && (_dirty || TextEditPolicy.Normalize(_text.Text) != TextEditPolicy.Normalize(_rawText)) ? "有未保存的草稿"
+            : _editing && (_dirty || _visualEditing) ? "正在编辑，请先结束编辑"
+            : null;
+        return reason is null ? null : (_resource.DisplayName, reason);
+    }
+
     public void SetTheme(ElementTheme theme)
     {
         if (_closed) return;

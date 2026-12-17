@@ -1,6 +1,7 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Fileway.App.Controls;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -59,6 +60,59 @@ public sealed partial class MainPage
             UpdateConnectionSecondaryActions();
         });
         UpdateConnectionPrimaryAction();
+    }
+
+    private bool _connectionDraftDialog;
+
+    private (string Name, string Reason)[] ConnectionDrafts() => _textWindows
+        .Select(window => window.ConnectionProtection()).Where(draft => draft.HasValue).Select(draft => draft.GetValueOrDefault())
+        .OrderBy(draft => draft.Name, StringComparer.CurrentCulture).ToArray();
+
+    private async Task ShowConnectionDraftsAsync((string Name, string Reason)[] drafts)
+    {
+        _connectionDraftDialog = true;
+        try
+        {
+            const int inlineLimit = 8;
+            var panel = new StackPanel { Spacing = 10, MaxWidth = 440 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "当前连接和已填写的信息均已保留。请返回文档处理草稿、核对保存结果或完成当前操作，再重试切换。",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            foreach (var (name, reason) in drafts.Take(inlineLimit))
+            {
+                var row = new StackPanel { Spacing = 2 };
+                row.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                row.Children.Add(new TextBlock
+                {
+                    Text = reason, TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle"),
+                });
+                panel.Children.Add(row);
+            }
+            if (drafts.Length > inlineLimit)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"另有 {drafts.Length - inlineLimit} 个文档需要处理。",
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            var dialog = new ContentDialog
+            {
+                Title = "暂不能切换连接", CloseButtonText = "返回连接",
+                Content = new ScrollViewer
+                {
+                    Content = panel, MaxHeight = DialogOrdering.ContentMaxHeight(this, 430),
+                    HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                },
+            };
+            DialogOrdering.FocusCloseButton(dialog);
+            await ShowBrowserDialogAsync(dialog);
+        }
+        finally
+        {
+            _connectionDraftDialog = false;
+            FocusConnectionField(ConnectButton);
+        }
     }
 
     private ConnectionAction PrimaryConnectionAction()
@@ -187,7 +241,7 @@ public sealed partial class MainPage
 
     private Task ExecutePrimaryConnectionActionAsync()
     {
-        if (_disposed || _connecting || _composingConnectionField || _tailnetBusy || !ConnectionNetworkReady ||
+        if (_disposed || _connecting || _connectionDraftDialog || _composingConnectionField || _tailnetBusy || !ConnectionNetworkReady ||
             _connection is null || ConnectionPanel.Visibility != Visibility.Visible) return Task.CompletedTask;
         // Consume the last keystroke before choosing restore vs. connect.
         // A later TextChanged must not erase validation or workspace retry.

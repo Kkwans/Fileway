@@ -379,7 +379,14 @@ public sealed partial class MainPage : Page, IDisposable
     private async Task RunConnectionCoreAsync(Func<CancellationToken, Task<ConnectionSession>> connect, Guid profileId,
         bool restoring, bool silent, bool openingOnly)
     {
-        if (_connection is null || _files is null || _connecting || _disposed) return;
+        if (_connection is null || _files is null || _connecting || _disposed || _connectionDraftDialog) return;
+        if (!openingOnly && _session is not null && ConnectionDrafts() is { Length: > 0 } drafts)
+        {
+            // Do not begin retirement, disable fields, clear credentials, or
+            // authenticate elsewhere before the user resolves these windows.
+            if (!silent) await ShowConnectionDraftsAsync(drafts);
+            return;
+        }
         _connectionCancellation?.Dispose();
         _connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _connectionCancellation.Token;
