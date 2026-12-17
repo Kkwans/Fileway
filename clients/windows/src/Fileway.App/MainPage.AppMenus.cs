@@ -4,8 +4,10 @@ using Fileway.App.Controls;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.System;
 
 namespace Fileway.App;
@@ -24,11 +26,29 @@ public sealed partial class MainPage
         var menuKey = new KeyboardAccelerator { Key = VirtualKey.F10 };
         menuKey.Invoked += (_, args) =>
         {
-            if (_disposed || !ApplicationMenuButton.IsLoaded || ApplicationMenuButton.Visibility != Visibility.Visible) return;
+            if (!CanOpenWelcomeMenu()) return;
             args.Handled = true;
             ToggleApplicationMenus(FocusState.Keyboard);
         };
-        ApplicationMenuButton.KeyboardAccelerators.Add(menuKey);
+        ApplicationCommandHost.KeyboardAccelerators.Add(menuKey);
+        // Collapsed items cannot receive a direct Alt+letter chord. Use each
+        // existing item's own key and flyout; the workspace keeps native access.
+        foreach (var item in ApplicationMenus.Items)
+        {
+            if (!Enum.TryParse<VirtualKey>(item.AccessKey, out var key)) continue;
+            var shortcut = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Menu };
+            shortcut.Invoked += (_, args) =>
+            {
+                if (!CanOpenWelcomeMenu() || ApplicationMenus.Visibility == Visibility.Visible || !item.IsEnabled) return;
+                args.Handled = true;
+                ShowApplicationMenus(true);
+                ApplicationMenus.UpdateLayout();
+                item.Focus(FocusState.Keyboard);
+                if (FrameworkElementAutomationPeer.CreatePeerForElement(item) is MenuBarItemAutomationPeer peer)
+                    peer.Expand();
+            };
+            ApplicationCommandHost.KeyboardAccelerators.Add(shortcut);
+        }
         ((App)Application.Current).CloseToTraySaveCompleted += CloseToTraySaveCompleted;
         foreach (var view in new UIElement[] { Workspace, ConnectionPanel, RecentPane, TransfersPanel, CollectionsPanel, SearchPane, NasTasksPane, TrashPane, LocalServerPane, StorageToolsHost, SettingsPane, ServerUsersHost })
         {
@@ -48,11 +68,16 @@ public sealed partial class MainPage
         _applicationMenuViews.Clear();
     }
 
+    private bool CanOpenWelcomeMenu() =>
+        !_disposed && ApplicationMenuButton.IsLoaded && ApplicationMenuButton.Visibility == Visibility.Visible &&
+        !_composingConnectionField && XamlRoot is { } root &&
+        !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
+
     // Keep the original WinUI menu and its access keys, not a second set of commands.
     private void MenuKeyTips_Changed(object? sender, object args)
     {
         if (_disposed || !ApplicationMenuButton.IsLoaded || ApplicationMenuButton.Visibility != Visibility.Visible) return;
-        if (AccessKeyManager.IsDisplayModeEnabled) ShowApplicationMenus(true);
+        if (AccessKeyManager.IsDisplayModeEnabled && CanOpenWelcomeMenu()) ShowApplicationMenus(true);
         else DismissMenusWhenFocusLeaves();
     }
 
@@ -97,7 +122,7 @@ public sealed partial class MainPage
             // let an unrelated field dropdown, tooltip or dialog pin the strip.
             if (ApplicationMenus.Items.Any(menu => menu.Items.Any(item => item.IsLoaded))) return;
             for (var node = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject; node is not null;
-                 node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+                 node = VisualTreeHelper.GetParent(node))
                 if (node == ApplicationCommandHost) return;
             ShowApplicationMenus(false);
         });
