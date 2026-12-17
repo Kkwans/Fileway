@@ -203,7 +203,7 @@ internal static class Localization
         ["传输中心"] = "Transfers",
         ["语言：跟随系统"] = "Language: System default",
         ["语言：简体中文"] = "Language: 简体中文",
-        ["语言：English（部分翻译）"] = "Language: English (partial)",
+        ["语言：英语（部分翻译）"] = "Language: English (partial)",
         ["名称 ↑"] = "Name ↑",
         ["名称 ↓"] = "Name ↓",
         ["修改时间 ↑"] = "Modified ↑",

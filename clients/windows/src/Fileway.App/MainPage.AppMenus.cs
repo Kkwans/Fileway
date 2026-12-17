@@ -224,7 +224,7 @@ public sealed partial class MainPage
         AboutApplicationItem.Text = T("关于");
         LanguageFollowItem.Text = T("语言：跟随系统");
         LanguageChineseItem.Text = T("语言：简体中文");
-        LanguageEnglishItem.Text = T("语言：English（部分翻译）");
+        LanguageEnglishItem.Text = T("语言：英语（部分翻译）");
 
         AutomationProperties.SetName(CollectionsButton, T("管理收藏与标签"));
         AutomationProperties.SetName(MenuShareManagerItem, T("分享管理"));

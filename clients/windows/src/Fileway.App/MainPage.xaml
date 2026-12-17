@@ -294,7 +294,7 @@
     <MenuFlyoutSeparator/>
     <RadioMenuFlyoutItem x:Name="LanguageFollowItem" Text="语言：跟随系统" Click="LanguageFollow_Click"/>
     <RadioMenuFlyoutItem x:Name="LanguageChineseItem" Text="语言：简体中文" Click="LanguageChinese_Click"/>
-    <RadioMenuFlyoutItem x:Name="LanguageEnglishItem" Text="语言：English（部分翻译）" Click="LanguageEnglish_Click"/>
+    <RadioMenuFlyoutItem x:Name="LanguageEnglishItem" Text="语言：英语（部分翻译）" Click="LanguageEnglish_Click"/>
    </MenuBarItem>
    </MenuBar>
   </StackPanel>
