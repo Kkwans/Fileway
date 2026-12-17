@@ -21,6 +21,101 @@ public sealed partial class MainPage
     private StackPanel? _typeFilterOptions;
     private StackPanel? _sortOptions;
 
+    private bool _browserEnglish;
+    private string BrowserText(string key) => Localization.T(key, _browserEnglish);
+
+    private void LocalizeBrowserCommands()
+    {
+        void Describe(FrameworkElement control, string label, string tip)
+        {
+            AutomationProperties.SetName(control, BrowserText(label));
+            ToolTipService.SetToolTip(control, tip);
+        }
+
+        NewButtonLabel.Text = BrowserText("新建");
+        UploadFileButtonLabel.Text = BrowserText("上传");
+        DownloadFileButtonLabel.Text = BrowserText("下载");
+        Describe(NewButton, "新建", NewButtonLabel.Text);
+        Describe(UploadFileButton, "上传文件", BrowserText("上传文件或文件夹"));
+        Describe(DownloadFileButton, "下载", BrowserText("下载所选项目"));
+        Describe(MoreBrowserActionsButton, "更多文件操作", BrowserText("更多文件操作"));
+        NewFolderMenuItem.Text = BrowserText("文件夹");
+        NewFileMenuItem.Text = BrowserText("空文件");
+        ChooseUploadFileItem.Text = BrowserText("选择文件…");
+        ChooseUploadFolderItem.Text = BrowserText("选择文件夹…");
+        BrowserDetailsItem.Text = BrowserText("详细信息");
+        LastResultsButton.Text = BrowserText("上次操作的完整结果");
+        UpdateDownloadAvailability();
+
+        Describe(BackButton, "返回", BrowserText("返回") + " (Alt+Left)");
+        Describe(UpButton, "上一级", BrowserText("上一级") + " (Alt+Up)");
+        Describe(RefreshFolderButton, "刷新目录", BrowserText("刷新") + " (F5)");
+        Describe(EditPathButton, "编辑路径", BrowserText("编辑路径") + " (Ctrl+L)");
+        Describe(PathBox, "目录路径，按 Enter 导航，Esc 取消", BrowserText("Enter 导航，Esc 取消"));
+        PathBox.PlaceholderText = BrowserText("输入目录路径");
+        AutomationProperties.SetName(PathBreadcrumb, BrowserText("目录导航"));
+
+        BrowserSearchText.Text = BrowserText("搜索文件");
+        BrowserSearchHint.Text = BrowserText("输入即筛选当前列表  ·  Enter 搜索含子目录");
+        SearchBox.PlaceholderText = BrowserText("输入文件名");
+        AutomationProperties.SetName(SearchBox, BrowserText("输入筛选当前列表，按 Enter 搜索当前目录及子目录"));
+        Describe(CloseBrowserSearchButton, "关闭文件搜索", BrowserText("关闭") + " (Esc)");
+        UpdateSearchLabel();
+
+        ListNameHeader.Text = BrowserText("名称");
+        ListTypeHeader.Text = BrowserText("类型");
+        ListSizeHeader.Text = BrowserText("大小");
+        ListModifiedHeader.Text = BrowserText("修改时间");
+        AutomationProperties.SetName(FileList, BrowserText("文件列表"));
+        AutomationProperties.SetName(SortBox, BrowserText("文件排序"));
+        AutomationProperties.SetName(TypeFilterBox, BrowserText("文件类型筛选，可多选"));
+        AutomationProperties.SetName(ViewOptionsButton, BrowserText("文件布局"));
+        SortTitle.Text = BrowserText("排序");
+        TypeFilterTitle.Text = BrowserText("文件类型 · 可多选");
+        IconSizeTitle.Text = BrowserText("图标大小");
+        foreach (var (choice, key) in _browserChoiceLabels)
+            choice.Content = BrowserText(key);
+        UpdateViewLabel();
+        RefreshTypeFilterLabel();
+        UpdateSortMenu();
+        UpdateFileCommandLabels();
+    }
+
+    private void UpdateSearchLabel(bool force = true)
+    {
+        bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text);
+        if (!force && filtering == (BrowserFilterIndicator.Visibility == Visibility.Visible)) return;
+        BrowserFilterIndicator.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
+        var label = BrowserText(filtering ? "筛选与搜索文件（已筛选）" : "筛选与搜索文件");
+        AutomationProperties.SetName(BrowserSearchButton, label);
+        ToolTipService.SetToolTip(BrowserSearchButton, label + " (Ctrl+F)");
+    }
+
+    private void UpdateViewLabel()
+    {
+        var active = _browserPreferences.ViewMode switch
+        {
+            BrowserViewMode.Mosaic => MosaicViewItem,
+            BrowserViewMode.CompactGrid => CompactGridViewItem,
+            BrowserViewMode.WindowsIcons => WindowsIconsViewItem,
+            BrowserViewMode.CompactList => CompactListViewItem,
+            _ => DetailsViewItem,
+        };
+        ViewOptionsButton.Content = active.Content;
+        AutomationProperties.SetHelpText(ViewOptionsButton, active.Content?.ToString() ?? "");
+    }
+
+    // Keep each original XAML label, not its previous translation. Changing
+    // languages must not replace controls or disturb focus, tags and checks.
+    private readonly List<(ToggleButton Choice, string Key)> _browserChoiceLabels = [];
+
+    private void RegisterChoiceLabels(Panel panel)
+    {
+        foreach (var child in panel.Children)
+            if (child is ToggleButton { Content: string label } choice) _browserChoiceLabels.Add((choice, label));
+            else if (child is Panel nested) RegisterChoiceLabels(nested);
+    }
+
     private void InitializePresentation()
     {
         BrowserBody.Children.Remove(DetailsPanel);
@@ -55,7 +150,8 @@ public sealed partial class MainPage
     private void AttachChoices(DropDownButton button)
     {
         if (button.Flyout is not Flyout { Content: FrameworkElement content } flyout) return;
-        content.Margin = new Thickness(0); content.Width = 136; content.MinWidth = 0;
+        if (content is Panel choices) RegisterChoiceLabels(choices);
+        content.Margin = new Thickness(0); content.MinWidth = 152; content.Width = double.NaN;
         flyout.Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft;
         Controls.SurfaceStyles.Apply(flyout);
         flyout.Opening += (_, _) =>
@@ -195,6 +291,11 @@ public sealed partial class MainPage
             _typeFilters.Clear();
             if (_browserPreferences.TypeFilter != BrowserFileTypeFilter.All) _typeFilters.Add(_browserPreferences.TypeFilter);
         }
+        RefreshTypeFilterLabel();
+    }
+
+    private void RefreshTypeFilterLabel()
+    {
         if (_typeFilterOptions is not { } panel) return;
         var labels = new List<string>();
         foreach (var item in panel.Children.OfType<ToggleButton>())
@@ -203,8 +304,15 @@ public sealed partial class MainPage
             item.IsChecked = value == BrowserFileTypeFilter.All ? _typeFilters.Count == 0 : _typeFilters.Contains(value);
             if (value != BrowserFileTypeFilter.All && item.IsChecked == true) labels.Add(item.Content?.ToString() ?? "");
         }
-        TypeFilterBox.Content = labels.Count switch { 0 => "全部类型", 1 => labels[0], _ => $"{labels.Count} 种类型" };
-        ToolTipService.SetToolTip(TypeFilterBox, labels.Count == 0 ? "显示全部类型，可多选" : string.Join("、", labels));
+        TypeFilterBox.Content = labels.Count switch
+        {
+            0 => BrowserText("全部类型"),
+            1 => labels[0],
+            _ => _browserEnglish ? $"{labels.Count} types" : $"{labels.Count} 种类型",
+        };
+        var tip = labels.Count == 0 ? BrowserText("显示全部类型，可多选") : string.Join(_browserEnglish ? ", " : "、", labels);
+        ToolTipService.SetToolTip(TypeFilterBox, tip);
+        AutomationProperties.SetHelpText(TypeFilterBox, tip);
     }
 
     private bool MatchesTypeFilters(RemoteFile file) => _typeFilters.Count == 0 || _typeFilters.Any(type => FileRow.MatchesType(file, type));

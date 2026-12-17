@@ -290,7 +290,7 @@
     <ContentControl VerticalContentAlignment="Center" VerticalAlignment="Center" x:Name="NavigationCommands" IsEnabled="False" IsTabStop="False"><StackPanel Orientation="Horizontal" Spacing="4">
      <Button x:Name="BackButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Back_Click" IsEnabled="False" AutomationProperties.Name="返回" ToolTipService.ToolTip="返回 (Alt+Left)"><ui:LucideIcon IconName="arrow-left" Width="16" Height="16"/></Button>
      <Button x:Name="UpButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Up_Click" IsEnabled="False" AutomationProperties.Name="上一级" ToolTipService.ToolTip="上一级 (Alt+Up)"><ui:LucideIcon IconName="arrow-up" Width="16" Height="16"/></Button>
-     <Button Style="{StaticResource BrowserToolbarButtonStyle}" Click="Refresh_Click" AutomationProperties.Name="刷新目录" ToolTipService.ToolTip="刷新 (F5)"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button>
+     <Button x:Name="RefreshFolderButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Refresh_Click" AutomationProperties.Name="刷新目录" ToolTipService.ToolTip="刷新 (F5)"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button>
     </StackPanel></ContentControl>
    </StackPanel>
    <Grid Grid.Column="1" MinWidth="120">
@@ -315,7 +315,7 @@
               HorizontalAlignment="Right" VerticalAlignment="Top" Fill="{ThemeResource AccentFillColorDefaultBrush}"/>
      </Grid>
      <StackPanel x:Name="BrowserSearchLabel" Orientation="Horizontal" Spacing="24" VerticalAlignment="Center" Margin="0,0,4,0">
-      <TextBlock Text="搜索文件" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
+      <TextBlock x:Name="BrowserSearchText" Text="搜索文件" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
       <TextBlock Text="Ctrl+F" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
      </StackPanel>
     </StackPanel>
@@ -332,11 +332,11 @@
                       AutomationProperties.Name="输入筛选当前列表，按 Enter 搜索当前目录及子目录">
        <AutoSuggestBox.QueryIcon><ui:LucideActionIcon IconName="magnifying-glass"/></AutoSuggestBox.QueryIcon>
       </AutoSuggestBox>
-      <Button Grid.Column="1" Style="{StaticResource FwIconButtonStyle}" Click="CloseBrowserSearch_Click"
+      <Button x:Name="CloseBrowserSearchButton" Grid.Column="1" Style="{StaticResource FwIconButtonStyle}" Click="CloseBrowserSearch_Click"
               AutomationProperties.Name="关闭文件搜索" ToolTipService.ToolTip="关闭 (Esc)">
        <ui:LucideIcon IconName="x" Width="16" Height="16"/>
       </Button>
-      <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Margin="2,0,2,1" Style="{StaticResource FwCaptionTextStyle}"
+      <TextBlock x:Name="BrowserSearchHint" Grid.Row="1" Grid.ColumnSpan="2" Margin="2,0,2,1" Style="{StaticResource FwCaptionTextStyle}"
                  Text="输入即筛选当前列表  ·  Enter 搜索含子目录" TextWrapping="Wrap"/>
      </Grid>
     </Border>
@@ -381,15 +381,15 @@
     <Grid.RowDefinitions><RowDefinition Height="51"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Spacing="4">
-    <Button x:Name="NewButton" Style="{StaticResource AccentButtonStyle}" Padding="10,0" MinWidth="36" Height="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" ToolTipService.ToolTip="新建" AutomationProperties.Name="新建"><Button.Flyout><MenuFlyout><MenuFlyoutItem Text="文件夹" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="NewFileMenuItem" Text="空文件" Click="CreateEmptyFile_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="plus" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NewButton}"/><TextBlock x:Name="NewButtonLabel" Text="新建" VerticalAlignment="Center"/></StackPanel></Button>
-    <Button x:Name="UploadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" ToolTipService.ToolTip="上传文件或文件夹" AutomationProperties.Name="上传文件"><Button.Flyout><MenuFlyout><MenuFlyoutItem Text="选择文件…" Click="UploadFile_Click"/><MenuFlyoutItem Text="选择文件夹…" Click="UploadFolder_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="upload-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=UploadFileButton}"/><TextBlock x:Name="UploadFileButtonLabel" Text="上传" VerticalAlignment="Center"/></StackPanel></Button>
+    <Button x:Name="NewButton" Style="{StaticResource AccentButtonStyle}" Padding="10,0" MinWidth="36" Height="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" ToolTipService.ToolTip="新建" AutomationProperties.Name="新建"><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="NewFolderMenuItem" Text="文件夹" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="NewFileMenuItem" Text="空文件" Click="CreateEmptyFile_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="plus" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NewButton}"/><TextBlock x:Name="NewButtonLabel" Text="新建" VerticalAlignment="Center"/></StackPanel></Button>
+    <Button x:Name="UploadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" ToolTipService.ToolTip="上传文件或文件夹" AutomationProperties.Name="上传文件"><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="ChooseUploadFileItem" Text="选择文件…" Click="UploadFile_Click"/><MenuFlyoutItem x:Name="ChooseUploadFolderItem" Text="选择文件夹…" Click="UploadFolder_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="upload-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=UploadFileButton}"/><TextBlock x:Name="UploadFileButtonLabel" Text="上传" VerticalAlignment="Center"/></StackPanel></Button>
     <Grid x:Name="DownloadFileButtonHost" Background="Transparent">
      <Button x:Name="DownloadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" Click="DownloadFile_Click" ToolTipService.ToolTip="下载所选项目" AutomationProperties.Name="下载"><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="download-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=DownloadFileButton}"/><TextBlock x:Name="DownloadFileButtonLabel" Text="下载" VerticalAlignment="Center"/></StackPanel></Button>
     </Grid>
    </StackPanel>
    <ContentControl x:Name="BrowserCommands" Grid.Column="1" HorizontalAlignment="Right" Height="44" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" IsTabStop="False">
     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-     <DropDownButton x:Name="SortBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="名称 ↑" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="36" AutomationProperties.Name="文件排序"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Spacing="4"><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="排序" Margin="12,4,0,8"/>
+     <DropDownButton x:Name="SortBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="名称 ↑" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="36" AutomationProperties.Name="文件排序"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Spacing="4"><TextBlock x:Name="SortTitle" Style="{StaticResource FwCaptionTextStyle}" Text="排序" Margin="12,4,0,8"/>
  <ToggleButton Content="名称 ↑" Tag="NameAsc" IsChecked="True" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
  <ToggleButton Content="名称 ↓" Tag="NameDesc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
  <ToggleButton Content="修改时间 ↑" Tag="ModifiedAsc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
@@ -399,7 +399,7 @@
  <ToggleButton Content="类型 ↑" Tag="TypeAsc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
  <ToggleButton Content="类型 ↓" Tag="TypeDesc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
 </StackPanel></Flyout></DropDownButton.Flyout></DropDownButton>
-     <DropDownButton x:Name="TypeFilterBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="全部类型" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="36" AutomationProperties.Name="文件类型筛选，可多选"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4"><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="文件类型 · 可多选" Margin="12,4,0,8"/>
+     <DropDownButton x:Name="TypeFilterBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="全部类型" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="36" AutomationProperties.Name="文件类型筛选，可多选"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4"><TextBlock x:Name="TypeFilterTitle" Style="{StaticResource FwCaptionTextStyle}" Text="文件类型 · 可多选" Margin="12,4,0,8"/>
       <ToggleButton Content="全部类型" Tag="All" IsChecked="True" Style="{StaticResource LayoutChoiceStyle}" Click="TypeFilter_Click"/>
       <ToggleButton Content="图片" Tag="Image" Style="{StaticResource LayoutChoiceStyle}" Click="TypeFilter_Click"/>
       <ToggleButton Content="音频" Tag="Audio" Style="{StaticResource LayoutChoiceStyle}" Click="TypeFilter_Click"/>
@@ -415,14 +415,14 @@
       <ToggleButton x:Name="WindowsIconsViewItem" Content="无界网格" Tag="WindowsIcons" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
       <ToggleButton x:Name="DetailsViewItem" Content="详细列表" Tag="Details" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
       <ToggleButton x:Name="CompactListViewItem" Content="紧凑列表" Tag="CompactList" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
-      <StackPanel x:Name="IconSizesMenu" Spacing="4" Margin="0,12,0,0"><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="图标大小" Margin="12,0,0,4"/>
+      <StackPanel x:Name="IconSizesMenu" Spacing="4" Margin="0,12,0,0"><TextBlock x:Name="IconSizeTitle" Style="{StaticResource FwCaptionTextStyle}" Text="图标大小" Margin="12,0,0,4"/>
        <ToggleButton x:Name="SmallIconItem" Content="小" Tag="Small" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
        <ToggleButton x:Name="MediumIconItem" Content="中" Tag="Medium" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
        <ToggleButton x:Name="LargeIconItem" Content="大" Tag="Large" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
        <ToggleButton x:Name="ExtraLargeIconItem" Content="超大" Tag="ExtraLarge" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
       </StackPanel>
      </StackPanel></Flyout></DropDownButton.Flyout></DropDownButton>
-     <Button x:Name="MoreBrowserActionsButton" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" VerticalAlignment="Center" ToolTipService.ToolTip="更多文件操作" AutomationProperties.Name="更多文件操作"><ui:LucideIcon IconName="dots-three" Width="18" Height="18"/><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="DownloadHistoryButton" Text="下载记录" Click="DownloadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="UploadHistoryButton" Text="上传记录" Click="UploadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem Text="详细信息" Click="Details_Click"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="eye"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="FavoriteActionButton" Text="收藏" Click="FavoriteResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="heart"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="TagActionButton" Text="标记" Click="TagResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="tag"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="LastResultsButton" Text="上次操作的完整结果" Click="ResultDetails_Click" IsEnabled="False"/></MenuFlyout></Button.Flyout></Button>
+     <Button x:Name="MoreBrowserActionsButton" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" VerticalAlignment="Center" ToolTipService.ToolTip="更多文件操作" AutomationProperties.Name="更多文件操作"><ui:LucideIcon IconName="dots-three" Width="18" Height="18"/><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="DownloadHistoryButton" Text="下载记录" Click="DownloadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="UploadHistoryButton" Text="上传记录" Click="UploadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="BrowserDetailsItem" Text="详细信息" Click="Details_Click"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="eye"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="FavoriteActionButton" Text="收藏" Click="FavoriteResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="heart"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="TagActionButton" Text="标记" Click="TagResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="tag"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="LastResultsButton" Text="上次操作的完整结果" Click="ResultDetails_Click" IsEnabled="False"/></MenuFlyout></Button.Flyout></Button>
     </StackPanel>
    </ContentControl>
    </Grid>
@@ -435,10 +435,10 @@
       <ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/>
       <ColumnDefinition Width="88"/><ColumnDefinition Width="136"/>
      </Grid.ColumnDefinitions>
-     <TextBlock Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" Text="名称"/>
-     <TextBlock Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" Text="类型"/>
-     <TextBlock Grid.Column="3" Style="{StaticResource FwCaptionTextStyle}" Text="大小" HorizontalAlignment="Right"/>
-     <TextBlock Grid.Column="4" Style="{StaticResource FwCaptionTextStyle}" Text="修改时间" HorizontalAlignment="Right"/>
+     <TextBlock x:Name="ListNameHeader" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" Text="名称"/>
+     <TextBlock x:Name="ListTypeHeader" Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" Text="类型"/>
+     <TextBlock x:Name="ListSizeHeader" Grid.Column="3" Style="{StaticResource FwCaptionTextStyle}" Text="大小" HorizontalAlignment="Right"/>
+     <TextBlock x:Name="ListModifiedHeader" Grid.Column="4" Style="{StaticResource FwCaptionTextStyle}" Text="修改时间" HorizontalAlignment="Right"/>
     </Grid>
     <ListView x:Name="FileList" Grid.Row="1" ItemContainerStyle="{StaticResource BrowserListItemStyle}" CanDragItems="True" DragItemsStarting="FileItems_DragItemsStarting" DragItemsCompleted="FileItems_DragItemsCompleted" AllowDrop="True" DragOver="FileItems_DragOver" Drop="FileItems_Drop" SelectionMode="Extended" DoubleTapped="FileList_DoubleTapped" PreviewKeyDown="FileList_PreviewKeyDown" KeyDown="FileList_KeyDown" RightTapped="FileResource_RightTapped" SelectionChanged="FileList_SelectionChanged" HorizontalContentAlignment="Stretch" AutomationProperties.Name="文件列表">
      <ListView.Resources>

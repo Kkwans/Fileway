@@ -53,6 +53,7 @@ public sealed partial class MainPage : Page, IDisposable
     private readonly List<RemoteFile> _items = [];
     private readonly BrowserRows _rows = new();
     private readonly UISettings _browserTextSettings = new();
+    private readonly long _searchTextToken;
     private readonly TextBlock _unboundedNameMeasure = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
     private (double Width, double Scale, int Revision) _unboundedMeasureKey;
     private int _unboundedRowsRevision;
@@ -91,8 +92,11 @@ public sealed partial class MainPage : Page, IDisposable
         ConfigurePopupMaterial(TypeFilterBox.Flyout);
         ConfigurePopupMaterial(ViewOptionsButton.Flyout);
         ConfigurePopupMaterial(MoreBrowserActionsButton.Flyout);
-        ApplyLocalization();
         InitializePresentation();
+        ApplyLocalization();
+        // AutoSuggestBox debounces TextChanged. Mirror its value immediately
+        // so the collapsed search icon and its UIA name never lag behind edits.
+        _searchTextToken = SearchBox.RegisterPropertyChangedCallback(AutoSuggestBox.TextProperty, (_, _) => UpdateSearchLabel(force: false));
         InitializeConnectionForm();
         _thumbnailController = new BrowserThumbnailController(_lifetime.Token, FileList, FileGrid);
         CollectionsPanel.CloseRequested += (_, _) => HideCollections();
@@ -261,6 +265,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (_disposed) return;
         FileGrid.LayoutUpdated -= FileGrid_LayoutUpdated;
         Localization.CultureChanged -= ApplyLocalization;
+        SearchBox.UnregisterPropertyChangedCallback(AutoSuggestBox.TextProperty, _searchTextToken);
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
         _remoteClipboard.Clear();
         DisposePresentation();
@@ -783,21 +788,7 @@ public sealed partial class MainPage : Page, IDisposable
             : filtering ? "可清除类型筛选。" : "可以刷新目录，查看服务器上的最新内容。");
         RetryLoadButton.Visibility = _session is not null && _loadStateTitle is not null ? Visibility.Visible : Visibility.Collapsed;
     }
-    private void SetLanguage(AppLanguage language)
-    {
-        Localization.Language = language;
-        UpdateLanguageMenuChecks();
-    }
-
-    private void UpdateLanguageMenuChecks()
-    {
-        var language = Localization.Language;
-        LanguageFollowItem.Text = Localization.T("语言：跟随系统");
-        LanguageChineseItem.Text = Localization.T("语言：简体中文");
-        LanguageEnglishItem.Text = Localization.IsEnglish ? "Language: English (partial)" : "语言：English（部分翻译）";
-        LanguageFollowItem.Visibility = Localization.IsEnglish ? Visibility.Visible : Visibility.Visible;
-        _ = language;
-    }
+    private static void SetLanguage(AppLanguage language) => Localization.Language = language;
 
     private void LanguageFollow_Click(object sender, RoutedEventArgs args) => SetLanguage(AppLanguage.FollowSystem);
     private void LanguageChinese_Click(object sender, RoutedEventArgs args) => SetLanguage(AppLanguage.Chinese);
@@ -806,10 +797,12 @@ public sealed partial class MainPage : Page, IDisposable
     /// <summary>Applies the active language to the named menu surfaces; keys fall back to Chinese.</summary>
     private void ApplyLocalization()
     {
-        string T(string key) => Localization.T(key);
-        if (NewButton is not null) { ToolTipService.SetToolTip(NewButton, T("新建")); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NewButton, T("新建")); }
-        if (UploadFileButton is not null) { ToolTipService.SetToolTip(UploadFileButton, T("上传文件")); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(UploadFileButton, T("上传文件")); }
-        if (DownloadFileButton is not null) { ToolTipService.SetToolTip(DownloadFileButton, T("下载")); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DownloadFileButton, T("下载")); }
+        _browserEnglish = Localization.IsEnglish;
+        string T(string key) => BrowserText(key);
+        LanguageFollowItem.Text = T("语言：跟随系统");
+        LanguageChineseItem.Text = T("语言：简体中文");
+        LanguageEnglishItem.Text = T("语言：English（部分翻译）");
+        LocalizeBrowserCommands();
         if (DownloadHistoryButton is not null) DownloadHistoryButton.Text = T("下载记录");
         if (UploadHistoryButton is not null) UploadHistoryButton.Text = T("上传记录");
         if (LogoutButton is not null) LogoutButton.Text = T("退出登录");
@@ -821,7 +814,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (MenuServerSearchItem is not null) MenuServerSearchItem.Text = T("服务器搜索");
         if (MenuNasTasksItem is not null) MenuNasTasksItem.Text = T("文件任务");
         if (ChangePasswordButton is not null) ChangePasswordButton.Text = T("修改密码…");
-        if (FavoriteActionButton is not null) FavoriteActionButton.Text = T("收藏");
+        if (FavoriteActionButton is not null) FavoriteActionButton.Text = T(CollectionsPanel.IsCurrentResourceFavorite ? "取消收藏" : "收藏");
         if (TagActionButton is not null) TagActionButton.Text = T("标记");
     }
 
@@ -955,7 +948,7 @@ public sealed partial class MainPage : Page, IDisposable
         SidebarCollections.IsEnabled = !_disposed && !_connecting && CollectionsPanel.CanNavigate;
         FavoriteActionButton.IsEnabled = TagActionButton.IsEnabled = DetailsFavoriteButton.IsEnabled = DetailsTagButton.IsEnabled = enabled;
         var favorite = CollectionsPanel.IsCurrentResourceFavorite;
-        FavoriteActionButton.Text = favorite ? "取消收藏" : "收藏";
+        FavoriteActionButton.Text = BrowserText(favorite ? "取消收藏" : "收藏");
         ToolTipService.SetToolTip(DetailsFavoriteButton, favorite ? "取消收藏" : "收藏");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DetailsFavoriteButton, favorite ? "取消收藏" : "收藏");
     }
@@ -1006,11 +999,6 @@ public sealed partial class MainPage : Page, IDisposable
     private void Search_Changed(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (FileList is null) return;
-        var filtering = !string.IsNullOrWhiteSpace(sender.Text);
-        BrowserFilterIndicator.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
-        var label = filtering ? "筛选与搜索文件（已筛选）" : "筛选与搜索文件";
-        AutomationProperties.SetName(BrowserSearchButton, label);
-        ToolTipService.SetToolTip(BrowserSearchButton, label + " (Ctrl+F)");
         ApplyFilter();
     }
     private void Sort_Click(object sender, RoutedEventArgs args)
@@ -1043,8 +1031,12 @@ public sealed partial class MainPage : Page, IDisposable
         };
         if (SortBox is not null)
         {
+            label = BrowserText(label);
             SortBox.Content = label + (_browserPreferences.Descending ? " ↓" : " ↑");
-            ToolTipService.SetToolTip(SortBox, $"排序：{label}{(_browserPreferences.Descending ? "降序" : "升序")}");
+            var direction = BrowserText(_browserPreferences.Descending ? "降序" : "升序");
+            var tip = _browserEnglish ? $"Sort by {label}, {direction}" : $"排序：{label}{direction}";
+            ToolTipService.SetToolTip(SortBox, tip);
+            AutomationProperties.SetHelpText(SortBox, tip);
         }
         if (_sortOptions is null) return;
         foreach (var choice in _sortOptions.Children.OfType<ToggleButton>())
@@ -1174,7 +1166,7 @@ public sealed partial class MainPage : Page, IDisposable
             var size = mode == BrowserViewMode.WindowsIcons ? _browserPreferences.WindowsIconSize : _browserPreferences.CompactGridSize;
             SmallIconItem.IsChecked = size == BrowserIconSize.Small; MediumIconItem.IsChecked = size == BrowserIconSize.Medium; LargeIconItem.IsChecked = size == BrowserIconSize.Large; ExtraLargeIconItem.IsChecked = size == BrowserIconSize.ExtraLarge;
             UpdateTypeFilterMenu();
-            ViewOptionsButton.Content = mode switch { BrowserViewMode.Mosaic => "详细网格", BrowserViewMode.CompactGrid => "紧凑网格", BrowserViewMode.WindowsIcons => "无界网格", BrowserViewMode.CompactList => "紧凑列表", _ => "详细列表" };
+            UpdateViewLabel();
             UpdateSortMenu();
             ActiveFiles.SelectedItems.Clear();
             foreach (var row in _rows.Where(row => selected.Contains(row.File.Resource))) ActiveFiles.SelectedItems.Add(row);
@@ -1385,13 +1377,16 @@ public sealed partial class MainPage : Page, IDisposable
         var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
         var width = Workspace.ActualWidth - Workspace.Padding.Left - Workspace.Padding.Right;
         BrowserSearchLabel.Visibility = width >= 700 + (textScale - 1) * 275 ? Visibility.Visible : Visibility.Collapsed;
-        var wrap = width > 0 && width < 490 + (textScale - 1) * 225;
+        // The widest English selectors are Modified, Config files and Windows
+        // icons. Reserve the scaled label runs as well as the fixed icon slots.
+        var scaleDelta = textScale - 1;
+        var wrap = width > 0 && width < (_browserEnglish ? 508 + scaleDelta * 232 : 490 + scaleDelta * 225);
         Grid.SetRow(BrowserCommands, wrap ? 1 : 0);
         Grid.SetColumn(BrowserCommands, wrap ? 0 : 1);
         Grid.SetColumnSpan(BrowserCommands, wrap ? 2 : 1);
-        NewButtonLabel.Visibility = width >= 542 + (textScale - 1) * 250 ? Visibility.Visible : Visibility.Collapsed;
+        NewButtonLabel.Visibility = width >= 542 + scaleDelta * (_browserEnglish ? 268 : 250) ? Visibility.Visible : Visibility.Collapsed;
         UploadFileButtonLabel.Visibility = DownloadFileButtonLabel.Visibility =
-            width >= 670 + (textScale - 1) * 320 ? Visibility.Visible : Visibility.Collapsed;
+            width >= 670 + scaleDelta * (_browserEnglish ? 372 : 320) ? Visibility.Visible : Visibility.Collapsed;
     }
 }
 

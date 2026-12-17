@@ -55,12 +55,12 @@ public sealed partial class MainPage
 
     private string? DownloadDisabledReason()
     {
-        if (_session?.Permissions.Download == false) return "当前账号没有下载权限。";
-        if (_disposed || _downloads is null || ActiveDownloadContext is null) return "下载尚未就绪，请检查当前连接。";
-        if (!BrowserReady) return "请先打开一个目录。";
-        if (LoadingRing.IsActive) return "目录仍在加载，请稍候。";
-        if (_downloadOperationBusy || _downloadPreparing) return "下载操作进行中，请稍候。";
-        return ActiveFiles.SelectedItems.Count == 0 ? "请先选择要下载的项目。" : null;
+        if (_session?.Permissions.Download == false) return BrowserText("当前账号没有下载权限。");
+        if (_disposed || _downloads is null || ActiveDownloadContext is null) return BrowserText("下载尚未就绪，请检查当前连接。");
+        if (!BrowserReady) return BrowserText("请先打开一个目录。");
+        if (LoadingRing.IsActive) return BrowserText("目录仍在加载，请稍候。");
+        if (_downloadOperationBusy || _downloadPreparing) return BrowserText("下载操作进行中，请稍候。");
+        return ActiveFiles.SelectedItems.Count == 0 ? BrowserText("请先选择要下载的项目。") : null;
     }
 
     private void UpdateDownloadAvailability()
@@ -71,6 +71,7 @@ public sealed partial class MainPage
         DownloadFileButtonHost.Visibility = _session?.Permissions.Download == false ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(DownloadFileButtonHost, reason);
         AutomationProperties.SetHelpText(DownloadFileButton, reason ?? "");
+        AutomationProperties.SetHelpText(MenuDownloadItem, reason ?? "");
         AutomationProperties.SetHelpText(DetailsDownloadButton, reason ?? "");
     }
 
