@@ -81,6 +81,14 @@
           </Setter.Value>
         </Setter>
       </Style>
+      <!-- Keep the platform's selection, accessibility and keyboard states.
+           The content supplies one separator instead of a border on every row. -->
+      <Style x:Key="FwWorkspaceRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="FocusVisualMargin" Value="-2"/>
+      </Style>
       <DataTemplate x:Key="FilewayChoiceLabelTemplate">
         <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="8,6" ToolTipService.ToolTip="{Binding}" />
       </DataTemplate>

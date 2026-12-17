@@ -101,11 +101,12 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         HistoryLoadingRing.IsActive = loading;
         HistoryLoadingRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         RefreshButton.IsEnabled = !loading;
-        // A filtered zero, a failed load and a partial page still need context.
-        ListFooter.Visibility = _total == 0 && hasLoaded && !canLoadMore && !loading && error is null
-            ? Visibility.Collapsed : Visibility.Visible;
         MoreButton.IsEnabled = !loading;
         MoreButton.Visibility = hasLoaded && (canLoadMore || loading) ? Visibility.Visible : Visibility.Collapsed;
+        // Never count a pending/failed first read as zero. Keep filtered counts
+        // and a reachable continuation even when this page has no matching rows.
+        ListFooter.Visibility = _total > 0 || MoreButton.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
         if (error != LoadError.Message)
         {
             LoadError.IsOpen = error is not null;
@@ -184,6 +185,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         if (attention > 0) label += $" · {attention} 个需要处理";
         if (speed > 0) label += $" · 当前列表总速度 {DownloadPresentationPolicy.FormatBytes((long)speed)}/s";
         if (_more && _loaded) label += " · 还有更多记录";
+        if (_total == 0 && _loaded && _loading) label = "正在读取更多记录…";
         if (LoadedText.Text != label) LoadedText.Text = label;
     }
 

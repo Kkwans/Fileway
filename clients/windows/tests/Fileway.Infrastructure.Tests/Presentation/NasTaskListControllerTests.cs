@@ -530,6 +530,87 @@ public sealed class NasTaskListControllerTests
         Assert.Single(fixture.Services.Actions);
     }
 
+    [Theory]
+    [InlineData(ErrorCode.PermissionDenied, null, "AccessDenied")]
+    [InlineData(ErrorCode.Unknown, 403, "AccessDenied")]
+    [InlineData(ErrorCode.AuthenticationExpired, null, "SignInRequired")]
+    [InlineData(ErrorCode.CredentialsUnavailable, null, "SignInRequired")]
+    [InlineData(ErrorCode.Unknown, 401, "SignInRequired")]
+    [InlineData(ErrorCode.Timeout, null, "Unavailable")]
+    public async Task PageFailuresAreTypedIndependentlyAndExpireOnSuccessfulRead(ErrorCode code, int? status, string expected)
+    {
+        using var fixture = new Fixture();
+        await fixture.Controller.RefreshAsync(Token);
+        await fixture.Controller.RefreshOperationsAsync(Token);
+        var error = new ErrorInfo(code, "private provider text", status);
+        fixture.Services.ListBehavior = (_, _, _) => throw new FilewayException(error);
+        fixture.Services.OperationsBehavior = (_, _, _, _) => throw new FilewayException(error);
+
+        await fixture.Controller.RefreshAsync(Token);
+        Assert.Equal(expected, fixture.Controller.TaskPageFailure.ToString());
+        Assert.Equal(NasTaskPageFailure.None, fixture.Controller.OperationPageFailure);
+        await fixture.Controller.RefreshOperationsAsync(Token);
+        Assert.Equal(expected, fixture.Controller.OperationPageFailure.ToString());
+        if (expected == nameof(NasTaskPageFailure.SignInRequired))
+        {
+            Assert.Contains("重新连接", fixture.Controller.Error);
+            Assert.Contains("重新连接", fixture.Controller.OperationsError);
+        }
+        Assert.DoesNotContain("private", fixture.Controller.Error);
+        Assert.DoesNotContain("private", fixture.Controller.OperationsError);
+
+        fixture.Services.OperationsBehavior = null;
+        await fixture.Controller.RefreshOperationsAsync(Token);
+        Assert.Equal(NasTaskPageFailure.None, fixture.Controller.OperationPageFailure);
+        Assert.Equal(expected, fixture.Controller.TaskPageFailure.ToString());
+        Assert.False(fixture.Controller.HasVerifiedOperations);
+        fixture.Services.ListBehavior = null;
+        await fixture.Controller.RefreshAsync(Token);
+        Assert.Equal(NasTaskPageFailure.None, fixture.Controller.TaskPageFailure);
+        Assert.True(fixture.Controller.HasVerifiedOperations);
+        Assert.Empty(fixture.Services.Actions);
+        Assert.Empty(fixture.Services.Reconciles);
+    }
+
+    [Fact]
+    public async Task SuccessfulEmptyJournalPageDoesNotMaskOrInheritWholeJournalVerificationFailure()
+    {
+        using var fixture = new Fixture();
+        var row = Row("original");
+        fixture.Services.Page = Page([row]);
+        fixture.Services.OperationsBehavior = (_, _, _, _) => throw new FilewayException(new(ErrorCode.NetworkUnavailable, "private"));
+        await fixture.Controller.RefreshAsync(Token);
+        fixture.Services.OperationsBehavior = null;
+
+        await fixture.Controller.RefreshOperationsAsync(Token);
+
+        Assert.True(fixture.Controller.HasLoadedOperations);
+        Assert.Empty(fixture.Controller.Operations);
+        Assert.Equal(NasTaskPageFailure.None, fixture.Controller.OperationPageFailure);
+        Assert.Equal(NasTaskPageFailure.None, fixture.Controller.TaskPageFailure);
+        Assert.NotNull(fixture.Controller.OperationsError);
+        Assert.False(fixture.Controller.HasVerifiedOperations);
+        Assert.False(fixture.Controller.CanAct(row, ServerTaskActionKind.RetryAccepted));
+        Assert.Empty(fixture.Services.Actions);
+    }
+
+    [Fact]
+    public async Task StaleFailedPageCannotMoveAccessWarningToNewAccount()
+    {
+        using var fixture = new Fixture();
+        var pending = Deferred<OperationPage>();
+        fixture.Services.OperationsBehavior = (_, _, _, _) => pending.Task;
+        var read = fixture.Controller.RefreshOperationsAsync(Token);
+        Retire(fixture, "account");
+        pending.SetException(new FilewayException(new(ErrorCode.PermissionDenied, "private")));
+        await read;
+
+        Assert.Equal(NasTaskPageFailure.None, fixture.Controller.OperationPageFailure);
+        Assert.Null(fixture.Controller.OperationsError);
+        Assert.False(fixture.Controller.HasLoadedOperations);
+        Assert.Empty(fixture.Services.Actions);
+    }
+
     [Fact]
     public async Task ReadFailureKeepsKnownRowsAndDoesNotEchoPrivateProviderText()
     {

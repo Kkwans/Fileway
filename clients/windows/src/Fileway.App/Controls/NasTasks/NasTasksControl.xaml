@@ -3,11 +3,6 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="using:Fileway.App.Controls.NasTasks" KeyDown="Panel_KeyDown">
- <UserControl.Resources>
-  <Style x:Key="TaskRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource FwListRecordItemStyle}">
-   <Setter Property="Margin" Value="0,1"/><Setter Property="Background" Value="Transparent"/><Setter Property="CornerRadius" Value="8"/>
-  </Style>
- </UserControl.Resources>
  <Grid x:Name="PanelRoot" Padding="24,16,24,12" SizeChanged="Panel_SizeChanged">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel Spacing="8">
@@ -52,9 +47,9 @@
      <TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Grid.Column="1" x:Name="ListHeaderTitle" Text="任务"/>
      <TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" x:Name="ListHeaderTime" Grid.Column="2" Text="创建时间" HorizontalAlignment="Right"/>
     </Grid>
-    <ListView x:Name="TaskRecords" Grid.Row="1" SelectionMode="Single" SelectionChanged="Task_Changed" KeyDown="TaskRecords_KeyDown" DoubleTapped="TaskRecords_DoubleTapped" HorizontalContentAlignment="Stretch" AutomationProperties.Name="NAS 服务器文件任务，按 Enter 刷新详情" ItemContainerStyle="{StaticResource TaskRowStyle}">
+    <ListView x:Name="TaskRecords" Grid.Row="1" SelectionMode="Single" SelectionChanged="Task_Changed" KeyDown="TaskRecords_KeyDown" DoubleTapped="TaskRecords_DoubleTapped" HorizontalContentAlignment="Stretch" AutomationProperties.Name="NAS 服务器文件任务，按 Enter 刷新详情" ItemContainerStyle="{StaticResource FwWorkspaceRowStyle}">
      <ListView.ItemTemplate><DataTemplate x:DataType="local:NasTaskRow">
-      <Grid Padding="12,10" ColumnSpacing="12" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+      <Grid Padding="12,10" ColumnSpacing="12" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/></Grid.ColumnDefinitions>
        <ui:LucideIcon IconName="{x:Bind IconName, Mode=OneWay}" Width="20" Height="20" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
        <StackPanel Grid.Column="1" Spacing="4">
@@ -66,9 +61,9 @@
       </Grid>
      </DataTemplate></ListView.ItemTemplate>
     </ListView>
-    <ListView x:Name="OperationRecords" Grid.Row="1" Visibility="Collapsed" SelectionMode="Single" SelectionChanged="Operation_Changed" KeyDown="OperationRecords_KeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="任务操作记录，按 Enter 核实选中记录" ItemContainerStyle="{StaticResource TaskRowStyle}">
+    <ListView x:Name="OperationRecords" Grid.Row="1" Visibility="Collapsed" SelectionMode="Single" SelectionChanged="Operation_Changed" KeyDown="OperationRecords_KeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="任务操作记录，按 Enter 核实选中记录" ItemContainerStyle="{StaticResource FwWorkspaceRowStyle}">
      <ListView.ItemTemplate><DataTemplate x:DataType="local:NasTaskOperationRow">
-      <Grid Padding="12,10" ColumnSpacing="12" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+      <Grid Padding="12,10" ColumnSpacing="12" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/></Grid.ColumnDefinitions>
        <ui:LucideIcon IconName="{x:Bind IconName, Mode=OneWay}" Width="20" Height="20" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
        <StackPanel Grid.Column="1" Spacing="4">
