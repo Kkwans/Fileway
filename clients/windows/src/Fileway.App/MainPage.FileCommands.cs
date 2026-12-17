@@ -45,35 +45,49 @@ public sealed partial class MainPage
     {
         menu.Items.Clear();
         var rows = SelectedRows(); var selected = rows.Length > 0; var permissions = _session?.Permissions;
-        if (rows.Length == 1) Add("打开", async () => await OpenSelectedAsync(), BrowserReady);
-        if (rows.Any(row => !row.File.IsDirectory) && permissions?.Download == true)
-        {
-            Add("下载到默认目录…", () => DownloadFile_Click(this, new RoutedEventArgs()), CanDownloadSelection, DownloadDisabledReason());
-            if (rows.Length == 1) Add("下载另存为…", () => DownloadSaveAs_Click(this, new RoutedEventArgs()), CanDownloadSaveAsSelection);
-        }
-        if (rows.Length > 1 || rows.Length == 1 && rows[0].File.IsDirectory)
-            Add("下载为 ZIP…", async () => await DownloadSelectionAsArchiveAsync(), CanDownloadSelection, DownloadDisabledReason());
         if (selected)
         {
+            if (rows.Length == 1) Add("打开", async () => await OpenSelectedAsync(), BrowserReady);
+            Add("详细信息", () => { SetDetailsVisible(true); UpdateSelection(); }, BrowserReady);
+            if (rows.Length == 1)
+            {
+                Add("所在目录", () => DetailsLocation_Click(this, new RoutedEventArgs()), BrowserReady);
+                Add("媒体信息…", () => MediaInfo_Click(this, new RoutedEventArgs()), CanMediaInfoSelection);
+                Add("校验…", () => FileChecksum_Click(this, new RoutedEventArgs()), CanChecksumSelection);
+            }
+
+            int group = menu.Items.Count;
+            if (rows.Any(row => !row.File.IsDirectory) && permissions?.Download == true)
+            {
+                Add("下载到默认目录…", () => DownloadFile_Click(this, new RoutedEventArgs()), CanDownloadSelection, DownloadDisabledReason());
+                if (rows.Length == 1) Add("下载另存为…", () => DownloadSaveAs_Click(this, new RoutedEventArgs()), CanDownloadSaveAsSelection);
+            }
+            if (rows.Length > 1 || rows.Length == 1 && rows[0].File.IsDirectory)
+                Add("下载为 ZIP…", async () => await DownloadSelectionAsArchiveAsync(), CanDownloadSelection, DownloadDisabledReason());
+            if (rows.Length == 1) Add("分享…", () => ShareResource_Click(this, new RoutedEventArgs()), CanShareSelection);
+            SeparateGroup(group);
+
+            group = menu.Items.Count;
             Add("复制", () => CaptureClipboard(FileTransferAction.Copy), CanCaptureClipboard(FileTransferAction.Copy));
             Add("剪切", () => CaptureClipboard(FileTransferAction.Move), CanCaptureClipboard(FileTransferAction.Move));
-            Add("详细信息", () => { SetDetailsVisible(true); UpdateSelection(); }, BrowserReady);
-            if (rows.Length == 1) Add("校验…", () => FileChecksum_Click(this, new RoutedEventArgs()), CanChecksumSelection);
-            if (rows.Length == 1) Add("所在目录", () => DetailsLocation_Click(this, new RoutedEventArgs()), BrowserReady);
-            if (rows.Length == 1) Add("分享…", () => ShareResource_Click(this, new RoutedEventArgs()), CanShareSelection);
-            if (rows.Length == 1) Add("媒体信息…", () => MediaInfo_Click(this, new RoutedEventArgs()), CanMediaInfoSelection);
             if (permissions?.Rename == true)
             {
                 if (rows.Length == 1 || FileManagement is not null) Add(rows.Length == 1 ? "重命名" : "批量重命名…", () => Rename_Click(this, new RoutedEventArgs()), CanWrite(p => p.Rename));
                 if (FileManagement is not null) Add("移动到…", () => Transfer_Click(FileTransferAction.Move), CanWrite(p => p.Rename));
             }
             if (permissions?.Create == true && FileManagement is not null) Add("复制到…", () => Transfer_Click(FileTransferAction.Copy), CanWrite(p => p.Create));
-            if (permissions?.Delete == true) Add("移入回收站…", () => Trash_Click(this, new RoutedEventArgs()), CanWrite(p => p.Delete));
             if (rows.Length == 1 && _collections is not null)
             {
-                menu.Items.Add(new MenuFlyoutSeparator());
                 Add(CollectionsPanel.IsCurrentResourceFavorite ? "取消收藏" : "收藏", () => FavoriteResource_Click(this, new RoutedEventArgs()), !_connecting && CollectionsPanel.CanManageCurrentResource);
                 Add("标记…", () => TagResource_Click(this, new RoutedEventArgs()), !_connecting && CollectionsPanel.CanManageCurrentResource);
+            }
+            SeparateGroup(group);
+
+            if (permissions?.Delete == true)
+            {
+                group = menu.Items.Count;
+                Add("移入回收站…", () => Trash_Click(this, new RoutedEventArgs()), CanWrite(p => p.Delete));
+                SeparateGroup(group);
             }
             return;
         }
@@ -95,6 +109,12 @@ public sealed partial class MainPage
             item.Click += (_, _) => ChangeBrowserPreferences(_browserPreferences with { ViewMode = choice.Item2 }); views.Items.Add(item);
         }
         menu.Items.Add(views);
+
+        void SeparateGroup(int first)
+        {
+            if (first > 0 && first < menu.Items.Count) menu.Items.Insert(first, new MenuFlyoutSeparator());
+        }
+
         void Add(string label, Action action, bool enabled, string? disabledReason = null)
         {
             var item = new MenuFlyoutItem { Text = label, IsEnabled = enabled };
