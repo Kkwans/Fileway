@@ -2,6 +2,7 @@ using Fileway.Core.Contracts;
 using Fileway.App.Controls;
 using Fileway.App.Controls.StorageTools;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -14,6 +15,7 @@ public sealed partial class MainPage
     private TextBox? _browserSearchInput;
     private int _browserSearchComposition;
     private bool _browserSearchComposing;
+    private (long Generation, Guid Session, AccountKey Account)? _browserSearchContext;
     private bool CanShowRemoteTools => !_disposed && !_connecting && _session is not null &&
         _browserDialog is null && _storageDialog is null && !CollectionsPanel.HasOpenDialog && !NasTasksPane.HasOpenDialog && !TrashPane.HasOpenDialog &&
         _currentPane != MainPane.Connection && _currentPane != MainPane.LocalServer;
@@ -78,8 +80,10 @@ public sealed partial class MainPage
 
     private void OpenBrowserSearch()
     {
-        if (!CanShowRemoteTools || _currentPane != MainPane.Browser || _directory is null) return;
-        if (BrowserSearchPopup.IsOpen) FocusBrowserSearchInput();
+        if (!CanShowRemoteTools || !BrowserReady || _currentPane != MainPane.Browser ||
+            _session is not { } session || _directory?.Account != session.Account) return;
+        _browserSearchContext = (_generation, session.Id, session.Account);
+        if (BrowserSearchPopup.IsOpen) { UpdateBrowserSearch(); FocusBrowserSearchInput(); }
         else
         {
             CloseSidebarOverlay();
@@ -88,19 +92,29 @@ public sealed partial class MainPage
     }
 
     private void BrowserSearch_Click(object sender, RoutedEventArgs args) => OpenBrowserSearch();
-    private void BrowserSearch_Opened(object sender, object args) => DispatcherQueue.TryEnqueue(FocusBrowserSearchInput);
+    private void BrowserSearch_Opened(object sender, object args)
+    {
+        UpdateBrowserSearch();
+        DispatcherQueue.TryEnqueue(FocusBrowserSearchInput);
+    }
     private void BrowserSearch_Closed(object sender, object args)
     {
+        if (BrowserSearchPopup.IsOpen) return;
+        _browserSearchContext = null;
         ++_browserSearchComposition;
         _browserSearchComposing = false;
     }
 
-    private void CloseBrowserSearch_Click(object sender, RoutedEventArgs args) => BrowserSearchPopup.IsOpen = false;
+    private void CloseBrowserSearch_Click(object sender, RoutedEventArgs args)
+    {
+        BrowserSearchPopup.IsOpen = false;
+        if (BrowserReady) BrowserSearchButton.Focus(FocusState.Keyboard);
+    }
     private void BrowserSearchSurface_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.Escape || _browserSearchComposing) return;
         args.Handled = true;
-        BrowserSearchPopup.IsOpen = false;
+        CloseBrowserSearch_Click(sender, args);
     }
 
     private void FocusBrowserSearchInput()
@@ -111,26 +125,73 @@ public sealed partial class MainPage
         if (!ReferenceEquals(_browserSearchInput, input))
         {
             _browserSearchInput = input;
-            input.TextCompositionStarted += (_, _) => { ++_browserSearchComposition; _browserSearchComposing = true; };
+            input.TextCompositionStarted += (_, _) =>
+            {
+                if (!BrowserSearchPopup.IsOpen || !ReferenceEquals(_browserSearchInput, input)) return;
+                ++_browserSearchComposition;
+                _browserSearchComposing = true;
+                UpdateBrowserSearch();
+            };
             input.TextCompositionEnded += (_, _) =>
             {
+                if (!ReferenceEquals(_browserSearchInput, input)) return;
                 var composition = ++_browserSearchComposition;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (composition == _browserSearchComposition) _browserSearchComposing = false;
+                    if (_disposed || composition != _browserSearchComposition) return;
+                    _browserSearchComposing = false;
+                    UpdateBrowserSearch();
                 });
             };
         }
+        LabelNameFilterClear();
         if (input.Focus(FocusState.Keyboard)) input.SelectAll();
     }
 
-    private async void Search_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    private void LabelNameFilterClear()
     {
-        // Explicit submission starts NAS search; typing alone remains a local list filter.
-        // AutoSuggestBox suppresses submission while the input method is composing text.
-        if (string.IsNullOrWhiteSpace(args.QueryText) || _files is not IServerSearchService) return;
+        if (_browserSearchInput is not { } input ||
+            SurfaceStyles.FindDescendant<Button>(input, "DeleteButton") is not { } clear) return;
+        var label = BrowserText("清除名称筛选");
+        AutomationProperties.SetName(clear, label);
+        ToolTipService.SetToolTip(clear, label);
+    }
+
+    private bool SearchContextIsCurrent => BrowserReady && _currentPane == MainPane.Browser &&
+        _session is { } session && _directory?.Account == session.Account &&
+        _browserSearchContext == (_generation, session.Id, session.Account);
+
+    private bool CanSearchSubfolders => BrowserSearchPopup.IsOpen && SearchContextIsCurrent &&
+        !_browserSearchComposing && !LoadingRing.IsActive && CanShowRemoteTools &&
+        _files is IServerSearchService && !string.IsNullOrWhiteSpace(SearchBox.Text);
+
+    private void UpdateBrowserSearch()
+    {
+        if (_disposed || !BrowserSearchPopup.IsOpen) return;
+        // A command that arrived after a reload must not use a new directory or account.
+        if (!SearchContextIsCurrent) { BrowserSearchPopup.IsOpen = false; return; }
+        bool remote = _files is IServerSearchService;
+        SearchSubfoldersButton.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
+        SearchSubfoldersButton.IsEnabled = CanSearchSubfolders;
+        AutomationProperties.SetName(SearchBox, BrowserText(remote
+            ? "输入筛选当前列表，按 Enter 搜索当前目录及子目录" : "输入文件名筛选当前列表"));
+        string count = $"{_rows.Count:N0} / {_items.Count:N0}";
+        var scope = LoadingRing.IsActive || _loadStateTitle is not null ? "已加载" : "当前列表";
+        BrowserSearchHint.Text = $"{BrowserText(scope)}  {count}";
+    }
+
+    private async void Search_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) =>
+        await SubmitBrowserSearchAsync(args.QueryText);
+
+    private async void SearchSubfolders_Click(object sender, RoutedEventArgs args) =>
+        await SubmitBrowserSearchAsync(SearchBox.Text);
+
+    private async Task SubmitBrowserSearchAsync(string query)
+    {
+        if (!CanSearchSubfolders || query != SearchBox.Text) return;
+        // Keep the exact draft and dismiss before handing off: a delayed second event is inert.
         BrowserSearchPopup.IsOpen = false;
-        await ShowSearchAsync(args.QueryText);
+        await ShowSearchAsync(query);
     }
 
     private void StorageTools_Click(object sender, RoutedEventArgs args)

@@ -774,7 +774,8 @@ public sealed partial class MainPage : Page, IDisposable
     private DirectoryQuery Query() => new(_browserPreferences.SortBy, _browserPreferences.Descending);
     private void ApplyFilter(bool rebuild = false)
     {
-        var filter = SearchBox.Text.Trim();
+        // Match the same literal query submitted to the server, including spaces.
+        var filter = string.IsNullOrWhiteSpace(SearchBox.Text) ? "" : SearchBox.Text;
         var sorted = GetSortedFiles();
         var matching = filter.Length == 0 && _typeFilters.Count == 0
             ? sorted
@@ -808,14 +809,26 @@ public sealed partial class MainPage : Page, IDisposable
             }
         }
         UpdateSelection();
+        UpdateBrowserSearch();
+        UpdateBrowserEmptyState();
+    }
+
+    private void UpdateBrowserEmptyState()
+    {
         if (LoadingRing.IsActive) return;
         EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var filtering = filter.Length > 0 || _typeFilters.Count > 0;
-        EmptyState.Title = _session is null ? "你的文件，在这里相遇" : _loadStateTitle ?? (filtering ? "没有匹配的文件" : "这个目录还没有文件");
-        EmptyState.Description = _session is null ? "连接服务器后即可浏览文件、打开图片和播放视频。" : _loadStateDescription ?? (filter.Length > 0
-            ? "筛选只覆盖当前列表。按 Enter 搜索当前目录及子目录，或清除筛选。"
-            : filtering ? "可清除类型筛选。" : "可以刷新目录，查看服务器上的最新内容。");
-        RetryLoadButton.Visibility = _session is not null && _loadStateTitle is not null ? Visibility.Visible : Visibility.Collapsed;
+        bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text) || _typeFilters.Count > 0;
+        bool failed = _session is not null && _loadStateTitle is not null;
+        bool canClear = _session is not null && !failed && filtering && _items.Count > 0;
+        EmptyState.Title = _session is null ? "你的文件，在这里相遇" :
+            _loadStateTitle ?? BrowserText(canClear ? "没有匹配的文件" : "这个目录还没有文件");
+        EmptyState.Description = _session is null ? "连接服务器后即可浏览文件、打开图片和播放视频。" :
+            _loadStateDescription ?? BrowserText(canClear
+                ? "清除筛选，查看当前目录的全部项目。"
+                : "可以刷新目录，查看服务器上的最新内容。");
+        RetryLoadButton.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        ClearBrowserFiltersButton.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
+        BrowserEmptyActions.Visibility = failed || canClear ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SetLanguage(AppLanguage language)
@@ -1028,6 +1041,7 @@ public sealed partial class MainPage : Page, IDisposable
     private void SetLoading(bool loading)
     {
         LoadingRing.IsActive = loading;
+        UpdateBrowserSearch();
         LoadingRing.Visibility = CancelButton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         if (loading) StatusText.Text = BrowserText("正在加载目录…");
         UpdateDownloadAvailability();

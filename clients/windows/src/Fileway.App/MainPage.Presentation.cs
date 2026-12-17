@@ -57,10 +57,16 @@ public sealed partial class MainPage
         AutomationProperties.SetName(PathBreadcrumb, BrowserText("目录导航"));
 
         BrowserSearchText.Text = BrowserText("搜索文件");
-        BrowserSearchHint.Text = BrowserText("输入即筛选当前列表  ·  Enter 搜索含子目录");
-        SearchBox.PlaceholderText = BrowserText("输入文件名");
-        AutomationProperties.SetName(SearchBox, BrowserText("输入筛选当前列表，按 Enter 搜索当前目录及子目录"));
-        Describe(CloseBrowserSearchButton, "关闭文件搜索", BrowserText("关闭") + " (Esc)");
+        SearchBox.PlaceholderText = BrowserText("输入文件名筛选当前列表");
+        LabelNameFilterClear();
+        CloseBrowserSearchButton.Content = BrowserText("收起");
+        Describe(CloseBrowserSearchButton, "关闭文件搜索", BrowserText("收起") + " (Esc)");
+        SearchSubfoldersLabel.Text = BrowserText("搜索此处及子目录");
+        Describe(SearchSubfoldersButton, "搜索此处及子目录", SearchSubfoldersLabel.Text + " (Enter)");
+        ClearBrowserFiltersButton.Content = BrowserText("清除筛选");
+        RetryLoadButton.Content = BrowserText("重新加载");
+        UpdateBrowserSearch();
+        if (_session is not null && EmptyState.Visibility == Visibility.Visible) UpdateBrowserEmptyState();
         UpdateSearchLabel();
 
         ListNameHeader.Text = BrowserText("名称");
@@ -72,7 +78,7 @@ public sealed partial class MainPage
         AutomationProperties.SetName(TypeFilterBox, BrowserText("文件类型筛选，可多选"));
         AutomationProperties.SetName(ViewOptionsButton, BrowserText("文件布局"));
         SortTitle.Text = BrowserText("排序");
-        TypeFilterTitle.Text = BrowserText("文件类型 · 可多选");
+        TypeFilterTitle.Text = BrowserText("此目录 · 可多选");
         IconSizeTitle.Text = BrowserText("图标大小");
         foreach (var (choice, key) in _browserChoiceLabels)
             choice.Content = BrowserText(key);
@@ -85,6 +91,7 @@ public sealed partial class MainPage
     private void UpdateSearchLabel(bool force = true)
     {
         bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text);
+        if (BrowserSearchPopup.IsOpen) SearchSubfoldersButton.IsEnabled = CanSearchSubfolders;
         if (!force && filtering == (BrowserFilterIndicator.Visibility == Visibility.Visible)) return;
         BrowserFilterIndicator.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
         var label = BrowserText(filtering ? "筛选与搜索文件（已筛选）" : "筛选与搜索文件");
@@ -262,19 +269,40 @@ public sealed partial class MainPage
 
     private void TypeFilter_Click(object sender, RoutedEventArgs args)
     {
-        if (_applyingPreferences || sender is not ToggleButton { Tag: string tag } item ||
-            !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value)) return;
-        _pendingVisit = null;
-        _typeFiltersEdited = true;
+        if (_applyingPreferences || !BrowserReady || sender is not ToggleButton { Tag: string tag } item ||
+            !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value) || !Enum.IsDefined(value)) return;
         if (value == BrowserFileTypeFilter.All) _typeFilters.Clear();
         else if (item.IsChecked == true) _typeFilters.Add(value);
         else _typeFilters.Remove(value);
+        CommitTypeFilters();
+    }
+
+    private void ClearBrowserFilters_Click(object sender, RoutedEventArgs args)
+    {
+        if (!BrowserReady || LoadingRing.IsActive || _loadStateTitle is not null ||
+            _rows.Count > 0 || _items.Count == 0) return;
+        SearchBox.Text = "";
+        if (_typeFilters.Count > 0)
+        {
+            _typeFilters.Clear();
+            CommitTypeFilters();
+        }
+        else ApplyFilter();
+        ActiveFiles.Focus(FocusState.Keyboard);
+    }
+
+    private void CommitTypeFilters()
+    {
+        _pendingVisit = null;
+        _typeFiltersEdited = true;
         ++_preferenceRevision;
-        _browserPreferences = _browserPreferences with { TypeFilter = _typeFilters.Order().FirstOrDefault() };
+        _browserPreferences = _browserPreferences.WithTypeFilters(_typeFilters);
         if (_directory is { } directory)
         {
-            if (_directoryTypeFilters.Count >= 128) _directoryTypeFilters.Remove(_directoryTypeFilters.Keys.First());
-            _directoryTypeFilters[(directory.Account, directory.WirePath)] = _typeFilters.ToArray();
+            var key = (directory.Account, directory.WirePath);
+            if (_directoryTypeFilters.Count >= 128 && !_directoryTypeFilters.ContainsKey(key))
+                _directoryTypeFilters.Remove(_directoryTypeFilters.Keys.First());
+            _directoryTypeFilters[key] = _typeFilters.ToArray();
         }
         UpdateTypeFilterMenu(); ApplyFilter(); QueuePreferenceSave();
     }
@@ -291,7 +319,12 @@ public sealed partial class MainPage
         if (!_typeFiltersEdited)
         {
             _typeFilters.Clear();
-            if (_browserPreferences.TypeFilter != BrowserFileTypeFilter.All) _typeFilters.Add(_browserPreferences.TypeFilter);
+            _typeFilters.UnionWith(_browserPreferences.TypeFilters);
+        }
+        else
+        {
+            // A later view/sort save must include the same directory filters shown on screen.
+            _browserPreferences = _browserPreferences.WithTypeFilters(_typeFilters);
         }
         RefreshTypeFilterLabel();
     }
@@ -304,6 +337,8 @@ public sealed partial class MainPage
         {
             if (item.Tag is not string tag || !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value)) continue;
             item.IsChecked = value == BrowserFileTypeFilter.All ? _typeFilters.Count == 0 : _typeFilters.Contains(value);
+            item.ContentTemplate = item.IsChecked == true ? (DataTemplate)Resources["CheckedBrowserTypeLabel"] : null;
+            AutomationProperties.SetName(item, item.Content?.ToString() ?? "");
             if (value != BrowserFileTypeFilter.All && item.IsChecked == true) labels.Add(item.Content?.ToString() ?? "");
         }
         TypeFilterBox.Content = labels.Count switch
