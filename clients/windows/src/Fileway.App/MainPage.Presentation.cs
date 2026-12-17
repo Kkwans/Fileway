@@ -64,6 +64,9 @@ public sealed partial class MainPage
         SearchSubfoldersLabel.Text = BrowserText("搜索此处及子目录");
         Describe(SearchSubfoldersButton, "搜索此处及子目录", SearchSubfoldersLabel.Text + " (Enter)");
         ClearBrowserFiltersButton.Content = BrowserText("清除筛选");
+        ClearBrowserNameFilterLabel.Text = BrowserText("清除");
+        Describe(ClearBrowserNameFilterButton, "清除名称筛选", BrowserText("清除名称筛选"));
+        UpdateActiveNameFilter();
         RetryLoadButton.Content = BrowserText("重新加载");
         UpdateBrowserSearch();
         if (_session is not null && EmptyState.Visibility == Visibility.Visible) UpdateBrowserEmptyState();
@@ -88,15 +91,46 @@ public sealed partial class MainPage
         UpdateFileCommandLabels();
     }
 
-    private void UpdateSearchLabel(bool force = true)
+    private void UpdateSearchLabel()
     {
-        bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text);
         if (BrowserSearchPopup.IsOpen) SearchSubfoldersButton.IsEnabled = CanSearchSubfolders;
-        if (!force && filtering == (BrowserFilterIndicator.Visibility == Visibility.Visible)) return;
-        BrowserFilterIndicator.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
-        var label = BrowserText(filtering ? "筛选与搜索文件（已筛选）" : "筛选与搜索文件");
+        var label = BrowserText(string.IsNullOrWhiteSpace(SearchBox.Text) ? "筛选与搜索文件" : "筛选与搜索文件（已筛选）");
         AutomationProperties.SetName(BrowserSearchButton, label);
         ToolTipService.SetToolTip(BrowserSearchButton, label + " (Ctrl+F)");
+    }
+
+    private void UpdateActiveNameFilter()
+    {
+        if (BrowserActiveNameFilter is null) return;
+        var query = SearchBox.Text;
+        bool active = BrowserReady && !string.IsNullOrWhiteSpace(query);
+        BrowserActiveNameFilter.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        if (!active)
+        {
+            BrowserActiveNameFilterText.Text = BrowserActiveNameFilterCount.Text = "";
+            ToolTipService.SetToolTip(BrowserActiveNameFilterText, null);
+            return;
+        }
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var caption = string.Format(culture, BrowserText("名称含“{0}”"), query);
+        var count = string.Format(culture, BrowserText("已加载 {0:N0} 项 · 匹配 {1:N0} 项"), _items.Count, _rows.Count);
+        if (BrowserActiveNameFilterText.Text != caption)
+        {
+            BrowserActiveNameFilterText.Text = caption;
+            ToolTipService.SetToolTip(BrowserActiveNameFilterText, caption);
+        }
+        if (BrowserActiveNameFilterCount.Text != count) BrowserActiveNameFilterCount.Text = count;
+    }
+
+    private void ClearBrowserNameFilter_Click(object sender, RoutedEventArgs args)
+    {
+        if (!BrowserReady || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
+        // Focus a stable main-shell control before the focused strip collapses.
+        // Do not open the popup or write the directory's independent type preference.
+        BrowserSearchButton.Focus(FocusState.Keyboard);
+        SearchBox.Text = "";
+        ApplyFilter();
     }
 
     private void UpdateViewLabel()

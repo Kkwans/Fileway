@@ -346,8 +346,6 @@
      <StackPanel Orientation="Horizontal" Spacing="6">
       <Grid Width="22" Height="22">
        <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16"/>
-       <Ellipse x:Name="BrowserFilterIndicator" Visibility="Collapsed" Width="6" Height="6" Margin="0,-1,-1,0"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Fill="{ThemeResource AccentFillColorDefaultBrush}"/>
       </Grid>
       <StackPanel x:Name="BrowserSearchLabel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,1,0">
        <TextBlock x:Name="BrowserSearchText" Text="搜索文件" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
@@ -491,6 +489,30 @@
    </ContentControl>
    </Grid>
 
+   <Border x:Name="BrowserActiveNameFilter" Grid.Row="1" Visibility="Collapsed" Margin="1,8,1,4" Padding="9,3,4,3"
+           Background="{ThemeResource FileContentSurfaceBrush}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1"
+           CornerRadius="8" AutomationProperties.AutomationId="BrowserActiveNameFilter">
+    <Grid ColumnSpacing="9">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid x:Name="BrowserFilterTextGroup" ColumnSpacing="8" RowSpacing="2" VerticalAlignment="Center">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <TextBlock x:Name="BrowserActiveNameFilterText" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center"
+                 Foreground="{ThemeResource FwTextPrimaryBrush}" FontSize="13" FontWeight="SemiBold"/>
+      <TextBlock x:Name="BrowserActiveNameFilterCount" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}"
+                 VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+     </Grid>
+     <Button x:Name="ClearBrowserNameFilterButton" Grid.Column="1" MinHeight="34" Padding="8,5" CornerRadius="6"
+             Style="{StaticResource FwTextIconButtonStyle}" Height="Auto" VerticalAlignment="Center"
+             AutomationProperties.AutomationId="ClearBrowserNameFilterButton" AutomationProperties.Name="清除名称筛选"
+             Click="ClearBrowserNameFilter_Click">
+      <StackPanel Orientation="Horizontal" Spacing="5">
+       <ui:LucideIcon IconName="x" Width="14" Height="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+       <TextBlock x:Name="ClearBrowserNameFilterLabel" Text="清除" FontSize="13" VerticalAlignment="Center"/>
+      </StackPanel>
+     </Button>
+    </Grid>
+   </Border>
    <Grid x:Name="BrowserBody" Grid.Row="2" SizeChanged="BrowserBody_SizeChanged">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="WorkspacePreviewColumn" Width="0"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid x:Name="FilesArea" SizeChanged="FilesArea_SizeChanged" RightTapped="FilesArea_RightTapped" Background="Transparent" AllowDrop="True" DragOver="FilesArea_DragOver" DragLeave="FilesArea_DragLeave" Drop="FilesArea_Drop"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

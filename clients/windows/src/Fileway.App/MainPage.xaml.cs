@@ -100,7 +100,7 @@ public sealed partial class MainPage : Page, IDisposable
         _searchTextToken = SearchBox.RegisterPropertyChangedCallback(AutoSuggestBox.TextProperty, (_, _) =>
         {
             _pendingVisit = null;
-            UpdateSearchLabel(force: false);
+            UpdateSearchLabel();
         });
         InitializeConnectionForm();
         _thumbnailController = new BrowserThumbnailController(_lifetime.Token, FileList, FileGrid);
@@ -1215,6 +1215,7 @@ public sealed partial class MainPage : Page, IDisposable
     private void UpdateSelection()
     {
         if (DetailsName is null) return;
+        UpdateActiveNameFilter();
         var count = ActiveFiles.SelectedItems.Count;
         var row = count == 1 ? ActiveFiles.SelectedItem as FileRow : null;
         StatusText.Text = FileStatusText(_rows.Count, count, LoadingRing.IsActive);
@@ -1503,6 +1504,9 @@ public sealed partial class MainPage : Page, IDisposable
         if (NewButtonLabel is null || UploadFileButtonLabel is null || DownloadFileButtonLabel is null) return;
         var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
         var width = Workspace.ActualWidth - Workspace.Padding.Left - Workspace.Padding.Right;
+        var stackFilterCount = width < 430 + (textScale - 1) * 270;
+        Grid.SetRow(BrowserActiveNameFilterCount, stackFilterCount ? 1 : 0);
+        Grid.SetColumn(BrowserActiveNameFilterCount, stackFilterCount ? 0 : 1);
         BrowserSearchLabel.Visibility = width >= 700 + (textScale - 1) * 275 ? Visibility.Visible : Visibility.Collapsed;
         // The widest English selectors are Modified, Config files and Windows
         // icons. Reserve the scaled label runs as well as the fixed icon slots.
