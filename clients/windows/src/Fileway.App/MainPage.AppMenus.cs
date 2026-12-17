@@ -100,7 +100,7 @@ public sealed partial class MainPage
         if (_disposed || ApplicationMenuButton.Visibility != Visibility.Visible || show == (ApplicationMenus.Visibility == Visibility.Visible)) return;
         if (show) UpdateApplicationMenus();
         ApplicationMenus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetItemStatus(ApplicationMenuButton, show ? "已展开" : "已收起");
+        AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText(show ? "已展开" : "已收起"));
     }
 
     private void ApplicationCommands_KeyDown(object sender, KeyRoutedEventArgs args)
@@ -156,6 +156,90 @@ public sealed partial class MainPage
     }
     private void ApplicationMenus_PointerEntered(object sender, PointerRoutedEventArgs args) => UpdateApplicationMenus();
 
+    // Labels may change while the window is open. Preserve the original menu
+    // objects, access keys, selection groups, and command handlers.
+    private void LocalizeApplicationMenus()
+    {
+        string T(string key) => BrowserText(key);
+        AutomationProperties.SetName(ApplicationMenus, T("应用菜单"));
+        AutomationProperties.SetName(ApplicationMenuButton, T("应用菜单"));
+        ToolTipService.SetToolTip(ApplicationMenuButton, T("应用菜单") + " (F10)");
+        AutomationProperties.SetItemStatus(ApplicationMenuButton,
+            T(ApplicationMenus.Visibility == Visibility.Visible ? "已展开" : "已收起"));
+
+        FileApplicationMenu.Title = T("文件");
+        EditApplicationMenu.Title = T("编辑");
+        ViewApplicationMenu.Title = T("视图");
+        ToolsApplicationMenu.Title = T("工具");
+        HelpApplicationMenu.Title = T("帮助");
+
+        MenuOpenItem.Text = T("打开");
+        MenuNewItem.Text = T("新建");
+        MenuNewFolderItem.Text = T("文件夹…");
+        MenuNewFileItem.Text = T("空文件…");
+        MenuUploadItem.Text = T("上传文件…");
+        MenuDownloadItem.Text = T("下载到默认目录…");
+        MenuSaveAsItem.Text = T("下载另存为…");
+        LogoutButton.Text = T("退出登录");
+        MenuExitItem.Text = T("退出");
+
+        MenuClipboardCopyItem.Text = T("复制");
+        MenuClipboardCutItem.Text = T("剪切");
+        MenuClipboardPasteItem.Text = T("粘贴");
+        MenuCopyItem.Text = T("复制到…");
+        MenuMoveItem.Text = T("移动到…");
+        MenuTrashItem.Text = T("移入回收站…");
+        MenuSelectAllItem.Text = T("全选");
+        MenuClearSelectionItem.Text = T("取消选择");
+
+        MenuRefreshItem.Text = T("刷新");
+        MenuDetailsItem.Text = T("详细信息");
+        MenuLayoutItem.Text = T("文件布局");
+        MenuMosaicItem.Text = T("详细网格");
+        MenuCompactGridItem.Text = T("紧凑网格");
+        MenuWindowsIconsItem.Text = T("无界网格");
+        MenuDetailsViewItem.Text = T("详细列表");
+        MenuCompactListItem.Text = T("紧凑列表");
+        MenuThemeItem.Text = T("界面主题");
+        MenuSystemThemeItem.Text = T("跟随系统");
+        MenuLightThemeItem.Text = T("浅色");
+        MenuDarkThemeItem.Text = T("深色");
+
+        MenuPresentationItem.Text = T("外观与交互…");
+        MenuOpenWithItem.Text = T("打开方式…");
+        MenuCloseToTrayItem.Text = T("关闭窗口后保留在托盘");
+        MenuServerSearchItem.Text = T("服务器搜索");
+        MenuRecentItem.Text = T("最近访问");
+        MenuTransfersItem.Text = T("传输中心");
+        MenuNasTasksItem.Text = T("文件任务");
+        MenuTrashPageItem.Text = T("回收站");
+        MenuLocalServerItem.Text = T("本地服务端…");
+        CollectionsButton.Text = T("管理收藏与标签…");
+        MenuShareManagerItem.Text = T("分享管理…");
+        ChangePasswordButton.Text = T("修改密码…");
+        StorageSettingsButton.Text = T("缓存与存储…");
+        MenuSettingsItem.Text = T("设置…");
+
+        KeyboardHelpItem.Text = T("键盘快捷键");
+        AboutApplicationItem.Text = T("关于");
+        LanguageFollowItem.Text = T("语言：跟随系统");
+        LanguageChineseItem.Text = T("语言：简体中文");
+        LanguageEnglishItem.Text = T("语言：English（部分翻译）");
+
+        AutomationProperties.SetName(CollectionsButton, T("管理收藏与标签"));
+        AutomationProperties.SetName(MenuShareManagerItem, T("分享管理"));
+        AutomationProperties.SetName(ChangePasswordButton, T("修改当前账户密码"));
+        AutomationProperties.SetName(StorageSettingsButton, T("缓存与存储设置"));
+        AutomationProperties.SetName(MenuSettingsItem, T("打开设置页"));
+        UpdateDynamicMenuLabels(ActiveFiles.SelectedItems.Count);
+    }
+
+    private void UpdateDynamicMenuLabels(int selected)
+    {
+        MenuConnectionItem.Text = BrowserText(_session is null ? "连接服务器…" : "切换连接…");
+        MenuRenameItem.Text = BrowserText(selected > 1 ? "批量重命名…" : "重命名…");
+    }
+
     private void UpdateApplicationMenus()
     {
         if (!_applicationMenusReady || _disposed) return;
@@ -166,7 +250,7 @@ public sealed partial class MainPage
         {
             ApplicationMenuButton.Visibility = compact;
             ApplicationMenus.Visibility = connectionView ? Visibility.Collapsed : Visibility.Visible;
-            AutomationProperties.SetItemStatus(ApplicationMenuButton, "已收起");
+            AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText("已收起"));
         }
         var browser = BrowserReady && !connectionView;
         if (!browser || LoadingRing.IsActive) _menuReturnRow = null;
@@ -174,7 +258,7 @@ public sealed partial class MainPage
         var hasSelection = browser && selected.Length > 0;
         var connected = !_connecting && _session is not null;
 
-        MenuConnectionItem.Text = _session is null ? "连接服务器…" : "切换连接…";
+        UpdateDynamicMenuLabels(selected.Length);
         SidebarConnectionActionLabel.Text = _session is null ? "连接服务器" : "切换连接";
         AutomationProperties.SetName(ConnectionButton, SidebarConnectionActionLabel.Text);
         var connectionTip = !_sidebarOverlay && _sidebarCollapsed ? SidebarConnectionActionLabel.Text : null;
@@ -188,7 +272,6 @@ public sealed partial class MainPage
         MenuDownloadItem.IsEnabled = browser && CanDownloadSelection;
         AutomationProperties.SetHelpText(MenuDownloadItem, DownloadDisabledReason() ?? "");
         MenuSaveAsItem.IsEnabled = browser && CanDownloadSaveAsSelection;
-        MenuRenameItem.Text = selected.Length > 1 ? "批量重命名…" : "重命名…";
         MenuRenameItem.IsEnabled = hasSelection && CanWrite(p => p.Rename) && (selected.Length == 1 || FileManagement is not null);
         MenuCopyItem.IsEnabled = hasSelection && FileManagement is not null && CanWrite(p => p.Create);
         MenuMoveItem.IsEnabled = hasSelection && FileManagement is not null && CanWrite(p => p.Create && p.Rename);

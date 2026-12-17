@@ -226,19 +226,19 @@
     <ui:LucideIcon IconName="dots-three" Width="16" Height="16" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
    </Button>
    <MenuBar x:Name="ApplicationMenus" Visibility="Collapsed" Height="40" MinHeight="40" Padding="0" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" GettingFocus="ApplicationMenus_GettingFocus" PointerEntered="ApplicationMenus_PointerEntered" AutomationProperties.Name="应用菜单">
-   <MenuBarItem Style="{StaticResource ApplicationMenuItemStyle}" Title="文件" AccessKey="F">
+   <MenuBarItem x:Name="FileApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="文件" AccessKey="F">
     <MenuFlyoutItem x:Name="MenuConnectionItem" Text="连接服务器…" Click="Connection_Click"/>
     <MenuFlyoutSeparator/>
     <MenuFlyoutItem x:Name="MenuOpenItem" Text="打开" Click="DetailsOpen_Click" IsEnabled="False"/>
-    <MenuFlyoutSubItem x:Name="MenuNewItem" Text="新建" IsEnabled="False"><MenuFlyoutItem Text="文件夹…" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="MenuNewFileItem" Text="空文件…" Click="CreateEmptyFile_Click"/></MenuFlyoutSubItem>
+    <MenuFlyoutSubItem x:Name="MenuNewItem" Text="新建" IsEnabled="False"><MenuFlyoutItem x:Name="MenuNewFolderItem" Text="文件夹…" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="MenuNewFileItem" Text="空文件…" Click="CreateEmptyFile_Click"/></MenuFlyoutSubItem>
     <MenuFlyoutItem x:Name="MenuUploadItem" Text="上传文件…" Click="UploadFile_Click" IsEnabled="False"/>
     <MenuFlyoutItem x:Name="MenuDownloadItem" Text="下载到默认目录…" Click="DownloadFile_Click" IsEnabled="False"/>
     <MenuFlyoutItem x:Name="MenuSaveAsItem" Text="下载另存为…" Click="DownloadSaveAs_Click" IsEnabled="False"/>
     <MenuFlyoutSeparator/>
     <MenuFlyoutItem x:Name="LogoutButton" Text="退出登录" Visibility="Collapsed" Click="Logout_Click"/>
-    <MenuFlyoutItem Text="退出" Click="ApplicationExit_Click"/>
+    <MenuFlyoutItem x:Name="MenuExitItem" Text="退出" Click="ApplicationExit_Click"/>
    </MenuBarItem>
-   <MenuBarItem Style="{StaticResource ApplicationMenuItemStyle}" Title="编辑" AccessKey="E">
+   <MenuBarItem x:Name="EditApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="编辑" AccessKey="E">
     <MenuFlyoutItem x:Name="MenuClipboardCopyItem" Text="复制" Click="CopyClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+C" IsEnabled="False"/>
     <MenuFlyoutItem x:Name="MenuClipboardCutItem" Text="剪切" Click="CutClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+X" IsEnabled="False"/>
     <MenuFlyoutItem x:Name="MenuClipboardPasteItem" Text="粘贴" Click="PasteClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+V" IsEnabled="False"/>
@@ -251,7 +251,7 @@
     <MenuFlyoutItem x:Name="MenuSelectAllItem" Text="全选" Click="SelectAll_Click" KeyboardAcceleratorTextOverride="Ctrl+A" IsEnabled="False"/>
     <MenuFlyoutItem x:Name="MenuClearSelectionItem" Text="取消选择" Click="ClearSelection_Click" IsEnabled="False"/>
    </MenuBarItem>
-   <MenuBarItem Style="{StaticResource ApplicationMenuItemStyle}" Title="视图" AccessKey="V">
+   <MenuBarItem x:Name="ViewApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="视图" AccessKey="V">
     <MenuFlyoutItem x:Name="MenuRefreshItem" Text="刷新" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" IsEnabled="False"/>
     <ToggleMenuFlyoutItem x:Name="MenuDetailsItem" Text="详细信息" Click="Details_Click" IsEnabled="False"/>
     <MenuFlyoutSeparator/>
@@ -262,10 +262,10 @@
      <RadioMenuFlyoutItem x:Name="MenuDetailsViewItem" Text="详细列表" Tag="Details" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
      <RadioMenuFlyoutItem x:Name="MenuCompactListItem" Text="紧凑列表" Tag="CompactList" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
     </MenuFlyoutSubItem>
-    <MenuFlyoutSubItem Text="界面主题"><RadioMenuFlyoutItem x:Name="MenuSystemThemeItem" Text="跟随系统" Tag="Default" GroupName="ApplicationTheme" IsChecked="True" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuLightThemeItem" Text="浅色" Tag="Light" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuDarkThemeItem" Text="深色" Tag="Dark" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/></MenuFlyoutSubItem>
+    <MenuFlyoutSubItem x:Name="MenuThemeItem" Text="界面主题"><RadioMenuFlyoutItem x:Name="MenuSystemThemeItem" Text="跟随系统" Tag="Default" GroupName="ApplicationTheme" IsChecked="True" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuLightThemeItem" Text="浅色" Tag="Light" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuDarkThemeItem" Text="深色" Tag="Dark" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/></MenuFlyoutSubItem>
    </MenuBarItem>
-   <MenuBarItem Style="{StaticResource ApplicationMenuItemStyle}" Title="工具" AccessKey="T">
-    <MenuFlyoutItem Text="外观与交互…" Click="PresentationSettings_Click"/><MenuFlyoutItem Text="打开方式…" Click="OpenWithSettings_Click"/><ToggleMenuFlyoutItem x:Name="MenuCloseToTrayItem" Text="关闭窗口后保留在托盘" IsChecked="True" Click="CloseToTray_Click"/>
+   <MenuBarItem x:Name="ToolsApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="工具" AccessKey="T">
+    <MenuFlyoutItem x:Name="MenuPresentationItem" Text="外观与交互…" Click="PresentationSettings_Click"/><MenuFlyoutItem x:Name="MenuOpenWithItem" Text="打开方式…" Click="OpenWithSettings_Click"/><ToggleMenuFlyoutItem x:Name="MenuCloseToTrayItem" Text="关闭窗口后保留在托盘" IsChecked="True" Click="CloseToTray_Click"/>
     <MenuFlyoutSeparator/>
     <MenuFlyoutItem x:Name="MenuServerSearchItem" Text="搜索文件…" Click="ServerSearch_Click" IsEnabled="False"/>
     <MenuFlyoutItem x:Name="MenuRecentItem" Text="最近访问" Click="RecentAccess_Click" IsEnabled="False"/>
@@ -278,9 +278,9 @@
     <MenuFlyoutItem x:Name="ChangePasswordButton" Text="修改密码…" Click="ChangePassword_Click" Visibility="Collapsed" AutomationProperties.Name="修改当前账户密码"/>
     <MenuFlyoutSeparator/>
     <MenuFlyoutItem x:Name="StorageSettingsButton" Text="缓存与存储…" Click="StorageSettings_Click" IsEnabled="False" AutomationProperties.Name="缓存与存储设置"/>
-    <MenuFlyoutItem Text="设置…" Click="Settings_Click" AutomationProperties.Name="打开设置页"/>
+    <MenuFlyoutItem x:Name="MenuSettingsItem" Text="设置…" Click="Settings_Click" AutomationProperties.Name="打开设置页"/>
    </MenuBarItem>
-   <MenuBarItem Style="{StaticResource ApplicationMenuItemStyle}" Title="帮助" AccessKey="H">
+   <MenuBarItem x:Name="HelpApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="帮助" AccessKey="H">
     <MenuFlyoutItem x:Name="KeyboardHelpItem" Text="键盘快捷键" Click="KeyboardHelp_Click"/>
     <MenuFlyoutItem x:Name="AboutApplicationItem" Text="关于" Click="AboutApplication_Click"/>
     <MenuFlyoutSeparator/>

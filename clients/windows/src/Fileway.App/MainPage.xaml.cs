@@ -858,23 +858,13 @@ public sealed partial class MainPage : Page, IDisposable
         RefreshLanguageMenu();
         _browserEnglish = Localization.IsEnglish;
         string T(string key) => BrowserText(key);
-        KeyboardHelpItem.Text = T("键盘快捷键");
-        AboutApplicationItem.Text = T("关于");
-        LanguageFollowItem.Text = T("语言：跟随系统");
-        LanguageChineseItem.Text = T("语言：简体中文");
-        LanguageEnglishItem.Text = T("语言：English（部分翻译）");
+        LocalizeApplicationMenus();
+        CancelButton.Content = T("取消加载");
+        StatusText.Text = _session is null ? T("尚未连接") :
+            FileStatusText(_rows.Count, ActiveFiles.SelectedItems.Count, LoadingRing.IsActive);
         LocalizeBrowserCommands();
         if (DownloadHistoryButton is not null) DownloadHistoryButton.Text = T("下载记录");
         if (UploadHistoryButton is not null) UploadHistoryButton.Text = T("上传记录");
-        if (LogoutButton is not null) LogoutButton.Text = T("退出登录");
-        if (MenuTrashPageItem is not null) MenuTrashPageItem.Text = T("回收站");
-        if (CollectionsButton is not null) CollectionsButton.Text = T("管理收藏与标签…");
-        if (StorageSettingsButton is not null) StorageSettingsButton.Text = T("缓存与存储…");
-        if (MenuRecentItem is not null) MenuRecentItem.Text = T("最近访问");
-        if (MenuTransfersItem is not null) MenuTransfersItem.Text = T("传输中心");
-        if (MenuServerSearchItem is not null) MenuServerSearchItem.Text = T("服务器搜索");
-        if (MenuNasTasksItem is not null) MenuNasTasksItem.Text = T("文件任务");
-        if (ChangePasswordButton is not null) ChangePasswordButton.Text = T("修改密码…");
         if (FavoriteActionButton is not null) FavoriteActionButton.Text = T(CollectionsPanel.IsCurrentResourceFavorite ? "取消收藏" : "收藏");
         if (TagActionButton is not null) TagActionButton.Text = T("标记");
     }
@@ -1039,7 +1029,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         LoadingRing.IsActive = loading;
         LoadingRing.Visibility = CancelButton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
-        if (loading) StatusText.Text = "正在加载目录…";
+        if (loading) StatusText.Text = BrowserText("正在加载目录…");
         UpdateDownloadAvailability();
         UpdateApplicationMenus();
     }
@@ -1151,14 +1141,22 @@ public sealed partial class MainPage : Page, IDisposable
             UpdateSelection();
         }
     }
+    private string FileStatusText(int total, int selected, bool loading)
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var items = total == 1 ? BrowserText("1 个项目") : string.Format(culture, BrowserText("{0} 个项目"), total);
+        if (loading) return BrowserText("正在加载目录…") + " · " + items;
+        if (total == 0) return items;
+        var selection = selected > 0 ? " · " + string.Format(culture, BrowserText("已选择 {0} 个"), selected) : "";
+        return items + selection + " · " + BrowserText("双击或按 Enter 打开");
+    }
+
     private void UpdateSelection()
     {
         if (DetailsName is null) return;
         var count = ActiveFiles.SelectedItems.Count;
         var row = count == 1 ? ActiveFiles.SelectedItem as FileRow : null;
-        StatusText.Text = LoadingRing.IsActive ? $"正在加载目录… · {_rows.Count} 个项目"
-            : _rows.Count == 0 ? "0 个项目"
-            : $"{_rows.Count} 个项目{(count > 0 ? $" · 已选择 {count} 个" : "")} · 双击或按 Enter 打开";
+        StatusText.Text = FileStatusText(_rows.Count, count, LoadingRing.IsActive);
         DetailsName.Text = row?.Name ?? (count > 1 ? $"已选择 {count} 个项目" : "选择一个项目");
         DetailsKindText.Text = row?.Kind ?? (count > 1 ? $"{count} 个项目" : "—");
         DetailsSizeText.Text = row?.Size ?? "—";
