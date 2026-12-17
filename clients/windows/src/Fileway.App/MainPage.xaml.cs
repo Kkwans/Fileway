@@ -1163,15 +1163,18 @@ public sealed partial class MainPage : Page, IDisposable
         DetailsKindText.Text = row?.Kind ?? (count > 1 ? $"{count} 个项目" : "—");
         DetailsSizeText.Text = row?.Size ?? "—";
         bool folder = row?.File.IsDirectory == true;
-        DetailsFileSize.Visibility = folder ? Visibility.Collapsed : Visibility.Visible;
-        Grid.SetColumn(DetailsModified, folder ? 0 : 1);
+        DetailsSizeText.Visibility = row is not null && !folder ? Visibility.Visible : Visibility.Collapsed;
+        CreatedField.Visibility = row?.File.Created is null ? Visibility.Collapsed : Visibility.Visible;
         UpdateFolderStatsContext(folder ? row?.File.Resource : null);
         DetailsModifiedText.Text = row?.Modified ?? "—";
         DetailsCreatedText.Text = row?.File.Created is { } created ? created.LocalDateTime.ToString("yyyy/M/d HH:mm", System.Globalization.CultureInfo.CurrentCulture) : "—";
         DetailsLocationButton.IsEnabled = row is not null && !_connecting;
         DetailsChecksumButton.IsEnabled = CanChecksumSelection;
         DetailsRefreshButton.IsEnabled = row is not null && !_connecting;
-        DetailsPath.Text = row?.File.Resource.DisplayPath ?? "";
+        var path = row?.File.Resource.DisplayPath ?? "";
+        if (_detailsVisible && DetailsScroll.VerticalOffset > 0 && DetailsPath.Text != path)
+            DetailsScroll.ChangeView(null, 0, null, disableAnimation: true);
+        DetailsPath.Text = path;
         DetailsOpenButton.IsEnabled = row is not null && !_connecting;
         DetailsFileIcon.IconName = row?.IconName ?? "file";
         DetailsCopyButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Copy);
@@ -1409,6 +1412,7 @@ public sealed partial class MainPage : Page, IDisposable
                 theme: ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light, wrapContent: false, lightDismiss: false, movable: true);
             _detailsPopup.Title = "详细信息";
             _detailsPopup.ShowCentered();
+            DetailsScroll.ChangeView(null, 0, null, disableAnimation: true);
         }
         catch (Exception) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; SetNotice("详情未能打开", "请重新选择项目后重试。", InfoBarSeverity.Warning); }
     }
