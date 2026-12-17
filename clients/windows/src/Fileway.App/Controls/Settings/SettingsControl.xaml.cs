@@ -120,6 +120,22 @@ public sealed partial class SettingsControl : UserControl
         RememberPlayerSwitch.IsOn = PresentationPreferences.RememberPlayerSize;
     }
 
+    internal void SetCloseBehavior(bool closeToTray, bool available)
+    {
+        if (TraySwitch.IsEnabled != available)
+        {
+            TraySwitch.IsEnabled = available;
+            string hint = available ? "" : "系统托盘当前不可用，关闭窗口将退出应用。";
+            AutomationProperties.SetHelpText(TraySwitch, hint);
+            ToolTipService.SetToolTip(TraySwitch, available ? null : hint);
+        }
+        if (TraySwitch.IsOn == closeToTray) return;
+        var wasLoading = _loading;
+        _loading = true;
+        try { TraySwitch.IsOn = closeToTray; }
+        finally { _loading = wasLoading; }
+    }
+
     internal void ShowPopupMaterialSaveError(PopupMaterial currentMaterial)
     {
         var wasLoading = _loading;

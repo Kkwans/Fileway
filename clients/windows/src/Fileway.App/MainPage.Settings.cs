@@ -27,11 +27,7 @@ public sealed partial class MainPage
             ApplyTheme();
             UiPreferences.SaveTheme(theme);
         };
-        SettingsPane.TrayRequested += (_, on) =>
-        {
-            try { ((App)Application.Current).SetCloseToTray(on); }
-            catch { SetNotice("设置未保存", "无法保存关闭偏好，请检查当前用户的设置权限。", Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error); }
-        };
+        SettingsPane.TrayRequested += (_, on) => ((App)Application.Current).TrySetCloseToTray(on);
         SettingsPane.PopupMaterialRequested += (_, material) =>
         {
             var app = (App)Application.Current;

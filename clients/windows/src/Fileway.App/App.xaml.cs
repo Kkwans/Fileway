@@ -62,7 +62,7 @@ public partial class App : Application, IAsyncDisposable
             _window = new MainWindow();
             _window.CloseRequested += MainWindow_CloseRequested;
             _window.ExitRequested += (_, _) => RequestExit();
-            try { _tray = new ApplicationTray(ShowMainWindow, RequestExit); }
+            try { _tray = new ApplicationTray(ShowMainWindow, RequestExit, TrySetCloseToTray); }
             catch (Exception error) { RecordStartupFailure(error); }
             _window.Activate();
             _startup = InitializeServicesAsync();
@@ -218,10 +218,28 @@ public partial class App : Application, IAsyncDisposable
         _window.Activate();
     }
 
+    internal bool TrayAvailable => _tray is not null;
     internal bool CloseToTray => _tray?.CloseToTray ?? false;
-    internal void SetCloseToTray(bool enabled)
+    internal event Action<bool>? CloseToTraySaveCompleted;
+
+    internal bool TrySetCloseToTray(bool enabled)
     {
-        if (_tray is not null) _tray.CloseToTray = enabled;
+        if (_closing || _closed) return false;
+        bool saved = false;
+        if (_tray is not null)
+        {
+            try
+            {
+                _tray.CloseToTray = enabled;
+                saved = true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // The menu and settings switch must both return to the persisted value.
+            }
+        }
+        CloseToTraySaveCompleted?.Invoke(saved);
+        return saved;
     }
 
     internal void RequestExit()

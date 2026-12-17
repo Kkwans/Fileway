@@ -11,13 +11,17 @@ internal sealed class ApplicationTray : IDisposable
     private readonly TrayIcon _icon;
     private readonly Action _show;
     private readonly Action _exit;
+    private readonly Func<bool, bool> _trySaveCloseBehavior;
+    // A transient read error must not undo a previously confirmed close preference.
+    private bool _lastCloseToTray = true;
     private bool _disposed;
     private const string SettingsKey = @"Software\Fileway\Preview";
 
-    internal ApplicationTray(Action show, Action exit)
+    internal ApplicationTray(Action show, Action exit, Func<bool, bool> trySaveCloseBehavior)
     {
         _show = show;
         _exit = exit;
+        _trySaveCloseBehavior = trySaveCloseBehavior;
         _icon = new TrayIcon(1, Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), AppBranding.DisplayName);
         _icon.Selected += Selected;
         _icon.ContextMenu += ContextMenu;
@@ -29,15 +33,23 @@ internal sealed class ApplicationTray : IDisposable
         get
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            try { return Registry.GetValue(@"HKEY_CURRENT_USER\" + SettingsKey, "CloseToTray", 1) is not int value || value != 0; }
+            try
+            {
+                if (Registry.GetValue(@"HKEY_CURRENT_USER\" + SettingsKey, "CloseToTray", 1) is int value)
+                    _lastCloseToTray = value != 0;
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            { return true; }
+            {
+                // Preserve the last successful read/write, or the first-run default.
+            }
+            return _lastCloseToTray;
         }
         set
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             using var key = Registry.CurrentUser.CreateSubKey(SettingsKey);
             key.SetValue("CloseToTray", value ? 1 : 0, RegistryValueKind.DWord);
+            _lastCloseToTray = value;
         }
     }
 
@@ -54,16 +66,8 @@ internal sealed class ApplicationTray : IDisposable
         var menu = new MenuFlyout();
         var open = new MenuFlyoutItem { Text = "打开" + AppBranding.DisplayName };
         open.Click += (_, _) => { _icon.CloseFlyout(); _show(); };
-        var closeBehavior = new ToggleMenuFlyoutItem { Text = "关闭窗口时彻底退出", IsChecked = !CloseToTray };
-        closeBehavior.Click += (_, _) =>
-        {
-            try { CloseToTray = !closeBehavior.IsChecked; }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            {
-                closeBehavior.IsChecked = !CloseToTray;
-                _show();
-            }
-        };
+        var closeBehavior = new ToggleMenuFlyoutItem { Text = "关闭窗口后保留在托盘", IsChecked = CloseToTray };
+        closeBehavior.Click += CloseBehavior_Click;
         var exit = new MenuFlyoutItem { Text = "退出" + AppBranding.DisplayName };
         exit.Click += (_, _) => { _icon.CloseFlyout(); _exit(); };
         menu.Items.Add(open);
@@ -71,6 +75,13 @@ internal sealed class ApplicationTray : IDisposable
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(exit);
         args.Flyout = menu;
+    }
+
+    private void CloseBehavior_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs args)
+    {
+        if (_disposed || sender is not ToggleMenuFlyoutItem item || _trySaveCloseBehavior(item.IsChecked)) return;
+        item.IsChecked = CloseToTray;
+        _show();
     }
 
     public void Dispose()
