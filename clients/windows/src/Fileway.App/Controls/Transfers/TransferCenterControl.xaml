@@ -18,13 +18,13 @@
      </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
-   <Grid BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="12" Padding="0,0,0,8">
+   <Grid x:Name="TransferTabs" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="12">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-     <ToggleButton x:Name="DownloadsTab" Content="下载" MinWidth="84" IsChecked="True" Click="Downloads_Click" Style="{StaticResource FwSegmentedChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="下载记录" ToolTipService.ToolTip="查看下载任务，数量为已加载记录"/>
-     <ToggleButton x:Name="UploadsTab" Content="上传" MinWidth="84" Click="Uploads_Click" Style="{StaticResource FwSegmentedChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="上传记录" ToolTipService.ToolTip="查看上传任务，数量为已加载记录"/>
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
+     <ToggleButton x:Name="DownloadsTab" Content="下载" IsChecked="True" Click="Downloads_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="下载记录" ToolTipService.ToolTip="查看下载任务，数量为已加载记录"/>
+     <ToggleButton x:Name="UploadsTab" Content="上传" Click="Uploads_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="上传记录" ToolTipService.ToolTip="查看上传任务，数量为已加载记录"/>
     </StackPanel>
-    <ui:ChoiceBox x:Name="StateFilter" Grid.Column="2" MinWidth="132" SelectedIndex="0" SelectionChanged="StateFilter_Changed" AutomationProperties.Name="筛选传输状态" ToolTipService.ToolTip="筛选当前已加载的传输记录">
+    <ui:ChoiceBox x:Name="StateFilter" Grid.Column="2" VerticalAlignment="Center" Margin="0,0,0,8" MinWidth="132" SelectedIndex="0" SelectionChanged="StateFilter_Changed" AutomationProperties.Name="筛选传输状态" ToolTipService.ToolTip="筛选当前已加载的传输记录">
      <ComboBoxItem Content="全部状态"/><ComboBoxItem Content="进行中"/><ComboBoxItem Content="需要处理"/><ComboBoxItem Content="已暂停"/><ComboBoxItem Content="已完成"/><ComboBoxItem Content="已结束"/>
     </ui:ChoiceBox>
    </Grid>
@@ -71,7 +71,7 @@
    </ListView>
    <ui:FwEmptyState x:Name="EmptyState" IconName="download-simple" Title="暂无传输记录"/>
   </Grid>
-  <Grid Grid.Row="2" ColumnSpacing="12" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}">
+  <Grid x:Name="ListFooter" Grid.Row="2" ColumnSpacing="12" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" x:Name="LoadedText" VerticalAlignment="Center" TextWrapping="Wrap"/>
    <Button x:Name="MoreButton" Grid.Column="1" Content="加载更多" Click="More_Click" Visibility="Collapsed" Style="{StaticResource FwSecondaryButtonStyle}"/>

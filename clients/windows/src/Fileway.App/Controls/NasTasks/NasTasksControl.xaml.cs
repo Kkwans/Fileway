@@ -541,10 +541,15 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         bool fullDetail = _narrow && hasDetail;
         bool enteringDetail = fullDetail && BackToTasksButton.Visibility != Visibility.Visible;
         TaskPageHeader.Title = fullDetail ? DetailTitle.Text : "文件任务";
-        TaskPageHeader.Subtitle = fullDetail
-            ? _historyMode ? "操作记录详情" : "服务器任务详情"
-            : _historyMode ? "核实原操作的确认记录，不会重新提交任务。" : "当前账号在服务器上执行的复制和移动任务。";
-        TaskTabs.Visibility = ListFooter.Visibility = RefreshButton.Visibility = ClosePageButton.Visibility =
+        TaskPageHeader.Subtitle = fullDetail ? _historyMode ? "操作记录详情" : "服务器任务详情" : "";
+        HistoryScope.Visibility = !fullDetail && _historyMode ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(TaskPageHeader, fullDetail ? TaskPageHeader.Subtitle :
+            _historyMode ? HistoryScope.Text : "当前账号在服务器上执行的复制和移动任务。");
+        bool emptyComplete = _historyMode
+            ? _controller.HasLoadedOperations && _operations.Count == 0 && _controller.OperationNextCursor is null
+            : _controller.HasLoaded && _tasks.Count == 0 && _controller.Total == 0 && _controller.NextCursor is null;
+        ListFooter.Visibility = fullDetail || (emptyComplete && !Busy) ? Visibility.Collapsed : Visibility.Visible;
+        TaskTabs.Visibility = RefreshButton.Visibility = ClosePageButton.Visibility =
             fullDetail ? Visibility.Collapsed : Visibility.Visible;
         Filters.Visibility = fullDetail || _historyMode ? Visibility.Collapsed : Visibility.Visible;
         TaskRecords.SingleSelectionFollowsFocus = OperationRecords.SingleSelectionFollowsFocus = !_narrow;

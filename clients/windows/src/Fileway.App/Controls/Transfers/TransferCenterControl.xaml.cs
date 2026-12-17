@@ -101,6 +101,9 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         HistoryLoadingRing.IsActive = loading;
         HistoryLoadingRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         RefreshButton.IsEnabled = !loading;
+        // A filtered zero, a failed load and a partial page still need context.
+        ListFooter.Visibility = _total == 0 && hasLoaded && !canLoadMore && !loading && error is null
+            ? Visibility.Collapsed : Visibility.Visible;
         MoreButton.IsEnabled = !loading;
         MoreButton.Visibility = hasLoaded && (canLoadMore || loading) ? Visibility.Visible : Visibility.Collapsed;
         if (error != LoadError.Message)

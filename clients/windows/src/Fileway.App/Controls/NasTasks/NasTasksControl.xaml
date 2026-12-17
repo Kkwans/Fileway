@@ -10,8 +10,8 @@
  </UserControl.Resources>
  <Grid x:Name="PanelRoot" Padding="24,16,24,12" SizeChanged="Panel_SizeChanged">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel Spacing="12">
-   <ui:FwPageHeader x:Name="TaskPageHeader" Title="文件任务" Subtitle="查看服务器任务及操作记录。">
+  <StackPanel Spacing="8">
+   <ui:FwPageHeader x:Name="TaskPageHeader" Title="文件任务" AutomationProperties.HelpText="当前账号在服务器上执行的复制和移动任务。">
     <ui:FwPageHeader.Actions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <ProgressRing x:Name="LoadingRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" AutomationProperties.Name="正在读取 NAS 任务或核实操作记录"/>
@@ -21,13 +21,14 @@
      </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
-   <Grid x:Name="TaskTabs" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="8" Padding="0,0,0,8">
+   <Grid x:Name="TaskTabs" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="8">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <ToggleButton x:Name="TasksTab" Content="服务器任务" IsChecked="True" Click="TasksTab_Click" Style="{StaticResource FwSegmentedChoiceStyle}" HorizontalContentAlignment="Center" ToolTipService.ToolTip="查看服务器上的复制和移动任务"/>
-    <ToggleButton x:Name="HistoryTab" Grid.Column="1" Content="操作记录与核实" Click="HistoryTab_Click" Style="{StaticResource FwSegmentedChoiceStyle}" HorizontalContentAlignment="Center" ToolTipService.ToolTip="核对原操作的发送与确认记录，不会重新提交"/>
-    <Button Grid.Column="2" x:Name="NextPending" HorizontalAlignment="Right" Visibility="Collapsed" Click="NextPending_Click" Style="{StaticResource FwTextIconButtonStyle}" ToolTipService.ToolTip="定位下一条待核实的已加载记录"/>
+    <ToggleButton x:Name="TasksTab" Content="服务器任务" IsChecked="True" Click="TasksTab_Click" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="查看当前账号在服务器上执行的复制和移动任务"/>
+    <ToggleButton x:Name="HistoryTab" Grid.Column="1" Content="操作记录与核实" Click="HistoryTab_Click" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="核对原操作的发送与确认记录，不会重新提交"/>
+    <Button Grid.Column="2" x:Name="NextPending" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" Click="NextPending_Click" Style="{StaticResource FwTextIconButtonStyle}" ToolTipService.ToolTip="定位下一条待核实的已加载记录"/>
    </Grid>
-   <Grid x:Name="Filters" ColumnSpacing="8" HorizontalAlignment="Left">
+   <TextBlock x:Name="HistoryScope" Text="核实原操作的确认记录，不会重新提交任务。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed"/>
+   <Grid x:Name="Filters" ColumnSpacing="8" HorizontalAlignment="Left" Margin="0,4,0,0">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <TextBlock Text="状态" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
     <ui:ChoiceBox x:Name="StatusFilter" Grid.Column="1" Width="116" SelectedIndex="0" SelectionChanged="Filter_Changed" AutomationProperties.Name="筛选文件任务状态">
@@ -116,6 +117,6 @@
     </ScrollViewer>
    </Border>
   </Grid>
-  <Grid x:Name="ListFooter" Grid.Row="2" Margin="0,12,0,0" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="LoadedText" TextWrapping="Wrap" VerticalAlignment="Center"/><Button x:Name="MoreButton" Grid.Column="1" Content="加载更多" Click="More_Click" Visibility="Collapsed" Style="{StaticResource FwSecondaryButtonStyle}"/></Grid>
+  <Grid x:Name="ListFooter" Grid.Row="2" Margin="0,12,0,0" ColumnSpacing="12" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" x:Name="LoadedText" TextWrapping="Wrap" VerticalAlignment="Center"/><Button x:Name="MoreButton" Grid.Column="1" Content="加载更多" Click="More_Click" Visibility="Collapsed" Style="{StaticResource FwSecondaryButtonStyle}"/></Grid>
  </Grid>
 </UserControl>
