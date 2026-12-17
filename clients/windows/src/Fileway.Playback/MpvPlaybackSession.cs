@@ -431,12 +431,17 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     {
         switch (property.Name)
         {
-            case "time-pos" when property.Value is double position && double.IsFinite(position) && position >= 0:
-                Publish(snapshot => snapshot with { Position = TimeSpan.FromSeconds(position), ConfirmedPosition = _usable && !_seeking ? TimeSpan.FromSeconds(position) : snapshot.ConfirmedPosition });
+            case "time-pos" when property.Value is double position && IsMediaTime(position):
+                var time = TimeSpan.FromSeconds(position);
+                Publish(snapshot =>
+                {
+                    var confirmed = _usable && !_seeking ? time : snapshot.ConfirmedPosition;
+                    return snapshot.Position == time && snapshot.ConfirmedPosition == confirmed
+                        ? snapshot : snapshot with { Position = time, ConfirmedPosition = confirmed };
+                });
                 break;
             case "duration" when property.Value is double duration && IsMediaTime(duration):
-                Publish(snapshot => snapshot with { Duration = TimeSpan.FromSeconds(duration) });
-                UpdateCache(_cacheState); break;
+                UpdateCache(_cacheState, TimeSpan.FromSeconds(duration)); break;
             case "pause" when property.Value is bool paused: _paused = paused; Publish(snapshot => snapshot with { Status = CurrentStatus(), IsPaused = paused }); break;
             case "seeking" when property.Value is bool seeking: _seeking = seeking; Publish(snapshot => snapshot with { Status = CurrentStatus() }); break;
             case "paused-for-cache" when property.Value is bool buffering: _buffering = buffering; Publish(snapshot => snapshot with { Status = CurrentStatus() }); break;
@@ -574,13 +579,17 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         Publish(snapshot => snapshot with { Chapters = parsed.OrderBy(chapter => chapter.Position).ToArray() });
     }
 
-    private void UpdateCache(JsonElement? value)
+    private void UpdateCache(JsonElement? value, TimeSpan? newDuration = null)
     {
         _cacheState = value;
         Publish(snapshot =>
         {
-            var ranges = PlaybackCacheState.ParseRanges(value, snapshot.Duration);
-            return snapshot with { BufferedRanges = ranges, BufferedUntil = PlaybackCacheState.ReaderEnd(value, ranges) };
+            var duration = newDuration ?? snapshot.Duration;
+            var ranges = PlaybackCacheState.ParseRanges(value, duration, snapshot.BufferedRanges);
+            var end = PlaybackCacheState.ReaderEnd(value, ranges);
+            if (snapshot.Duration == duration && ReferenceEquals(ranges, snapshot.BufferedRanges) && snapshot.BufferedUntil == end)
+                return snapshot;
+            return snapshot with { Duration = duration, BufferedRanges = ranges, BufferedUntil = end };
         });
     }
 
@@ -592,7 +601,9 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         lock (_gate)
         {
             if ((_closing || _sourceUnknown) && !terminal) return;
-            _snapshot = change(_snapshot);
+            var next = change(_snapshot);
+            if (!terminal && ReferenceEquals(next, _snapshot)) return;
+            _snapshot = next;
             _recentOpen?.Observe(_snapshot);
             _cinema?.Observe(_snapshot);
             foreach (var watcher in _watchers) watcher.Writer.TryWrite(_snapshot);

@@ -33,6 +33,53 @@ public sealed class PlaybackCacheTests
     }
 
     [Fact]
+    public void ReaderMovementCanReuseGeometryWithoutReusingThePreviousEndpoint()
+    {
+        using var first = JsonDocument.Parse("""{"reader-pts":1,"seekable-ranges":[{"start":0,"end":2},{"start":4,"end":6}]}""");
+        using var moved = JsonDocument.Parse("""{"reader-pts":5,"seekable-ranges":[{"start":0,"end":2},{"start":4,"end":6}]}""");
+        var original = PlaybackCacheState.ParseRanges(first.RootElement, null);
+        var reused = PlaybackCacheState.ParseRanges(moved.RootElement, null, original);
+        Assert.Same(original, reused);
+        Assert.Equal(TimeSpan.FromSeconds(6), PlaybackCacheState.ReaderEnd(moved.RootElement, reused));
+        var clipped = PlaybackCacheState.ParseRanges(moved.RootElement, TimeSpan.FromSeconds(3), reused);
+        Assert.Equal(TimeSpan.FromSeconds(2), Assert.Single(clipped!).End);
+        Assert.Null(PlaybackCacheState.ReaderEnd(moved.RootElement, clipped));
+        Assert.Equal(2, original!.Count);
+    }
+
+    [Fact]
+    public void MatchedPrefixCanShrinkGrowOrMergeWithoutChangingOlderSnapshots()
+    {
+        using var initial = JsonDocument.Parse("""{"seekable-ranges":[{"start":1,"end":3},{"start":5,"end":7}]}""");
+        using var shorter = JsonDocument.Parse("""{"seekable-ranges":[{"start":1,"end":3}]}""");
+        using var longer = JsonDocument.Parse("""{"seekable-ranges":[{"start":1,"end":3},{"start":5,"end":7},{"start":9,"end":10}]}""");
+        using var bridge = JsonDocument.Parse("""{"seekable-ranges":[{"start":1,"end":3},{"start":5,"end":7},{"start":3,"end":5}]}""");
+        var prior = PlaybackCacheState.ParseRanges(initial.RootElement, null)!;
+        Assert.Equal(prior[0], Assert.Single(PlaybackCacheState.ParseRanges(shorter.RootElement, null, prior)!));
+        var extended = PlaybackCacheState.ParseRanges(longer.RootElement, null, prior)!;
+        Assert.Equal(3, extended.Count);
+        Assert.Equal(TimeSpan.FromSeconds(9), extended[2].Start);
+        var merged = Assert.Single(PlaybackCacheState.ParseRanges(bridge.RootElement, null, prior)!);
+        Assert.Equal(new BufferedTimeRange(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(7)), merged);
+        Assert.Equal(2, prior.Count);
+        Assert.Equal(TimeSpan.FromSeconds(3), prior[0].End);
+        Assert.Equal(TimeSpan.FromSeconds(5), prior[1].Start);
+    }
+
+    [Fact]
+    public void EquivalentOutOfOrderRangesReuseGeometryButMissingOrEmptyDataClearIt()
+    {
+        using var initial = JsonDocument.Parse("""{"seekable-ranges":[{"start":0,"end":2},{"start":5,"end":8}]}""");
+        using var shuffled = JsonDocument.Parse("""{"seekable-ranges":[{"start":5,"end":7},null,{"start":-2,"end":2},{"start":6,"end":8}]}""");
+        using var empty = JsonDocument.Parse("""{"seekable-ranges":[]}""");
+        var prior = PlaybackCacheState.ParseRanges(initial.RootElement, null)!;
+        Assert.Same(prior, PlaybackCacheState.ParseRanges(shuffled.RootElement, null, prior));
+        Assert.Null(PlaybackCacheState.ParseRanges(null, null, prior));
+        Assert.Empty(PlaybackCacheState.ParseRanges(empty.RootElement, null, prior)!);
+        Assert.Equal(2, prior.Count);
+    }
+
+    [Fact]
     public void UnknownCacheStateDiffersFromAnObservedEmptyBuffer()
     {
         Assert.Null(PlaybackCacheState.ParseRanges(null, null));
