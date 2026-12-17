@@ -17,6 +17,7 @@ public sealed partial class MainPage
     private bool _sidebarCollapsed;
     private bool _sidebarOverlay;
     private bool _sidebarOpen;
+    private WeakReference<Control>? _sidebarReturnFocus;
     private bool _pathNavigating;
     private long _navigationRevision;
 
@@ -73,7 +74,7 @@ public sealed partial class MainPage
             var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
             accelerator.Invoked += (_, args) =>
             {
-                if (args.Handled || _session is null || _connecting || _disposed) return;
+                if (args.Handled || _session is null || _connecting || _disposed || IsSidebarModal) return;
                 if (modifiers == VirtualKeyModifiers.Menu && !CanUseFolderShortcut()) return;
                 args.Handled = true;
                 action();
@@ -86,7 +87,12 @@ public sealed partial class MainPage
     {
         if (Sidebar is null) return;
         var overlay = args.NewSize.Width < 960;
-        if (_sidebarOverlay != overlay) { _sidebarOverlay = overlay; _sidebarOpen = false; }
+        if (_sidebarOverlay != overlay)
+        {
+            _sidebarOverlay = overlay;
+            _sidebarOpen = false;
+            _sidebarReturnFocus = null;
+        }
         BrowserSearchSurface.MaxWidth = Math.Max(0, args.NewSize.Width - 32);
         UpdateSidebarLayout();
     }
@@ -124,6 +130,7 @@ public sealed partial class MainPage
         if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null) return;
         if (_currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible })
         {
+            ResetSidebarOverlayMode();
             SidebarColumn.Width = new GridLength(0);
             Sidebar.Visibility = Visibility.Collapsed;
             SidebarResize.Visibility = Visibility.Collapsed;
@@ -157,7 +164,9 @@ public sealed partial class MainPage
             : rail ? "展开导航侧栏" : "折叠导航侧栏");
         AutomationProperties.SetName(PaneButton, paneAction);
         ToolTipService.SetToolTip(PaneButton, paneAction + " (Ctrl+B)");
-        SidebarDismiss.Visibility = _sidebarOverlay && _sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
+        SidebarDismiss.Visibility = IsSidebarModal ? Visibility.Visible : Visibility.Collapsed;
+        Sidebar.TabFocusNavigation = IsSidebarModal ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;
+        SidebarResize.IsTabStop = !IsSidebarModal;
         SidebarResize.Visibility = !rail && Sidebar.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         // The transparent 8 DIP target straddles the actual material boundary.
         SidebarResize.Margin = new Thickness(width - 4, 0, 0, 0);
@@ -166,22 +175,87 @@ public sealed partial class MainPage
     private void Pane_Click(object sender, RoutedEventArgs args)
     {
         if (_disposed || _currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible }) return;
-        if (_sidebarOverlay) _sidebarOpen = !_sidebarOpen;
-        else
+        if (_sidebarOverlay)
         {
-            _sidebarCollapsed = !_sidebarCollapsed;
-            UiPreferences.SaveSidebarCollapsed(_sidebarCollapsed);
+            var fromButton = ReferenceEquals(sender, PaneButton);
+            var state = fromButton && PaneButton.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
+            if (IsSidebarModal) CloseSidebarOverlay(restoreOrigin: true, focusState: state);
+            else OpenSidebarOverlay(fromButton ? PaneButton : GetSidebarRootFocus(), state);
+            return;
         }
+        _sidebarCollapsed = !_sidebarCollapsed;
+        UiPreferences.SaveSidebarCollapsed(_sidebarCollapsed);
         UpdateSidebarLayout();
     }
-    private void PaneDismiss_Click(object sender, RoutedEventArgs args) => CloseSidebarOverlay();
-    private void CloseSidebarOverlay() { if (!_sidebarOpen) return; _sidebarOpen = false; UpdateSidebarLayout(); PaneButton.Focus(FocusState.Keyboard); }
+
+    private bool IsSidebarModal => _sidebarOverlay && _sidebarOpen;
+
+    private Control? GetSidebarRootFocus() => XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as Control : null;
+
+    private bool InSidebar(DependencyObject? target)
+    {
+        for (var item = target; item is not null; item = VisualTreeHelper.GetParent(item))
+            if (ReferenceEquals(item, Sidebar)) return true;
+        return false;
+    }
+
+    private void ResetSidebarOverlayMode()
+    {
+        _sidebarOpen = false;
+        _sidebarReturnFocus = null;
+        Sidebar.TabFocusNavigation = KeyboardNavigationMode.Local;
+        SidebarResize.IsTabStop = true;
+    }
+
+    private void OpenSidebarOverlay(Control? origin, FocusState state)
+    {
+        if (_disposed || XamlRoot is null || SidebarHasTransientSurface()) return;
+        _sidebarReturnFocus = origin is not null && !InSidebar(origin) ? new(origin) : null;
+        _sidebarOpen = true;
+        UpdateSidebarLayout();
+        if (FocusSidebarEntry(state)) return;
+        // Newly visible controls may not have reached their first layout.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed && IsSidebarModal && !InSidebar(GetSidebarRootFocus())) FocusSidebarEntry(state);
+        });
+    }
+
+    private bool FocusSidebarEntry(FocusState state)
+    {
+        var first = FocusManager.FindFirstFocusableElement(Sidebar) as Control;
+        return (first ?? MyFilesButton).Focus(state);
+    }
+
+    private void PaneDismiss_Click(object sender, RoutedEventArgs args) =>
+        CloseSidebarOverlay(restoreOrigin: true, focusState: FocusState.Pointer);
+
+    private void CloseSidebarOverlay(bool restoreOrigin = false, FocusState focusState = FocusState.Keyboard)
+    {
+        if (!_sidebarOpen) return;
+        var origin = _sidebarReturnFocus;
+        ResetSidebarOverlayMode();
+        UpdateSidebarLayout();
+        if (restoreOrigin && origin is not null && origin.TryGetTarget(out var opener) &&
+            opener.IsLoaded && opener.XamlRoot == XamlRoot && opener.Focus(focusState)) return;
+        PaneButton.Focus(focusState);
+    }
+
+    private bool SidebarHasTransientSurface() =>
+        _browserDialog is not null || _storageDialog is not null || CollectionsPanel.HasOpenDialog ||
+        XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
+
+    private bool TryDismissSidebarWithEscape(DependencyObject? source)
+    {
+        if (!IsSidebarModal || IsTextInput(source) || SidebarHasTransientSurface()) return false;
+        CloseSidebarOverlay(restoreOrigin: true);
+        return true;
+    }
+
     private void Overlay_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Handled || args.Key != VirtualKey.Escape || !_sidebarOverlay || !_sidebarOpen || IsTextInput(args.OriginalSource as DependencyObject)
-            || _browserDialog is not null || _storageDialog is not null || CollectionsPanel.HasOpenDialog
-            || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0) return;
-        args.Handled = true; CloseSidebarOverlay();
+        if (!args.Handled && args.Key == VirtualKey.Escape)
+            args.Handled = TryDismissSidebarWithEscape(args.OriginalSource as DependencyObject);
     }
     private void SidebarResize_DragDelta(object sender, DragDeltaEventArgs args)
     {

@@ -62,6 +62,7 @@ public sealed partial class MainPage
 
         if (pane is MainPane.Connection or MainPane.Settings)
         {
+            ResetSidebarOverlayMode();
             PaneButton.Visibility = Visibility.Collapsed;
             SidebarColumn.Width = new GridLength(0);
             Sidebar.Visibility = Visibility.Collapsed;

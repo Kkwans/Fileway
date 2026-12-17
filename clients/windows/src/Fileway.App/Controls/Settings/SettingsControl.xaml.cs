@@ -246,8 +246,10 @@ public sealed partial class SettingsControl : UserControl
                 : open
                     ? ("尚未连接服务器", "连接后，可按账号权限使用存储分析、分享与管理工具。")
                     : ("连接服务暂不可用", "请返回连接页查看连接状态。");
-        if (restoreFocus && Visibility == Visibility.Visible) LeaveSettings.Focus(FocusState.Keyboard);
+        if (restoreFocus && Visibility == Visibility.Visible) FocusBackButton();
     }
+
+    internal void FocusBackButton() => LeaveSettings.Focus(FocusState.Keyboard);
 
     internal void ClearAccess()
     {

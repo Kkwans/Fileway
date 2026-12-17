@@ -54,17 +54,20 @@ public sealed partial class MainPage
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
         if (_disposed || _connecting) return;
+        var fromSidebarDrawer = IsSidebarModal;
         if (_currentPane is not (MainPane.Settings or MainPane.ServerUsers))
         {
             _settingsReturn = _currentPane;
             _settingsSession = _session?.Id;
             _settingsAccount = _session?.Account;
-            _settingsFocus = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) is Control target ? new(target) : null;
+            _settingsFocus = fromSidebarDrawer ? new(PaneButton) :
+                Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) is Control target ? new(target) : null;
         }
         CloseSidebarOverlay();
         var app = (App)Application.Current;
         SettingsPane.Initialize(_applicationTheme, app.CloseToTray, app.PopupMaterial);
         ShowPane(MainPane.Settings);
+        if (fromSidebarDrawer) SettingsPane.FocusBackButton();
     }
 
     private void UpdateSettingsAvailability()

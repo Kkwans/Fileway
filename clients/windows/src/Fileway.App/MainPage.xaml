@@ -426,7 +426,7 @@
     <Button x:Name="SettingsButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="Settings_Click" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="gear" Width="16" Height="16"/><TextBlock x:Name="SettingsLabel" Text="设置"/></StackPanel></Button>
    </StackPanel></Border>
   </Grid>
-  <Button x:Name="SidebarDismiss" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{ThemeResource SmokeFillColorDefaultBrush}" BorderThickness="0" CornerRadius="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="PaneDismiss_Click" Canvas.ZIndex="2" AutomationProperties.Name="关闭导航侧栏"/>
+  <Button x:Name="SidebarDismiss" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{ThemeResource SmokeFillColorDefaultBrush}" BorderThickness="0" CornerRadius="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="PaneDismiss_Click" Canvas.ZIndex="2" IsTabStop="False" AutomationProperties.Name="关闭导航侧栏"/>
   <browser:SidebarResizeThumb x:Name="SidebarResize" Grid.RowSpan="2" Grid.ColumnSpan="2" Width="8" HorizontalAlignment="Left" VerticalAlignment="Stretch" DragDelta="SidebarResize_DragDelta" KeyDown="SidebarResize_KeyDown" IsTabStop="True" UseSystemFocusVisuals="True" Canvas.ZIndex="4" AutomationProperties.Name="调整导航侧栏宽度，方向键调整" ToolTipService.ToolTip="拖动调整侧栏宽度，或使用左右方向键"/>
   <Border x:Name="WorkspaceSurface" Grid.Row="1" Grid.Column="1" Background="Transparent" BorderThickness="0">
    <Grid x:Name="FeedbackLayout">

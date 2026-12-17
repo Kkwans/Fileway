@@ -73,7 +73,7 @@ public sealed partial class MainPage
             accelerator.Invoked += async (_, args) =>
             {
                 // Text editors, path fields and modal confirmations retain their native clipboard.
-                if (args.Handled || XamlRoot is null || !ClipboardCommandsAvailable || IsTextInput(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject)) return;
+                if (args.Handled || IsSidebarModal || XamlRoot is null || !ClipboardCommandsAvailable || IsTextInput(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject)) return;
                 args.Handled = true;
                 if (key == VirtualKey.V) await PasteClipboardAsync();
                 else CaptureClipboard(key == VirtualKey.X ? FileTransferAction.Move : FileTransferAction.Copy);

@@ -241,7 +241,7 @@ public sealed partial class MainPage
                 args.Handled = FocusSettingsSearch();
                 return;
             }
-            if (!CanShowRemoteTools) return;
+            if (IsSidebarModal || !CanShowRemoteTools) return;
             if (_currentPane == MainPane.Browser)
             {
                 args.Handled = true;
