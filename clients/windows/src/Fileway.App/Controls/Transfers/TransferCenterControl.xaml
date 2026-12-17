@@ -34,7 +34,7 @@
    </InfoBar>
   </StackPanel>
   <Grid Grid.Row="1">
-   <ListView x:Name="Records" ItemContainerStyle="{StaticResource FwWorkspaceRowStyle}" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Record_Click" KeyDown="Records_KeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="传输记录，选择一项查看详情">
+   <ListView x:Name="Records" ItemContainerTransitions="{x:Null}" ItemContainerStyle="{StaticResource FwWorkspaceRowStyle}" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Record_Click" KeyDown="Records_KeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="传输记录，选择一项查看详情">
     <ListView.GroupStyle>
      <GroupStyle HidesIfEmpty="True">
       <GroupStyle.HeaderTemplate><DataTemplate x:DataType="local:TransferSection"><TextBlock Text="{x:Bind Heading, Mode=OneWay}" FontSize="18" LineHeight="26" FontWeight="SemiBold" Margin="0,4,0,4"/></DataTemplate></GroupStyle.HeaderTemplate>
