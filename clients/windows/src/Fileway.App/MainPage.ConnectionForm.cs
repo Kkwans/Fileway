@@ -15,6 +15,7 @@ public sealed partial class MainPage
     private bool _pendingTextEdit;
     private bool _pendingAddressEdit;
     private bool _restoringConnection;
+    private bool _openingWorkspace;
     private Guid? _workspaceRetrySession;
     private bool _composingConnectionField;
     private long _connectionCompositionRevision;
@@ -94,8 +95,8 @@ public sealed partial class MainPage
     {
         if (ConnectButton is null || _disposed) return;
         var action = PrimaryConnectionAction();
-        ConnectButton.Content = _connecting ? (_restoringConnection ? "正在恢复…" :
-            action == ConnectionAction.OpenWorkspace ? "正在打开…" : "正在连接…")
+        ConnectButton.Content = _connecting ? (_openingWorkspace ? "正在打开…" :
+            _restoringConnection ? "正在恢复…" : "正在连接…")
             : action switch
             {
                 ConnectionAction.Restore => "恢复登录",
@@ -104,6 +105,7 @@ public sealed partial class MainPage
                 ConnectionAction.OpenWorkspace => "重试打开文件空间",
                 _ => "连接并浏览",
             };
+        CancelConnectionButton.Content = _openingWorkspace ? "取消打开" : "取消连接";
         bool networkReady = ConnectionNetworkReady;
         // Reopening an authenticated workspace uses its session, not the address draft.
         bool needsAddress = action != ConnectionAction.OpenWorkspace && string.IsNullOrWhiteSpace(ServerBox.Text);

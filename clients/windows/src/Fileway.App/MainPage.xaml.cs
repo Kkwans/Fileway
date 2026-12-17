@@ -384,7 +384,11 @@ public sealed partial class MainPage : Page, IDisposable
         _connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _connectionCancellation.Token;
         _restoringConnection = restoring;
-        bool authenticated = false;
+        _openingWorkspace = openingOnly;
+        ConnectionSession? openingSession = null;
+        bool workspaceShown = false;
+        bool OpeningIsCurrent() => openingSession is null ||
+            _session?.Id == openingSession.Id && _session.Account == openingSession.Account;
         Control? failureFocus = null;
         SetConnecting(true);
         if (silent)
@@ -394,6 +398,7 @@ public sealed partial class MainPage : Page, IDisposable
             LoginNotice.Title = "";
             LoginErrorDetailsButton.Visibility = Visibility.Collapsed;
             LoginNotice.Severity = InfoBarSeverity.Informational;
+            LoginNotice.IsClosable = false;
             LoginNotice.Message = openingOnly ? "正在打开文件空间…" : restoring ? "正在恢复已保存连接…" : "正在连接服务器…";
             LoginNotice.IsOpen = true;
         }
@@ -410,51 +415,89 @@ public sealed partial class MainPage : Page, IDisposable
                 await _connection.DisconnectAsync(_session.Account, token);
                 ClearActiveWorkspace();
             }
-            _session = await connect(token);
-            authenticated = true;
+            _session = openingSession = await connect(token);
             _savedConnectionRecovery.Remove(profileId);
-            LoginNotice.IsOpen = false;
             PasswordBox.Password = "";
             _sessionPasswordMinimum = Math.Clamp(_session.Capabilities.MinimumPasswordLength, 1, 128);
-            _root = await _files.GetRootAsync(_session, token);
-            var initialDirectory = _root;
+            token.ThrowIfCancellationRequested();
+            _openingWorkspace = true;
+            UpdateConnectionPrimaryAction();
+            if (!silent)
+            {
+                LoginNotice.Message = "正在打开文件空间…";
+                LoginNotice.IsOpen = true;
+            }
+            var root = await _files.GetRootAsync(openingSession, token);
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !OpeningIsCurrent()) return;
+            _root = root;
+            var initialDirectory = root;
             if (_files is INavigationStateService navigation)
             {
-                try { initialDirectory = await navigation.GetLastDirectoryAsync(_session.Account, token) ?? _root; }
+                try { initialDirectory = await navigation.GetLastDirectoryAsync(openingSession.Account, token) ?? root; }
                 catch (FilewayException error) when (error.Error.Code == ErrorCode.LocalStorageUnavailable)
                 { SetNotice("已连接", "上次浏览位置暂不可用，已打开根目录。", InfoBarSeverity.Warning); }
             }
-            _trail.Clear(); _trail.Add(_root); ClearFolderHistory();
-            if (initialDirectory.WirePath != _root.WirePath) _trail.Add(initialDirectory);
-            _workspaceRetrySession = null;
-            ConnectionLabel.Text = _session.DisplayName; SidebarConnectionActionLabel.Text = "切换连接";
-            LogoutButton.Visibility = Visibility.Visible;
-            DismissConnection.Visibility = Visibility.Visible; SetConnectionView(false);
-            NavigationCommands.IsEnabled = !_connecting;
-            if (!await LoadAsync(initialDirectory) && initialDirectory.WirePath != _root.WirePath && !_disposed && !token.IsCancellationRequested)
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !OpeningIsCurrent()) return;
+            _trail.Clear(); _trail.Add(root); ClearFolderHistory();
+            if (initialDirectory.WirePath != root.WirePath) _trail.Add(initialDirectory);
+            void ShowWorkspace()
             {
-                _trail.Clear(); _trail.Add(_root);
-                await LoadAsync(_root);
+                if (workspaceShown || _disposed || token.IsCancellationRequested || !OpeningIsCurrent()) return;
+                workspaceShown = true;
+                _workspaceRetrySession = null;
+                LoginNotice.IsOpen = false;
+                ConnectionLabel.Text = _session.DisplayName; SidebarConnectionActionLabel.Text = "切换连接";
+                LogoutButton.Visibility = Visibility.Visible;
+                SetConnectionView(false);
+                NavigationCommands.IsEnabled = !_connecting;
+            }
+            if (!await LoadAsync(initialDirectory, openingToken: token, firstPageReady: ShowWorkspace) &&
+                !workspaceShown && initialDirectory.WirePath != root.WirePath && !_disposed && !token.IsCancellationRequested &&
+                OpeningIsCurrent())
+            {
+                _trail.Clear(); _trail.Add(root);
+                await LoadAsync(root, openingToken: token, firstPageReady: ShowWorkspace);
+            }
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !OpeningIsCurrent()) return;
+            if (!workspaceShown)
+            {
+                _workspaceRetrySession = _session?.Id;
+                _directory = null;
+                SetConnectionView(true);
+                PresentNotice(LoginNotice, LoginErrorDetailsButton, "已登录，暂时无法打开文件空间",
+                    _loadStateDescription ?? "请重试打开文件空间。", InfoBarSeverity.Warning);
+                failureFocus = ConnectButton;
+                return;
             }
             try { await RefreshSavedConnectionsAsync(selectMostRecent: true); }
             catch (Exception exception) when (exception is not OperationCanceledException)
             { SetNotice("已连接，列表更新失败", exception, InfoBarSeverity.Warning); }
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException ||
+            token.IsCancellationRequested && exception is FilewayException { Error.Code: ErrorCode.Canceled })
         {
-            if (!_disposed)
+            if (!_disposed && !workspaceShown && OpeningIsCurrent())
             {
-                if (authenticated && _directory is null) _workspaceRetrySession = _session?.Id;
-                LoginError(authenticated ? "已登录，打开文件空间已取消。" : "连接已取消。");
+                if (openingSession is not null)
+                {
+                    _workspaceRetrySession = _session?.Id;
+                    _directory = null;
+                }
+                SetConnectionView(true);
+                PresentNotice(LoginNotice, LoginErrorDetailsButton, "",
+                    openingSession is not null ? "已登录，打开文件空间已取消。" : "连接已取消。", InfoBarSeverity.Informational);
                 failureFocus = ConnectButton;
             }
         }
         catch (Exception exception)
         {
-            if (_disposed) return;
+            if (_disposed || !OpeningIsCurrent()) return;
             if (silent || _session is null || _directory is null) SetConnectionView(true);
             var error = DescribeError(exception);
-            if (authenticated)
+            if (openingSession is not null)
             {
                 if (_directory is null) _workspaceRetrySession = _session?.Id;
                 PresentNotice(LoginNotice, LoginErrorDetailsButton, "已登录，暂时无法打开文件空间",
@@ -467,15 +510,17 @@ public sealed partial class MainPage : Page, IDisposable
                     PresentNotice(LoginNotice, LoginErrorDetailsButton, "内嵌网络需要处理", error.Message, InfoBarSeverity.Warning, error);
                 else LoginError(error, automatic: silent, restoring: restoring);
             }
-            failureFocus = !authenticated && (error.Code is ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable)
+            failureFocus = openingSession is null && (error.Code is ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable)
                 ? PasswordAuthentication ? PasswordBox : AuthenticationBox : ConnectButton;
         }
         finally
         {
             _restoringConnection = false;
+            _openingWorkspace = false;
             if (!_disposed)
             {
                 PasswordBox.Password = "";
+                LoginNotice.IsClosable = true;
                 SetConnecting(false);
                 if (!silent && failureFocus is not null) FocusConnectionField(failureFocus);
             }
@@ -706,7 +751,8 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception) { /* Session leases are already retired by the connection service. */ }
     });
 
-    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null, long? returnFocus = null)
+    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null, long? returnFocus = null,
+        Action? firstPageReady = null, CancellationToken openingToken = default)
     {
         if (_files is null || _session is not { } session || _disposed || directory.Account != session.Account) return false;
         if (visit is not null && !visit.Matches(session, directory)) return false;
@@ -714,7 +760,7 @@ public sealed partial class MainPage : Page, IDisposable
         var visitNavigation = _navigationRevision;
         ClearFileMoveDrag();
         _loadCancellation?.Cancel(); _loadCancellation?.Dispose();
-        _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, openingToken);
         var token = _loadCancellation.Token;
         var generation = ++_generation;
         _thumbnailController.Invalidate(dropPreviews: true);
@@ -748,6 +794,8 @@ public sealed partial class MainPage : Page, IDisposable
                 _items.AddRange(page.Items); _sortedItems = null; cursor = page.NextCursor;
                 if (cursor is not null && !seenCursors.Add(cursor)) throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "服务器返回了重复的分页标记。"));
                 ApplyFilter();
+                firstPageReady?.Invoke();
+                firstPageReady = null;
             } while (cursor is not null);
             loaded = true;
             if (CurrentLoad() && _files is INavigationStateService navigation)
@@ -757,9 +805,15 @@ public sealed partial class MainPage : Page, IDisposable
                 { if (CurrentLoad()) SetNotice("目录已打开", "浏览位置未能保存，下次启动可能回到根目录。", InfoBarSeverity.Warning); }
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException ||
+            token.IsCancellationRequested && exception is FilewayException { Error.Code: ErrorCode.Canceled })
         {
-            if (CurrentLoad()) { _loadStateTitle = "加载已取消"; _loadStateDescription = "可重新加载当前目录。已取得的项目会保留。"; SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational); }
+            if (CurrentLoad())
+            {
+                _loadStateTitle = "加载已取消";
+                _loadStateDescription = "可重新加载当前目录。已取得的项目会保留。";
+                if (firstPageReady is null) SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational);
+            }
         }
         catch (Exception exception)
         {
@@ -768,7 +822,7 @@ public sealed partial class MainPage : Page, IDisposable
                 var error = DescribeError(exception);
                 _loadStateTitle = "无法加载目录";
                 _loadStateDescription = error.Message;
-                SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
+                if (firstPageReady is null) SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
             }
         }
         finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); } }
