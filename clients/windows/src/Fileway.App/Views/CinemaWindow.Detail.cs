@@ -47,9 +47,12 @@ public sealed partial class CinemaWindow
             controls.Children.Add(seasons);
             controls.Children.Add(Command(_preferences.Numbers ? "详细选集" : "编号选集", () =>
             {
-                _preferences = _preferences with { Numbers = !_preferences.Numbers };
-                UiPreferences.SetCinemaNumbers(_preferencesKey, _preferences.Numbers);
-                _ = RenderAsync();
+                // A previous read may have been unavailable. A successful no-op has no
+                // change notification, but this view must still adopt the confirmed value.
+                var requested = !_preferences.Numbers;
+                if (UiPreferences.SetCinemaNumbers(_preferencesKey, requested))
+                    OnCinemaNumbersChanged(_preferencesKey, requested);
+                else Warn("选集样式未保存，请检查本机设置后重试。");
             }));
             Sections.Children.Add(controls);
             // Season navigation must never reuse a play command for the preceding season.
@@ -248,13 +251,14 @@ public sealed partial class CinemaWindow
 
     private async void Settings_Click(object sender, RoutedEventArgs args)
     {
+        var initial = _preferences;
         var options = new StackPanel { Spacing = 16, MinWidth = 310 };
         var rotate = new CheckBox { Content = "自动轮播推荐", IsChecked = _preferences.Rotate };
         var numbers = new CheckBox { Content = "使用编号选集", IsChecked = _preferences.Numbers };
         var width = new Slider { Header = "海报宽度", Minimum = 150, Maximum = 250, Value = _preferences.PosterWidth, StepFrequency = 2 };
         width.ValueChanged += (_, change) =>
         {
-            _preferences = _preferences with { PosterWidth = (int)change.NewValue };
+            _previewPosterWidth = (int)change.NewValue;
             foreach (var measure in _measure) measure(ContentWidth);
         };
         var ratings = new CheckBox { Content = "显示卡片评分", IsChecked = _preferences.ShowRatings };
@@ -264,7 +268,8 @@ public sealed partial class CinemaWindow
         options.Children.Add(numbers);
         options.Children.Add(ratings);
         options.Children.Add(width);
-        var order = DefaultRows.OrderBy(RowOrder).ToList();
+        var originalOrder = DefaultRows.OrderBy(RowOrder).ToArray();
+        var order = originalOrder.ToList();
         var hidden = (_preferences.HiddenRows ?? []).ToHashSet(StringComparer.Ordinal);
         if (_scope.Source == CinemaSource.Fileway)
         {
@@ -300,15 +305,41 @@ public sealed partial class CinemaWindow
             Display();
             options.Children.Add(rows);
         }
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = "显示设置", Content = new ScrollViewer { Content = options, MaxHeight = Math.Clamp(Root.ActualHeight - 220, 220, 540) }, CloseButtonText = "完成" };
-        try { await dialog.ShowAsync(); }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = "显示设置",
+            Content = new ScrollViewer { Content = options, MaxHeight = Math.Clamp(Root.ActualHeight - 220, 220, 540) },
+            PrimaryButtonText = "保存", CloseButtonText = "取消",
+        };
+        try
+        {
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || _closed) return;
+            if (featured.IsChecked == true) hidden.Remove("hero"); else hidden.Add("hero");
+            var edited = initial with
+            {
+                Rotate = rotate.IsChecked == true, Numbers = numbers.IsChecked == true,
+                PosterWidth = (int)width.Value, ShowRatings = ratings.IsChecked == true,
+                HiddenRows = hidden.SetEquals(initial.HiddenRows ?? []) ? initial.HiddenRows : hidden.ToArray(),
+                HomeOrder = order.SequenceEqual(originalOrder) ? initial.HomeOrder : order.ToArray(),
+            };
+            _savingDisplay = true;
+            if (!UiPreferences.SaveCinemaDisplay(_preferencesKey, initial, edited, out var saved) || saved is null)
+            {
+                Warn("显示设置未保存，已保留上次设置。请检查本机设置后重试。");
+                return;
+            }
+            // Reconcile the actual saved display values, not stale defaults from a failed
+            // startup read. A display edit must never switch the active library or window.
+            _preferences = saved with { Green = _preferences.Green, Bounds = _preferences.Bounds, Maximized = _preferences.Maximized };
+        }
         catch (System.Runtime.InteropServices.COMException) { return; }
+        finally
+        {
+            _savingDisplay = false;
+            _previewPosterWidth = null;
+            if (!_closed) foreach (var measure in _measure) measure(ContentWidth);
+        }
         if (_closed) return;
-        if (featured.IsChecked == true) hidden.Remove("hero"); else hidden.Add("hero");
-        _preferences = _preferences with { Rotate = rotate.IsChecked == true, Numbers = numbers.IsChecked == true,
-            HiddenRows = hidden.ToArray(), HomeOrder = order.ToArray(), ShowRatings = ratings.IsChecked == true };
-        UiPreferences.SetCinemaNumbers(_preferencesKey, _preferences.Numbers);
-        UiPreferences.WriteCinema(_preferencesKey, _preferences);
         _page = _page with { Offset = Scroll.VerticalOffset };
         await RenderAsync();
     }

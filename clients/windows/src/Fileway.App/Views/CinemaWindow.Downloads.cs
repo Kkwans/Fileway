@@ -10,6 +10,7 @@ namespace Fileway.App.Views;
 public sealed partial class CinemaWindow
 {
     private readonly List<OfflineCopy> _copies = [];
+    private bool _indexUnreadable;
     private CancellationTokenSource? _download;
     private bool _choosingDownload;
     private string _transferStatus = "";
@@ -155,9 +156,18 @@ public sealed partial class CinemaWindow
                 completed++;
                 if (_closed) return;
                 var file = new FileInfo(paths[i]);
-                _copies.RemoveAll(x => string.Equals(x.Path, paths[index], StringComparison.OrdinalIgnoreCase));
-                _copies.Insert(0, new OfflineCopy(work, title, season, paths[i], file.Length, file.LastWriteTimeUtc.Ticks));
-                UiPreferences.SaveOfflineCopies(_preferencesKey, _copies);
+                var copy = new OfflineCopy(work, title, season, paths[i], file.Length, file.LastWriteTimeUtc.Ticks);
+                if (!UiPreferences.TryRecordOfflineCopy(_preferencesKey, copy, out var recorded))
+                {
+                    // The file was published. Never describe it as missing, silently claim an
+                    // indexed copy, or use a later download to replay this failed update.
+                    _transferStatus = $"已保存 {completed} / {versions.Length} 项 · 下载记录未保存";
+                    _transferDetail = "请从所选目录打开已保存的原画。为避免记录遗漏，未继续下载后续文件。";
+                    return;
+                }
+                _copies.Clear();
+                _copies.AddRange(recorded);
+                _indexUnreadable = false;
             }
             _transferStatus = $"已完成 {completed} 项";
             _transferDetail = "原画已保存到本机。";
@@ -198,7 +208,17 @@ public sealed partial class CinemaWindow
             }
             Sections.Children.Add(header);
         }
-        if (_copies.Count == 0 && _download == null && _transferStatus.Length == 0)
+        if (_indexUnreadable)
+        {
+            ShowMessage("暂时无法读取下载记录", "本机文件不受影响。请检查本机设置后重试。", () =>
+            {
+                if (_closed || !CanDownload || _page.Row != DownloadsRow) return;
+                _indexUnreadable = !UiPreferences.TryGetOfflineCopies(_preferencesKey, out var copies);
+                if (!_indexUnreadable) { _copies.Clear(); _copies.AddRange(copies); }
+                _ = RenderAsync();
+            });
+        }
+        else if (_copies.Count == 0 && _download == null && _transferStatus.Length == 0)
             ShowMessage("暂无下载", "打开作品详情，选择版本或剧集后保存原画。");
         foreach (var group in _copies.GroupBy(x => (x.Work, x.Title, x.Season)))
         {

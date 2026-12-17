@@ -402,7 +402,7 @@ public sealed partial class CinemaWindow
         foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token));
         void Resize(double width)
         {
-            double pitch = landscape ? Math.Clamp(width / 4, 220, 345) : Math.Clamp(_preferences.PosterWidth, 150, 250);
+            double pitch = landscape ? Math.Clamp(width / 4, 220, 345) : Math.Clamp(_previewPosterWidth ?? _preferences.PosterWidth, 150, 250);
             int count = Math.Max(2, (int)Math.Round((width + strip.Spacing) / pitch, MidpointRounding.AwayFromZero));
             double itemWidth = (width + strip.Spacing) / count - strip.Spacing;
             foreach (var child in strip.Children.OfType<FrameworkElement>()) child.Width = itemWidth;
@@ -428,7 +428,7 @@ public sealed partial class CinemaWindow
         foreach (var card in result.Items) grid.Children.Add(Tile(card, false, token));
         void Arrange(double width)
         {
-            var columns = Math.Max(2, (int)((width + 16) / Math.Clamp(_preferences.PosterWidth, 150, 250)));
+            var columns = Math.Max(2, (int)((width + 16) / Math.Clamp(_previewPosterWidth ?? _preferences.PosterWidth, 150, 250)));
             if (columns == grid.ColumnDefinitions.Count) return;
             grid.ColumnDefinitions.Clear();
             grid.RowDefinitions.Clear();

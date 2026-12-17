@@ -58,7 +58,13 @@ internal sealed class CinemaEpisodePanel : Grid, IDisposable
         var dismiss = ActionButton("关闭选集");
         dismiss.Content = new LucideIcon { IconName = "x", Width = 18, Height = 18 };
         dismiss.Click += (_, _) => close();
-        _mode.Click += (_, _) => UiPreferences.SetCinemaNumbers(_key, !_numbers);
+        _mode.Click += (_, _) =>
+        {
+            if (_disposed) return;
+            var requested = !_numbers;
+            if (UiPreferences.SetCinemaNumbers(_key, requested)) OnModeChanged(_key, requested);
+            else _range.Text = "选集样式未保存，请稍后重试";
+        };
         _previous.Click += (_, _) => Render(_start - PageSize);
         _next.Click += (_, _) => Render(_start + PageSize);
         _range.TextTrimming = TextTrimming.CharacterEllipsis;

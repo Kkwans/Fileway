@@ -35,6 +35,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private readonly List<Action<double>> _measure = [];
     private readonly string _preferencesKey;
     private CinemaPreferences _preferences;
+    private int? _previewPosterWidth;
+    private bool _savingDisplay;
+    private bool? _changedSource;
     private WindowBounds? _bounds;
     private CinemaScope _scope;
     private CancellationTokenSource? _current;
@@ -52,7 +55,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _player = player;
         _preferencesKey = UiPreferences.CinemaKey(session.Account);
         _preferences = UiPreferences.ReadCinema(_preferencesKey);
-        if (session.Permissions.Download) _copies.AddRange(UiPreferences.OfflineCopies(_preferencesKey));
+        if (session.Permissions.Download)
+        {
+            _indexUnreadable = !UiPreferences.TryGetOfflineCopies(_preferencesKey, out var copies);
+            _copies.AddRange(copies);
+        }
         _scope = new(session.Account, session.Id, session.Permissions.Admin && _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
         InitializeComponent();
         Title = "栖卷影视";
@@ -147,7 +154,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     {
         if (_closed || key != _preferencesKey || _preferences.Numbers == numbers) return;
         _preferences = _preferences with { Numbers = numbers };
-        if (_page.Card != null)
+        if (_page.Card != null && !_savingDisplay)
         {
             _page = _page with { Offset = Scroll.VerticalOffset };
             _ = RenderAsync();
@@ -167,7 +174,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _current?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
-        UiPreferences.WriteCinema(_preferencesKey, _preferences);
+        // Persist placement only. The player or an open settings dialog may own newer values.
+        UiPreferences.RememberCinemaWindow(_preferencesKey, _bounds, _preferences.Maximized, _changedSource);
         _chrome.Dispose();
         _measure.Clear();
         GC.SuppressFinalize(this);
@@ -203,6 +211,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     {
         if (!_ready || _closed) return;
         _preferences = _preferences with { Green = _session.Permissions.Admin && Sources.SelectedIndex == 1 };
+        if (_session.Permissions.Admin) _changedSource = _preferences.Green;
         _scope = new(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
         Search.Text = "";

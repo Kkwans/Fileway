@@ -9,6 +9,7 @@
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\Fileway.App\UiPreferenceStore.cs" Link="Persistence\UiPreferenceStore.cs" />
     <Compile Include="..\..\src\Fileway.App\TransferCenterPresentationPolicy.cs" Link="Transfers\TransferCenterPresentationPolicy.cs" />
     <Compile Include="..\..\src\Fileway.App\RecentAccessListController.cs" Link="Recent\RecentAccessListController.cs" />
     <Compile Include="..\..\src\Fileway.App\FileTypePresentation.cs" Link="Presentation\FileTypePresentation.cs" />
