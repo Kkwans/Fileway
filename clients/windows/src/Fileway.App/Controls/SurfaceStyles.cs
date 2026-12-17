@@ -171,9 +171,8 @@ public static class SurfaceStyles
                     _hostPopup = popup;
                     _backdrop = PopupMaterials.NativeSurfaceBackdrop();
                     if (_backdrop is not null) _backdrop.StateChanged += NativeStateChanged;
-                    // FlyoutBase forwards the presenter's backdrop during opening. Apply
-                    // it to the actual Popup too, including after that opening step.
-                    if (menu is not null) menu.SystemBackdrop = _backdrop;
+                    // Bind once, to the actual Popup. A flyout presenter forwards its own
+                    // backdrop to the same host, which must not own a second controller.
                     popup.SystemBackdrop = _backdrop;
                 }
                 var brushKey = _backdrop is not { IsActive: true } ? "FwSurfaceRaisedBrush"
@@ -218,7 +217,6 @@ public static class SurfaceStyles
         {
             if (_backdrop is not null) _backdrop.StateChanged -= NativeStateChanged;
             if (_hostPopup is not null && ReferenceEquals(_hostPopup.SystemBackdrop, _backdrop)) _hostPopup.SystemBackdrop = null;
-            if (_element is MenuFlyoutPresenter menu && ReferenceEquals(menu.SystemBackdrop, _backdrop)) menu.SystemBackdrop = null;
             _hostPopup = null;
             _backdrop = null;
             _applied = null;
