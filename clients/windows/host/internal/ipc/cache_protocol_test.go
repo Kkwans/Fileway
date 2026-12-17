@@ -10,6 +10,11 @@ func TestManagedCacheControlPreservesCanonicalFieldsAndSessionAuthority(t *testi
 		name, op, session, parameters string
 		valid                         bool
 	}{
+		{"preview observation", "cache_gallery_inspect", "", `{"cacheOwner":"account","cacheItem":"image"}`, true},
+		{"remove by ticket", "cache_gallery_remove", "", `{"cacheOwner":"account","cacheItem":"ticket"}`, true},
+		{"read receipt", "cache_gallery_result", "", `{"cacheOwner":"account","cacheItem":"ticket"}`, true},
+		{"gallery cannot override pool", "cache_gallery_remove", "", `{"cacheRoot":"elsewhere","cacheOwner":"account","cacheItem":"ticket"}`, false},
+		{"gallery cannot supply session", "cache_gallery_remove", "session", `{"cacheOwner":"account","cacheItem":"ticket"}`, false},
 		{"managed configuration", "cache_configure", "", `{"cacheConfig":{"directory":"C:\\fixture\\cache","maxBytes":5000000000,"hours":720,"managed":true}}`, true},
 		{"owned media lease", "lease", "fixture-session", `{"wirePath":"/movie.mp4","cacheKey":"resource","cacheOwner":"account"}`, true},
 		{"playback task lease", "hls_lease", "fixture-session", `{"path":"fixture-task"}`, true},

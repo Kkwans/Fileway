@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"runtime"
 	"sync"
 	"time"
 
@@ -302,6 +303,14 @@ func (e *Engine) execute(c Command) (any, error) {
 		return b.CacheGalleryList(ctx, c.CacheOwner)
 	case "cache_gallery_read":
 		return b.CacheGalleryRead(ctx, c.CacheOwner, c.CacheItem)
+	case "cache_gallery_inspect", "cache_gallery_remove", "cache_gallery_result":
+		if runtime.GOOS != "windows" {
+			return nil, errors.New("unknown operation")
+		}
+		if c.Op == "cache_gallery_inspect" {
+			return b.InspectCacheImage(ctx, c.CacheOwner, c.CacheItem)
+		}
+		return b.CacheImageRemoval(ctx, c.CacheOwner, c.CacheItem, c.Op == "cache_gallery_result")
 	case "lease_stats":
 		return b.CacheLeaseStats(c.Session, c.URL)
 	case "upload_lease":
