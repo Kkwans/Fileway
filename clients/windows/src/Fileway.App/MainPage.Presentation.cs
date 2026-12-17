@@ -210,71 +210,7 @@ public sealed partial class MainPage
 
     private void PresentationSettings_Click(object sender, RoutedEventArgs args)
     {
-        var panel = new StackPanel { Spacing = 16, Width = 480, Margin = new Thickness(16) };
-        TextBlock Heading(string text) => new()
-        {
-            Text = text,
-            FontSize = 13,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        };
-        var toast = new Slider { Minimum = 2, Maximum = 30, StepFrequency = 1, Value = PresentationPreferences.ToastSeconds };
-        var controls = new Slider { Minimum = 2, Maximum = 30, StepFrequency = 1, Value = PresentationPreferences.ControlsHideSeconds };
-        StackPanel SliderField(string label, Slider slider)
-        {
-            var caption = (Style)Application.Current.Resources["FwCaptionTextStyle"];
-            var value = new TextBlock
-            {
-                Text = $"{(int)slider.Value} 秒",
-                Style = caption,
-                HorizontalAlignment = HorizontalAlignment.Right,
-            };
-            slider.ValueChanged += (_, args) => value.Text = $"{(int)args.NewValue} 秒";
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, label);
-            var header = new Grid();
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.Children.Add(new TextBlock { Text = label, Style = caption });
-            Grid.SetColumn(value, 1); header.Children.Add(value);
-            var field = new StackPanel { Spacing = 4 };
-            field.Children.Add(header); field.Children.Add(slider);
-            return field;
-        }
-        var remember = new ToggleSwitch { Header = "再次打开视频", OnContent = "保留上次窗口大小", OffContent = "按视频比例自动调整", IsOn = PresentationPreferences.RememberPlayerSize };
-        var material = new Controls.ChoiceBox { Header = "侧栏与顶栏背景", HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var label in new[] { "中性底色", "实时模糊", "壁纸取色" }) material.Items.Add(label);
-        material.SelectedIndex = PresentationPreferences.ShellMaterial;
-        var tone = new Controls.ChoiceBox { Header = "中性底色配色", HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var label in new[] { "雾灰", "暖灰", "冷灰", "自定义取色" }) tone.Items.Add(label);
-        tone.SelectedIndex = PresentationPreferences.ShellTone; tone.IsEnabled = material.SelectedIndex == 0;
-        var color = new ColorPicker { Color = PresentationPreferences.ShellTint, IsAlphaEnabled = false, IsHexInputVisible = true, IsMoreButtonVisible = false, IsColorSliderVisible = true, Width = 228, Visibility = material.SelectedIndex == 0 && tone.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed };
-        color.ColorChanged += (_, args) => Save(() => PresentationPreferences.ShellTint = args.NewColor);
-        material.SelectionChanged += (_, _) => { tone.IsEnabled = material.SelectedIndex == 0; color.Visibility = material.SelectedIndex == 0 && tone.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed; Save(() => PresentationPreferences.ShellMaterial = material.SelectedIndex); };
-        tone.SelectionChanged += (_, _) => { color.Visibility = material.SelectedIndex == 0 && tone.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed; Save(() => PresentationPreferences.ShellTone = tone.SelectedIndex); };
-        remember.Toggled += (_, _) => Save(() => PresentationPreferences.RememberPlayerSize = remember.IsOn);
-        toast.ValueChanged += (_, _) => Save(() => PresentationPreferences.ToastSeconds = (int)toast.Value);
-        controls.ValueChanged += (_, _) => Save(() => PresentationPreferences.ControlsHideSeconds = (int)controls.Value);
-        var playback = new StackPanel { Spacing = 12 };
-        playback.Children.Add(Heading("提示与播放"));
-        playback.Children.Add(SliderField("提示自动消失", toast));
-        playback.Children.Add(SliderField("播放控件自动隐藏", controls));
-        playback.Children.Add(remember);
-        var appearance = new StackPanel { Spacing = 12 };
-        appearance.Children.Add(Heading("界面背景"));
-        appearance.Children.Add(material);
-        appearance.Children.Add(tone);
-        appearance.Children.Add(color);
-        var columns = new Grid { ColumnSpacing = 24 };
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        columns.Children.Add(playback);
-        Grid.SetColumn(appearance, 1);
-        columns.Children.Add(appearance);
-        panel.Children.Add(columns);
-        panel.Children.Add(new TextBlock { Text = "自定义取色会自动生成可读的浅色与深色底色。", FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.7 });
-        panel.Children.Add(new TextBlock { Text = "修改会立即保存。", FontSize = 12, Opacity = 0.7 });
-        var dialog = new ContentDialog { Title = "交互与外观", CloseButtonText = "完成", Content = new ScrollViewer { Content = panel, MaxHeight = Controls.DialogOrdering.ContentMaxHeight(this, 520), HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
-        Fileway.App.Controls.DialogOrdering.FocusCloseButton(dialog);
-        _ = ShowBrowserDialogAsync(dialog);
-        void Save(Action action) { try { action(); } catch (Exception) { SetNotice("偏好未保存", "请检查当前用户的设置权限。", InfoBarSeverity.Warning); } }
+        Settings_Click(sender, args);
+        SettingsPane.ShowAppearance();
     }
 }

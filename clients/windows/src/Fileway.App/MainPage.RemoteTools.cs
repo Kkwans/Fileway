@@ -166,11 +166,20 @@ public sealed partial class MainPage
         if (_currentPane == MainPane.Tasks && submittedTask is { } task) NasTasksPane.SelectSubmittedTask(task);
     }
 
+    private bool FocusSettingsSearch() =>
+        _currentPane == MainPane.Settings && !_disposed && !_connecting &&
+        _browserDialog is null && _storageDialog is null && SettingsPane.FocusSearch();
+
     private void AddSearchAccelerator(UIElement owner)
     {
         var accelerator = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
         accelerator.Invoked += async (_, args) =>
         {
+            if (_currentPane == MainPane.Settings)
+            {
+                args.Handled = FocusSettingsSearch();
+                return;
+            }
             if (!CanShowRemoteTools) return;
             if (_currentPane == MainPane.Browser)
             {

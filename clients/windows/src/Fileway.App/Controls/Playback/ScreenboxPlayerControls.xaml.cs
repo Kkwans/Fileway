@@ -480,7 +480,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         Chrome.IsHitTestVisible = false;
         ControlsVisibilityChanged?.Invoke(this, EventArgs.Empty);
         var animations = true;
-        try { animations = _uiSettings.AnimationsEnabled; } catch (System.Runtime.InteropServices.COMException) { animations = false; }
+        try { animations = !PresentationPreferences.ReduceMotion && _uiSettings.AnimationsEnabled; } catch (System.Runtime.InteropServices.COMException) { animations = false; }
         if (!animations) { Chrome.Opacity = 0; return; }
         _fade = new Storyboard();
         var animation = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(280), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };

@@ -16,6 +16,7 @@ public sealed partial class MainPage
     private void UpdateServerSettingsContext()
     {
         var session = !_disposed && !_connecting ? _session : null;
+        if (_currentPane == MainPane.Settings) UpdateSettingsAvailability();
         bool admin = session?.Permissions.Admin == true;
         bool share = session?.Permissions is { Share: true, Download: true };
         SettingsPane?.SetServerManagement(admin && _files is IServerSettingsService,

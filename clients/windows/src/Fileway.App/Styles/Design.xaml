@@ -9,6 +9,7 @@
       <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF8B9DB4" />
       <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FF1B1D21"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#301D3651"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#18FFFFFF"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#354356" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#40516A" />
@@ -78,6 +79,7 @@
       <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF627890" />
       <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FFFFFFFF"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#6ADAEAFF"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#10000000"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#E7EDF5" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#DCE5F1" />
@@ -145,6 +147,7 @@
     </ResourceDictionary>
     <ResourceDictionary x:Key="HighContrast">
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="Transparent"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SystemColorHighlightColorBrush" />
       <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SystemColorHighlightColorBrush" />

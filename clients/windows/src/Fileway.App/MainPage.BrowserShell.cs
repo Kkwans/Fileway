@@ -85,7 +85,7 @@ public sealed partial class MainPage
     private void UpdateSidebarLayout()
     {
         if (SidebarColumn is null || Sidebar is null) return;
-        if (ConnectionPanel is { Visibility: Visibility.Visible })
+        if (_currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible })
         {
             SidebarColumn.Width = new GridLength(0);
             Sidebar.Visibility = Visibility.Collapsed;
@@ -131,7 +131,7 @@ public sealed partial class MainPage
 
     private void Pane_Click(object sender, RoutedEventArgs args)
     {
-        if (_disposed || ConnectionPanel is { Visibility: Visibility.Visible }) return;
+        if (_disposed || _currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible }) return;
         if (_sidebarOverlay) _sidebarOpen = !_sidebarOpen;
         else
         {

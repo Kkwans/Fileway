@@ -1,13 +1,17 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Fileway.App;
 
 public sealed partial class MainPage
 {
+    private MainPane _settingsReturn = MainPane.Connection;
+    private Guid? _settingsSession;
+    private WeakReference<Control>? _settingsFocus;
+
     private void InitializeSettings()
     {
         SettingsPane.CloseRequested += (_, _) => ReturnFromSettings();
-        SettingsPane.AppearanceRequested += (_, _) => PresentationSettings_Click(this, new RoutedEventArgs());
         SettingsPane.OpenWithRequested += (_, _) => OpenWithSettings_Click(this, new RoutedEventArgs());
         SettingsPane.StorageRequested += (_, _) => StorageSettings_Click(this, new RoutedEventArgs());
         SettingsPane.CacheGalleryRequested += (_, _) => CacheGallery_Click(this, new RoutedEventArgs());
@@ -39,16 +43,58 @@ public sealed partial class MainPage
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
         if (_disposed || _connecting) return;
+        if (_currentPane is not (MainPane.Settings or MainPane.ServerUsers))
+        {
+            _settingsReturn = _currentPane;
+            _settingsSession = _session?.Id;
+            _settingsFocus = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) is Control target ? new(target) : null;
+        }
         CloseSidebarOverlay();
         var app = (App)Application.Current;
         SettingsPane.Initialize(_applicationTheme, app.CloseToTray, app.PopupMaterial);
         ShowPane(MainPane.Settings);
     }
 
+    private void UpdateSettingsAvailability()
+    {
+        var back = SettingsReturnTarget() switch
+        {
+            MainPane.Connection => "返回连接页", MainPane.Search => "返回搜索", MainPane.Recent => "返回最近访问",
+            MainPane.Tasks => "返回文件任务", MainPane.Trash => "返回回收站", MainPane.Transfers => "返回传输中心",
+            MainPane.Storage => "返回存储工具", MainPane.LocalServer => "返回本地服务端",
+            MainPane.Collections => "返回收藏与标签", _ => "返回文件",
+        };
+        var session = !_disposed && !_connecting ? _session : null;
+        SettingsPane.Context(session != null && _storageAnalysis != null && (_directory ?? _root) != null,
+            session?.Permissions.Download == true && _files is Fileway.Core.Contracts.ILocalCacheGalleryService, back);
+    }
+
+    private MainPane SettingsReturnTarget()
+    {
+        if (_settingsReturn == MainPane.LocalServer) return MainPane.LocalServer;
+        if (_session is null || _directory is null) return MainPane.Connection;
+        if (_settingsSession != _session.Id) return MainPane.Browser;
+        if (_settingsReturn == MainPane.Transfers && ActiveUploadContext is null && ActiveDownloadContext is null)
+            return MainPane.Browser;
+        return _settingsReturn;
+    }
+
     private void ReturnFromSettings()
     {
-        if (_disposed) return;
-        ShowPane(_session is null || _directory is null ? MainPane.Connection : MainPane.Browser);
+        if (_disposed || _connecting) return;
+        var target = SettingsReturnTarget();
+        if (target == MainPane.LocalServer) { LocalServer_Click(this, new RoutedEventArgs()); return; }
+        if (target == MainPane.Storage) { StorageTools_Click(this, new RoutedEventArgs()); return; }
+        if (target == MainPane.Search) { ServerSearch_Click(this, new RoutedEventArgs()); return; }
+        if (target == MainPane.Trash) { TrashPage_Click(this, new RoutedEventArgs()); return; }
+        if (target == MainPane.Tasks) { NasTasks_Click(this, new RoutedEventArgs()); return; }
+        if (target == MainPane.Recent) { RecentAccess_Click(this, new RoutedEventArgs()); return; }
+        if (target == MainPane.Transfers) { TransferCenter_Click(this, new RoutedEventArgs()); return; }
+        ShowPane(target);
+        if (target == _settingsReturn && _settingsSession == _session?.Id &&
+            _settingsFocus != null && _settingsFocus.TryGetTarget(out var focus) && focus.IsLoaded &&
+            focus.Focus(FocusState.Keyboard)) return;
+        if (target == MainPane.Connection) FocusConnectionForm();
         if (_currentPane == MainPane.Browser) ActiveFiles.Focus(FocusState.Keyboard);
     }
 }

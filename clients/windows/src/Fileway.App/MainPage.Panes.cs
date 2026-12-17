@@ -60,7 +60,7 @@ public sealed partial class MainPage
         if (pane != MainPane.Collections) CollectionsPanel?.SuspendView();
         if (pane != MainPane.LocalServer) LocalServerPane?.SuspendView();
 
-        if (pane == MainPane.Connection)
+        if (pane is MainPane.Connection or MainPane.Settings)
         {
             PaneButton.Visibility = Visibility.Collapsed;
             SidebarColumn.Width = new GridLength(0);
@@ -74,6 +74,7 @@ public sealed partial class MainPage
             UpdateSidebarLayout();
         }
 
+        if (pane == MainPane.Settings) UpdateSettingsAvailability();
         UpdateApplicationMenus();
         UpdateNetworkPane();
         UpdateThumbnailContext();

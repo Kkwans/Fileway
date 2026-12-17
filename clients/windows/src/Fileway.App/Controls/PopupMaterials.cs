@@ -15,6 +15,7 @@ internal static class PopupMaterials
     private static AccessibilitySettings? _accessibility;
     private static PopupMaterial _selection;
     private static bool _highContrast;
+    internal static string? FallbackReason { get; private set; }
 
     internal static PopupMaterial Effective { get; private set; } = PopupMaterial.Solid;
     internal static event Action? Changed;
@@ -43,8 +44,12 @@ internal static class PopupMaterials
         if (_settings is null || _accessibility is null) return;
         var highContrast = _accessibility.HighContrast;
         var energySaver = GetSystemPowerStatus(out var power) && power.SystemStatusFlag == 1;
-        var material = _settings.AdvancedEffectsEnabled && !highContrast && !energySaver ? _selection : PopupMaterial.Solid;
-        if (Effective == material && _highContrast == highContrast) return;
+        var reason = highContrast ? "高对比度模式已开启" :
+            energySaver ? "节电模式已开启" :
+            !_settings.AdvancedEffectsEnabled ? "Windows 透明效果未启用" : null;
+        var material = reason is null ? _selection : PopupMaterial.Solid;
+        if (Effective == material && _highContrast == highContrast && FallbackReason == reason) return;
+        FallbackReason = reason;
         Effective = material;
         _highContrast = highContrast;
         Changed?.Invoke();

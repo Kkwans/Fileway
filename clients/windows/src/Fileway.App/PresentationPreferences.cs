@@ -63,6 +63,30 @@ internal static class PresentationPreferences
     internal static int ControlsHideSeconds { get => ReadSeconds("ControlsHideSeconds"); set => WriteValue("ControlsHideSeconds", Math.Clamp(value, 2, 30)); }
     internal static int ToastSeconds { get => ReadSeconds("ToastSeconds"); set => WriteValue("ToastSeconds", Math.Clamp(value, 2, 30)); }
     internal static bool CodeSyntaxHighlighting { get => ReadCodeOption(nameof(CodeSyntaxHighlighting)); set => WriteValue(nameof(CodeSyntaxHighlighting), value ? 1 : 0); }
+    // Read lazily, not once per transition. Publish a new value only if it
+    // was persisted, so an unsuccessful save cannot silently change behavior.
+    private static bool? _reduceMotion;
+    internal static bool ReduceMotion
+    {
+        get
+        {
+            lock (IsolatedValuesGate)
+            {
+                if (_reduceMotion is bool value) return value;
+                try { _reduceMotion = ReadValue(nameof(ReduceMotion), 0) == 1; }
+                catch (Exception) { return true; }
+                return _reduceMotion.Value;
+            }
+        }
+        set
+        {
+            lock (IsolatedValuesGate)
+            {
+                WriteValue(nameof(ReduceMotion), value ? 1 : 0);
+                _reduceMotion = value;
+            }
+        }
+    }
     internal static bool CodeLineNumbers { get => ReadCodeOption(nameof(CodeLineNumbers)); set => WriteValue(nameof(CodeLineNumbers), value ? 1 : 0); }
     private static bool ReadCodeOption(string name)
     {
