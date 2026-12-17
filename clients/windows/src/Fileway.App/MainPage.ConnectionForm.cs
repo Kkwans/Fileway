@@ -73,39 +73,8 @@ public sealed partial class MainPage
         _connectionDraftDialog = true;
         try
         {
-            const int inlineLimit = 8;
-            var panel = new StackPanel { Spacing = 10, MaxWidth = 440 };
-            panel.Children.Add(new TextBlock
-            {
-                Text = "当前连接和已填写的信息均已保留。请返回文档处理草稿、核对保存结果或完成当前操作，再重试切换。",
-                TextWrapping = TextWrapping.Wrap,
-            });
-            foreach (var (name, reason) in drafts.Take(inlineLimit))
-            {
-                var row = new StackPanel { Spacing = 2 };
-                row.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-                row.Children.Add(new TextBlock
-                {
-                    Text = reason, TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle"),
-                });
-                panel.Children.Add(row);
-            }
-            if (drafts.Length > inlineLimit)
-                panel.Children.Add(new TextBlock
-                {
-                    Text = $"另有 {drafts.Length - inlineLimit} 个文档需要处理。",
-                    TextWrapping = TextWrapping.Wrap,
-                });
-            var dialog = new ContentDialog
-            {
-                Title = "暂不能切换连接", CloseButtonText = "返回连接",
-                Content = new ScrollViewer
-                {
-                    Content = panel, MaxHeight = DialogOrdering.ContentMaxHeight(this, 430),
-                    HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                },
-            };
-            DialogOrdering.FocusCloseButton(dialog);
+            var dialog = DraftProtectionDialog(drafts, "暂不能切换连接", "返回连接",
+                "当前连接和已填写的信息均已保留。请返回文档处理草稿、核对保存结果或完成当前操作，再重试切换。");
             await ShowBrowserDialogAsync(dialog);
         }
         finally
@@ -113,6 +82,57 @@ public sealed partial class MainPage
             _connectionDraftDialog = false;
             FocusConnectionField(ConnectButton);
         }
+    }
+
+    internal async Task ShowExitDraftProtectionAsync((string Name, string Reason)[] drafts)
+    {
+        if (_disposed) return;
+        if (_browserDialog is not null || _storageDialog is not null || CollectionsPanel.HasOpenDialog)
+        {
+            SetNotice("暂不能退出栖卷", "文档未关闭。请先关闭当前弹窗，处理草稿或核对保存结果后再退出。", InfoBarSeverity.Informational);
+            return;
+        }
+        await ShowBrowserDialogAsync(DraftProtectionDialog(drafts, "暂不能退出栖卷", "返回栖卷",
+            "文档仍然打开，栖卷没有退出。请先处理草稿、核对保存结果或完成当前操作，再退出。"));
+    }
+
+    private ContentDialog DraftProtectionDialog((string Name, string Reason)[] drafts, string title, string close,
+        string introduction)
+    {
+        const int inlineLimit = 8;
+        var panel = new StackPanel { Spacing = 10, MaxWidth = 440 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = introduction,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        foreach (var (name, reason) in drafts.Take(inlineLimit))
+        {
+            var row = new StackPanel { Spacing = 2 };
+            row.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            row.Children.Add(new TextBlock
+            {
+                Text = reason, TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle"),
+            });
+            panel.Children.Add(row);
+        }
+        if (drafts.Length > inlineLimit)
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"另有 {drafts.Length - inlineLimit} 个文档需要处理。",
+                TextWrapping = TextWrapping.Wrap,
+            });
+        var dialog = new ContentDialog
+        {
+            Title = title, CloseButtonText = close,
+            Content = new ScrollViewer
+            {
+                Content = panel, MaxHeight = DialogOrdering.ContentMaxHeight(this, 430),
+                HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+        };
+        DialogOrdering.FocusCloseButton(dialog);
+        return dialog;
     }
 
     private ConnectionAction PrimaryConnectionAction()

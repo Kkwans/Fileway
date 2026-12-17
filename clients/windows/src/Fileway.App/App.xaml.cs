@@ -254,7 +254,24 @@ public partial class App : Application, IAsyncDisposable
 
     private async Task CompleteCloseAsync()
     {
-        try { await DisposeAsync().ConfigureAwait(true); }
+        try
+        {
+            if (_window is { } owner && owner.AdmitExplicitExit() is { Length: > 0 } drafts)
+            {
+                try
+                {
+                    // A tray Exit may arrive while the owner is hidden. Only
+                    // restore it for the requested draft-protection explanation.
+                    if (!owner.AppWindow.IsVisible ||
+                        owner.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+                        ShowMainWindow();
+                    await owner.ShowExitDraftProtectionAsync(drafts);
+                }
+                finally { _closeRequested = false; }
+                return;
+            }
+            await DisposeAsync().ConfigureAwait(true);
+        }
         catch (Exception error)
         {
             RecordStartupFailure(error);

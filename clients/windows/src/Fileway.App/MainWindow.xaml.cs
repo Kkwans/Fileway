@@ -98,6 +98,9 @@ public sealed partial class MainWindow : Window, IDisposable
     public void ShowStorageWarning(string message) => ((MainPage)RootFrame.Content).ShowStorageWarning(message);
     public void RequestShutdown() => ((MainPage)RootFrame.Content).BeginShutdown();
     internal Task ClosePdfViewersAsync() => ((MainPage)RootFrame.Content).ClosePdfViewersAsync();
+    internal (string Name, string Reason)[] AdmitExplicitExit() => ((MainPage)RootFrame.Content).AdmitExplicitExit();
+    internal Task ShowExitDraftProtectionAsync((string Name, string Reason)[] drafts) =>
+        ((MainPage)RootFrame.Content).ShowExitDraftProtectionAsync(drafts);
     public void CompleteShutdown() => ((MainPage)RootFrame.Content).Shutdown();
     public void PrepareForClose()
     {

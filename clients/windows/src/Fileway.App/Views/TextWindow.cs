@@ -101,6 +101,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private bool _showRendered = true;
     private bool _showTable = true;
     private bool _closed;
+    private bool _applicationExiting;
     private bool _started;
     private ElementTheme _theme = ElementTheme.Default;
     private readonly InfoBar _toast = new()
@@ -501,6 +502,14 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
+    internal void PrepareApplicationExit()
+    {
+        if (_closed) return;
+        _applicationExiting = true;
+        _text.IsReadOnly = true;
+        UpdateCommands();
+    }
+
     internal (string Name, string Reason)? ConnectionProtection()
     {
         if (_closed) return null;
@@ -700,7 +709,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _verifyButton.IsEnabled = ready;
         _copyButton.IsEnabled = ready;
         _editButton.Visibility = !_editing ? Visibility.Visible : Visibility.Collapsed;
-        _editButton.IsEnabled = ready && _expectation is not null;
+        _editButton.IsEnabled = ready && !_applicationExiting && _expectation is not null;
         _saveButton.Visibility = _editing ? Visibility.Visible : Visibility.Collapsed;
         _saveButton.IsEnabled = ready && _dirty && _expectation is not null;
         if (_isMarkdown)
@@ -731,7 +740,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
 
     private void EnterEditMode()
     {
-        if (!_loaded || _editing || _closed || _saving || _confirmingClose) return;
+        if (!_loaded || _editing || _closed || _applicationExiting || _saving || _confirmingClose) return;
         if (_expectation is null)
         {
             ShowBanner("此文件暂不可编辑（服务器状态未取得或读取期间已变化），请重新打开。", error: true);
@@ -1170,7 +1179,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 _text.Text = _visualDraft;
                 _dirty = IsEdited(_visualDraft);
                 _textFrame.Visibility = Visibility.Visible;
-                _text.IsReadOnly = _saving || _confirmingClose || _switchingMarkdown;
+                _text.IsReadOnly = _applicationExiting || _saving || _confirmingClose || _switchingMarkdown;
                 ShowBanner("图形编辑已停止，已在源码中保留最近同步的草稿。", error: true);
             }
             else ApplyViewMode();
@@ -1205,6 +1214,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
 
     private void RestoreEditingInput()
     {
+        if (_applicationExiting) return;
         if (!_editing) return;
         if (_visualEditing && _markdownEditor is { } editor)
         {

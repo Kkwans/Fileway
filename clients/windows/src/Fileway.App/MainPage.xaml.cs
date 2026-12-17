@@ -255,6 +255,19 @@ public sealed partial class MainPage : Page, IDisposable
         await Task.WhenAll(windows.Select(window => window.DisposeAsync().AsTask()));
     }
 
+    private bool _retiringTextViewers;
+
+    internal (string Name, string Reason)[] AdmitExplicitExit()
+    {
+        var drafts = ConnectionDrafts();
+        if (drafts.Length > 0) return drafts;
+        // The preflight and admission are synchronous on the UI dispatcher.
+        // No reader can begin editing in the async drain before destruction.
+        _retiringTextViewers = true;
+        foreach (var window in _textWindows) window.PrepareApplicationExit();
+        return drafts;
+    }
+
     public void BeginShutdown()
     {
         if (_disposed) return;
@@ -1058,6 +1071,7 @@ public sealed partial class MainPage : Page, IDisposable
             else if (category is OpenWithCategory.Text or OpenWithCategory.Markdown)
             {
                 if (row.File.Size > TextWindow.MaximumTextBytes) { PreviewUnavailable("文本超过 4 MiB"); return; }
+                if (_retiringTextViewers) return;
                 if (_texts is not { } texts) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new TextWindow(texts, row.File.Resource); _textWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
