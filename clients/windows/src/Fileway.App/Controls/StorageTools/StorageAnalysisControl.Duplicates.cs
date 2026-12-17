@@ -272,8 +272,11 @@ public sealed partial class StorageAnalysisControl
             var result = await service.GetCleanupResultAsync(task, _token);
             await WaitForViewAsync();
             _token.ThrowIfCancellationRequested();
-            if (result is not null && result.ReportId != run.ReportId)
-                throw new FilewayException(new(ErrorCode.ProtocolMismatch, "服务器返回了其他报告的结果。"));
+            if (result is not null && !DuplicateCleanupReadback.Matches(run.ReportId, run.Report, run.Selections, result))
+            {
+                ShowCleanupRetry("无法读取清理结果", "服务器返回的记录与已确认的清理选择不一致。可重试读取，不会再次提交清理。");
+                return;
+            }
             if (result is null && terminal.Status == ServerTaskStatus.Completed)
             {
                 ShowCleanupRetry("清理任务已结束", "逐文件结果暂未发布，可以重试读取。");
@@ -305,9 +308,8 @@ public sealed partial class StorageAnalysisControl
         ClearDuplicateResults();
         _duplicateStart.Style = SurfaceGeometry.Style("FwPrimaryButtonStyle");
         var serverGroups = result?.Groups.ToLookup(group => group.Sha256, StringComparer.Ordinal);
-        var selections = result?.Groups.Select(group => new DuplicateCleanupSelection(group.Sha256, group.KeepPath)).ToList() ?? [];
-        if (_cleanupSubmissionConfirmed)
-            selections.AddRange(run.Selections.Where(selection => serverGroups?.Contains(selection.Sha256) != true));
+        var selections = run.Selections.Where(selection =>
+            _cleanupSubmissionConfirmed || serverGroups?.Contains(selection.Sha256) == true).ToArray();
         var body = new StackPanel { Spacing = 10 };
         var title = Section(TaskStateLabel("清理", terminal));
         body.Children.Add(title);
@@ -317,7 +319,7 @@ public sealed partial class StorageAnalysisControl
         {
             var outcomes = serverGroups?[selection.Sha256].FirstOrDefault().Files ?? [];
             var paths = scanGroups[selection.Sha256].SelectMany(group => group.Files).Select(file => file.Path)
-                .Concat(outcomes.Select(file => file.Path)).Where(path => path != selection.KeepPath).Distinct(StringComparer.Ordinal);
+                .Where(path => path != selection.KeepPath).Distinct(StringComparer.Ordinal);
             var card = new StackPanel { Spacing = 4 };
             card.Children.Add(ReportRow(selection.KeepPath, "file", "保留项"));
             foreach (var path in paths)
@@ -332,7 +334,12 @@ public sealed partial class StorageAnalysisControl
                     default: unprocessed++; status = "未取得处理结果"; break;
                 }
                 var row = ReportRow(path, "file", status);
-                row.Hint = outcome?.Reason ?? "";
+                row.Hint = outcome?.Status switch
+                {
+                    "skipped" => "服务器跳过了此项。",
+                    "failed" => "请核对原路径与回收站记录。",
+                    _ => "",
+                };
                 card.Children.Add(row);
             }
             body.Children.Add(ReportCard(card));
@@ -341,7 +348,7 @@ public sealed partial class StorageAnalysisControl
         if (skipped > 0) counts.Add($"{skipped:N0} 个跳过");
         if (failed > 0) counts.Add($"{failed:N0} 个未完成");
         if (unprocessed > 0) counts.Add($"{unprocessed:N0} 个无结果");
-        body.Children.Insert(1, ReportCaption(selections.Count == 0 ? "服务器未发布逐文件结果。" : string.Join(" · ", counts)));
+        body.Children.Insert(1, ReportCaption(selections.Length == 0 ? "服务器未发布逐文件结果。" : string.Join(" · ", counts)));
         if (terminal.Error is { } error) body.Children.Insert(2, ReportCaption(error.Message));
         var host = new ContentControl { Content = body, HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
         AutomationProperties.SetName(host, "重复文件清理结果");

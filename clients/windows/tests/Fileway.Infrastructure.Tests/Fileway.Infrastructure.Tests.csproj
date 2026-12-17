@@ -19,6 +19,7 @@
     <Compile Include="..\..\src\Fileway.App\NasTaskPresentationPolicy.cs" Link="Presentation\NasTaskPresentationPolicy.cs" />
     <Compile Include="..\..\src\Fileway.App\BrowserFolderHistory.cs" Link="Presentation\BrowserFolderHistory.cs" />
     <Compile Include="..\..\src\Fileway.App\TrashListController.cs" Link="Trash\TrashListController.cs" />
+    <Compile Include="..\..\src\Fileway.App\Controls\StorageTools\DuplicateCleanupReadback.cs" Link="Storage\DuplicateCleanupReadback.cs" />
     <Compile Include="..\..\src\Fileway.App\RemoteClipboardState.cs" Link="Clipboard\RemoteClipboardState.cs" />
     <Compile Include="..\..\src\Fileway.App\FileChecksumController.cs" Link="Files\FileChecksumController.cs" />
     <Compile Include="..\Fileway.HostTestHarness\PidReceipt.cs" Link="Ipc\PidReceipt.cs" />
