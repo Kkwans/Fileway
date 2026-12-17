@@ -38,6 +38,7 @@ $script:debuggerAttachPhase = 0
 $script:responsivenessTimingsRecorded = $false
 $script:shutdownWindows = @{ main = [IntPtr]::Zero; player = [IntPtr]::Zero; hud = [IntPtr]::Zero }
 $script:hosts = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+$script:seenSettingsWindows = [System.Collections.Generic.HashSet[IntPtr]]::new()
 $script:stage = 'output-validation'
 $script:completed = [System.Collections.Generic.List[string]]::new()
 $script:commands = [System.Collections.Generic.List[object]]::new()
@@ -2163,6 +2164,7 @@ try {
             $null = Wait-Condition { -not [Fileway.PlayerSmoke.Native]::IsWindow($menu) } 'more_menu_not_closed'
         }
         $settings = Wait-Condition { $window = Get-Surface 'settings'; if ($window -ne [IntPtr]::Zero) { $window } } 'settings_window_not_opened'
+        $null = $script:seenSettingsWindows.Add($settings)
         $null = Wait-Control $settings '^播放速度$' 'Slider'
         if ([Fileway.PlayerSmoke.Native]::GetForegroundWindow() -ne $settings) { Stop-Smoke 'settings_not_foreground' }
         # Nonactivating screen-DC capture preserves the live settings foreground
@@ -2172,7 +2174,8 @@ try {
         if (-not [Fileway.PlayerSmoke.Native]::IsWindow($settings) -or [Fileway.PlayerSmoke.Native]::GetForegroundWindow() -ne $settings) { Stop-Smoke 'settings_closed_during_capture' }
         $image.SavePng((Artifact-Path "settings-$iteration.png"))
         Send-Key $settings 'esc'
-        $null = Wait-Condition { -not [Fileway.PlayerSmoke.Native]::IsWindow($settings) } 'settings_window_not_closed'
+        # Speed and track panels may park their HWND while hidden; visible dismissal is the user-visible contract.
+        $null = Wait-Condition { -not [Fileway.PlayerSmoke.Native]::IsWindowVisible($settings) -and (Get-Surface 'settings') -eq [IntPtr]::Zero } 'settings_window_not_dismissed'
         Complete-Step "settings-cycle-$iteration"
     }
 
@@ -2222,6 +2225,8 @@ try {
     $hud = Get-Surface 'hud'
     Invoke-Control $hud '^关闭视频窗口$'
     $null = Wait-Condition { -not [Fileway.PlayerSmoke.Native]::IsWindow($player) -and -not [Fileway.PlayerSmoke.Native]::IsWindow($hud) -and (Get-Surface 'settings') -eq [IntPtr]::Zero } 'player_surfaces_not_closed' 15000
+    # A parked shell may outlive each menu, but may not survive its owning player.
+    $null = Wait-Condition { -not @($script:seenSettingsWindows | Where-Object { [Fileway.PlayerSmoke.Native]::IsWindow($_) -and [Fileway.PlayerSmoke.Native]::ProcessId($_) -eq $script:process.Id }).Count } 'parked_settings_window_not_released' 15000
     Complete-Step 'close'
     $null = Copy-SafeDiagnostics
     } else {
