@@ -36,7 +36,7 @@ internal sealed class MarkdownVisualEditor : IDisposable
     internal MarkdownVisualEditor()
     {
         AutomationProperties.SetAutomationId(View, "MarkdownVisualEditor");
-        AutomationProperties.SetName(View, "Markdown 阅读与编辑");
+        RefreshAccessibilityName();
     }
 
     internal async Task<bool> LoadAsync(string text, CancellationToken token)
@@ -49,9 +49,13 @@ internal sealed class MarkdownVisualEditor : IDisposable
         _loaded?.TrySetResult(false);
         var load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _loaded = load;
-        Send(new { kind = "load", id = ++_documentId, text });
+        RefreshAccessibilityName();
+        Send(new { kind = "load", id = ++_documentId, text, locale = Localization.IsEnglish ? "en-US" : "zh-CN" });
         return await load.Task.WaitAsync(TimeSpan.FromSeconds(12), token);
     }
+
+    private void RefreshAccessibilityName() => AutomationProperties.SetName(View,
+        Localization.IsEnglish ? "Markdown reading and editing" : "Markdown 阅读与编辑");
 
     internal async Task<string> SnapshotAsync(CancellationToken token)
     {
