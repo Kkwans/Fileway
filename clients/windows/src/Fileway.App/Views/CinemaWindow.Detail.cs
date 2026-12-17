@@ -23,10 +23,10 @@ public sealed partial class CinemaWindow
         var card = detail.Card;
         if (card.Ref.Scope != _scope) return;
 
-        var intro = BuildDetailIntro(card, token);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 2) };
         var playback = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actions.Children.Add(playback);
+        var intro = BuildDetailIntro(card, actions, token);
         AddRelationships(card, actions, token);
         intro.Children.Add(actions);
         Sections.Children.Add(intro);
@@ -58,7 +58,7 @@ public sealed partial class CinemaWindow
             BuildDetailCredits(detail.Credits, token);
     }
 
-    private StackPanel BuildDetailIntro(CinemaCard card, CancellationToken token)
+    private StackPanel BuildDetailIntro(CinemaCard card, StackPanel actions, CancellationToken token)
     {
         _ = SetDetailBackdropAsync(card, token);
         var intro = new StackPanel { Spacing = 8, Margin = new Thickness(0, 34, 0, 5), HorizontalAlignment = HorizontalAlignment.Left };
@@ -93,10 +93,11 @@ public sealed partial class CinemaWindow
         }
         if (!string.IsNullOrWhiteSpace(card.Overview))
         {
-            synopsis = Label(card.Overview.Trim(), 15, lines: 3);
+            var overview = card.Overview.Trim();
+            synopsis = Label(overview, 15, lines: 3);
             if (!_access.HighContrast) synopsis.Foreground = HeroSynopsisBrush;
-            Hint(synopsis, card.Overview);
             intro.Children.Add(synopsis);
+            AddSynopsisReader(actions, synopsis, card.Title, overview, token);
         }
 
         void Size(double width)
@@ -115,6 +116,89 @@ public sealed partial class CinemaWindow
         Size(ContentWidth);
         _measure.Add(Size);
         return intro;
+    }
+
+    private void AddSynopsisReader(StackPanel actions, TextBlock synopsis, string title, string overview, CancellationToken token)
+    {
+        var english = Localization.IsEnglish;
+        var label = english ? "Read full synopsis" : "阅读完整简介";
+        bool reading = false;
+        var button = new Button
+        {
+            Content = label, Style = SurfaceGeometry.Style("FwTextIconButtonStyle"),
+            Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center, Height = double.NaN,
+            Padding = new Thickness(10, 5, 10, 5),
+        };
+        AutomationProperties.SetAutomationId(button, "CinemaReadSynopsis");
+        AutomationProperties.SetName(button, label);
+        actions.Children.Add(button);
+
+        void UpdateVisibility()
+        {
+            // Do not drop a focused command on resize, nor its dialog's return target.
+            button.Visibility = synopsis.IsTextTrimmed || reading || button.FocusState != FocusState.Unfocused
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+        synopsis.IsTextTrimmedChanged += (_, _) => UpdateVisibility();
+        button.LostFocus += (_, _) => UpdateVisibility();
+        button.Click += async (_, _) =>
+        {
+            if (reading || _closed || token.IsCancellationRequested || button.XamlRoot is null) return;
+            reading = true;
+            var restore = button.FocusState == FocusState.Pointer ? FocusState.Programmatic : FocusState.Keyboard;
+            try
+            {
+                await ShowSynopsisAsync(title, overview, english, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally
+            {
+                reading = false;
+                if (!_closed && !token.IsCancellationRequested && button.IsLoaded)
+                {
+                    button.Focus(restore);
+                    UpdateVisibility();
+                }
+            }
+        };
+    }
+
+    private async Task ShowSynopsisAsync(string title, string overview, bool english, CancellationToken token)
+    {
+        var heading = Label(title, 15, strong: true, lines: 0);
+        heading.TextTrimming = TextTrimming.None;
+        var text = Label(overview, 15, lines: 0);
+        text.TextTrimming = TextTrimming.None;
+        text.IsTextSelectionEnabled = true;
+        AutomationProperties.SetAutomationId(text, "CinemaSynopsisText");
+        var content = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 12, 2) };
+        content.Children.Add(heading);
+        content.Children.Add(text);
+        var scroll = new ScrollViewer
+        {
+            Content = content, IsTabStop = true, HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        AutomationProperties.SetAutomationId(scroll, "CinemaSynopsisScroll");
+        AutomationProperties.SetName(scroll, english ? "Synopsis text" : "简介正文");
+
+        void Size()
+        {
+            scroll.Width = Math.Clamp(Root.ActualWidth - 96, 180, 460);
+            scroll.MaxHeight = DialogOrdering.ContentMaxHeight(Root, 400, reserved: 220, minimum: 110);
+        }
+        void Resize(object sender, SizeChangedEventArgs args) => Size();
+        Size();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = english ? "Synopsis" : "剧情简介", RequestedTheme = ElementTheme.Dark,
+            Content = scroll, CloseButtonText = english ? "Close" : "关闭",
+        };
+        DialogOrdering.FocusCloseButton(dialog);
+        Root.SizeChanged += Resize;
+        try { await dialog.ShowAsync().AsTask(token); }
+        finally { Root.SizeChanged -= Resize; }
     }
 
     private async Task BuildSeasonSectionAsync(CinemaDetail detail, CinemaCard selection, StackPanel playback, CancellationToken token)
