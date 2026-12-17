@@ -128,6 +128,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         val prefetchBytes=AtomicLong()
         val cacheReadBytes=AtomicLong()
         val readCursor=AtomicLong()
+        @Volatile var pendingWrite: LongRange? = null
         // Only a sequential foreground read may move the writer ahead. A tail
         // probe or a late read from a pre-seek source is not a new playhead.
         val readEpoch = AtomicLong()
@@ -198,7 +199,15 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         fun base(upstream:DataSource.Factory)=CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory{key(reading,it.uri)}
         val upstream = if (version == null) reading.foreground else
-            PlaybackRangeSource(reading.foreground, minOf(limits.chunkBytes, 4L * 1024 * 1024))
+            PlaybackRangeSource(reading.foreground, minOf(limits.chunkBytes, 4L * 1024 * 1024)) { at ->
+                val window = reading.pendingWrite
+                when {
+                    window == null || at > window.last -> Long.MAX_VALUE
+                    at < window.first -> window.first - at
+                    else -> minOf(window.last - at + 1,
+                        limits.fragmentBytes - (at - window.first) % limits.fragmentBytes)
+                }
+            }
         val playback=base(upstream).setCacheWriteDataSinkFactory(null)
             .setCacheReadDataSourceFactory { pinnedFileSource(cache, reading) }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
@@ -509,7 +518,13 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 reading.activity = PrefetchActivity.READING
                 val writer=CacheWriter(reading.writing.createDataSource(),spec,buffer,null)
                 cancelWriter=writer::cancel
-                try{runInterruptible{writer.cache()}}finally{cancelWriter=null}
+                if (reading.version != null) reading.pendingWrite = position until position + count
+                try {
+                    runInterruptible { writer.cache() }
+                } finally {
+                    reading.pendingWrite = null
+                    cancelWriter = null
+                }
             }finally{evictor.endWrite(reading.cache)}
             return true
         }

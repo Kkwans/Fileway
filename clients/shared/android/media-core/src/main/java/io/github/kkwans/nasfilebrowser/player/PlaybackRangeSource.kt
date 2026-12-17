@@ -17,6 +17,7 @@ import java.io.IOException
 internal class PlaybackRangeSource(
     private val upstream: DataSource.Factory,
     private val maxBytes: Long,
+    private val untilNextSpan: (Long) -> Long,
 ) : DataSource.Factory {
     @Volatile private var canRange = true
 
@@ -45,7 +46,10 @@ internal class PlaybackRangeSource(
             }
 
             private fun openRange(spec: DataSpec, length: Long): Boolean {
-                val part = spec.subrange(consumed, length)
+                // A committed span can replace this foreground connection at any
+                // moment. Do not request several more fragments past that boundary.
+                val count = minOf(length, untilNextSpan(spec.position + consumed))
+                val part = spec.subrange(consumed, count)
                 http.open(part)
                 val header = http.responseHeaders.entries.firstOrNull {
                     it.key.equals("Content-Range", ignoreCase = true)
@@ -55,7 +59,7 @@ internal class PlaybackRangeSource(
                 val to = range.groupValues[2].toLongOrNull() ?: return false
                 val size = range.groupValues[3].toLongOrNull() ?: return false
                 if (http.responseCode != 206 || from != part.position || to < from ||
-                    to >= size || to - from >= length) throw IOException("Invalid video range")
+                    to >= size || to - from >= count) throw IOException("Invalid video range")
                 val requested = if (spec.length == C.LENGTH_UNSET.toLong()) Long.MAX_VALUE else spec.length
                 val actual = minOf(requested, size - spec.position)
                 if (consumed > 0 && total != actual) throw IOException("Video length changed")

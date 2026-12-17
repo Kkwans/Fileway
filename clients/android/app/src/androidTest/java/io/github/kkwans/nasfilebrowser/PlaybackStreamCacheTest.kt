@@ -340,6 +340,22 @@ class PlaybackStreamCacheTest {
         assertNull(released.error)
     }}
 
+    @Test fun foregroundBypassesStalledWriterOnlyUntilNextFragment() = runBlocking {
+        fixture { cache, server, position ->
+            val ready = AtomicBoolean(false)
+            val factory = source(cache, server.url, position, ready = ready::get, verifyRawVersion = true)
+            prime(factory, server.url).close()
+            server.blockBounded.set(true)
+            ready.set(true)
+            assertTrue(server.blocked.await(5, TimeUnit.SECONDS))
+            server.blockBounded.set(false)
+            val start = android.os.SystemClock.elapsedRealtime()
+            prime(factory, server.url, 1024).close()
+            assertEquals(16_383L, server.boundedEnds[1024L])
+            assertTrue("Foreground waited for writer", android.os.SystemClock.elapsedRealtime() - start < 2000)
+        }
+    }
+
     @Test fun blockedPrefetchDoesNotBlockForegroundOrCancellation()=runBlocking {fixture {cache,server,position->
         server.blockBounded.set(true)
         val factory=source(cache,server.url,position);prime(factory,server.url).close()
@@ -376,6 +392,7 @@ class PlaybackStreamCacheTest {
         val url="http://127.0.0.1:${listener.localPort}/owned.bin"
         val requests=AtomicInteger();val blockBounded=AtomicBoolean();val blocked=CountDownLatch(1)
         val boundedStarts=ConcurrentHashMap.newKeySet<Long>()
+        val boundedEnds = ConcurrentHashMap<Long, Long>()
         @Volatile var ignoreRange = false
         @Volatile var version: String? = null
         @Volatile var requestVersion: String? = null
@@ -412,7 +429,10 @@ class PlaybackStreamCacheTest {
                 // request using known content length. Stall only prefetch-size
                 // chunks, so this fixture models a stuck background request.
                 val bounded = value?.getOrNull(1)?.isNotEmpty() == true && end-start+1<=32*1024
-                if (bounded) boundedStarts += start
+                if (bounded) {
+                    boundedStarts += start
+                    boundedEnds[start] = end
+                }
                 if(blockBounded.get() && bounded){
                     socket.soTimeout=100
                     blocked.countDown()
