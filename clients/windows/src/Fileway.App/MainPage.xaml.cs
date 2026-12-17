@@ -868,9 +868,20 @@ public sealed partial class MainPage : Page, IDisposable
         if (_disposed) return;
         Localization.ApplyCurrentCulture();
         RefreshLanguageMenu();
+        var wasEnglish = _browserEnglish;
         _browserEnglish = Localization.IsEnglish;
+        if (wasEnglish != _browserEnglish)
+        {
+            foreach (var row in _rows) row.RefreshDisplayLanguage();
+            if (ActiveFiles.SelectedItems.Count == 1 && ActiveFiles.SelectedItem is FileRow selected)
+                DetailsKindText.Text = selected.Kind;
+        }
         string T(string key) => BrowserText(key);
         LocalizeApplicationMenus();
+        LocalizeSidebar();
+        // Keep the existing breadcrumb controls and any path edit in progress.
+        _rootBreadcrumb?.UpdateRootLabel(T("我的文件"));
+        AutomationProperties.SetName(FileGrid, T("文件网格"));
         CancelButton.Content = T("取消加载");
         StatusText.Text = _session is null ? T("尚未连接") :
             FileStatusText(_rows.Count, ActiveFiles.SelectedItems.Count, LoadingRing.IsActive);
@@ -1507,7 +1518,7 @@ public sealed record ConnectionChoice(SavedConnection Saved)
     public override string ToString() => "ConnectionChoice (profile redacted)";
 }
 
-public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = null)
+public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = null) : INotifyPropertyChanged
 {
     private readonly BrowserPreferences _presentation = preferences ?? new();
     internal static readonly HashSet<string> ImageExtensions = FileTypePresentation.ImageExtensions;
@@ -1529,7 +1540,26 @@ public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = n
     public string Glyph => File.IsDirectory ? "\uE8B7" : IsImage ? "\uEB9F" : IsVideo ? "\uE714" : "\uE8A5";
     public Microsoft.UI.Xaml.Media.Imaging.SvgImageSource Artwork => FileTypePresentation.Artwork(Name, File.IsDirectory, File.MediaType);
     public string IconName => FileTypePresentation.ResolveIconName(Name, File.IsDirectory, File.MediaType);
-    public string Kind => File.IsDirectory ? "文件夹" : IsImage ? "图片" : IsVideo ? "视频" : IsAudio ? "音频" : IsText ? "文本" : string.IsNullOrEmpty(Path.GetExtension(Name)) ? "文件" : Path.GetExtension(Name).TrimStart('.').ToUpperInvariant() + " 文件";
+    // Keep each row and its selection/scroll anchor intact. Only realized
+    // one-way bindings subscribe; no row subscribes to a static language event.
+    public event PropertyChangedEventHandler? PropertyChanged;
+    internal void RefreshDisplayLanguage() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+
+    public string Kind
+    {
+        get
+        {
+            var english = Localization.IsEnglish;
+            if (File.IsDirectory) return Localization.T("文件夹", english);
+            if (IsImage) return Localization.ImageKind(english);
+            if (IsVideo) return Localization.T("视频", english);
+            if (IsAudio) return Localization.T("音频", english);
+            if (IsText) return Localization.T("文本", english);
+            var extension = Path.GetExtension(Name);
+            return string.IsNullOrEmpty(extension) ? Localization.T("文件", english) :
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, Localization.T("{0} 文件", english), extension.TrimStart('.').ToUpperInvariant());
+        }
+    }
     public string Size => File.IsDirectory ? "—" : FormatSize(File.Size);
     public string MosaicTail => File.IsDirectory ? Kind : Size;
     public string Summary => File.IsDirectory ? Kind : $"{Kind} · {Size}";

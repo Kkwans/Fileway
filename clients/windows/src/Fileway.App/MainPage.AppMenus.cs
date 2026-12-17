@@ -259,7 +259,7 @@ public sealed partial class MainPage
         var connected = !_connecting && _session is not null;
 
         UpdateDynamicMenuLabels(selected.Length);
-        SidebarConnectionActionLabel.Text = _session is null ? "连接服务器" : "切换连接";
+        SidebarConnectionActionLabel.Text = BrowserText(_session is null ? "连接服务器" : "切换连接");
         AutomationProperties.SetName(ConnectionButton, SidebarConnectionActionLabel.Text);
         var connectionTip = !_sidebarOverlay && _sidebarCollapsed ? SidebarConnectionActionLabel.Text : null;
         ToolTipService.SetToolTip(ConnectionButton, connectionTip);
@@ -321,6 +321,12 @@ public sealed partial class MainPage
             : _currentPane == MainPane.ServerUsers ? "用户管理" : SettingsPane.Visibility == Visibility.Visible ? "设置" : "我的文件";
         BrowserSearchButton.IsEnabled = BrowserCommands.IsEnabled = browser;
         if (!browser) BrowserSearchPopup.IsOpen = false;
+        UpdateSidebarCurrent(connectionView, browser);
+        SettingsButton.IsEnabled = !_connecting;
+    }
+
+    private void UpdateSidebarCurrent(bool connectionView, bool browser)
+    {
         SetSidebarCurrent(MyFilesButton, browser);
         SetSidebarCurrent(RecentAccessButton, !connectionView && RecentPane.Visibility == Visibility.Visible);
         SetSidebarCurrent(TransferCenterButton, !connectionView && TransfersPanel.Visibility == Visibility.Visible);
@@ -328,13 +334,12 @@ public sealed partial class MainPage
         SetSidebarCurrent(TrashPageButton, !connectionView && TrashPane.Visibility == Visibility.Visible);
         SetSidebarCurrent(LocalServerButton, LocalServerPane.Visibility == Visibility.Visible);
         SetSidebarCurrent(SettingsButton, _currentPane is MainPane.Settings or MainPane.ServerUsers);
-        SettingsButton.IsEnabled = !_connecting;
     }
 
     private void SetSidebarCurrent(Button button, bool current)
     {
         button.Style = (Style)Resources[current ? "SidebarSelectedNavigationButtonStyle" : "SidebarNavigationButtonStyle"];
-        AutomationProperties.SetItemStatus(button, current ? "当前位置" : "");
+        AutomationProperties.SetItemStatus(button, current ? BrowserText("当前位置") : "");
     }
 
     private void CopySelection_Click(object sender, RoutedEventArgs args) => Transfer_Click(FileTransferAction.Copy);

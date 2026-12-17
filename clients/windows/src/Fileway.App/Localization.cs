@@ -100,6 +100,9 @@ internal static class Localization
     internal static string T(string key, bool english) => !english ? key
         : English.TryGetValue(key, out var value) ? value : key;
 
+    // A filter groups images; a row names one image.
+    internal static string ImageKind(bool english) => english ? "Image" : "图片";
+
     // English dictionary: keys are the Chinese source strings. Keys not present here remain
     // Chinese in the English UI until migrated.
     internal static readonly IReadOnlyDictionary<string, string> English = new Dictionary<string, string>
@@ -202,7 +205,26 @@ internal static class Localization
         ["大小 ↓"] = "Size ↓",
         ["类型 ↑"] = "Type ↑",
         ["类型 ↓"] = "Type ↓",
-        // 侧栏
+        // 侧栏与行内类型
+        ["我的文件"] = "My files",
+        ["我的文件根目录"] = "My files root",
+        ["影视中心"] = "Cinema",
+        ["在独立窗口打开影视中心"] = "Open Cinema in a separate window",
+        ["连接服务器"] = "Connect to server",
+        ["切换连接"] = "Switch connection",
+        ["本地服务端"] = "Local server",
+        ["设置"] = "Settings",
+        ["隐藏导航侧栏"] = "Hide sidebar",
+        ["显示导航侧栏"] = "Show sidebar",
+        ["展开导航侧栏"] = "Expand sidebar",
+        ["折叠导航侧栏"] = "Collapse sidebar",
+        ["关闭导航侧栏"] = "Close sidebar",
+        ["调整导航侧栏宽度，方向键调整"] = "Resize sidebar with the arrow keys",
+        ["拖动调整侧栏宽度，或使用左右方向键"] = "Drag or use the left and right arrow keys to resize the sidebar",
+        ["当前位置"] = "Current location",
+        ["文件网格"] = "File grid",
+        ["文本"] = "Text",
+        ["{0} 文件"] = "{0} file",
         ["文件任务"] = "File tasks",
         ["存储工具"] = "Storage tools",
         // 应用菜单与文件状态栏

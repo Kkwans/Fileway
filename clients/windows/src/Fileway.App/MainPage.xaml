@@ -125,7 +125,7 @@
      <Grid ColumnSpacing="6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Modified}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Modified}"/>
-      <TextBlock Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind MosaicTail}" ToolTipService.ToolTip="{x:Bind Summary}"/>
+      <TextBlock Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind MosaicTail, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Summary, Mode=OneWay}"/>
      </Grid>
     </StackPanel>
    </Grid>
@@ -196,7 +196,7 @@
   <DataTemplate x:Key="BrowserGridTemplate" x:DataType="local:FileRow"><Grid Padding="10" RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid Width="{x:Bind VisualSize}" Height="{x:Bind VisualSize}" HorizontalAlignment="Center"><ui:LucideIcon x:Name="ThumbnailIcon" IconName="{x:Bind IconName}" Foreground="{ThemeResource FwTextSecondaryBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsHitTestVisible="False"/><Image x:Name="ThumbnailImage" Width="{x:Bind VisualSize}" Height="{x:Bind VisualSize}" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/></Grid>
    <Grid Grid.Row="1" MinHeight="40"><TextBlock Text="{x:Bind Name}" FontSize="13.5" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2" LineHeight="20" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/></Grid>
-   <StackPanel Grid.Row="2" Spacing="2" Visibility="{x:Bind GridMetadataVisibility}"><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Summary}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Modified}" TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Modified}"/></StackPanel>
+   <StackPanel Grid.Row="2" Spacing="2" Visibility="{x:Bind GridMetadataVisibility}"><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Summary, Mode=OneWay}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Modified}" TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Modified}"/></StackPanel>
   </Grid></DataTemplate>
   <DataTemplate x:Key="BrowserUnboundedGridTemplate" x:DataType="local:FileRow">
    <StackPanel Padding="10" Spacing="8" HorizontalAlignment="Stretch" VerticalAlignment="Top">
@@ -217,7 +217,7 @@
   </Style>
   <DataTemplate x:Key="BrowserCompactListTemplate" x:DataType="local:FileRow"><Grid Padding="8,4" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Grid Width="32" Height="32"><ui:LucideIcon x:Name="ThumbnailIcon" IconName="{x:Bind IconName}" Foreground="{ThemeResource FwTextSecondaryBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsHitTestVisible="False"/><Image x:Name="ThumbnailImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/></Grid>
-   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2"><TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis"/><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Metadata}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Metadata}"/></StackPanel>
+   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2"><TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis"/><TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Metadata, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Metadata, Mode=OneWay}"/></StackPanel>
   </Grid></DataTemplate>
   </ResourceDictionary>
  </Page.Resources>
@@ -312,7 +312,22 @@
     <Border x:Name="PathLocationHost" Height="40" Padding="10,0,4,0" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderThickness="0" CornerRadius="8"
             Tapped="PathLocationHost_Tapped" AutomationProperties.AutomationId="PathLocationHost">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
-      <BreadcrumbBar x:Name="PathBreadcrumb" VerticalContentAlignment="Center" MinHeight="0" Padding="4,0" FontSize="14" ItemClicked="Breadcrumb_Click" VerticalAlignment="Center" AutomationProperties.Name="目录导航"><BreadcrumbBar.ItemTemplate><DataTemplate><BreadcrumbBarItem Content="{Binding Label}" MinHeight="32" VerticalAlignment="Center" VerticalContentAlignment="Center"/></DataTemplate></BreadcrumbBar.ItemTemplate></BreadcrumbBar>
+      <BreadcrumbBar x:Name="PathBreadcrumb" VerticalContentAlignment="Center" MinHeight="0" Padding="4,0"
+                     FontSize="14" ItemClicked="Breadcrumb_Click" VerticalAlignment="Center" AutomationProperties.Name="目录导航">
+       <BreadcrumbBar.ItemTemplate>
+        <DataTemplate>
+         <BreadcrumbBarItem Content="{Binding}" AutomationProperties.Name="{Binding Label, Mode=OneWay}"
+                            MinHeight="32" VerticalAlignment="Center" VerticalContentAlignment="Center">
+          <BreadcrumbBarItem.ContentTemplate>
+           <DataTemplate>
+            <TextBlock Text="{Binding Label, Mode=OneWay}" FontWeight="{Binding Weight}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+           </DataTemplate>
+          </BreadcrumbBarItem.ContentTemplate>
+         </BreadcrumbBarItem>
+        </DataTemplate>
+       </BreadcrumbBar.ItemTemplate>
+      </BreadcrumbBar>
       <TextBox x:Name="PathBox" Grid.ColumnSpan="2" Visibility="Collapsed" Height="32" MinHeight="32" Padding="8,5" VerticalAlignment="Center" KeyDown="PathBox_KeyDown" LostFocus="PathBox_LostFocus" AutomationProperties.Name="目录路径，按 Enter 导航，Esc 取消" PlaceholderText="输入目录路径" ToolTipService.ToolTip="Enter 导航，Esc 取消"/>
       <Button x:Name="EditPathButton" Grid.Column="1" Style="{StaticResource BrowserNavigationButtonStyle}" Click="EditPath_Click" AutomationProperties.Name="编辑路径" ToolTipService.ToolTip="编辑路径 (Ctrl+L)"><ui:LucideIcon IconName="pencil-simple" Width="16" Height="16"/></Button>
      </Grid>
@@ -375,7 +390,7 @@
      <Button x:Name="MyFilesButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="Root_Click" AutomationProperties.Name="我的文件根目录" ToolTipService.ToolTip="我的文件"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="folder" Width="16" Height="16"/><TextBlock x:Name="MyFilesLabel" Text="我的文件"/></StackPanel></Button>
      <Button x:Name="RecentAccessButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="RecentAccess_Click" IsEnabled="False" AutomationProperties.Name="最近访问" ToolTipService.ToolTip="最近访问"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="clock" Width="16" Height="16"/><TextBlock x:Name="RecentAccessLabel" Text="最近访问"/></StackPanel></Button>
      <Button x:Name="CinemaButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="OpenCinema_Click" IsEnabled="False" AutomationProperties.Name="影视中心" ToolTipService.ToolTip="在独立窗口打开影视中心">
-      <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="film-strip" Width="18" Height="18"/><TextBlock x:Name="CinemaLabel" Text="影视中心"/><ui:LucideIcon x:Name="CinemaLaunchGlyph" IconName="arrows-out" Width="12" Height="12" Opacity="0.65"/></StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="film-strip" Width="16" Height="16"/><TextBlock x:Name="CinemaLabel" Text="影视中心"/><ui:LucideIcon x:Name="CinemaLaunchGlyph" IconName="arrows-out" Width="12" Height="12" Opacity="0.65"/></StackPanel>
      </Button>
      <Button x:Name="TransferCenterButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="TransferCenter_Click" IsEnabled="False" AutomationProperties.Name="传输中心" ToolTipService.ToolTip="传输中心"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-down-up" Width="16" Height="16"/><TextBlock x:Name="TransferCenterLabel" Text="传输中心"/></StackPanel></Button>
      <Button x:Name="NasTasksButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="NasTasks_Click" IsEnabled="False" AutomationProperties.Name="文件任务" ToolTipService.ToolTip="文件任务"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="file-code" Width="16" Height="16"/><TextBlock x:Name="NasTasksLabel" Text="文件任务"/></StackPanel></Button>
@@ -498,8 +513,8 @@
         </Grid>
         <TextBlock Grid.Column="1" Text="{x:Bind Name}" VerticalAlignment="Center" FontSize="14"
                    TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/>
-        <TextBlock Grid.Column="2" Text="{x:Bind Kind}" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}"
-                   TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Kind}"/>
+        <TextBlock Grid.Column="2" Text="{x:Bind Kind, Mode=OneWay}" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}"
+                   TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Kind, Mode=OneWay}"/>
         <TextBlock Grid.Column="3" Text="{x:Bind Size}" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}"
                    HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Size}"/>
         <TextBlock Grid.Column="4" Text="{x:Bind Modified}" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}"
