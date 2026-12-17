@@ -427,15 +427,7 @@ public sealed partial class CinemaWindow
             ? $"剩余 {Math.Ceiling((duration - position).TotalMinutes)} 分钟" : Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
         if (continuing && (card.ContinueCaption?.Number ?? card.EpisodeNumber) is > 0 and int episode)
             info = $"第 {episode} 集" + (info.Length == 0 ? "" : "  ·  " + info);
-        if (queue != null)
-        {
-            var durationLabel = card.Duration is { TotalMinutes: >= 1 } episodeLength ? $"{(int)episodeLength.TotalMinutes} 分钟" : "";
-            var progressLabel = !card.CanPlay ? "暂无可用片源" : card.Progress is >= .99 and <= 1 ? "已看完" :
-                card.Position is { TotalSeconds: > 0 } watched && card.Duration is { } length && watched < length
-                    ? $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}" :
-                card.Progress is > 0 and <= 1 ? $"进度 {card.Progress:P0}" : "";
-            info = string.Join("  ·  ", new[] { durationLabel, progressLabel }.Where(value => value.Length > 0));
-        }
+        if (queue != null) info = EpisodeMetadata(card);
         var secondary = Label(info, 13);
         if (!_access.HighContrast) secondary.Foreground = HeroSecondaryBrush;
         secondary.Margin = new Thickness(1, 0, 1, 0);
@@ -466,6 +458,16 @@ public sealed partial class CinemaWindow
             return region;
         }
         return button;
+    }
+
+    private static string EpisodeMetadata(CinemaCard card)
+    {
+        var duration = card.Duration is { TotalMinutes: >= 1 } episodeLength ? $"{(int)episodeLength.TotalMinutes} 分钟" : "";
+        var progress = !card.CanPlay ? "暂无可用片源" : card.Progress is >= .99 and <= 1 ? "已看完" :
+            card.Position is { TotalSeconds: > 0 } watched && card.Duration is { } length && watched < length
+                ? $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}" :
+            card.Progress is > 0 and <= 1 ? $"进度 {card.Progress:P0}" : "";
+        return string.Join("  ·  ", new[] { duration, progress }.Where(value => value.Length > 0));
     }
 
     private StackPanel RailSection(string title, IReadOnlyList<CinemaCard> cards, bool landscape, Action viewAll, CancellationToken token)
