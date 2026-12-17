@@ -20,7 +20,7 @@ public sealed partial class MainPage
     private readonly SemaphoreSlim _workspacePreviewSlot = new(1, 1);
 
     private sealed record PreviewSelection(FileRow Row, Guid SessionId, long Navigation, long Generation,
-        IThumbnailContentService? Service, bool CanDownload);
+        IThumbnailContentService? Service, bool CanDownload, OpenWithCategory? Category);
 
     private bool WorkspacePreviewFits =>
         BrowserBody.ActualWidth >= 860 && BrowserBody.ActualHeight >= 360;
@@ -43,7 +43,7 @@ public sealed partial class MainPage
             _session is not { } session || ActiveFiles.SelectedItems.Count != 1 ||
             ActiveFiles.SelectedItem is not FileRow row || row.File.Resource.Account != session.Account)
             return null;
-        return new PreviewSelection(row, session.Id, _navigationRevision, _generation, _thumbnails, session.Permissions.Download);
+        return new PreviewSelection(row, session.Id, _navigationRevision, _generation, _thumbnails, session.Permissions.Download, CategoryOf(row));
     }
 
     private void UpdateWorkspacePreview()
@@ -96,12 +96,25 @@ public sealed partial class MainPage
             multiple ? "预览仅支持单个项目" : "选择一个文件或文件夹");
         WorkspacePreviewEmptyHint.Text = BrowserText(LoadingRing.IsActive ? "目录加载完毕后可查看预览。"
             : multiple ? "只保留一个选中项目即可查看。" : "在左侧选择一项，查看位置、修改时间和可用预览。");
+        var canOpen = selection is { } selected && CanOpenFromWorkspacePreview(selected);
+        var canLoad = selection is { Category: OpenWithCategory.Image, CanDownload: true, Service: not null };
+        if (focus is not null &&
+            ((!canOpen && IsWithinPreviewControl(focus, WorkspacePreviewOpen)) ||
+             (!canLoad && IsWithinPreviewControl(focus, WorkspacePreviewLoad))))
+            WorkspacePreviewClose.Focus(FocusState.Keyboard);
         WorkspacePreviewItem.Visibility = selection is null ? Visibility.Collapsed : Visibility.Visible;
         if (selection is not { Row: var row }) return;
 
         WorkspacePreviewName.Text = row.Name;
         ToolTipService.SetToolTip(WorkspacePreviewName, row.Name);
-        WorkspacePreviewKind.Text = row.File.IsDirectory ? row.Kind : $"{row.Kind} · {row.Size}";
+        var kind = selection.Category switch
+        {
+            OpenWithCategory.Markdown => "Markdown",
+            OpenWithCategory.Pdf => "PDF",
+            OpenWithCategory.Archive => "ZIP",
+            _ => row.Kind,
+        };
+        WorkspacePreviewKind.Text = row.File.IsDirectory ? kind : $"{kind} · {row.Size}";
         WorkspacePreviewDateLabel.Text = BrowserText("修改时间");
         WorkspacePreviewDate.Text = row.Modified;
         WorkspacePreviewPathLabel.Text = BrowserText("位置");
@@ -112,15 +125,11 @@ public sealed partial class MainPage
         // corners of the source photo even when its own aspect ratio differs.
         WorkspacePreviewArtwork.Height = (width - 17) * 10 / 16;
         WorkspacePreviewOpen.Content = BrowserText("打开");
-        var canOpen = CanOpenFromWorkspacePreview(selection);
-        // Move focus before revocation disables or hides the current button.
-        if ((!canOpen && WorkspacePreviewOpen.FocusState != FocusState.Unfocused ||
-            (!selection.CanDownload || selection.Service is null) && WorkspacePreviewLoad.FocusState != FocusState.Unfocused))
-            WorkspacePreviewClose.Focus(FocusState.Keyboard);
+        // Open and the requested thumbnail use the same canonical file category.
         WorkspacePreviewOpen.IsEnabled = canOpen;
         WorkspacePreviewActions.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetHelpText(WorkspacePreviewOpen, canOpen ? string.Empty : BrowserText("当前账号没有下载权限。"));
-        var canLoad = row.IsImage && selection.CanDownload && selection.Service is not null;
+        var isImage = selection.Category == OpenWithCategory.Image;
         var pending = _workspacePreviewRequest is not null;
         WorkspacePreviewLoadText.Text = BrowserText(pending ? "正在加载…" : _workspacePreviewFailed ? "重试缩略图" : "加载缩略图");
         AutomationProperties.SetName(WorkspacePreviewLoad, WorkspacePreviewLoadText.Text);
@@ -135,8 +144,8 @@ public sealed partial class MainPage
         var message = pending ? string.Empty
             : _workspacePreviewFailed ? BrowserText("缩略图加载失败，可重试或直接打开图片。")
             : !canOpen ? BrowserText("没有下载权限，仅显示图片信息。")
-            : row.IsImage && !canLoad ? BrowserText("当前连接不提供缩略图，可直接打开图片。")
-            : !row.IsImage ? BrowserText("仅显示文件信息。") : string.Empty;
+            : isImage && !canLoad ? BrowserText("当前连接不提供缩略图，可直接打开图片。")
+            : !isImage ? BrowserText("仅显示文件信息。") : string.Empty;
         var changed = !string.Equals(WorkspacePreviewStatus.Text, message, StringComparison.Ordinal);
         if (changed) WorkspacePreviewStatus.Text = message;
         WorkspacePreviewStatus.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -211,7 +220,7 @@ public sealed partial class MainPage
     // Image content requires a download-capable lease. Keep other categories
     // on their existing Open routing; folder navigation does not read media.
     private static bool CanOpenFromWorkspacePreview(PreviewSelection selection) =>
-        !selection.Row.IsImage || selection.CanDownload;
+        selection.Category != OpenWithCategory.Image || selection.CanDownload;
 
     private async void WorkspacePreviewOpen_Click(object sender, RoutedEventArgs e)
     {
@@ -226,7 +235,7 @@ public sealed partial class MainPage
     {
         if (WorkspacePreviewPanel.Visibility != Visibility.Visible || _workspacePreviewRequest is not null ||
             WorkspacePreviewImage.Source is not null ||
-            CurrentWorkspacePreviewSelection() is not { Row.IsImage: true, CanDownload: true, Service: { } service } selection)
+            CurrentWorkspacePreviewSelection() is not { Category: OpenWithCategory.Image, CanDownload: true, Service: { } service } selection)
             return;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _workspacePreviewRequest = request;
