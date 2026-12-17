@@ -123,7 +123,9 @@ class PlayerFullscreenTest {
             }
         }
         fun click(label: String) {
-            val action = device.wait(Until.findObject(By.desc(label)), 5_000) ?: error("Missing player action $label")
+            val selector = if (label == "字幕调整") By.text(label) else By.desc(label)
+            var action = device.wait(Until.findObject(selector), 5_000) ?: error("Missing player action $label")
+            while (!action.isClickable) action = action.parent ?: error("Missing action owner $label")
             assertTrue("Player action must be enabled: $label", action.isEnabled)
             assertTrue("Player action must be clickable: $label", action.isClickable)
             val bounds = action.visibleBounds
@@ -234,12 +236,26 @@ class PlayerFullscreenTest {
                 val expected = DateFormat.getTimeFormat(instrumentation.targetContext).format(Date())
                 instrumentation.uiAutomation.rootInActiveWindow?.let(::clockValue) == expected
             }
-            val clockBounds = (device.findObject(By.desc("设备时间")) ?: error("Device clock missing")).visibleBounds
-            val speedBounds = (device.findObject(By.desc("实际网络下载速度")) ?: error("Throughput label missing")).visibleBounds
+            // Sample all four bounds in one live hierarchy after the transition.
+            // A cached portrait node must not be compared to a fullscreen node.
+            device.waitForIdle()
+            val screen = Rect(0, 0, device.displayWidth, device.displayHeight)
+            val nodes = withTimeout(5000) {
+                var sample = freshAccessibilityBounds(instrumentation, screen)
+                while (sample == null) {
+                    delay(50)
+                    sample = freshAccessibilityBounds(instrumentation, screen)
+                }
+                sample.filter { it.visible }
+            }
+            fun bounds(label: String) = nodes.first { it.description == label }.bounds
+            val clockBounds = bounds("设备时间")
+            val speedBounds = nodes.first { it.description?.startsWith("实际网络读取速度 ") == true }.bounds
             assertFalse("Device time and throughput must not overlap", Rect.intersects(clockBounds, speedBounds))
-            val timeline = (device.findObject(By.desc("播放进度")) ?: error("Timeline missing")).visibleBounds
-            val play = (device.findObject(By.desc("开始播放")) ?: error("Play control missing")).visibleBounds
-            assertFalse("Timeline must occupy a separate row from transport", Rect.intersects(timeline, play))
+            val timeline = bounds("播放进度")
+            val play = bounds("开始播放")
+            assertFalse("Timeline $timeline must not intersect play $play", Rect.intersects(timeline, play))
+            OwnedUiTraceRule.trace("fullscreen-timeline=$timeline play=$play")
             assertFalse(device.hasObject(By.desc("上一个视频")))
             assertFalse(device.hasObject(By.desc("后退十秒")))
             assertFalse(device.hasObject(By.desc("快进十秒")))
@@ -318,7 +334,7 @@ class PlayerFullscreenTest {
                         val nodes = freshAccessibilityBounds(instrumentation, Rect(0, 0, device.displayWidth, device.displayHeight))
                         nodes != null && nodes.any { it.visible && it.description == "播放设置" } &&
                             nodes.none { it.visible && it.description == "返回字幕轨道" } &&
-                            nodes.any { it.visible && it.description == "字幕调整" }
+                            nodes.any { it.visible && it.text == "字幕调整" }
                     }
                     hiddenFocusedWindow("subtitle-home-hidden")
                     assertEquals(before, geometry())
@@ -335,8 +351,18 @@ class PlayerFullscreenTest {
                 hiddenFocusedWindow("panel-$panel-closed")
                 assertEquals(before, geometry())
             }
-            click("播放来源")
+            click("播放信息")
+            // The source panel is a LazyColumn. On a short landscape viewport
+            // the cache counters appear first and the mode is below the fold.
+            assertTrue(device.wait(Until.hasObject(By.desc("播放设置")), 5_000))
+            for (step in 0 until 5) {
+                if (device.hasObject(By.text("播放方式"))) break
+                val list = device.wait(Until.findObject(By.scrollable(true)), 3000)
+                    ?: error("Playback information list missing")
+                list.scroll(androidx.test.uiautomator.Direction.DOWN, .55f)
+            }
             assertTrue(device.wait(Until.hasObject(By.text("播放方式")), 5_000))
+            capture("$direction-info")
             hiddenFocusedWindow("source-hidden")
             assertEquals("Source must not resize video", before, geometry())
             click("关闭播放设置")
@@ -388,7 +414,11 @@ class PlayerFullscreenTest {
                 model.player.diagnosticSnapshot().count { it.action == PlaybackTraceAction.MEDIA_SET })
             assertFalse("Layout changes must preserve the pause intent", model.player.state.value.playing)
         }
+        val previousHud = model.playbackPreferences.hudSettings.value
         try {
+            // The clock defaults to off. Enable both readouts for the overlap check.
+            val withControls = io.github.kkwans.nasfilebrowser.data.PlayerHudMode.WITH_CONTROLS
+            model.playbackPreferences.saveHudSettings(previousHud.copy(clockMode = withControls, speedMode = withControls))
             // Establish only this Activity's initial direction without changing
             // the display's global rotation policy or entering fullscreen.
             activity.scenario.onActivity { host ->
@@ -413,7 +443,7 @@ class PlayerFullscreenTest {
             checkFullscreen()
             click("退出全屏")
             assertTrue(device.wait(Until.hasObject(By.desc("播放详情")), 5_000))
-            click("横屏全屏")
+            click("全屏播放")
             detailsGone()
             withTimeout(5_000) { while (device.displayWidth <= device.displayHeight) delay(50) }
             checkFullscreen()
@@ -423,6 +453,7 @@ class PlayerFullscreenTest {
         } finally {
             withContext(NonCancellable) {
                 try {
+                    model.playbackPreferences.saveHudSettings(previousHud)
                     main { model.disconnect() }
                     // PlayerScreen restores the direction captured at composition.
                     // Let that disposal finish before restoring the pre-fixture value.

@@ -1079,6 +1079,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 }
                             }
                             BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                // Reserve a full touch target per control. On narrow phones the
+                                // range badge shares the shorter options row, not the six icons.
+                                val badgeOnOptionsRow = maxWidth < 360.dp
                                 val transport: @Composable RowScope.() -> Unit = {
                                     PlayerIcon(
                                         if (state.playing) R.drawable.art_pause else R.drawable.art_play,
@@ -1099,11 +1102,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         iconAlphaEnabled && queue != null,
                                         description = queue?.let { "第 ${it.index + 1} 项，共 ${it.items.size} 项" } ?: "无播放列表",
                                     )
-                                    PlayerRangeBadge(activeOutput, Modifier.padding(horizontal = 6.dp))
+                                    if (!badgeOnOptionsRow) PlayerRangeBadge(activeOutput, Modifier.padding(horizontal = 6.dp))
                                 }
                                 val options: @Composable RowScope.() -> Unit = {
                                     val audioTitle = state.audio.firstOrNull { it.id == state.selectedAudio }?.title ?: "暂无音轨"
                                     val subtitleTitle = state.subtitles.firstOrNull { it.id == state.selectedSubtitle }?.title ?: "关闭"
+                                    if (badgeOnOptionsRow) PlayerRangeBadge(activeOutput)
                                     PlayerLabel("${state.rate}×", "播放速度", iconAlphaEnabled) { touch(); sheet = PlayerSheet.SPEED }
                                     PlayerIcon(
                                         R.drawable.ic_audio_track,
@@ -1143,7 +1147,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         !touchLocked,
                                     )
                                 }
-                                val singleRowThreshold = if (dockedInTabletCard) 500.dp else 600.dp
+                                val singleRowThreshold = if (dockedInTabletCard) 552.dp else 600.dp
                                 if (maxWidth >= singleRowThreshold) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         transport()
@@ -2315,7 +2319,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 }
 
 @Composable private fun PlayerIcon(icon: Int, label: String, click: () -> Unit, enabled: Boolean = true, description: String? = null) {
-    FilewayIconButton(onClick = click, enabled = enabled, modifier = Modifier.size(44.dp).clearAndSetSemantics {
+    FilewayIconButton(onClick = click, enabled = enabled, modifier = Modifier.size(48.dp).clearAndSetSemantics {
         contentDescription = label
         description?.let { stateDescription = it }
         role = Role.Button
@@ -2327,7 +2331,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 @Composable private fun PlayerLabel(text: String, label: String, enabled: Boolean = true, click: () -> Unit) {
     val contentTint = LocalContentColor.current.copy(alpha = if (enabled) 0.94f else 0.38f)
     Box(
-        Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = click)
             .clearAndSetSemantics {
                 contentDescription = label
