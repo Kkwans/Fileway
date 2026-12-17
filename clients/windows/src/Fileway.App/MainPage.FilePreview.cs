@@ -3,6 +3,7 @@ using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 
@@ -14,6 +15,7 @@ public sealed partial class MainPage
     private PreviewSelection? _workspacePreviewSelection;
     private CancellationTokenSource? _workspacePreviewRequest;
     private bool _workspacePreviewFailed;
+    private bool? _workspacePreviewStacked;
     // An old service may ignore cancellation. Cap outstanding payloads even then.
     private readonly SemaphoreSlim _workspacePreviewSlot = new(1, 1);
 
@@ -50,8 +52,13 @@ public sealed partial class MainPage
         var ready = BrowserReady && _currentPane == MainPane.Browser;
         var fits = WorkspacePreviewFits;
         var visible = ready && fits && _workspacePreviewRequested;
-        // Hide the extra toolbar control in compressed layouts as well as the panel.
-        // The ordinary commands keep their current minimum window layout.
+        // Read focus before collapsing the toolbar button; WinUI may move it
+        // immediately when visibility changes.
+        var focus = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
+        if (!visible && ready && focus is not null &&
+            (IsWithinPreviewControl(focus, WorkspacePreviewPanel) || !fits && IsWithinPreviewControl(focus, WorkspacePreviewToggle)))
+            RestoreWorkspaceFileFocus();
+        // Narrow windows keep the original toolbar and full file list.
         WorkspacePreviewToggle.Visibility = BrowserBody.ActualWidth >= 860 ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewToggle.IsChecked = visible;
         WorkspacePreviewToggle.IsEnabled = ready && fits;
@@ -63,9 +70,6 @@ public sealed partial class MainPage
         if (WorkspacePreviewColumn.Width.Value != width) WorkspacePreviewColumn.Width = new GridLength(width);
         if (!visible)
         {
-            var focus = WorkspacePreviewPanel.XamlRoot is { } root
-                ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
-            if (ready && focus is not null && IsWorkspacePreviewFocus(focus)) ActiveFiles.Focus(FocusState.Keyboard);
             WorkspacePreviewPanel.Visibility = Visibility.Collapsed;
             StopWorkspacePreview();
             return;
@@ -99,9 +103,13 @@ public sealed partial class MainPage
         WorkspacePreviewPathLabel.Text = BrowserText("位置");
         WorkspacePreviewPath.Text = row.File.Resource.DisplayPath;
         ToolTipService.SetToolTip(WorkspacePreviewPath, row.File.Resource.DisplayPath);
-        WorkspacePreviewActions.Orientation = _browserTextSettings.TextScaleFactor > 1.3 ? Orientation.Vertical : Orientation.Horizontal;
+        LayoutWorkspacePreviewDetails(_browserTextSettings.TextScaleFactor);
+        // Use the actual content lane after the left divider/margin and keep all
+        // corners of the source photo even when its own aspect ratio differs.
+        WorkspacePreviewArtwork.Height = (width - 17) * 10 / 16;
         WorkspacePreviewOpen.Content = BrowserText("打开");
-        WorkspacePreviewLoad.Content = BrowserText("加载缩略图");
+        WorkspacePreviewLoadText.Text = BrowserText("加载缩略图");
+        AutomationProperties.SetName(WorkspacePreviewLoad, WorkspacePreviewLoadText.Text);
         var canLoad = row.IsImage && selection.CanDownload && selection.Service is not null;
         WorkspacePreviewArtwork.Visibility = row.IsImage ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewGlyph.IconName = row.IconName;
@@ -116,11 +124,45 @@ public sealed partial class MainPage
         WorkspacePreviewStatus.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private bool IsWorkspacePreviewFocus(DependencyObject focus)
+    private void LayoutWorkspacePreviewDetails(double textScale)
+    {
+        var stacked = textScale > 1.3;
+        if (_workspacePreviewStacked == stacked) return;
+        _workspacePreviewStacked = stacked;
+        WorkspacePreviewActions.Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal;
+        var fields = WorkspacePreviewFields;
+        fields.RowDefinitions.Clear();
+        for (var i = 0; i < (stacked ? 4 : 2); i++)
+            fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        fields.ColumnDefinitions[0].Width = stacked ? new GridLength(0) : GridLength.Auto;
+        fields.ColumnSpacing = stacked ? 0 : 10;
+        fields.RowSpacing = stacked ? 4 : 8;
+        foreach (var (element, row, column) in new[]
+        {
+            (WorkspacePreviewDateLabel, 0, 0), (WorkspacePreviewDate, stacked ? 1 : 0, 1),
+            (WorkspacePreviewPathLabel, stacked ? 2 : 1, 0), (WorkspacePreviewPath, stacked ? 3 : 1, 1),
+        })
+        {
+            Grid.SetRow(element, row);
+            Grid.SetColumn(element, stacked ? 1 : column);
+            element.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        WorkspacePreviewPath.MaxLines = stacked ? 4 : 3;
+    }
+
+    private static bool IsWithinPreviewControl(DependencyObject focus, DependencyObject control)
     {
         for (var element = focus; element is not null; element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
-            if (element == WorkspacePreviewPanel) return true;
+            if (element == control) return true;
         return false;
+    }
+
+    private void RestoreWorkspaceFileFocus()
+    {
+        var files = ActiveFiles;
+        if (files.SelectedItem is { } item && files.ContainerFromItem(item) is SelectorItem row &&
+            row.Focus(FocusState.Keyboard)) return;
+        files.Focus(FocusState.Keyboard);
     }
 
     private void WorkspacePreviewToggle_Click(object sender, RoutedEventArgs e)

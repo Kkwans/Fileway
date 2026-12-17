@@ -462,9 +462,8 @@
      </StackPanel></Flyout></DropDownButton.Flyout></DropDownButton>
      <ToggleButton x:Name="WorkspacePreviewToggle" Width="36" Height="36" Padding="0" CornerRadius="7"
                    Click="WorkspacePreviewToggle_Click" AutomationProperties.Name="文件预览" AutomationProperties.AutomationId="WorkspacePreviewToggle">
-      <ui:LucideIcon IconName="sidebar-simple" Width="16" Height="16" RenderTransformOrigin="0.5,0.5">
-       <ui:LucideIcon.RenderTransform><ScaleTransform ScaleX="-1"/></ui:LucideIcon.RenderTransform>
-      </ui:LucideIcon>
+      <ui:LucideIcon x:Name="WorkspacePreviewIcon" IconName="eye" Width="16" Height="16"
+                     Foreground="{Binding Foreground, ElementName=WorkspacePreviewToggle}"/>
      </ToggleButton>
      <Button x:Name="MoreBrowserActionsButton" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" VerticalAlignment="Center" ToolTipService.ToolTip="更多文件操作" AutomationProperties.Name="更多文件操作"><ui:LucideIcon IconName="dots-three" Width="18" Height="18"/><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="DownloadHistoryButton" Text="下载记录" Click="DownloadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="UploadHistoryButton" Text="上传记录" Click="UploadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="BrowserDetailsItem" Text="详细信息" Click="Details_Click"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="eye"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="FavoriteActionButton" Text="收藏" Click="FavoriteResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="heart"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="TagActionButton" Text="标记" Click="TagResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="tag"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="LastResultsButton" Text="上次操作的完整结果" Click="ResultDetails_Click" IsEnabled="False"/></MenuFlyout></Button.Flyout></Button>
     </StackPanel>
@@ -553,9 +552,10 @@
             AutomationProperties.AutomationId="WorkspacePreviewPanel" AutomationProperties.Name="文件预览">
      <Grid Padding="16,0,0,0">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-      <Grid Height="48">
+      <Grid MinHeight="48" Padding="0,4">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="36"/></Grid.ColumnDefinitions>
-       <TextBlock x:Name="WorkspacePreviewHeading" Text="文件预览" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+       <TextBlock x:Name="WorkspacePreviewHeading" Text="文件预览" FontSize="14" FontWeight="SemiBold"
+                  VerticalAlignment="Center" TextWrapping="Wrap"/>
        <Button x:Name="WorkspacePreviewClose" Grid.Column="1" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36"
                Padding="0" Click="WorkspacePreviewClose_Click" AutomationProperties.AutomationId="WorkspacePreviewClose" AutomationProperties.Name="关闭预览">
         <ui:LucideIcon IconName="x" Width="14" Height="14"/>
@@ -566,12 +566,12 @@
        <StackPanel Spacing="10">
         <TextBlock x:Name="WorkspacePreviewEmpty" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"/>
         <StackPanel x:Name="WorkspacePreviewItem" Spacing="12" Visibility="Collapsed">
-         <Border x:Name="WorkspacePreviewArtwork" Height="144" CornerRadius="8" Visibility="Collapsed"
+         <Border x:Name="WorkspacePreviewArtwork" CornerRadius="8" Visibility="Collapsed"
                  Background="{ThemeResource SubtleFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw">
           <Grid>
            <ui:LucideIcon x:Name="WorkspacePreviewGlyph" Width="34" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center"
                           Foreground="{ThemeResource FwTextSecondaryBrush}"/>
-           <Image x:Name="WorkspacePreviewImage" Stretch="UniformToFill" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+           <Image x:Name="WorkspacePreviewImage" Stretch="Uniform" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                   Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/>
           </Grid>
          </Border>
@@ -584,18 +584,20 @@
            <Button x:Name="WorkspacePreviewOpen" Style="{StaticResource AccentButtonStyle}" MinHeight="34" CornerRadius="7"
                    Click="WorkspacePreviewOpen_Click" AutomationProperties.AutomationId="WorkspacePreviewOpen"/>
            <Button x:Name="WorkspacePreviewLoad" Style="{StaticResource FwSecondaryButtonStyle}" MinHeight="34" CornerRadius="7"
-                   Click="WorkspacePreviewLoad_Click" AutomationProperties.AutomationId="WorkspacePreviewLoad"/>
+                   Click="WorkspacePreviewLoad_Click" AutomationProperties.AutomationId="WorkspacePreviewLoad">
+            <TextBlock x:Name="WorkspacePreviewLoadText" TextWrapping="Wrap"/>
+           </Button>
           </StackPanel>
           <TextBlock x:Name="WorkspacePreviewStatus" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="WorkspacePreviewStatus"/>
          </StackPanel>
          <Border BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="0,12,0,0">
-          <Grid RowSpacing="9" ColumnSpacing="10">
+          <Grid x:Name="WorkspacePreviewFields" RowSpacing="8" ColumnSpacing="10">
            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-           <TextBlock x:Name="WorkspacePreviewDateLabel" Style="{StaticResource FwCaptionTextStyle}"/>
+           <TextBlock x:Name="WorkspacePreviewDateLabel" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
            <TextBlock x:Name="WorkspacePreviewDate" Grid.Column="1" TextWrapping="Wrap"/>
-           <TextBlock x:Name="WorkspacePreviewPathLabel" Grid.Row="1" Style="{StaticResource FwCaptionTextStyle}"/>
+           <TextBlock x:Name="WorkspacePreviewPathLabel" Grid.Row="1" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
            <TextBlock x:Name="WorkspacePreviewPath" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
           </Grid>
          </Border>

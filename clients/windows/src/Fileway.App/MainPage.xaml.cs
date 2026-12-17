@@ -1325,6 +1325,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         UpdateFileCommandLabels();
+        UpdateWorkspacePreview();
         QueueGridMetricsUpdate();
     });
 
