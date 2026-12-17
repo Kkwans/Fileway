@@ -106,9 +106,10 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         _service = service;
         _settings = settings;
         _archive = archive;
-        Title = _titleBar.Caption = archive.DisplayName + " · " + AppBranding.DisplayName;
+        Title = archive.DisplayName + " · " + AppBranding.DisplayName;
+        _titleBar.SetViewerCaption();
+        _titleBar.Caption = archive.DisplayName;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1080, 800));
 
         _extractAll = new Button { Content = "全部解压", Style = (Style)Application.Current.Resources["FwPrimaryButtonStyle"], Height = 32, MinHeight = 32, Padding = new Thickness(16, 0, 16, 0), IsEnabled = false };
         _extractSelected = new Button { Content = "解压选中", Style = (Style)Application.Current.Resources["FwSecondaryButtonStyle"], Height = 32, MinHeight = 32, Padding = new Thickness(14, 0, 14, 0), IsEnabled = false };
@@ -153,7 +154,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         crumbGrid.Children.Add(pathActions);
         Grid.SetColumn(_currentCrumb, 1);
         crumbGrid.Children.Add(_currentCrumb);
-        var toolbarGrid = new Grid { Padding = new Thickness(ContentInset, 0, ContentInset, 0), ColumnSpacing = 12, Height = 48 };
+        var toolbarGrid = new Grid { Padding = new Thickness(ContentInset, 8, ContentInset, 8), ColumnSpacing = 12, MinHeight = 52 };
         toolbarGrid.ColumnDefinitions.Add(StarColumn());
         toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -368,6 +369,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         };
         _windowRoot.KeyboardAccelerators.Add(_selectAll);
         _chrome = new FramelessWindowChrome(this, _titleBar);
+        DocumentWindowLayout.Center(AppWindow, _chrome.RasterizationScale);
         ApplyTheme(_theme);
         _root.Loaded += async (_, _) =>
         {
@@ -523,7 +525,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
                     TypeFor(remainder), FormatModified(entry.Modified)));
             }
         }
-        var sorted = _rows.OrderByDescending(row => row.IsDirectory).ThenBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var sorted = _rows.OrderByDescending(row => row.IsDirectory).ThenBy(row => row.Name, NaturalNameComparer.Instance).ToArray();
         _rows.Clear(); _rows.AddRange(sorted);
         foreach (var row in sorted) _list.Items.Add(BuildRow(row));
         // Keep the bounded table and results together for short listings. Empty folders
@@ -554,18 +556,18 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
 
     private ListViewItem BuildRow(ArchiveRow row)
     {
-        var icon = new LucideIcon
+        var icon = new Image
         {
-            IconName = row.IsDirectory ? "folder" : IconFor(row.Name),
-            Width = 18,
-            Height = 18,
+            Source = FileTypePresentation.Artwork(row.Name, row.IsDirectory),
+            Width = 22,
+            Height = 22,
             VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.Resources["FwSecondaryIconStyle"],
         };
+        AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         var name = new TextBlock
         {
             Text = row.Name,
-            FontSize = 13.5,
+            FontSize = 14,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -573,7 +575,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         var size = RowText(row.Size, HorizontalAlignment.Right);
         var type = RowText(row.Type, HorizontalAlignment.Left);
         var modified = RowText(row.Modified, HorizontalAlignment.Right);
-        var grid = new Grid { ColumnSpacing = ColumnGap, Padding = new Thickness(RowInset, 4, RowInset, 4) };
+        var grid = new Grid { ColumnSpacing = ColumnGap, Padding = new Thickness(RowInset, 6, RowInset, 6) };
         grid.ColumnDefinitions.Add(FixedColumn(RowIconWidth));
         grid.ColumnDefinitions.Add(StarColumn());
         grid.ColumnDefinitions.Add(FixedColumn(SizeColumnWidth));
@@ -671,6 +673,8 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
 
     private void UpdateListLayout()
     {
+        _summary.Visibility = _list.ActualWidth is > 0 and < 790 ? Visibility.Collapsed : Visibility.Visible;
+        _parentCrumb.MaxWidth = _list.ActualWidth < 640 ? 78 : 144;
         bool compact = _list.ActualWidth > 0 && _list.ActualWidth < CompactColumnsWidth;
         if (compact != _compactColumns)
         {
