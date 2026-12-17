@@ -52,7 +52,7 @@
         </Grid.ColumnDefinitions>
         <!-- The native owner uses exactly this rectangle for caption dragging. -->
         <Grid x:Name="DragSurface" Background="Transparent">
-         <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="*"/><ColumnDefinition x:Name="NavigationColumn" Width="Auto"/></Grid.ColumnDefinitions>
          <Grid x:Name="BrandSurface" Padding="16,0,16,0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="BrandIconColumn" Width="24" />

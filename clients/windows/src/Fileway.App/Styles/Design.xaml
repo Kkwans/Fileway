@@ -438,7 +438,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1" CornerRadius="{TemplateBinding CornerRadius}">
+          <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal" />

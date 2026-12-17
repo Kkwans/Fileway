@@ -84,7 +84,7 @@ public sealed partial class MainPage
 
     private void UpdateSidebarLayout()
     {
-        if (SidebarColumn is null || Sidebar is null) return;
+        if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null) return;
         if (_currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible })
         {
             SidebarColumn.Width = new GridLength(0);
@@ -102,11 +102,13 @@ public sealed partial class MainPage
         Sidebar.Visibility = !_sidebarOverlay || _sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
         SidebarNavigationScroll.Padding = rail ? new Thickness(0) : new Thickness(0, 0, 12, 0);
+        CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
         ConnectionLabel.Visibility = SidebarCollections.Visibility = labelVisibility;
         foreach (var (button, label, tip) in new (Button Button, TextBlock Label, string Tip)[]
         {
             (MyFilesButton, MyFilesLabel, "我的文件"), (RecentAccessButton, RecentAccessLabel, "最近访问"),
+            (CinemaButton, CinemaLabel, "在独立窗口打开影视中心"),
             (TransferCenterButton, TransferCenterLabel, "传输中心"), (NasTasksButton, NasTasksLabel, "文件任务"),
             (StorageToolsButton, StorageToolsLabel, "存储工具"), (TrashPageButton, TrashPageLabel, "回收站"),
             (ConnectionButton, SidebarConnectionActionLabel, SidebarConnectionActionLabel.Text),
@@ -116,7 +118,7 @@ public sealed partial class MainPage
             label.Visibility = labelVisibility;
             button.HorizontalContentAlignment = rail ? HorizontalAlignment.Center : HorizontalAlignment.Left;
             button.Padding = rail ? new Thickness(0) : new Thickness(12, 0, 12, 0);
-            ToolTipService.SetToolTip(button, rail ? tip : null);
+            ToolTipService.SetToolTip(button, rail || button == CinemaButton ? tip : null);
             ToolTipService.SetPlacement(button, rail ? Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Right : Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Top);
         }
         var paneAction = _sidebarOverlay ? _sidebarOpen ? "隐藏导航侧栏" : "显示导航侧栏"

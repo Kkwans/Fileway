@@ -91,7 +91,7 @@ internal static class ImagePreviewDecoder
         }
     }
 
-    private static async Task<ImageAmbientSample?> ReadAmbientAsync(BitmapDecoder decoder, CancellationToken token)
+    internal static async Task<ImageAmbientSample?> ReadAmbientAsync(BitmapDecoder decoder, CancellationToken token)
     {
         const int width = 48;
         const int height = 32;

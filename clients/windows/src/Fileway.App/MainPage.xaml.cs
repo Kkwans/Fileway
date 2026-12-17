@@ -364,6 +364,7 @@ public sealed partial class MainPage : Page, IDisposable
         {
             if (!openingOnly && _session is not null)
             {
+                CloseCinema();
                 foreach (var window in _imageWindows.ToArray()) window.Close();
                 foreach (var window in _textWindows.ToArray()) window.Close();
                 foreach (var window in _archiveWindows.ToArray()) window.Close();
@@ -565,6 +566,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
         try
         {
+            if (_session?.Account.ProfileId == choice.Saved.Profile.Id) CloseCinema();
             await _catalog.ForgetAsync(choice.Saved.Profile.Id, _lifetime.Token);
             _savedConnectionRecovery.Remove(choice.Saved.Profile.Id);
             if (_session?.Account.ProfileId == choice.Saved.Profile.Id)
@@ -586,6 +588,7 @@ public sealed partial class MainPage : Page, IDisposable
         SetConnecting(true); LogoutButton.IsEnabled = false;
         try
         {
+            CloseCinema();
             await _connection.LogoutAsync(session.Account, _lifetime.Token);
             if (_playback is not null) await _playback.CloseAccountAsync(session.Account, _lifetime.Token);
             foreach (var window in _imageWindows.ToArray()) window.Close();
@@ -600,6 +603,7 @@ public sealed partial class MainPage : Page, IDisposable
 
     private void ClearActiveWorkspace()
     {
+        CloseCinema();
         _workspaceRetrySession = null;
         _remoteClipboard.Clear();
         ClearFileMoveDrag();
@@ -625,7 +629,12 @@ public sealed partial class MainPage : Page, IDisposable
     private void Connection_SessionUpdated(object? sender, ConnectionSession session) => DispatcherQueue.TryEnqueue(() =>
     {
         if (!_disposed && _session?.Id == session.Id && _session.Account == session.Account)
-        { _session = session; ConnectionLabel.Text = session.DisplayName; UpdateSelection(); }
+        {
+            if (session.Permissions != _session.Permissions) CloseCinema();
+            _session = session;
+            ConnectionLabel.Text = session.DisplayName;
+            UpdateSelection();
+        }
     });
 
     private void Connection_Issue(object? sender, ConnectionIssue issue) => DispatcherQueue.TryEnqueue(async () =>

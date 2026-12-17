@@ -145,6 +145,7 @@ public sealed partial class MainPage
 
     private void DisposePresentation()
     {
+        CloseCinema();
         _detailsPopup?.Dispose(); _detailsPopup = null;
 
         if (_compactNoticeLayer is { } layer && _observingCompactNoticeLayout)

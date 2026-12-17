@@ -76,6 +76,7 @@ public sealed partial class MainPage
         MenuDetailsItem.IsChecked = _detailsVisible;
         MyFilesButton.IsEnabled = connected && !connectionView;
         RecentAccessButton.IsEnabled = connected && !connectionView && _recentAccess is not null && _files is not null;
+        CinemaButton.IsEnabled = connected && !connectionView && _files is ICinemaService && _playback is not null;
         TransferCenterButton.IsEnabled = connected && !connectionView && (ActiveUploadContext is not null || ActiveDownloadContext is not null);
         SidebarCollections.IsEnabled = connected && !connectionView && CollectionsPanel.CanNavigate;
         MenuRecentItem.IsEnabled = RecentAccessButton.IsEnabled;

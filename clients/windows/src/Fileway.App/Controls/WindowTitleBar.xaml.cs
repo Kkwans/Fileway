@@ -70,12 +70,14 @@ public sealed partial class WindowTitleBar : UserControl
         CaptionDetails.Visibility = string.IsNullOrEmpty(details) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>Browser application commands occupy the caption; folder navigation stays in its page.</summary>
+    /// <summary>Both workspaces host their navigation in the native caption.</summary>
     public void SetBrowserMenu(UIElement content, IReadOnlyList<FrameworkElement> interactiveRegions)
     {
-        Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = 40;
+        Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = 50;
         MinimumWindowWidth = 800; MinimumWindowHeight = 600;
-        BrandColumn.Width = GridLength.Auto;
+        BrandColumn.Width = new GridLength(0);
+        NavigationColumn.Width = new GridLength(1, GridUnitType.Star);
+        NavigationPresenter.Margin = new Thickness(0);
         BrandSurface.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(DragSurface, null);
         NavigationPresenter.Content = content;
@@ -99,6 +101,8 @@ public sealed partial class WindowTitleBar : UserControl
         var left = _browserMenuRegions.Where(element => element.IsLoaded && element.Visibility == Visibility.Visible)
             .Select(element => Bounds(element).Right).DefaultIfEmpty(0).Max() + margin;
         var right = Bounds(MinimizeButton).Left - margin;
+        if (right - left < 260)
+            return new Rect(margin, ActualHeight + margin, Math.Max(0, layer.ActualWidth - 2 * margin), 36);
         return new Rect(left, 0, Math.Max(0, right - left), ActualHeight);
 
         Rect Bounds(FrameworkElement element) => element.TransformToVisual(layer).TransformBounds(
