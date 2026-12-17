@@ -107,6 +107,13 @@ internal static class Localization
     // Chinese in the English UI until migrated.
     internal static readonly IReadOnlyDictionary<string, string> English = new Dictionary<string, string>
     {
+        // Connection welcome
+        ["连接你的文件空间"] = "Connect to your file space",
+        ["浏览、整理和播放服务器里的文件。"] = "Browse, organize, and play files from your server.",
+        ["部署本地服务端"] = "Set up local server",
+        ["打开本地服务端页面"] = "Open local server settings",
+        ["在这台电脑上配置和管理共享服务"] = "Set up and manage a file server on this PC.",
+
         // Menu bar — 文件
         ["新建"] = "New",
         ["文件夹"] = "Folder",

@@ -304,24 +304,33 @@ public sealed partial class MainPage : Page, IDisposable
     private void ConnectionPanel_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (ConnectionBrandHost is null || ConnectionBrandColumn is null || ConnectionCardColumn is null) return;
-        var wide = args.NewSize.Width >= 960;
+        var width = args.NewSize.Width;
+        var wide = width >= 960;
         var compact = args.NewSize.Height < 610;
         var shortWindow = args.NewSize.Height < 690;
         int inset = compact ? 16 : shortWindow ? 24 : 36;
+        var brandWidth = wide ? Math.Clamp(width * 0.32, 344, 456) : 0;
+        var gap = wide ? 28 : 0;
+        var side = width < 440 ? 12 : 20;
+        var cardWidth = Math.Clamp(width - brandWidth - gap - 2 * side, 0, 496);
         ConnectionBrandHost.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionBrandColumn.Width = new GridLength(wide ? Math.Clamp(args.NewSize.Width * 0.355, 376, 512) : 0);
-        ConnectionCardColumn.Width = new GridLength(Math.Clamp(args.NewSize.Width - 42, 320, 496));
-        var outer = compact ? 6 : shortWindow ? 10 : 16;
-        ConnectionFormGrid.Margin = new Thickness(20, outer, 20, outer);
+        ConnectionBrandColumn.Width = new GridLength(brandWidth);
+        ConnectionCardColumn.Width = new GridLength(cardWidth);
+        ConnectionFormGrid.ColumnSpacing = gap;
+        var artSize = compact ? 224 : shortWindow ? 272 : 320;
+        ConnectionWelcomeArt.Width = ConnectionWelcomeArt.Height = artSize;
+        // The source illustration has transparent upper/lower insets. Compensate
+        // within its own stack so the image and headline read as one group.
+        var opticalInset = compact ? 32 : shortWindow ? 40 : 48;
+        ConnectionWelcomeArt.Margin = new Thickness(0, -opticalInset, 0, -opticalInset);
+        var outer = compact ? 8 : shortWindow ? 12 : 16;
+        ConnectionFormGrid.Margin = new Thickness(side, outer, side, outer);
         ConnectionFormFields.Spacing = compact ? 8 : shortWindow ? 12 : 16;
-        ConnectionFormCard.Padding = compact ? new Thickness(36, 16, 36, 16)
-            : new Thickness(44, inset, 44, inset);
+        var cardSide = cardWidth < 400 ? 20 : compact ? 32 : 40;
+        ConnectionFormCard.Padding = new Thickness(cardSide, inset, cardSide, inset);
         ConnectionModeTitle.Margin = new Thickness(0, 0, 0, compact ? 0 : 6);
         foreach (var field in new Control[] { ServerBox, ConnectionNameBox, ConnectionNetworkBox, AuthenticationBox, UsernameBox, PasswordBox })
             field.Height = shortWindow ? 36 : 40;
-        Grid.SetColumn(ConnectionFooter, wide ? 0 : 1);
-        Grid.SetRow(ConnectionFooter, wide ? 0 : 1);
-        ConnectionFooter.Margin = wide ? new Thickness(0, 228, 0, 0) : new Thickness(0, 0, 0, 16);
     }
 
     private async Task ConnectFromFormAsync()
@@ -877,6 +886,11 @@ public sealed partial class MainPage : Page, IDisposable
                 DetailsKindText.Text = selected.Kind;
         }
         string T(string key) => BrowserText(key);
+        ConnectionBrandTitle.Text = T("连接你的文件空间");
+        ConnectionBrandDescription.Text = T("浏览、整理和播放服务器里的文件。");
+        ConnectionDeployLabel.Text = T("部署本地服务端");
+        AutomationProperties.SetName(LocalServerFromConnectionButton, T("打开本地服务端页面"));
+        ToolTipService.SetToolTip(LocalServerFromConnectionButton, T("在这台电脑上配置和管理共享服务"));
         LocalizeApplicationMenus();
         LocalizeSidebar();
         // Keep the existing breadcrumb controls and any path edit in progress.
