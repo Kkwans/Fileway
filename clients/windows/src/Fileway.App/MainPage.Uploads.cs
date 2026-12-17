@@ -709,7 +709,7 @@ public sealed partial class MainPage
         var actionFailedForTask = _uploadErrorTask == task;
         view.Detail.Text = (actionFailedForTask ? _uploadErrorMessage : null) ?? UploadDetailLabel(item);
         SetTransferDiagnostic(view.CopyDiagnostic, (actionFailedForTask ? _uploadErrorCode : null) ?? item.Snapshot.Error);
-        var cancel = CanCancelUpload(item.Status);
+        var cancel = CanCancelUpload(item);
         if (!cancel) view.CancelConfirmation.Visibility = Visibility.Collapsed;
         var confirmingCancel = view.CancelConfirmation.Visibility == Visibility.Visible;
         view.Cancel.Visibility = cancel && !confirmingCancel ? Visibility.Visible : Visibility.Collapsed;
@@ -724,7 +724,7 @@ public sealed partial class MainPage
     {
         if (_uploadCommandBusy || _uploads is not { } service || !_uploadItems.TryGetValue(task, out var item)
             || !IsCurrentUploadContext(item.Context)) return;
-        if (command == UploadCommand.Cancel ? !CanCancelUpload(item.Status) : PrimaryUploadCommand(item) != command) return;
+        if (command == UploadCommand.Cancel ? !CanCancelUpload(item) : PrimaryUploadCommand(item) != command) return;
         var context = item.Context;
         ClearUploadError();
         _uploadCommandBusy = true; UpdateUploadContext();

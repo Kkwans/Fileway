@@ -60,7 +60,8 @@ internal static class UploadPresentationPolicy
     };
     internal static bool IsActiveUpload(UploadStatus status) => status is UploadStatus.Queued or UploadStatus.Preparing or UploadStatus.Uploading
         or UploadStatus.Pausing or UploadStatus.Canceling or UploadStatus.Verifying or UploadStatus.Publishing or UploadStatus.Reconciling;
-    internal static bool CanCancelUpload(UploadStatus status) => status is not (UploadStatus.Completed or UploadStatus.Canceled or UploadStatus.Skipped or UploadStatus.Canceling);
+    internal static bool CanCancelUpload(UploadItem item) => item.Snapshot.Intent != TransferIntent.Cancel &&
+        item.Status is not (UploadStatus.Completed or UploadStatus.Canceled or UploadStatus.Skipped or UploadStatus.Canceling);
     internal static UploadCommand? PrimaryUploadCommand(UploadItem item) => item.Status switch
     {
         UploadStatus.Queued or UploadStatus.Preparing or UploadStatus.Uploading => UploadCommand.Pause,

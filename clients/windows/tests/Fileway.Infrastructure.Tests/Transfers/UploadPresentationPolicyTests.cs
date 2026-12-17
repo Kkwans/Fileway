@@ -98,15 +98,16 @@ public sealed class UploadPresentationPolicyTests
     }
 
     [Theory]
-    [InlineData(TransferIntent.Run, "上传结果待核实", "核实结果")]
-    [InlineData(TransferIntent.Cancel, "取消结果待核实", "核实取消结果")]
-    public void UnknownResultOffersReconciliationWithItsOriginalIntent(TransferIntent intent, string stage, string action)
+    [InlineData(TransferIntent.Run, "上传结果待核实", "核实结果", true)]
+    [InlineData(TransferIntent.Cancel, "取消结果待核实", "核实取消结果", false)]
+    public void UnknownResultOffersReconciliationWithItsOriginalIntent(TransferIntent intent, string stage, string action, bool allowsNewCancel)
     {
         var item = Item(UploadStatus.OutcomeUnknown, intent: intent, phase: TransferPhase.OutcomeUnknown);
 
         Assert.Equal(UploadCommand.Reconcile, UploadPresentationPolicy.PrimaryUploadCommand(item));
         Assert.Equal(stage, UploadPresentationPolicy.UploadItemStatusLabel(item));
         Assert.Equal(action, UploadPresentationPolicy.PrimaryButtonLabel(item));
+        Assert.Equal(allowsNewCancel, UploadPresentationPolicy.CanCancelUpload(item));
         Assert.Equal(intent, item.Snapshot.Intent);
         Assert.Equal(UploadPresentationTone.Warning, UploadPresentationPolicy.Tone(item));
     }
@@ -118,6 +119,7 @@ public sealed class UploadPresentationPolicyTests
 
         Assert.True(UploadPresentationPolicy.CanUsePrimary(item, canCreate: false));
         Assert.Equal(UploadCommand.Reconcile, UploadPresentationPolicy.PrimaryUploadCommand(item));
+        Assert.False(UploadPresentationPolicy.CanCancelUpload(item));
     }
 
     [Theory]
@@ -154,7 +156,7 @@ public sealed class UploadPresentationPolicyTests
         Assert.Equal("上传已停止，远端未确认清理", UploadPresentationPolicy.UploadItemStatusLabel(item));
         Assert.Equal("上传已停止。远端数据清理尚未确认。", UploadPresentationPolicy.UploadDetailLabel(item));
         Assert.Equal(UploadPresentationTone.Warning, UploadPresentationPolicy.Tone(item));
-        Assert.False(UploadPresentationPolicy.CanCancelUpload(item.Status));
+        Assert.False(UploadPresentationPolicy.CanCancelUpload(item));
     }
 
     [Fact]
@@ -184,7 +186,7 @@ public sealed class UploadPresentationPolicyTests
 
         Assert.Equal("正在取消并核实", UploadPresentationPolicy.UploadItemStatusLabel(item));
         Assert.Contains("尚不能认为已取消或已完成", UploadPresentationPolicy.UploadDetailLabel(item), StringComparison.Ordinal);
-        Assert.False(UploadPresentationPolicy.CanCancelUpload(item.Status));
+        Assert.False(UploadPresentationPolicy.CanCancelUpload(item));
         Assert.Null(UploadPresentationPolicy.PrimaryUploadCommand(item));
     }
 
@@ -199,7 +201,7 @@ public sealed class UploadPresentationPolicyTests
         Assert.Null(UploadPresentationPolicy.PrimaryUploadCommand(item));
         Assert.Empty(UploadPresentationPolicy.PrimaryButtonLabel(item));
         Assert.False(UploadPresentationPolicy.CanUsePrimary(item, canCreate: true));
-        Assert.False(UploadPresentationPolicy.CanCancelUpload(status));
+        Assert.False(UploadPresentationPolicy.CanCancelUpload(item));
         Assert.False(UploadPresentationPolicy.Progress(item).IsIndeterminate);
     }
 
