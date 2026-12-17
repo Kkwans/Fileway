@@ -16,11 +16,9 @@ public sealed partial class MainPage
     private void UpdateServerSettingsContext()
     {
         var session = !_disposed && !_connecting ? _session : null;
+        // Revoke old commands even if the page was covered before a session changed.
         if (_currentPane == MainPane.Settings) UpdateSettingsAvailability();
-        bool admin = session?.Permissions.Admin == true;
-        bool share = session?.Permissions is { Share: true, Download: true };
-        SettingsPane?.SetServerManagement(admin && _files is IServerSettingsService,
-            admin && ServerAdminUsers is not null, share && _files is IShareService);
+        else SettingsPane?.ClearAccess();
         if (_serverUsersView is { } users)
         {
             if (session is not null && users.IsCurrent) users.UpdateCapabilities(session.Capabilities);

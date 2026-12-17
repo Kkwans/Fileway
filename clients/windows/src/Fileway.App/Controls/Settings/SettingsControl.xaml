@@ -227,7 +227,8 @@
         <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
-      <Button x:Name="Gallery" Click="CacheGallery_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="缓存图库" AutomationProperties.AutomationId="OpenCacheGallery">
+      <TextBlock x:Name="GalleryHint" Margin="12,0" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+      <Button x:Name="Gallery" Visibility="Collapsed" IsEnabled="False" Click="CacheGallery_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="缓存图库" AutomationProperties.AutomationId="OpenCacheGallery">
        <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
         <ui:LucideIcon IconName="image" Width="20" Height="20" VerticalAlignment="Center"/>
         <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="缓存图库" FontSize="15" FontWeight="SemiBold"/>
@@ -236,9 +237,32 @@
        </Grid>
       </Button>
      </StackPanel>
-     <StackPanel x:Name="Section4" Visibility="Collapsed" Spacing="8">
-      <TextBlock x:Name="ConnectionExplanation" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-      <Button x:Name="ServerToolsButton" Click="ServerTools_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="存储工具" >
+     <StackPanel x:Name="Section4" Visibility="Collapsed" Spacing="4">
+      <Grid Background="{ThemeResource FwRailGlazeBrush}" CornerRadius="12" Padding="22,18" ColumnSpacing="20" Margin="0,0,0,8">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <StackPanel VerticalAlignment="Center" Spacing="6">
+        <TextBlock x:Name="ConnectionHeading" Style="{StaticResource SettingsGroupTitle}"
+                   TextTrimming="CharacterEllipsis" MaxLines="2" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="ConnectionExplanation" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+        <Button x:Name="OpenConnection" Click="OpenConnection_Click" Visibility="Collapsed" Margin="0,8,0,0"
+                Style="{StaticResource AccentButtonStyle}" MinHeight="36" Padding="16,6" CornerRadius="8"
+                AutomationProperties.AutomationId="OpenConnectionFromSettings" Content="打开连接页"/>
+       </StackPanel>
+       <!-- Use a single unscaled, non-interactive server motif. Its appearance never implies connectivity. -->
+       <Grid Grid.Column="1" Width="112" Height="82" Margin="0,0,6,0" VerticalAlignment="Center"
+             IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+        <Path Fill="{ThemeResource FwSelectionBrush}" Data="M6,57 L53,43 Q57,42 61,43 L106,57 Q112,60 106,63 L61,78 Q57,79 53,78 L6,63 Q0,60 6,57 Z"/>
+        <Path Stroke="{ThemeResource FwSelectionStrokeBrush}" StrokeThickness="1" Fill="{ThemeResource FileContentSurfaceBrush}"
+              Data="M14,28 Q14,24 18,23 H94 Q98,24 98,28 V56 Q98,61 93,61 H19 Q14,61 14,56 Z"/>
+        <Path Stroke="{ThemeResource FwSelectionStrokeBrush}" StrokeThickness="1" Fill="{ThemeResource FwSelectionBrush}"
+              Data="M14,25 L28,9 Q30,7 34,7 H79 Q82,7 84,9 L98,25 Z"/>
+        <Path Stroke="{ThemeResource FwSelectionStrokeBrush}" StrokeThickness="1" Data="M15,43 H97"/>
+        <Path Stroke="{ThemeResource FwPrimaryButtonBackgroundBrush}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+              Data="M25,34 H46 M25,52 H46"/>
+        <Path Fill="{ThemeResource FwSelectionStrokeBrush}" Data="M78,32 H81 V36 H78 Z M85,32 H88 V36 H85 Z M78,50 H81 V54 H78 Z M85,50 H88 V54 H85 Z"/>
+       </Grid>
+      </Grid>
+      <Button x:Name="ServerToolsButton" Visibility="Collapsed" IsEnabled="False" Click="ServerTools_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="存储工具" >
        <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
         <ui:LucideIcon IconName="hard-drive" Width="20" Height="20" VerticalAlignment="Center"/>
         <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="存储工具" FontSize="15" FontWeight="SemiBold"/>
@@ -246,35 +270,37 @@
         <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
-      <StackPanel x:Name="ServerManagementCard" Spacing="8" Visibility="Collapsed">
-      <Border Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock Text="当前服务器管理" Style="{StaticResource SettingsGroupTitle}"/>
-       <TextBlock x:Name="ServerManagementCaption" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-      <Button x:Name="ServerUsersButton" Click="ServerUsers_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="用户管理" AutomationProperties.AutomationId="OpenServerUsers">
+
+      <Button x:Name="ServerUsersButton" Visibility="Collapsed" IsEnabled="False" Click="ServerUsers_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="用户管理" AutomationProperties.AutomationId="OpenServerUsers">
        <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="gear" Width="20" Height="20" VerticalAlignment="Center"/>
+        <Path Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Center"
+              Stroke="{ThemeResource FwTextPrimaryBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
+              StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
+              Data="M3,17.8 V16.6 C3,13.8 5.3,12 8.2,12 H11.8 C14.7,12 17,13.8 17,16.6 V17.8 M13.7,5.6 A3.7,3.7 0 1 0 6.3,5.6 A3.7,3.7 0 1 0 13.7,5.6 Z"/>
         <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="用户管理" FontSize="15" FontWeight="SemiBold"/>
          <TextBlock Text="管理用户、访问范围和权限。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/></StackPanel>
         <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
-      <Button x:Name="ServerSettingsButton" Click="ServerSettings_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="全局设置" AutomationProperties.AutomationId="OpenServerSettings">
+      <Button x:Name="ServerSettingsButton" Visibility="Collapsed" IsEnabled="False" Click="ServerSettings_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="全局设置" AutomationProperties.AutomationId="OpenServerSettings">
        <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="server" Width="20" Height="20" VerticalAlignment="Center"/>
+        <ui:LucideIcon IconName="gear" Width="20" Height="20" VerticalAlignment="Center"/>
         <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="全局设置" FontSize="15" FontWeight="SemiBold"/>
          <TextBlock Text="检查当前服务实例的全局策略。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/></StackPanel>
         <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
-      <Button x:Name="ServerSharesButton" Click="ServerShares_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="分享管理" AutomationProperties.AutomationId="OpenServerShares">
+      <Button x:Name="ServerSharesButton" Visibility="Collapsed" IsEnabled="False" Click="ServerShares_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="分享管理" AutomationProperties.AutomationId="OpenServerShares">
        <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="copy" Width="20" Height="20" VerticalAlignment="Center"/>
+        <Path Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Center"
+              Stroke="{ThemeResource FwTextPrimaryBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
+              StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
+              Data="M6.4,8.8 L13.6,5.1 M6.4,11.2 L13.6,14.9 M6.7,10 A2.5,2.5 0 1 0 1.7,10 A2.5,2.5 0 1 0 6.7,10 Z M18.3,4 A2.5,2.5 0 1 0 13.3,4 A2.5,2.5 0 1 0 18.3,4 Z M18.3,16 A2.5,2.5 0 1 0 13.3,16 A2.5,2.5 0 1 0 18.3,16 Z"/>
         <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="分享管理" FontSize="15" FontWeight="SemiBold"/>
          <TextBlock Text="查看链接和到期状态，撤销不再需要的分享。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/></StackPanel>
         <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
-      </StackPanel>
      </StackPanel>
      <StackPanel x:Name="Section5" Visibility="Collapsed" Spacing="8">
       <Button x:Name="LocalService" Click="LocalServer_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="68" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="本地服务端" >

@@ -5,11 +5,16 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Fileway.App.Controls.Settings;
 
+internal readonly record struct SettingsAccess(
+    bool Connected, bool Connecting, bool CanOpenConnection, bool HasStorage, bool CanCache,
+    bool CanConfigure, bool CanManageUsers, bool CanManageShares);
+
 public sealed partial class SettingsControl : UserControl
 {
     private bool _loading;
 
     public event EventHandler? CloseRequested;
+    internal event EventHandler? OpenConnectionRequested;
     public event EventHandler? OpenWithRequested;
     public event EventHandler? StorageRequested;
     public event EventHandler? CacheGalleryRequested;
@@ -176,22 +181,6 @@ public sealed partial class SettingsControl : UserControl
             FrameworkElementAutomationPeer.FromElement(PopupMaterialFallback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    public void SetServerManagement(bool canConfigure, bool canManageUsers, bool canManageShares)
-    {
-        bool canAdminister = canConfigure || canManageUsers;
-        ServerManagementCard.Visibility = canAdminister || canManageShares ? Visibility.Visible : Visibility.Collapsed;
-        ServerSettingsButton.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
-        ServerUsersButton.Visibility = canManageUsers ? Visibility.Visible : Visibility.Collapsed;
-        ServerSharesButton.Visibility = canManageShares ? Visibility.Visible : Visibility.Collapsed;
-        ServerManagementCaption.Text = (canConfigure, canManageUsers) switch
-        {
-            (true, true) => "管理服务器的全局安全策略、用户权限和规则。",
-            (true, false) => "配置服务器的全局安全策略。",
-            (false, true) => "管理用户、权限和规则。",
-            _ => "查看或撤销当前账户创建的分享链接。",
-        };
-    }
-
     internal bool FocusServerUsers() => ServerUsersButton.Visibility == Visibility.Visible && ServerUsersButton.Focus(FocusState.Keyboard);
 
     private static readonly string[] Headings = ["外观与交互", "文件浏览", "播放与预览", "传输与缓存", "连接与安全", "本地服务端", "关于与更新"];
@@ -201,19 +190,67 @@ public sealed partial class SettingsControl : UserControl
         "打开方式 代码预览显示行号 文档 预览应用",
         "播放器 再次打开视频保留上次窗口大小 播放控件自动隐藏 图片查看器 缩略图高度",
         "缓存与存储 缓存图库 本机缓存占用 默认下载目录",
-        "存储工具 重复文件 服务器管理 全局设置 用户管理 分享管理 权限",
+        "连接服务器 打开连接页 存储工具 重复文件 服务器管理 全局设置 用户管理 分享管理 权限",
         "局域网 共享目录 部署",
         "版本 构建 更新 开源许可",
     ];
 
-    internal void Context(bool hasStorage, bool canCache, string backLabel)
+    private SettingsAccess? _access;
+    private string? _backLabel;
+
+    // Use one current snapshot for the status, commands and gallery. Never infer
+    // a connection from the presence of storage analysis or admin permissions.
+    internal void Context(SettingsAccess access, string backLabel)
     {
-        ServerToolsButton.IsEnabled = hasStorage;
-        Gallery.IsEnabled = canCache;
+        if (_access == access && _backLabel == backLabel) return;
+        _access = access;
+        _backLabel = backLabel;
         LeaveLabel.Text = backLabel;
         AutomationProperties.SetName(LeaveSettings, backLabel);
-        ConnectionExplanation.Text = hasStorage ? "下列操作应用于当前连接。" : "连接服务器后即可分析存储并查看有权限的管理选项。";
-        ToolTipService.SetToolTip(Gallery, canCache ? "管理本机缓存缩略图" : "连接有下载权限的账号后可查看");
+        var current = access.Connected && !access.Connecting;
+        var storage = current && access.HasStorage;
+        var gallery = current && access.CanCache;
+        int tools = (storage ? 1 : 0) + (access.CanConfigure ? 1 : 0)
+            + (access.CanManageUsers ? 1 : 0) + (access.CanManageShares ? 1 : 0);
+        var open = !current && !access.Connecting && access.CanOpenConnection;
+        var focused = XamlRoot is { } root ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as Button : null;
+        var restoreFocus = false;
+        void Available(Button button, bool allowed)
+        {
+            if (focused == button && !allowed) restoreFocus = true;
+            button.IsEnabled = allowed;
+            button.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        Available(OpenConnection, open);
+        Available(ServerToolsButton, storage);
+        Available(Gallery, gallery);
+        Available(ServerSettingsButton, current && access.CanConfigure);
+        Available(ServerUsersButton, current && access.CanManageUsers);
+        Available(ServerSharesButton, current && access.CanManageShares);
+        GalleryHint.Visibility = gallery ? Visibility.Collapsed : Visibility.Visible;
+        GalleryHint.Text = current ? "当前账号或服务器不支持查看缓存图库。" : "连接有下载权限的账号后，可查看其缓存图库。";
+        ToolTipService.SetToolTip(Gallery, gallery ? "管理本机缓存缩略图" : null);
+        (ConnectionHeading.Text, ConnectionExplanation.Text) = access.Connecting
+            ? ("正在连接服务器", "连接建立后，将按当前账号的权限显示可用工具。")
+            : current
+                ? tools > 0
+                    ? ("已连接服务器", $"当前账号可使用以下 {tools} 项工具。")
+                    : ("已连接服务器", "当前账号在这台服务器上没有可用的管理工具。")
+                : open
+                    ? ("尚未连接服务器", "连接后，可按账号权限使用存储分析、分享与管理工具。")
+                    : ("连接服务暂不可用", "请返回连接页查看连接状态。");
+        if (restoreFocus && Visibility == Visibility.Visible) LeaveSettings.Focus(FocusState.Keyboard);
+    }
+
+    internal void ClearAccess()
+    {
+        if (_access is not null) Context(default, _backLabel ?? string.Empty);
+    }
+
+    private void OpenConnection_Click(object sender, RoutedEventArgs args)
+    {
+        if (OpenConnection.IsEnabled) OpenConnectionRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void Save(Action update)
