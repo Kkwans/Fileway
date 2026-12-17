@@ -5,10 +5,6 @@
 
   <Style x:Key="ApplicationMenuItemStyle" TargetType="MenuBarItem"><Setter Property="MinHeight" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Margin" Value="2,0"/><Setter Property="Padding" Value="12,4"/><Setter Property="FontSize" Value="14"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
   <Style x:Key="BrowserActionButtonStyle" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="10"/></Style>
-  <Style x:Key="ConnectionFieldLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource FwCaptionTextStyle}">
-   <Setter Property="FontSize" Value="13"/>
-   <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
-  </Style>
   <Style x:Key="TransferNoticeActionStyle" TargetType="Button" BasedOn="{StaticResource FwSecondaryButtonStyle}">
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
@@ -139,9 +135,14 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <!-- MainWindow hosts the pane toggle and application menus together in the caption. -->
-  <StackPanel x:Name="ApplicationCommandHost" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+  <StackPanel x:Name="ApplicationCommandHost" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left" VerticalAlignment="Center"
+              LostFocus="ApplicationCommands_LostFocus" KeyDown="ApplicationCommands_KeyDown">
    <Button x:Name="PaneButton" Style="{StaticResource BrowserNavigationButtonStyle}" Click="Pane_Click" AutomationProperties.Name="折叠导航侧栏" ToolTipService.ToolTip="折叠导航侧栏 (Ctrl+B)"><ui:LucideIcon IconName="sidebar-simple" Width="16" Height="16"/></Button>
-   <MenuBar x:Name="ApplicationMenus" Height="40" MinHeight="40" Padding="0" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" GettingFocus="ApplicationMenus_GettingFocus" PointerEntered="ApplicationMenus_PointerEntered" AutomationProperties.Name="应用菜单">
+   <Button x:Name="ApplicationMenuButton" AccessKey="M" Style="{StaticResource FwIconButtonStyle}" Click="ApplicationMenu_Click"
+           ToolTipService.ToolTip="应用菜单 (F10)" AutomationProperties.Name="应用菜单" AutomationProperties.AutomationId="ApplicationMenu">
+    <ui:LucideIcon IconName="dots-three" Width="18" Height="18" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+   </Button>
+   <MenuBar x:Name="ApplicationMenus" Visibility="Collapsed" Height="40" MinHeight="40" Padding="0" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" GettingFocus="ApplicationMenus_GettingFocus" PointerEntered="ApplicationMenus_PointerEntered" AutomationProperties.Name="应用菜单">
    <MenuBarItem Style="{StaticResource ApplicationMenuItemStyle}" Title="文件" AccessKey="F">
     <MenuFlyoutItem x:Name="MenuConnectionItem" Text="连接服务器…" Click="Connection_Click"/>
     <MenuFlyoutSeparator/>
@@ -438,31 +439,223 @@
   <collections:ResourceCollectionsControl x:Name="CollectionsPanel" Visibility="Collapsed" AutomationProperties.AutomationId="CollectionsPanel"/>
   <settings:SettingsControl x:Name="SettingsPane" Visibility="Collapsed" AutomationProperties.AutomationId="SettingsPane"/>
   <ContentControl x:Name="ServerUsersHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-  <Grid x:Name="ConnectionPanel" Background="{ThemeResource FwRailGlazeBrush}" Visibility="Collapsed" SizeChanged="ConnectionPanel_SizeChanged" AutomationProperties.AutomationId="ConnectionPanel">
+  <Grid x:Name="ConnectionPanel" Background="{ThemeResource FwWelcomeCanvasBrush}" Visibility="Collapsed" SizeChanged="ConnectionPanel_SizeChanged" AutomationProperties.AutomationId="ConnectionPanel">
+   <Grid.Resources>
+    <ResourceDictionary>
+     <ResourceDictionary.ThemeDictionaries>
+      <ResourceDictionary x:Key="Light">
+       <x:Double x:Key="WelcomeArtOpacity">1</x:Double>
+       <Color x:Key="WelcomeSky">#F5F7FA</Color>
+       <Color x:Key="WelcomeMist">#E9F2FD</Color>
+       <Color x:Key="WelcomeWater">#E2ECF7</Color>
+       <Color x:Key="WelcomeGlow">#9DFFFFFF</Color>
+       <Color x:Key="WelcomeClear">#00F5F7FA</Color>
+       <Color x:Key="WelcomeShadow">#42648EB5</Color>
+       <Color x:Key="WelcomeBackTop">#B6D5F8</Color>
+       <Color x:Key="WelcomeBackBottom">#7CA8E0</Color>
+       <Color x:Key="WelcomeMidTop">#D5E8FF</Color>
+       <Color x:Key="WelcomeMidBottom">#9BBDEA</Color>
+       <Color x:Key="WelcomeFrontTop">#FCFEFF</Color>
+       <Color x:Key="WelcomeFrontBottom">#E9F3FF</Color>
+       <Color x:Key="WelcomeFade">#BCD6F1</Color>
+       <SolidColorBrush x:Key="WelcomeHazeBrush" Color="#CFFFFFFF"/>
+       <SolidColorBrush x:Key="WelcomeRimBrush" Color="#D7E6F8"/>
+       <SolidColorBrush x:Key="WelcomeBaseBrush" Color="#648FCA"/>
+       <SolidColorBrush x:Key="WelcomeEdgeBrush" Color="#609DC6E5"/>
+       <SolidColorBrush x:Key="WelcomeMiddleBrush" Color="#779ED0"/>
+       <SolidColorBrush x:Key="WelcomePaperEdgeBrush" Color="#B3CDEA"/>
+       <SolidColorBrush x:Key="WelcomeFoldBrush" Color="#C6DBF5"/>
+       <SolidColorBrush x:Key="WelcomeRuleBrush" Color="#ADC8E5"/>
+       <SolidColorBrush x:Key="WelcomeInkBrush" Color="#335476"/>
+       <SolidColorBrush x:Key="WelcomeCardBrush" Color="#FFFFFF"/>
+       <SolidColorBrush x:Key="WelcomeLineBrush" Color="#DDE3EA"/>
+       <SolidColorBrush x:Key="WelcomeLabelBrush" Color="#354152"/>
+       <SolidColorBrush x:Key="WelcomeInputBrush" Color="#FBFCFD"/>
+       <SolidColorBrush x:Key="WelcomeFieldEdgeBrush" Color="#CDD5DF"/>
+       <SolidColorBrush x:Key="WelcomeSavedBrush" Color="#F0F4FA"/>
+       <SolidColorBrush x:Key="WelcomeButtonBrush" Color="#E5EFFA"/>
+      </ResourceDictionary>
+      <ResourceDictionary x:Key="Default">
+       <x:Double x:Key="WelcomeArtOpacity">1</x:Double>
+       <Color x:Key="WelcomeSky">#111318</Color>
+       <Color x:Key="WelcomeMist">#172233</Color>
+       <Color x:Key="WelcomeWater">#121C2B</Color>
+       <Color x:Key="WelcomeGlow">#223D699C</Color>
+       <Color x:Key="WelcomeClear">#00111318</Color>
+       <Color x:Key="WelcomeShadow">#6A091526</Color>
+       <Color x:Key="WelcomeBackTop">#426B99</Color>
+       <Color x:Key="WelcomeBackBottom">#2C4B72</Color>
+       <Color x:Key="WelcomeMidTop">#638EC3</Color>
+       <Color x:Key="WelcomeMidBottom">#4670A6</Color>
+       <Color x:Key="WelcomeFrontTop">#ADC9E7</Color>
+       <Color x:Key="WelcomeFrontBottom">#789DC7</Color>
+       <Color x:Key="WelcomeFade">#2E4F78</Color>
+       <SolidColorBrush x:Key="WelcomeHazeBrush" Color="#6D88ACD6"/>
+       <SolidColorBrush x:Key="WelcomeRimBrush" Color="#96B5D6"/>
+       <SolidColorBrush x:Key="WelcomeBaseBrush" Color="#223955"/>
+       <SolidColorBrush x:Key="WelcomeEdgeBrush" Color="#5278A9DE"/>
+       <SolidColorBrush x:Key="WelcomeMiddleBrush" Color="#2C527F"/>
+       <SolidColorBrush x:Key="WelcomePaperEdgeBrush" Color="#4A6C96"/>
+       <SolidColorBrush x:Key="WelcomeFoldBrush" Color="#7299C1"/>
+       <SolidColorBrush x:Key="WelcomeRuleBrush" Color="#4F729B"/>
+       <SolidColorBrush x:Key="WelcomeInkBrush" Color="#D7E9FF"/>
+       <SolidColorBrush x:Key="WelcomeCardBrush" Color="#1C2129"/>
+       <SolidColorBrush x:Key="WelcomeLineBrush" Color="#333B48"/>
+       <SolidColorBrush x:Key="WelcomeLabelBrush" Color="#D7DFEA"/>
+       <SolidColorBrush x:Key="WelcomeInputBrush" Color="#232933"/>
+       <SolidColorBrush x:Key="WelcomeFieldEdgeBrush" Color="#424C5B"/>
+       <SolidColorBrush x:Key="WelcomeSavedBrush" Color="#293446"/>
+       <SolidColorBrush x:Key="WelcomeButtonBrush" Color="#253349"/>
+      </ResourceDictionary>
+      <ResourceDictionary x:Key="HighContrast">
+       <x:Double x:Key="WelcomeArtOpacity">0</x:Double>
+       <Color x:Key="WelcomeSky">#000000</Color>
+       <Color x:Key="WelcomeMist">#000000</Color>
+       <Color x:Key="WelcomeWater">#000000</Color>
+       <Color x:Key="WelcomeGlow">#000000</Color>
+       <Color x:Key="WelcomeClear">#000000</Color>
+       <Color x:Key="WelcomeShadow">#000000</Color>
+       <Color x:Key="WelcomeBackTop">#000000</Color>
+       <Color x:Key="WelcomeBackBottom">#000000</Color>
+       <Color x:Key="WelcomeMidTop">#000000</Color>
+       <Color x:Key="WelcomeMidBottom">#000000</Color>
+       <Color x:Key="WelcomeFrontTop">#000000</Color>
+       <Color x:Key="WelcomeFrontBottom">#000000</Color>
+       <Color x:Key="WelcomeFade">#000000</Color>
+       <SolidColorBrush x:Key="WelcomeHazeBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomeRimBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomeBaseBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomeEdgeBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomeMiddleBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomePaperEdgeBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomeFoldBrush" Color="#000000"/>
+       <SolidColorBrush x:Key="WelcomeRuleBrush" Color="#000000"/>
+       <StaticResource x:Key="WelcomeInkBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+       <StaticResource x:Key="WelcomeCardBrush" ResourceKey="SystemColorWindowColorBrush"/>
+       <StaticResource x:Key="WelcomeLineBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+       <StaticResource x:Key="WelcomeLabelBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+       <StaticResource x:Key="WelcomeInputBrush" ResourceKey="SystemColorWindowColorBrush"/>
+       <StaticResource x:Key="WelcomeFieldEdgeBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+       <StaticResource x:Key="WelcomeSavedBrush" ResourceKey="SystemColorWindowColorBrush"/>
+       <SolidColorBrush x:Key="WelcomeButtonBrush" Color="#00000000"/>
+      </ResourceDictionary>
+     </ResourceDictionary.ThemeDictionaries>
+     <Style x:Key="ConnectionFieldLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource FwCaptionTextStyle}">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="{ThemeResource WelcomeLabelBrush}"/>
+     </Style>
+    </ResourceDictionary>
+   </Grid.Resources>
+   <Grid IsHitTestVisible="False" Opacity="{ThemeResource WelcomeArtOpacity}" AutomationProperties.AccessibilityView="Raw">
+    <Grid.Background>
+     <LinearGradientBrush StartPoint=".5,0" EndPoint=".5,1">
+      <GradientStop Offset=".05" Color="{ThemeResource WelcomeSky}"/>
+      <GradientStop Offset=".54" Color="{ThemeResource WelcomeMist}"/>
+      <GradientStop Offset="1" Color="{ThemeResource WelcomeWater}"/>
+     </LinearGradientBrush>
+    </Grid.Background>
+    <Viewbox Stretch="Fill">
+     <Canvas Width="1280" Height="750">
+      <Canvas.Clip><RectangleGeometry Rect="0,0,1280,750"/></Canvas.Clip>
+      <Path Data="M0 306 C219 328 293 109 562 215 C795 306 983 328 1280 182 L1280 750 H0 Z">
+       <Path.Fill>
+        <LinearGradientBrush StartPoint=".12,.03" EndPoint=".32,.57">
+         <GradientStop Offset="0" Color="{ThemeResource WelcomeFade}"/>
+         <GradientStop Offset="1" Color="{ThemeResource WelcomeClear}"/>
+        </LinearGradientBrush>
+       </Path.Fill>
+      </Path>
+      <Path Data="M0 495 C241 475 311 209 609 328 C892 441 1090 423 1280 298 L1280 750 H0 Z">
+       <Path.Fill>
+        <LinearGradientBrush StartPoint=".1,0" EndPoint=".32,.9">
+         <GradientStop Offset="0" Color="{ThemeResource WelcomeGlow}"/>
+         <GradientStop Offset="1" Color="{ThemeResource WelcomeClear}"/>
+        </LinearGradientBrush>
+       </Path.Fill>
+      </Path>
+      <Path Data="M0 524 C265 496 315 244 607 359 C886 469 1094 454 1280 325"
+            Stroke="{ThemeResource WelcomeHazeBrush}" StrokeThickness="1" Opacity=".48"/>
+     </Canvas>
+    </Viewbox>
+    <Border>
+     <Border.Background>
+      <LinearGradientBrush StartPoint=".28,0" EndPoint="1,0">
+       <GradientStop Offset="0" Color="{ThemeResource WelcomeClear}"/>
+       <GradientStop Offset="1" Color="{ThemeResource WelcomeSky}"/>
+      </LinearGradientBrush>
+     </Border.Background>
+    </Border>
+   </Grid>
    <ScrollViewer x:Name="ConnectionFormScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                  AutomationProperties.AutomationId="ConnectionFormScroller">
-    <Grid x:Name="ConnectionFormGrid" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="0,16" ColumnSpacing="48">
-     <Grid.ColumnDefinitions><ColumnDefinition x:Name="ConnectionBrandColumn" Width="452"/><ColumnDefinition x:Name="ConnectionCardColumn" Width="452"/></Grid.ColumnDefinitions>
-     <Grid x:Name="ConnectionBrandHost" VerticalAlignment="Center">
-      <StackPanel x:Name="ConnectionBrand" Spacing="12" HorizontalAlignment="Center" MaxWidth="460">
-       <Image Source="ms-appx:///Assets/Welcome.png" Height="372" Stretch="Uniform" Margin="0,-50,0,-48"
-              IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
-       <TextBlock Text="连接你的文件空间" TextAlignment="Center" FontSize="30" FontWeight="Bold" TextWrapping="Wrap"
-                  Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.AutomationId="ConnectionBrandTitle"/>
-       <TextBlock Text="浏览、整理与播放，随时从上次的位置继续。" TextAlignment="Center" FontSize="15"
-                  TextWrapping="Wrap" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
-      </StackPanel>
+    <Grid x:Name="ConnectionFormGrid" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,16">
+     <Grid.ColumnDefinitions><ColumnDefinition x:Name="ConnectionBrandColumn" Width="356"/><ColumnDefinition x:Name="ConnectionCardColumn" Width="496"/></Grid.ColumnDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid x:Name="ConnectionBrandHost" Grid.RowSpan="2" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+      <!-- Only the mist spans the client. Keep the pages and their secondary
+           action anchored to one another as the form grows. -->
+      <Grid Opacity="{ThemeResource WelcomeArtOpacity}">
+       <Canvas Width="356" Height="0" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Canvas x:Name="ConnectionLandscape" Width="356" Height="360" Canvas.Top="-213">
+         <Path Data="M78 220 Q70 215 78 210 L179 153 Q187 149 195 153 L277 198 Q285 203 277 208 L176 266 Q168 270 160 266 Z">
+          <Path.Fill>
+           <LinearGradientBrush StartPoint=".45,.35" EndPoint=".65,1">
+            <GradientStop Offset="0" Color="{ThemeResource WelcomeShadow}"/>
+            <GradientStop Offset="1" Color="{ThemeResource WelcomeClear}"/>
+           </LinearGradientBrush>
+          </Path.Fill>
+         </Path>
+         <Path Data="M78 211 Q70 206 78 201 L179 144 Q187 140 195 144 L277 189 Q285 194 277 199 L176 257 Q168 261 160 257 Z"
+               Fill="{ThemeResource WelcomeBaseBrush}" Stroke="{ThemeResource WelcomeEdgeBrush}" StrokeThickness=".8"/>
+         <Path Data="M78 207 Q70 202 78 197 L179 140 Q187 136 195 140 L277 185 Q285 190 277 195 L176 253 Q168 257 160 253 Z">
+          <Path.Fill>
+           <LinearGradientBrush StartPoint=".2,.05" EndPoint=".85,.8">
+            <GradientStop Offset="0" Color="{ThemeResource WelcomeBackTop}"/>
+            <GradientStop Offset=".85" Color="{ThemeResource WelcomeBackBottom}"/>
+           </LinearGradientBrush>
+          </Path.Fill>
+         </Path>
+         <Path Data="M78 181 Q70 176 78 171 L179 114 Q187 110 195 114 L277 159 Q285 164 277 169 L176 227 Q168 231 160 227 Z"
+               Fill="{ThemeResource WelcomeMiddleBrush}" Stroke="{ThemeResource WelcomeEdgeBrush}" StrokeThickness=".8"/>
+         <Path Data="M78 177 Q70 172 78 167 L179 110 Q187 106 195 110 L277 155 Q285 160 277 165 L176 223 Q168 227 160 223 Z"
+               Stroke="{ThemeResource WelcomeHazeBrush}" StrokeThickness="1">
+          <Path.Fill>
+           <LinearGradientBrush StartPoint=".18,0" EndPoint=".7,.9">
+            <GradientStop Offset="0" Color="{ThemeResource WelcomeMidTop}"/>
+            <GradientStop Offset="1" Color="{ThemeResource WelcomeMidBottom}"/>
+           </LinearGradientBrush>
+          </Path.Fill>
+         </Path>
+         <Path Data="M78 151 Q70 146 78 141 L179 84 Q187 80 195 84 L244 111 V158 L176 197 Q168 201 160 197 Z"
+               Fill="{ThemeResource WelcomePaperEdgeBrush}"/>
+         <Path Data="M78 147 Q70 142 78 137 L179 80 Q187 76 195 80 L244 107 L244 154 L176 193 Q168 197 160 193 Z"
+               Stroke="{ThemeResource WelcomeRimBrush}" StrokeThickness="1" StrokeLineJoin="Round">
+          <Path.Fill>
+           <LinearGradientBrush StartPoint=".35,0" EndPoint=".68,1">
+            <GradientStop Offset="0" Color="{ThemeResource WelcomeFrontTop}"/>
+            <GradientStop Offset="1" Color="{ThemeResource WelcomeFrontBottom}"/>
+           </LinearGradientBrush>
+          </Path.Fill>
+         </Path>
+         <Path Data="M244 107 L244 154 L209 135 Q203 131 209 127 Z" Fill="{ThemeResource WelcomeFoldBrush}" Stroke="{ThemeResource WelcomeRimBrush}" StrokeThickness=".8" StrokeLineJoin="Round"/>
+         <Path Data="M112 143 L154 119 M125 151 L183 118 M138 159 L188 130" Stroke="{ThemeResource WelcomeRuleBrush}"
+               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="3"/>
+        </Canvas>
+       </Canvas>
+      </Grid>
      </Grid>
-     <Border Grid.Column="1" Padding="28,22" CornerRadius="14" Background="{ThemeResource FwSurfaceBrush}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1"
-             VerticalAlignment="Center" AutomationProperties.AutomationId="ConnectionFormCard">
-      <StackPanel x:Name="ConnectionFormFields" Spacing="12" HorizontalAlignment="Stretch">
-       <TextBlock x:Name="ConnectionModeTitle" Text="连接服务器" FontSize="24" FontWeight="Bold" Foreground="{ThemeResource FwTextPrimaryBrush}"
-                  AutomationProperties.AutomationId="ConnectionModeTitle"/>
-       <Grid x:Name="SavedConnectionsPanel" ColumnSpacing="6" Visibility="Collapsed">
+     <Border Grid.Column="1" Grid.RowSpan="2" Background="{ThemeResource WelcomeCardBrush}"
+             CornerRadius="18" BorderBrush="{ThemeResource WelcomeLineBrush}" BorderThickness="1" IsHitTestVisible="False"/>
+     <Border x:Name="ConnectionFormCard" Grid.Column="1" Padding="44,36" VerticalAlignment="Center"
+             AutomationProperties.AutomationId="ConnectionFormCard">
+      <StackPanel x:Name="ConnectionFormFields" Spacing="16" HorizontalAlignment="Stretch">
+       <TextBlock x:Name="ConnectionModeTitle" Text="连接服务器" Margin="0,0,0,6" FontSize="24" FontWeight="Bold"
+                  Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.AutomationId="ConnectionModeTitle"/>
+       <Grid x:Name="SavedConnectionsPanel" ColumnSpacing="8" Visibility="Collapsed">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <ui:ChoiceBox x:Name="SavedConnectionBox" PlaceholderText="已保存的连接" DisplayMemberPath="Label" HorizontalAlignment="Stretch" SelectionChanged="SavedConnection_Changed" AutomationProperties.Name="已保存连接"/>
-        <Button x:Name="NewConnectionButton" Grid.Column="1" Content="新建" Click="NewConnection_Click" IsEnabled="False" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="新建连接"/>
-        <Button x:Name="ForgetSavedButton" Grid.Column="2" Content="忘记" Click="ForgetSaved_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="忘记连接"/>
+        <ui:ChoiceBox x:Name="SavedConnectionBox" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="已保存的连接" DisplayMemberPath="Label" HorizontalAlignment="Stretch" SelectionChanged="SavedConnection_Changed" AutomationProperties.Name="已保存连接"/>
+        <Button x:Name="NewConnectionButton" CornerRadius="7" Background="{ThemeResource WelcomeSavedBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" Grid.Column="1" Content="新建" Click="NewConnection_Click" IsEnabled="False" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="新建连接"/>
+        <Button x:Name="ForgetSavedButton" CornerRadius="7" Background="{ThemeResource WelcomeSavedBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" Grid.Column="2" Content="忘记" Click="ForgetSaved_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="忘记连接"/>
        </Grid>
        <StackPanel Spacing="6">
         <Grid ColumnSpacing="8">
@@ -470,26 +663,34 @@
          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="服务器地址"/>
          <TextBlock x:Name="AddressHint" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FwDangerTextStyle}" HorizontalAlignment="Right" TextAlignment="Right" AutomationProperties.LiveSetting="Polite"/>
         </Grid>
-        <TextBox x:Name="ServerBox" Height="36" PlaceholderText="https://你的服务器地址" TextChanged="ConnectionDraftChanged" InputScope="Url"
+        <TextBox x:Name="ServerBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="https://nas.example.com" TextChanged="ConnectionDraftChanged" InputScope="Url"
                  AutomationProperties.HelpText="请填写 HTTP 或 HTTPS 服务地址，不包含账号、查询参数或片段。"
                  KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="服务器地址" AutomationProperties.AutomationId="ServerBox"/>
        </StackPanel>
        <StackPanel Spacing="6">
-        <TextBlock Text="连接名称（可选）" Style="{StaticResource ConnectionFieldLabelStyle}"/>
-        <TextBox x:Name="ConnectionNameBox" Height="36" PlaceholderText="家里的文件空间" TextChanged="ConnectionDraftChanged"
+        <StackPanel Orientation="Horizontal" Spacing="6">
+         <TextBlock Text="连接名称" Style="{StaticResource ConnectionFieldLabelStyle}"/>
+         <TextBlock Text="可选" VerticalAlignment="Center" Style="{StaticResource FwCaptionTextStyle}"/>
+        </StackPanel>
+        <TextBox x:Name="ConnectionNameBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="例如：家庭 NAS" TextChanged="ConnectionDraftChanged"
                  KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="连接名称，可选" AutomationProperties.AutomationId="ConnectionNameBox"/>
        </StackPanel>
        <StackPanel Spacing="6">
-        <Grid ColumnSpacing="12">
+        <Grid ColumnSpacing="16">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <StackPanel Spacing="6">
           <TextBlock Text="连接方式" Style="{StaticResource ConnectionFieldLabelStyle}"/>
-          <ui:ChoiceBox x:Name="ConnectionNetworkBox" Height="36" SelectedIndex="0" HorizontalAlignment="Stretch"
+          <ui:ChoiceBox x:Name="ConnectionNetworkBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" SelectedIndex="0" HorizontalAlignment="Stretch"
                         SelectionChanged="ConnectionNetwork_Changed" AutomationProperties.Name="连接方式" AutomationProperties.AutomationId="ConnectionNetworkMode">
            <ComboBoxItem Content="系统网络（直接）"/><ComboBoxItem Content="系统 Tailscale"/><ComboBoxItem Content="内嵌 Tailscale"/>
           </ui:ChoiceBox>
          </StackPanel>
-        <StackPanel Grid.Column="1" Spacing="6"><TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="认证方式"/><ui:ChoiceBox x:Name="AuthenticationBox" Height="36" SelectedIndex="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" SelectionChanged="Authentication_Changed" AutomationProperties.Name="认证方式"><ComboBoxItem Content="账号密码"/><ComboBoxItem Content="无需认证"/></ui:ChoiceBox></StackPanel>
+         <StackPanel Grid.Column="1" Spacing="6">
+          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="认证方式"/>
+          <ui:ChoiceBox x:Name="AuthenticationBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" SelectedIndex="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" SelectionChanged="Authentication_Changed" AutomationProperties.Name="认证方式">
+           <ComboBoxItem Content="账号密码"/><ComboBoxItem Content="无需认证"/>
+          </ui:ChoiceBox>
+         </StackPanel>
         </Grid>
         <TextBlock x:Name="SystemTailnetHint" Text="先在 Windows 的 Tailscale 应用中登录，再输入 Tailnet 内的服务器地址。"
                    Visibility="Collapsed" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
@@ -525,20 +726,20 @@
          </StackPanel>
         </Border>
        </StackPanel>
-       <Grid x:Name="CredentialFields" ColumnSpacing="12">
+       <Grid x:Name="CredentialFields" ColumnSpacing="16">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <StackPanel Spacing="6">
          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="用户名"/>
-         <TextBox x:Name="UsernameBox" Height="36" PlaceholderText="服务器用户名" TextChanged="ConnectionDraftChanged"
+         <TextBox x:Name="UsernameBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="输入用户名" TextChanged="ConnectionDraftChanged"
                   KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="用户名" AutomationProperties.AutomationId="UsernameBox"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Spacing="6">
          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="密码"/>
-         <PasswordBox x:Name="PasswordBox" Height="36" PlaceholderText="输入密码" PasswordRevealMode="Peek" PasswordChanged="ConnectionDraftChanged"
+         <PasswordBox x:Name="PasswordBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="输入密码" PasswordRevealMode="Peek" PasswordChanged="ConnectionDraftChanged"
                       KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwPasswordBoxStyle}" AutomationProperties.Name="密码" AutomationProperties.AutomationId="PasswordBox"/>
         </StackPanel>
        </Grid>
-       <Grid ColumnSpacing="14">
+       <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <CheckBox x:Name="KeepSignedInBox" MinWidth="0" Content="保持登录" IsChecked="True" VerticalAlignment="Center"
                   Checked="ConnectionDraftChanged" Unchecked="ConnectionDraftChanged" AutomationProperties.AutomationId="KeepSignedInBox"/>
@@ -549,16 +750,28 @@
                 AutomationProperties.AutomationId="LoginNotice"/>
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Button x:Name="ConnectButton" Content="连接并浏览" HorizontalAlignment="Stretch" Height="40" CornerRadius="8"
+        <Button x:Name="ConnectButton" Content="连接并浏览" HorizontalAlignment="Stretch" Height="42" CornerRadius="8"
                 Style="{StaticResource AccentButtonStyle}" FontWeight="SemiBold" Click="Connect_Click" IsEnabled="False" AutomationProperties.AutomationId="ConnectButton">
          <Button.Resources>
           <ResourceDictionary>
            <ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary x:Key="Light">
+             <SolidColorBrush x:Key="AccentButtonBackground" Color="#1763D5"/>
+             <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#1359C1"/>
+             <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#104DAA"/>
+             <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF"/>
+             <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF"/>
+             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF"/>
              <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#E4EAF2"/>
              <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#576476"/>
             </ResourceDictionary>
             <ResourceDictionary x:Key="Default">
+             <SolidColorBrush x:Key="AccentButtonBackground" Color="#89BBFF"/>
+             <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#A2CAFF"/>
+             <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#75A8E9"/>
+             <SolidColorBrush x:Key="AccentButtonForeground" Color="#0A203C"/>
+             <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#0A203C"/>
+             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#0A203C"/>
              <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#303640"/>
              <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#AEB9CA"/>
             </ResourceDictionary>
@@ -571,23 +784,25 @@
          </Button.Resources>
         </Button>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-         <Button x:Name="DismissConnection" Content="返回" Margin="8,0,0,0" Height="40" Visibility="Collapsed" Click="DismissConnection_Click"
+         <Button x:Name="DismissConnection" Content="返回" Margin="8,0,0,0" Height="42" Visibility="Collapsed" Click="DismissConnection_Click"
                  Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="返回文件"/>
-         <Button x:Name="CancelConnectionButton" Content="取消连接" Margin="8,0,0,0" Height="40" Visibility="Collapsed" Click="CancelConnection_Click"
+         <Button x:Name="CancelConnectionButton" Content="取消连接" Margin="8,0,0,0" Height="42" Visibility="Collapsed" Click="CancelConnection_Click"
                  Style="{StaticResource FwSecondaryButtonStyle}"/>
-         <Button x:Name="LoginErrorDetailsButton" Content="错误详情" Margin="8,0,0,0" Height="40" Visibility="Collapsed" Click="NoticeErrorDetails_Click"
+         <Button x:Name="LoginErrorDetailsButton" Content="错误详情" Margin="8,0,0,0" Height="42" Visibility="Collapsed" Click="NoticeErrorDetails_Click"
                  Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.AutomationId="LoginErrorDetailsButton"/>
         </StackPanel>
        </Grid>
-       <StackPanel x:Name="ConnectionFooter" Spacing="8">
-        <Border Height="1" Style="{StaticResource FwDividerStyle}"/>
-        <Button x:Name="LocalServerFromConnectionButton" Click="LocalServer_Click" HorizontalAlignment="Stretch" Style="{StaticResource FwTextIconButtonStyle}"
-                AutomationProperties.Name="打开本地服务端页面" ToolTipService.ToolTip="在这台电脑上配置和管理共享服务">
-         <StackPanel Orientation="Horizontal" Spacing="8"><ui:LucideIcon IconName="server" Width="17" Height="17"/><TextBlock Text="部署本地服务端"/></StackPanel>
-        </Button>
-       </StackPanel>
       </StackPanel>
      </Border>
+     <StackPanel x:Name="ConnectionFooter" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,228,0,0">
+      <Button x:Name="LocalServerFromConnectionButton" Click="LocalServer_Click" Style="{StaticResource FwSecondaryButtonStyle}" Height="38" Padding="16,0" CornerRadius="9" Background="{ThemeResource WelcomeButtonBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}"
+              Foreground="{ThemeResource WelcomeInkBrush}" AutomationProperties.Name="打开本地服务端页面" ToolTipService.ToolTip="在这台电脑上配置和管理共享服务">
+       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <ui:LucideIcon IconName="server" Width="16" Height="16" Foreground="{ThemeResource WelcomeInkBrush}"/>
+        <TextBlock Text="部署本地服务端" FontSize="13" VerticalAlignment="Center" Foreground="{ThemeResource WelcomeInkBrush}"/>
+       </StackPanel>
+      </Button>
+     </StackPanel>
     </Grid>
    </ScrollViewer>
   </Grid>

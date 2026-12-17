@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
 namespace Fileway.App;
 
@@ -19,6 +20,15 @@ public sealed partial class MainPage
     private void InitializeApplicationMenus()
     {
         _applicationMenusReady = true;
+        AccessKeyManager.IsDisplayModeEnabledChanged += MenuKeyTips_Changed;
+        var menuKey = new KeyboardAccelerator { Key = VirtualKey.F10 };
+        menuKey.Invoked += (_, args) =>
+        {
+            if (_disposed || !ApplicationMenuButton.IsLoaded || ApplicationMenuButton.Visibility != Visibility.Visible) return;
+            args.Handled = true;
+            ToggleApplicationMenus(FocusState.Keyboard);
+        };
+        ApplicationMenuButton.KeyboardAccelerators.Add(menuKey);
         ((App)Application.Current).CloseToTraySaveCompleted += CloseToTraySaveCompleted;
         foreach (var view in new UIElement[] { Workspace, ConnectionPanel, RecentPane, TransfersPanel, CollectionsPanel, SearchPane, NasTasksPane, TrashPane, LocalServerPane, StorageToolsHost, SettingsPane, ServerUsersHost })
         {
@@ -31,10 +41,66 @@ public sealed partial class MainPage
     private void DisposeApplicationMenus()
     {
         _applicationMenusReady = false;
+        AccessKeyManager.IsDisplayModeEnabledChanged -= MenuKeyTips_Changed;
         ((App)Application.Current).CloseToTraySaveCompleted -= CloseToTraySaveCompleted;
         foreach (var (element, token) in _applicationMenuViews)
             element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
         _applicationMenuViews.Clear();
+    }
+
+    // Keep the original WinUI menu and its access keys, not a second set of commands.
+    private void MenuKeyTips_Changed(object? sender, object args)
+    {
+        if (_disposed || !ApplicationMenuButton.IsLoaded || ApplicationMenuButton.Visibility != Visibility.Visible) return;
+        if (AccessKeyManager.IsDisplayModeEnabled) ShowApplicationMenus(true);
+        else DismissMenusWhenFocusLeaves();
+    }
+
+    private void ApplicationMenu_Click(object sender, RoutedEventArgs args) =>
+        ToggleApplicationMenus(ApplicationMenuButton.FocusState == FocusState.Keyboard ? FocusState.Keyboard : FocusState.Programmatic);
+
+    private void ToggleApplicationMenus(FocusState focus)
+    {
+        var show = ApplicationMenus.Visibility != Visibility.Visible;
+        ShowApplicationMenus(show);
+        if (show) ApplicationMenus.Items[0].Focus(focus);
+        else ApplicationMenuButton.Focus(focus);
+    }
+
+    private void ShowApplicationMenus(bool show)
+    {
+        if (_disposed || ApplicationMenuButton.Visibility != Visibility.Visible || show == (ApplicationMenus.Visibility == Visibility.Visible)) return;
+        if (show) UpdateApplicationMenus();
+        ApplicationMenus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetItemStatus(ApplicationMenuButton, show ? "已展开" : "已收起");
+    }
+
+    private void ApplicationCommands_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (!args.Handled && args.Key == VirtualKey.Escape && ApplicationMenuButton.Visibility == Visibility.Visible && ApplicationMenus.Visibility == Visibility.Visible)
+        {
+            args.Handled = true;
+            ShowApplicationMenus(false);
+            ApplicationMenuButton.Focus(FocusState.Keyboard);
+        }
+    }
+
+    private void ApplicationCommands_LostFocus(object sender, RoutedEventArgs args) => DismissMenusWhenFocusLeaves();
+
+    private void DismissMenusWhenFocusLeaves()
+    {
+        if (_disposed || ApplicationMenuButton.Visibility != Visibility.Visible || ApplicationMenus.Visibility != Visibility.Visible) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed || XamlRoot is null || AccessKeyManager.IsDisplayModeEnabled) return;
+            // A MenuBar flyout lives outside the caption's visual subtree. Do not
+            // let an unrelated field dropdown, tooltip or dialog pin the strip.
+            if (ApplicationMenus.Items.Any(menu => menu.Items.Any(item => item.IsLoaded))) return;
+            for (var node = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject; node is not null;
+                 node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+                if (node == ApplicationCommandHost) return;
+            ShowApplicationMenus(false);
+        });
     }
 
     private void ApplicationMenus_GettingFocus(UIElement sender, GettingFocusEventArgs args) => UpdateApplicationMenus();
@@ -44,6 +110,14 @@ public sealed partial class MainPage
     {
         if (!_applicationMenusReady || _disposed) return;
         var connectionView = ConnectionPanel.Visibility == Visibility.Visible;
+        _applicationTitleBar?.SetWelcomeMode(connectionView);
+        var compact = connectionView ? Visibility.Visible : Visibility.Collapsed;
+        if (ApplicationMenuButton.Visibility != compact)
+        {
+            ApplicationMenuButton.Visibility = compact;
+            ApplicationMenus.Visibility = connectionView ? Visibility.Collapsed : Visibility.Visible;
+            AutomationProperties.SetItemStatus(ApplicationMenuButton, "已收起");
+        }
         var browser = BrowserReady && !connectionView;
         var selected = SelectedRows();
         var hasSelection = browser && selected.Length > 0;

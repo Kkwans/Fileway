@@ -290,13 +290,24 @@ public sealed partial class MainPage : Page, IDisposable
     private void ConnectionPanel_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (ConnectionBrandHost is null || ConnectionBrandColumn is null || ConnectionCardColumn is null) return;
-        var wide = args.NewSize.Width >= 1000;
+        var wide = args.NewSize.Width >= 960;
+        var compact = args.NewSize.Height < 610;
+        var shortWindow = args.NewSize.Height < 690;
+        int inset = compact ? 16 : shortWindow ? 24 : 36;
         ConnectionBrandHost.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionBrandColumn.Width = wide ? ConnectionCardColumn.Width : new GridLength(0);
-        ConnectionFormGrid.ColumnSpacing = wide ? 48 : 0;
-        bool compact = args.NewSize.Height < 620;
-        ConnectionFormGrid.Padding = new Thickness(0, compact ? 8 : 16, 0, compact ? 8 : 16);
-        ConnectionFormFields.Spacing = compact ? 8 : 12;
+        ConnectionBrandColumn.Width = new GridLength(wide ? Math.Clamp(args.NewSize.Width * 0.355, 376, 512) : 0);
+        ConnectionCardColumn.Width = new GridLength(Math.Clamp(args.NewSize.Width - 42, 320, 496));
+        var outer = compact ? 6 : shortWindow ? 10 : 16;
+        ConnectionFormGrid.Margin = new Thickness(20, outer, 20, outer);
+        ConnectionFormFields.Spacing = compact ? 8 : shortWindow ? 12 : 16;
+        ConnectionFormCard.Padding = compact ? new Thickness(36, 16, 36, 16)
+            : new Thickness(44, inset, 44, inset);
+        ConnectionModeTitle.Margin = new Thickness(0, 0, 0, compact ? 0 : 6);
+        foreach (var field in new Control[] { ServerBox, ConnectionNameBox, ConnectionNetworkBox, AuthenticationBox, UsernameBox, PasswordBox })
+            field.Height = shortWindow ? 36 : 40;
+        Grid.SetColumn(ConnectionFooter, wide ? 0 : 1);
+        Grid.SetRow(ConnectionFooter, wide ? 0 : 1);
+        ConnectionFooter.Margin = wide ? new Thickness(0, 228, 0, 0) : new Thickness(0, 0, 0, 16);
     }
 
     private async Task ConnectFromFormAsync()

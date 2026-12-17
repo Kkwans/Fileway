@@ -25,7 +25,8 @@ public sealed partial class MainPage
     {
         _applicationTitleBar = titleBar;
         Shell.Children.Remove(ApplicationCommandHost);
-        titleBar.SetBrowserMenu(ApplicationCommandHost, [PaneButton, ApplicationMenus]);
+        titleBar.SetBrowserMenu(ApplicationCommandHost, [PaneButton, ApplicationMenuButton, ApplicationMenus], showBrand: true);
+        titleBar.SetWelcomeMode(ConnectionPanel.Visibility == Visibility.Visible);
         _compactNoticeLayer = compactNoticeLayer;
         AddNavigationAccelerators(titleBar);
         titleBar.KeyDown += Overlay_KeyDown;
