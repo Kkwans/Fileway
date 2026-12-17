@@ -1,6 +1,7 @@
 <UserControl x:Class="Fileway.App.Controls.Settings.CacheGalleryContent"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Fileway.App.Controls.Settings">
     <UserControl.Resources>
         <DataTemplate x:Key="GalleryActionLabel">
             <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"/>
@@ -19,11 +20,12 @@
         <Button x:Name="BackButton" Content="返回图库" Click="Back_Click" Style="{StaticResource GalleryAction}"
                 HorizontalAlignment="Left" Visibility="Collapsed" SizeChanged="PreviewHeader_SizeChanged"
                 AutomationProperties.AutomationId="ReturnToCacheGallery"/>
-        <StackPanel x:Name="StatusHeading" Spacing="3" SizeChanged="PreviewHeader_SizeChanged">
-            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="SemiBold"
-                       AutomationProperties.AutomationId="CacheGalleryStatus" AutomationProperties.LiveSetting="Polite"/>
-            <TextBlock x:Name="StatusNote" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"/>
-        </StackPanel>
+        <local:CacheGalleryStatusPanel x:Name="StatusHeading" Spacing="3" SizeChanged="PreviewHeader_SizeChanged"
+                                       AutomationProperties.AutomationId="CacheGalleryStatus" AutomationProperties.LiveSetting="Polite">
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AccessibilityView="Raw"/>
+            <TextBlock x:Name="StatusNote" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"
+                       AutomationProperties.AutomationId="CacheGalleryStatusNote" AutomationProperties.LiveSetting="Off"/>
+        </local:CacheGalleryStatusPanel>
         <ProgressBar x:Name="Progress" IsIndeterminate="False" Visibility="Collapsed"/>
         <Grid x:Name="GalleryActions" ColumnSpacing="8">
             <Grid.ColumnDefinitions>

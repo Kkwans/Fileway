@@ -1,6 +1,7 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -55,7 +56,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
         RefreshButton.IsEnabled = PreviousButton.IsEnabled = NextButton.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
         Progress.IsIndeterminate = true;
-        SetStatus("正在读取本机缩略图…");
+        SetStatus("正在读取本机缩略图…", announce: false);
         Tiles.Children.Clear();
         Tiles.Visibility = Visibility.Collapsed;
         try
@@ -136,11 +137,18 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
         return bitmap;
     }
 
-    private void SetStatus(string title, string? note = null)
+    private void SetStatus(string title, string? note = null, bool announce = true)
     {
         StatusText.Text = title;
         StatusNote.Text = note ?? string.Empty;
         StatusNote.Visibility = string.IsNullOrEmpty(note) ? Visibility.Collapsed : Visibility.Visible;
+        // One polite payload, not two competing live text elements. The visual
+        // note remains a separately navigable non-live TextBlock.
+        var accessible = string.IsNullOrEmpty(note) ? title : $"{title}。{note}";
+        if (string.Equals(AutomationProperties.GetName(StatusHeading), accessible, StringComparison.Ordinal)) return;
+        AutomationProperties.SetName(StatusHeading, accessible);
+        if (announce && StatusHeading.IsLoaded)
+            FrameworkElementAutomationPeer.CreatePeerForElement(StatusHeading)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void GalleryLayout_SizeChanged(object sender, SizeChangedEventArgs args)
@@ -235,5 +243,18 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
     {
         _cancellation.Cancel();
         _cancellation.Dispose();
+    }
+}
+
+
+/// <summary>One stable native live region with an explicit name, independent of visual line breaks.</summary>
+public sealed class CacheGalleryStatusPanel : StackPanel
+{
+    protected override AutomationPeer OnCreateAutomationPeer() => new StatusAutomationPeer(this);
+
+    private sealed class StatusAutomationPeer(CacheGalleryStatusPanel owner) : FrameworkElementAutomationPeer(owner)
+    {
+        protected override string GetClassNameCore() => nameof(CacheGalleryStatusPanel);
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Group;
     }
 }
