@@ -115,7 +115,7 @@ public sealed partial class MainWindow : Window, IDisposable
     public event EventHandler? CloseRequested;
     public event EventHandler? ExitRequested;
     public Task WaitForConnectionAsync() => ((MainPage)RootFrame.Content).ConnectionCompletion;
-    public void ShowStartupError(string message) => ((MainPage)RootFrame.Content).ShowStartupError(message);
+    internal void ShowStartupError(ErrorCode? reason) => ((MainPage)RootFrame.Content).ShowStartupError(reason);
     public void ShowFileOpenError(string name, string message) => ((MainPage)RootFrame.Content).ShowFileOpenError(name, message);
     private void SaveWindowBounds()
     {

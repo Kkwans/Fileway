@@ -161,10 +161,9 @@ public partial class App : Application, IAsyncDisposable
             RecordStartupFailure(exception);
             if (!_closing)
             {
-                var message = exception is FilewayException known
-                    ? known.Error.Message
-                    : "无法启动原生核心或媒体组件。请完整解压预览包后运行 Fileway.App.exe。";
-                _window?.ShowStartupError(message);
+                // Service diagnostics may contain developer-facing English.
+                // The recovery view describes only known failure categories.
+                _window?.ShowStartupError((exception as FilewayException)?.Error.Code);
             }
             return;
         }

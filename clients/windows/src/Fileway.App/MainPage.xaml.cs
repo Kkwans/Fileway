@@ -240,11 +240,41 @@ public sealed partial class MainPage : Page, IDisposable
             }
         }
     }
-    public void ShowStartupError(string message)
+    internal void ShowStartupError(ErrorCode? reason)
     {
+        if (_disposed) return;
+        LoginNotice.IsOpen = false;
         StartupPanel.Visibility = Visibility.Collapsed;
-        SetConnectionView(true);
-        PresentNotice(LoginNotice, LoginErrorDetailsButton, "核心服务启动失败", message, InfoBarSeverity.Error);
+        var english = Localization.IsEnglish;
+        (StartupRecoveryTitle.Text, StartupRecoveryBody.Text, StartupRecoverySteps.Text) = (reason, english) switch
+        {
+            (ErrorCode.Busy, false) => ("已有栖卷窗口正在运行",
+                "另一个窗口正在使用同一份本机数据。这一窗口尚未连接服务器。",
+                "请切回原窗口继续使用；如需重开，请先退出原窗口。"),
+            (ErrorCode.Busy, true) => ("Fileway is already running",
+                "Another window is using the same local data. This window hasn’t connected to a server.",
+                "Go back to the existing window. To start over, quit it first."),
+            (ErrorCode.Timeout, false) => ("核心服务启动超时",
+                "栖卷尚未完成本机服务的启动，不需要更改服务器设置。",
+                "请退出后重新打开栖卷。如果仍无法启动，请检查安装是否完整。"),
+            (ErrorCode.Timeout, true) => ("Fileway’s core service timed out",
+                "The local service hasn’t started. You don’t need to change server settings.",
+                "Quit and reopen Fileway. If it still can’t start, check your installation."),
+            (_, false) => ("栖卷未能启动",
+                "本机组件没有完成启动，暂时不能连接服务器。",
+                "请退出后重新打开栖卷。如果仍无法启动，请检查安装是否完整。"),
+            (_, true) => ("Fileway couldn’t start",
+                "A local component didn’t finish starting, so Fileway can’t connect to your server.",
+                "Quit and reopen Fileway. If it still can’t start, check your installation."),
+        };
+        StartupRecoveryExit.Content = english ? "Close this window" : "关闭此窗口";
+        ShowPane(MainPane.StartupFailure);
+        ApplicationCommandHost.Visibility = Visibility.Collapsed;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_disposed && _currentPane == MainPane.StartupFailure)
+                StartupRecoveryExit.Focus(FocusState.Keyboard);
+        });
     }
     public void ShowFileOpenError(string name, string message) => SetNotice("无法打开文件", $"{name}：{message}", InfoBarSeverity.Error);
     public void Shutdown() => Dispose();

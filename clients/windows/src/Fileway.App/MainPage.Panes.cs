@@ -19,13 +19,15 @@ public sealed partial class MainPage
         LocalServer,
         Settings,
         ServerUsers,
+        StartupFailure,
     }
 
     private MainPane _currentPane = MainPane.Connection;
 
     private void ShowPane(MainPane pane)
     {
-        if (_disposed || Workspace is null || ConnectionPanel is null) return;
+        if (_disposed || Workspace is null || ConnectionPanel is null ||
+            _currentPane == MainPane.StartupFailure && pane != MainPane.StartupFailure) return;
         var collectionStatusChanged = _currentPane != pane &&
             (_currentPane == MainPane.Collections || pane == MainPane.Collections);
         if (_currentPane != pane && pane is MainPane.Search or MainPane.Trash)
@@ -40,6 +42,7 @@ public sealed partial class MainPage
 
         Workspace.Visibility = pane == MainPane.Browser ? Visibility.Visible : Visibility.Collapsed;
         ConnectionPanel.Visibility = pane == MainPane.Connection ? Visibility.Visible : Visibility.Collapsed;
+        StartupRecovery.Visibility = pane == MainPane.StartupFailure ? Visibility.Visible : Visibility.Collapsed;
         if (RecentPane is not null) RecentPane.Visibility = pane == MainPane.Recent ? Visibility.Visible : Visibility.Collapsed;
         if (SearchPane is not null) SearchPane.Visibility = pane == MainPane.Search ? Visibility.Visible : Visibility.Collapsed;
         if (NasTasksPane is not null) NasTasksPane.Visibility = pane == MainPane.Tasks ? Visibility.Visible : Visibility.Collapsed;
@@ -60,7 +63,7 @@ public sealed partial class MainPage
         if (pane != MainPane.Collections) CollectionsPanel?.SuspendView();
         if (pane != MainPane.LocalServer) LocalServerPane?.SuspendView();
 
-        if (pane is MainPane.Connection or MainPane.Settings)
+        if (pane is MainPane.Connection or MainPane.Settings or MainPane.StartupFailure)
         {
             ResetSidebarOverlayMode();
             PaneButton.Visibility = Visibility.Collapsed;

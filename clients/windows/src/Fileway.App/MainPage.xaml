@@ -1014,6 +1014,31 @@
    </InfoBar>
    </Grid>
    </Border>
+   <Grid x:Name="StartupRecovery" Grid.ColumnSpan="2" Grid.RowSpan="2" Canvas.ZIndex="200"
+         Visibility="Collapsed" Background="{ThemeResource FwWelcomeCanvasBrush}"
+         AutomationProperties.AutomationId="StartupRecovery">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
+                  VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+     <Border MaxWidth="500" Margin="24" Padding="28" CornerRadius="16" BorderThickness="1" VerticalAlignment="Center"
+             BorderBrush="{ThemeResource FwStrokeBrush}" Background="{ThemeResource FwSurfaceRaisedBrush}">
+      <StackPanel Spacing="12">
+       <Border Width="44" Height="44" HorizontalAlignment="Left" CornerRadius="10"
+               Background="{ThemeResource FwRailGlazeBrush}" AutomationProperties.AccessibilityView="Raw">
+        <ui:LucideIcon IconName="info" Width="21" Height="21" Foreground="{ThemeResource FwTextPrimaryBrush}" />
+       </Border>
+       <TextBlock x:Name="StartupRecoveryTitle" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"
+                  Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.HeadingLevel="Level1"/>
+       <TextBlock x:Name="StartupRecoveryBody" FontSize="15" TextWrapping="Wrap"
+                  Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+       <TextBlock x:Name="StartupRecoverySteps" FontSize="15" TextWrapping="Wrap"
+                  Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+       <Button x:Name="StartupRecoveryExit" Content="关闭此窗口" Click="ApplicationExit_Click"
+               Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto" MinHeight="40"
+               Padding="14,8" Margin="0,6,0,0" AutomationProperties.AutomationId="StartupRecoveryExit"/>
+      </StackPanel>
+     </Border>
+    </ScrollViewer>
+   </Grid>
    <Grid x:Name="StartupPanel" Grid.ColumnSpan="2" Grid.RowSpan="2" Canvas.ZIndex="200" Background="{ThemeResource FileContentSurfaceBrush}" AutomationProperties.Name="正在准备连接">
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16"><ProgressRing IsActive="True" Width="32" Height="32"/><TextBlock Text="正在准备文件空间…" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
    </Grid>
