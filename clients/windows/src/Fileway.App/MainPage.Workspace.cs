@@ -88,7 +88,7 @@ public sealed partial class MainPage
     private bool CanUseFolderShortcut() =>
         BrowserReady && XamlRoot is { } root && !BrowserSearchPopup.IsOpen &&
         PathBox.Visibility != Visibility.Visible && !IsTextInput(FocusManager.GetFocusedElement(root) as DependencyObject) &&
-        VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count == 0;
+        !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 
     private async Task RestoreFolderAsync(BrowserFolderHistory.Visit target, Task preferences, long generation, long navigation)
     {
