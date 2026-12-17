@@ -55,7 +55,7 @@
       <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
        <TextBlock Text="{x:Bind Name}" FontSize="14" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/>
        <TextBlock Tag="CompactPath" Text="{x:Bind OriginalDirectory}" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Path}"/>
-       <TextBlock Text="{x:Bind Status}" Visibility="{x:Bind StatusVisibility}" Foreground="{ThemeResource FwNavigationAccentBrush}" FontSize="12" TextWrapping="Wrap"/>
+       <TextBlock Text="{x:Bind Status}" Visibility="{x:Bind StatusVisibility}" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="12" TextWrapping="Wrap"/>
       </StackPanel>
       <TextBlock Grid.Column="2" Text="{x:Bind OriginalDirectory}" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Path}"/>
       <TextBlock Grid.Column="3" Text="{x:Bind Deleted}" FontSize="13" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
