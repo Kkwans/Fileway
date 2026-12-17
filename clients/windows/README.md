@@ -102,7 +102,7 @@ Native media binaries stay outside Git. `vendor/mpv/runtime-packages.lock.json` 
 .\eng\Package-Preview.ps1 -PublisherInput <external-artifacts>\publish\Release\win-x64 -ArtifactsRoot <external-artifacts>
 ```
 
-The runtime is copied under `media` beside the application. Packaging consumes an existing publish directory and creates an unsigned ZIP and a current-user NSIS installer; it does not rebuild, install or publish a GitHub release. Keep the whole extracted directory together and run `Fileway.App.exe`. See [installer behavior](installer/README.md).
+The runtime is copied under `media` beside the application. Packaging consumes an existing publish directory and creates an unsigned ZIP and a current-user NSIS installer; it does not rebuild, install or publish a GitHub release. Before creating output, packaging compares the bundled runtime lock to the reviewed lock and verifies the exact DLL set and SHA-256 hashes under `media`. This does not approve public redistribution or establish playback. Keep the whole extracted directory together and run `Fileway.App.exe`. See [installer behavior](installer/README.md).
 
 Local installers use zlib to reduce packaging time. Focused regression can select
 the affected test classes with `eng/Test-Windows.ps1 -FilterClass <fully-qualified-class>`;

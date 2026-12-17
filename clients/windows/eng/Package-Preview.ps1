@@ -55,6 +55,11 @@ foreach ($entry in $payloadFiles) {
     if ($entry.Extension -in @('.db', '.sqlite', '.sqlite3', '.pfx', '.key', '.pem') -or $entry.Name -in @('.env', 'credentials.json')) { throw 'Publish input contains data or signing material; remove it through the publishing workflow.' }
     if ($entry.Name -in @('PREVIEW-PACKAGE.json', 'PREVIEW-README.txt', 'RELEASE-PACKAGE.json', 'RELEASE-README.txt', 'uninstall.exe', 'product-language.txt')) { throw 'Publish input contains reserved packaging or installation files; use the original publish directory.' }
 }
+# Applies equally to local preview and public inputs; this only attests DLL bytes.
+. (Join-Path $PSScriptRoot 'Test-LockedMediaPayload.ps1')
+$mediaDigests = Assert-LockedMediaPayload -PublishRoot $publish `
+    -LockPath (Join-Path $PSScriptRoot '..\vendor\mpv\runtime-packages.lock.json') -PayloadFiles $payloadFiles
+
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $baseName = if ($Version.Contains('-preview.')) { "Fileway-$Version-win-x64-unsigned-preview" } else { "Fileway-$Version-win-x64-unsigned" }
 $zipPath = Join-Path $OutputDirectory ($baseName + '.zip')
@@ -99,6 +104,9 @@ foreach ($source in $sources) {
         $destination = Join-Path $stage $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         $before = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($mediaDigests.ContainsKey($relative) -and $before -cne $mediaDigests[$relative]) {
+            throw 'Locked media input changed after preflight. Retry against stable inputs.'
+        }
         Copy-Item -LiteralPath $file.FullName -Destination $destination
         if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -ne $before) { throw 'Package input changed during staging. Retry against stable inputs.' }
         $manifest += [ordered]@{ path = $relative; length = (Get-Item -LiteralPath $destination).Length; sha256 = $before }
