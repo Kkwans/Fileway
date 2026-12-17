@@ -1,6 +1,5 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Fileway.App.Controls.Trash;
@@ -20,50 +19,27 @@ public sealed partial class TrashControl
         var skipped = selection.Except(eligible).ToArray();
         var repeatedPaths = eligible.GroupBy(row => row.Path, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var choice = new ChoiceBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        AutomationProperties.SetName(choice, "批量恢复的同名策略");
-        AutomationProperties.SetAutomationId(choice, "TrashBatchRestorePolicy");
-        foreach (var label in new[] { "不覆盖，报告冲突", "保留两份", "替换同名项目", "跳过同名项目" }) choice.Items.Add(label);
-        choice.SelectedIndex = 0;
-        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
-        var panel = new StackPanel { Spacing = 10, MaxWidth = 460 };
-        panel.Children.Add(new TextBlock { Text = $"已选 {selection.Length} 项 · 可恢复 {eligible.Length} 项 · 不提交 {skipped.Length} 项" });
-        var columns = new Grid { Padding = new Thickness(8, 0, 8, 0), ColumnSpacing = 12 };
-        columns.ColumnDefinitions.Add(new() { Width = new GridLength(32) });
-        columns.ColumnDefinitions.Add(new());
-        columns.ColumnDefinitions.Add(new() { Width = new GridLength(1.1, GridUnitType.Star) });
-        var name = new TextBlock { Text = "名称 · 删除时间", Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
-        var original = new TextBlock { Text = "原位置", Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
-        Grid.SetColumn(name, 1);
-        Grid.SetColumn(original, 2);
-        columns.Children.Add(name);
-        columns.Children.Add(original);
-        panel.Children.Add(columns);
-        var lines = eligible.Select(row => new TrashRestoreLine(row, repeatedPaths.Contains(row.Path)
-            ? "所选项目中有同名目标" : "")).Concat(skipped.Select(row => new TrashRestoreLine(row, "不提交 · " + row.Status)));
-        var preview = new ListView
-        {
-            MaxHeight = 224, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            SelectionMode = ListViewSelectionMode.None, ItemsSource = lines.ToArray(),
-            ItemTemplate = (DataTemplate)Resources["TrashRestorePreviewTemplate"],
-        };
-        AutomationProperties.SetName(preview, "恢复清单与原位置");
-        AutomationProperties.SetAutomationId(preview, "TrashBatchPreview");
-        panel.Children.Add(preview);
-        panel.Children.Add(DialogOrdering.FieldRow("同名处理", choice, 96));
-        panel.Children.Add(hint);
+        var confirmation = new TrashBatchReview();
+        var lines = eligible.Select(row => new TrashBatchReviewRow(row,
+            repeatedPaths.Contains(row.Path) ? "原位置相同" : "",
+            repeatedPaths.Contains(row.Path) ? "所选项目中有同名目标" : ""))
+            .Concat(skipped.Select(row => new TrashBatchReviewRow(row, "不提交", row.Status)));
+        confirmation.ConfigureConfirmation(selection.Length, eligible.Length, lines.ToArray());
+        var choice = confirmation.Policy;
         var dialog = new ContentDialog
         {
-            Title = "批量恢复到原位置", Content = ScrollBatch(panel), XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
-            CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close,
+            Title = "批量恢复到原位置", XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
+            Content = PrepareBatchReview(confirmation), CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
         };
+        // Safe initial focus without the SDK restyling Cancel as a second primary action.
+        DialogOrdering.FocusCloseButton(dialog);
         void Preview()
         {
             var policy = (FileConflictPolicy)choice.SelectedIndex;
             bool collision = policy == FileConflictPolicy.Replace && repeatedPaths.Count > 0;
             dialog.IsPrimaryButtonEnabled = !collision && eligible.All(row => _controller.CanRestore(row.Item, policy));
             dialog.PrimaryButtonText = policy == FileConflictPolicy.Replace ? $"替换并恢复 {eligible.Length} 项" : $"恢复 {eligible.Length} 项";
-            hint.Text = policy switch
+            confirmation.Explanation = policy switch
             {
                 FileConflictPolicy.Replace when collision => "选中项目有相同的原位置。请逐项确认替换，或选择保留两份。",
                 FileConflictPolicy.Replace when !dialog.IsPrimaryButtonEnabled => "当前权限或记录状态不允许替换。",
@@ -98,20 +74,14 @@ public sealed partial class TrashControl
             Records.SelectedItems.Clear();
             _feedback = null;
             Render();
-            int restored = results.Count(entry => entry.Status == RestoreStatus.Restored);
-            int pending = results.Count(entry => entry.Status == RestoreStatus.Unknown);
-            int unsent = skipped.Length + results.Count(entry => entry.Status == RestoreStatus.NotSent);
-            var summary = $"恢复 {restored} · 跳过 {results.Count(entry => entry.Status == RestoreStatus.Skipped)} · " +
-                $"冲突 {results.Count(entry => entry.Status == RestoreStatus.Conflict)} · 失败 {results.Count(entry => entry.Status == RestoreStatus.Failed)} · " +
-                $"待核实 {pending} · 未提交 {unsent}";
-            var report = new StackPanel { Spacing = 10, MaxWidth = 460 };
-            report.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap });
-            if (pending > 0) report.Children.Add(new TextBlock { Text = "已停止后续恢复。请先核实操作记录，避免重复提交。", TextWrapping = TextWrapping.Wrap });
-            var origins = eligible.ToDictionary(row => row.Item.Reference, row => row.Deleted);
-            report.Children.Add(ReadOnlyList(results.Select(entry => $"{entry.Item.DisplayPath} · {origins[entry.Item.Reference]} · {entry.Detail}")
-                .Concat(skipped.Select(row => $"未提交 · {row.Path} · {row.Status}"))));
-            dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
-                Title = "批量恢复结果", CloseButtonText = "关闭", Content = ScrollBatch(report) };
+            var report = new TrashBatchReview();
+            report.ConfigureResults(results, eligible, skipped);
+            dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = "批量恢复结果",
+                CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None, Content = PrepareBatchReview(report),
+            };
+            DialogOrdering.FocusCloseButton(dialog);
             _dialog = dialog;
             await dialog.ShowAsync();
         }
@@ -127,22 +97,21 @@ public sealed partial class TrashControl
         }
     }
 
-    private ScrollViewer ScrollBatch(StackPanel content) => new()
+    private TrashBatchReview PrepareBatchReview(TrashBatchReview review)
     {
-        Content = content, MaxHeight = DialogOrdering.ContentMaxHeight(this, 450),
-    };
+        review.Width = Math.Min(480, Math.Max(0, (XamlRoot?.Size.Width ?? 548) - 80));
+        review.MaxHeight = DialogOrdering.ContentMaxHeight(this, 450, reserved: 190, minimum: 150);
+        if (XamlRoot is { } root)
+        {
+            void SizeChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+            {
+                review.Width = Math.Min(480, Math.Max(0, sender.Size.Width - 80));
+                review.MaxHeight = Math.Clamp(sender.Size.Height - 190, 150, 450);
+            }
 
-    private static TextBox ReadOnlyList(IEnumerable<string> entries) => new()
-    {
-        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-        Text = string.Join(Environment.NewLine, entries), MaxHeight = 260, MinWidth = 320,
-    };
-}
-
-public sealed class TrashRestoreLine(TrashRow row, string warning)
-{
-    public TrashRow Row { get; } = row;
-    public string Warning { get; } = warning;
-    public Visibility WarningVisibility => Warning.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public override string ToString() => "TrashRestoreLine (private paths redacted)";
+            review.Loaded += (_, _) => root.Changed += SizeChanged;
+            review.Unloaded += (_, _) => root.Changed -= SizeChanged;
+        }
+        return review;
+    }
 }
