@@ -401,32 +401,6 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         _ => $"{operation}状态待更新",
     };
 
-    private void Render(StorageAnalysisReport report)
-    {
-        _results.Children.Clear();
-        var summary = new StackPanel { Spacing = 4 };
-        summary.Children.Add(Section("容量报告"));
-        summary.Children.Add(ReportCaption($"{FormatBytes(report.ScannedBytes)} · {report.ScannedFiles:N0} 个文件 · {report.ScannedDirectories:N0} 个目录"));
-        if (report.Truncated || report.SkippedCount > 0)
-            summary.Children.Add(ReportCaption((report.Truncated ? "报告仅显示服务器返回的部分结果。" : "") +
-                (report.SkippedCount > 0 ? $"分析跳过 {report.SkippedCount:N0} 项。" : "")));
-        _results.Children.Add(summary);
-        if (report.LargestFiles.Count > 0)
-            AddCapacitySection("最大的文件", report.LargestFiles.Take(10)
-                .Select(file => ReportRow(file.Path, "file", FormatBytes(file.Size))));
-        if (report.LargestDirectories.Count > 0)
-            AddCapacitySection("最大的目录", report.LargestDirectories.Take(10)
-                .Select(directory => ReportRow(directory.Path, "folder", $"{FormatBytes(directory.Bytes)} · {directory.Files:N0} 个文件")));
-    }
-
-    private void AddCapacitySection(string title, IEnumerable<FwResourceRow> rows)
-    {
-        var list = new StackPanel { Spacing = 2 };
-        foreach (var row in rows) list.Children.Add(row);
-        _results.Children.Add(Section(title));
-        _results.Children.Add(ReportCard(list));
-    }
-
     private static TextBlock ReportCaption(string text) =>
         new() { Text = text, Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextWrapping = TextWrapping.Wrap };
 
