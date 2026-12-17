@@ -80,6 +80,10 @@ jobs:
         run: |
           python -m unittest discover -s eng/tests -p test_code_preview_restore_contract.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Windows code preview restore contract failed.' }
+      - name: Check frozen bundled Web build contract
+        run: |
+          python -m unittest discover -s eng/tests -p test_locked_go_server_web_contract.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled Web build contract failed.' }
       - name: Compile native x64 application
         run: ./eng/Build-Windows.ps1 -ToolsRoot $env:FILEWAY_TOOLS_ROOT -ArtifactsRoot $env:FILEWAY_ARTIFACTS_ROOT -NuGetPackagesRoot $env:FILEWAY_NUGET_PACKAGES -Configuration Release
       - name: Test Windows infrastructure
