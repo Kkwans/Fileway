@@ -9,20 +9,9 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Use-WindowsEnvironment.ps1') -ToolsRoot $ToolsRoot -ArtifactsRoot $ArtifactsRoot -NuGetPackagesRoot $NuGetPackagesRoot
 $windowsRoot = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot 'Restore-CodePreview.ps1') -ArtifactsRoot $env:FilewayArtifactsRoot
 & (Join-Path $PSScriptRoot 'Build-GoHost.ps1') -Configuration $Configuration -ToolsRoot $ToolsRoot -ArtifactsRoot $ArtifactsRoot -NuGetPackagesRoot $NuGetPackagesRoot
 & (Join-Path $PSScriptRoot 'Build-GoServer.ps1') -Configuration $Configuration -ToolsRoot $ToolsRoot -ArtifactsRoot $ArtifactsRoot -NuGetPackagesRoot $NuGetPackagesRoot
-$repo = Split-Path -Parent (Split-Path -Parent $windowsRoot)
-$acePackage = Join-Path $repo 'server/frontend/node_modules/ace-builds'
-$aceOutput = Join-Path $env:FilewayArtifactsRoot 'code-preview/ace'
-New-Item -ItemType Directory -Path $aceOutput -Force | Out-Null
-$aceModules = @('ace', 'theme-github_light_default', 'theme-tomorrow_night',
-    'mode-csharp', 'mode-c_cpp', 'mode-golang', 'mode-json', 'mode-javascript', 'mode-typescript',
-    'mode-python', 'mode-java', 'mode-kotlin', 'mode-rust', 'mode-sh', 'mode-batchfile',
-    'mode-powershell', 'mode-sql', 'mode-html', 'mode-css', 'mode-xml', 'mode-yaml', 'mode-toml', 'mode-ini')
-foreach ($module in $aceModules) {
-    Copy-Item -LiteralPath (Join-Path $acePackage "src-noconflict/$module.js") -Destination $aceOutput -Force
-}
-Copy-Item -LiteralPath (Join-Path $acePackage 'LICENSE') -Destination (Join-Path $aceOutput 'LICENSE') -Force
 $editorSource = Join-Path $windowsRoot 'editor'
 $editorWork = Join-Path $env:FilewayArtifactsRoot 'markdown-editor-work'
 New-Item -ItemType Directory -Path $editorWork -Force | Out-Null

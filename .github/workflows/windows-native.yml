@@ -2,9 +2,9 @@ name: Windows native client
 on:
   push:
     branches: [main, codex/windows-native-client]
-    paths: ['clients/windows/src/**', 'clients/windows/host/**', 'clients/windows/tests/**', 'clients/windows/eng/**', 'clients/windows/Directory.*', 'clients/windows/global.json', 'clients/shared/core/**', '.github/workflows/windows-native.yml']
+    paths: ['clients/windows/src/**', 'clients/windows/host/**', 'clients/windows/tests/**', 'clients/windows/eng/**', 'clients/windows/code-preview/**', 'clients/windows/editor/**', 'clients/windows/Directory.*', 'clients/windows/global.json', 'clients/shared/core/**', '.github/workflows/windows-native.yml']
   pull_request:
-    paths: ['clients/windows/src/**', 'clients/windows/host/**', 'clients/windows/tests/**', 'clients/windows/eng/**', 'clients/windows/Directory.*', 'clients/windows/global.json', 'clients/shared/core/**', '.github/workflows/windows-native.yml']
+    paths: ['clients/windows/src/**', 'clients/windows/host/**', 'clients/windows/tests/**', 'clients/windows/eng/**', 'clients/windows/code-preview/**', 'clients/windows/editor/**', 'clients/windows/Directory.*', 'clients/windows/global.json', 'clients/shared/core/**', '.github/workflows/windows-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,6 +76,10 @@ jobs:
           node-version: '24.x'
       - name: Enable the pinned pnpm for the bundled Web UI
         run: corepack enable pnpm
+      - name: Check frozen code preview restore contract
+        run: |
+          python -m unittest discover -s eng/tests -p test_code_preview_restore_contract.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Windows code preview restore contract failed.' }
       - name: Compile native x64 application
         run: ./eng/Build-Windows.ps1 -ToolsRoot $env:FILEWAY_TOOLS_ROOT -ArtifactsRoot $env:FILEWAY_ARTIFACTS_ROOT -NuGetPackagesRoot $env:FILEWAY_NUGET_PACKAGES -Configuration Release
       - name: Test Windows infrastructure

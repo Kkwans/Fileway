@@ -10,6 +10,8 @@ on:
       - 'clients/windows/eng/Install-WindowsTools.ps1'
       - 'clients/windows/eng/Use-WindowsEnvironment.ps1'
       - 'clients/windows/eng/Build-Windows.ps1'
+      - 'clients/windows/eng/Restore-CodePreview.ps1'
+      - 'clients/windows/code-preview/**'
       - 'clients/windows/vendor/mpv/runtime-packages.lock.json'
       - 'clients/windows/vendor/mpv/resolve-runtime.py'
       - 'clients/windows/vendor/mpv/requirements-restore.txt'
@@ -78,6 +80,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned media runtime restore failed.' }
           & "$env:FILEWAY_TOOLS_ROOT\mpv-python\Scripts\python.exe" vendor/mpv/probe-runtime.py "$env:FILEWAY_ARTIFACTS_ROOT\media-runtime\x64"
           if ($LASTEXITCODE -ne 0) { throw 'Native media runtime probe failed.' }
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
       - name: Build native application without publishing a package
         id: build
         run: ./eng/Build-Windows.ps1 -ToolsRoot $env:FILEWAY_TOOLS_ROOT -ArtifactsRoot $env:FILEWAY_ARTIFACTS_ROOT -NuGetPackagesRoot $env:FILEWAY_NUGET_PACKAGES -MediaRuntimeRoot "$env:FILEWAY_ARTIFACTS_ROOT\media-runtime\x64" -Configuration Release
