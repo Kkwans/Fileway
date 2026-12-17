@@ -90,9 +90,12 @@ public sealed partial class MainPage
         var close = BrowserText("关闭预览");
         AutomationProperties.SetName(WorkspacePreviewClose, close);
         ToolTipService.SetToolTip(WorkspacePreviewClose, close);
-        WorkspacePreviewEmpty.Visibility = selection is null ? Visibility.Visible : Visibility.Collapsed;
+        WorkspacePreviewEmptyCard.Visibility = selection is null ? Visibility.Visible : Visibility.Collapsed;
+        var multiple = ActiveFiles.SelectedItems.Count > 1;
         WorkspacePreviewEmpty.Text = BrowserText(LoadingRing.IsActive ? "正在加载目录…" :
-            ActiveFiles.SelectedItems.Count > 1 ? "预览仅支持单个项目" : "选择一个文件或文件夹");
+            multiple ? "预览仅支持单个项目" : "选择一个文件或文件夹");
+        WorkspacePreviewEmptyHint.Text = BrowserText(LoadingRing.IsActive ? "目录加载完毕后可查看预览。"
+            : multiple ? "只保留一个选中项目即可查看。" : "在左侧选择一项，查看位置、修改时间和可用预览。");
         WorkspacePreviewItem.Visibility = selection is null ? Visibility.Collapsed : Visibility.Visible;
         if (selection is not { Row: var row }) return;
 
@@ -109,20 +112,37 @@ public sealed partial class MainPage
         // corners of the source photo even when its own aspect ratio differs.
         WorkspacePreviewArtwork.Height = (width - 17) * 10 / 16;
         WorkspacePreviewOpen.Content = BrowserText("打开");
-        WorkspacePreviewLoadText.Text = BrowserText("加载缩略图");
-        AutomationProperties.SetName(WorkspacePreviewLoad, WorkspacePreviewLoadText.Text);
+        var canOpen = CanOpenFromWorkspacePreview(selection);
+        // Move focus before revocation disables or hides the current button.
+        if ((!canOpen && WorkspacePreviewOpen.FocusState != FocusState.Unfocused ||
+            (!selection.CanDownload || selection.Service is null) && WorkspacePreviewLoad.FocusState != FocusState.Unfocused))
+            WorkspacePreviewClose.Focus(FocusState.Keyboard);
+        WorkspacePreviewOpen.IsEnabled = canOpen;
+        WorkspacePreviewActions.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(WorkspacePreviewOpen, canOpen ? string.Empty : BrowserText("当前账号没有下载权限。"));
         var canLoad = row.IsImage && selection.CanDownload && selection.Service is not null;
-        WorkspacePreviewArtwork.Visibility = row.IsImage ? Visibility.Visible : Visibility.Collapsed;
+        var pending = _workspacePreviewRequest is not null;
+        WorkspacePreviewLoadText.Text = BrowserText(pending ? "正在加载…" : _workspacePreviewFailed ? "重试缩略图" : "加载缩略图");
+        AutomationProperties.SetName(WorkspacePreviewLoad, WorkspacePreviewLoadText.Text);
+        var showArtwork = canLoad && (!_workspacePreviewFailed || WorkspacePreviewImage.Source is not null);
+        WorkspacePreviewArtwork.Visibility = showArtwork ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewGlyph.IconName = row.IconName;
-        WorkspacePreviewGlyph.Visibility = WorkspacePreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
+        WorkspacePreviewGlyph.Visibility = !pending && WorkspacePreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
+        WorkspacePreviewProgress.IsActive = pending;
+        WorkspacePreviewProgress.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewLoad.Visibility = canLoad && WorkspacePreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
-        // The handler no-ops while busy so leaving focus on the button is safe.
-        var message = _workspacePreviewRequest is not null ? BrowserText("正在加载缩略图…")
-            : _workspacePreviewFailed ? BrowserText("缩略图暂不可用，可重试。")
-            : row.IsImage && !canLoad ? BrowserText("当前连接无法读取缩略图。")
+        // Repeated invocation is ignored while retaining focus and announcing progress.
+        var message = pending ? string.Empty
+            : _workspacePreviewFailed ? BrowserText("缩略图加载失败，可重试或直接打开图片。")
+            : !canOpen ? BrowserText("没有下载权限，仅显示图片信息。")
+            : row.IsImage && !canLoad ? BrowserText("当前连接不提供缩略图，可直接打开图片。")
             : !row.IsImage ? BrowserText("仅显示文件信息。") : string.Empty;
-        WorkspacePreviewStatus.Text = message;
+        var changed = !string.Equals(WorkspacePreviewStatus.Text, message, StringComparison.Ordinal);
+        if (changed) WorkspacePreviewStatus.Text = message;
         WorkspacePreviewStatus.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (changed && !pending && message.Length > 0 &&
+            Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(WorkspacePreviewStatus) is { } peer)
+            peer.RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
     }
 
     private void LayoutWorkspacePreviewDetails(double textScale)
@@ -188,9 +208,15 @@ public sealed partial class MainPage
             WorkspacePreviewToggle.Focus(FocusState.Keyboard);
     }
 
+    // Image content requires a download-capable lease. Keep other categories
+    // on their existing Open routing; folder navigation does not read media.
+    private static bool CanOpenFromWorkspacePreview(PreviewSelection selection) =>
+        !selection.Row.IsImage || selection.CanDownload;
+
     private async void WorkspacePreviewOpen_Click(object sender, RoutedEventArgs e)
     {
-        if (WorkspacePreviewPanel.Visibility == Visibility.Visible && CurrentWorkspacePreviewSelection() is not null)
+        if (WorkspacePreviewPanel.Visibility == Visibility.Visible &&
+            CurrentWorkspacePreviewSelection() is { } selection && CanOpenFromWorkspacePreview(selection))
             await OpenSelectedAsync();
     }
 

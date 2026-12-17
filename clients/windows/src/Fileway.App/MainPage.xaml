@@ -609,13 +609,21 @@
       <ScrollViewer x:Name="WorkspacePreviewScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Auto" Padding="0,0,0,12">
        <StackPanel Spacing="10">
-        <TextBlock x:Name="WorkspacePreviewEmpty" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"/>
+        <Border x:Name="WorkspacePreviewEmptyCard" Padding="14" CornerRadius="8"
+                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+         <StackPanel Spacing="5">
+          <TextBlock x:Name="WorkspacePreviewEmpty" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="WorkspacePreviewEmptyHint" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"/>
+         </StackPanel>
+        </Border>
         <StackPanel x:Name="WorkspacePreviewItem" Spacing="12" Visibility="Collapsed">
          <Border x:Name="WorkspacePreviewArtwork" CornerRadius="8" Visibility="Collapsed"
                  Background="{ThemeResource SubtleFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw">
           <Grid>
            <ui:LucideIcon x:Name="WorkspacePreviewGlyph" Width="34" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center"
                           Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+           <ProgressRing x:Name="WorkspacePreviewProgress" Width="26" Height="26" Visibility="Collapsed"
+                         IsActive="False" AutomationProperties.AccessibilityView="Raw"/>
            <Image x:Name="WorkspacePreviewImage" Stretch="Uniform" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                   Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/>
           </Grid>
@@ -626,9 +634,9 @@
          </StackPanel>
          <StackPanel Spacing="5">
           <StackPanel x:Name="WorkspacePreviewActions" Orientation="Horizontal" Spacing="6">
-           <Button x:Name="WorkspacePreviewOpen" Style="{StaticResource AccentButtonStyle}" MinHeight="34" CornerRadius="7"
+           <Button x:Name="WorkspacePreviewOpen" Style="{StaticResource AccentButtonStyle}" Height="Auto" MinHeight="34" CornerRadius="7"
                    Click="WorkspacePreviewOpen_Click" AutomationProperties.AutomationId="WorkspacePreviewOpen"/>
-           <Button x:Name="WorkspacePreviewLoad" Style="{StaticResource FwSecondaryButtonStyle}" MinHeight="34" CornerRadius="7"
+           <Button x:Name="WorkspacePreviewLoad" Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto" MinHeight="34" Padding="12,6" CornerRadius="7"
                    Click="WorkspacePreviewLoad_Click" AutomationProperties.AutomationId="WorkspacePreviewLoad">
             <TextBlock x:Name="WorkspacePreviewLoadText" TextWrapping="Wrap"/>
            </Button>
