@@ -268,10 +268,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         _processed = 0;
         _lastProcessed = null;
         CancelPreviews();
-        Inspector.Visibility = Visibility.Collapsed;
-        InspectorColumn.Width = new GridLength(0);
-        InspectorImage.Source = null;
-        InspectorName.Text = InspectorProperties.Text = InspectorPath.Text = InspectorIdentity.Text = "";
+        ClearInspector();
         _rendering = true;
         try { if (_rows.Count > 0) _rows.Clear(); }
         finally { _rendering = false; }
@@ -367,7 +364,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         if (_submittedSearch is { } submitted)
         {
             var scope = submitted.Scope switch { SearchScope.Current => "当前目录", SearchScope.Recursive => "含子目录", _ => "范围待确认" };
-            var summary = $"已提交 · {scope} · “{submitted.Query}”";
+            var summary = $"{scope} · “{submitted.Query}”";
             var directory = _directory is { } source ? $"起始目录：{source.DisplayPath}" : "";
             SearchSubmittedSummary.Text = summary;
             AutomationProperties.SetHelpText(SearchSubmittedSummary, directory);
@@ -376,11 +373,11 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
                 Text = $"{directory}\n{summary}", MaxWidth = 480, MaxLines = 6,
                 TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
             });
-            SearchSummaryBar.Visibility = Visibility.Visible;
+            ResultTools.Visibility = SearchSummaryBar.Visibility = Visibility.Visible;
         }
         else
         {
-            SearchSummaryBar.Visibility = Visibility.Collapsed;
+            ResultTools.Visibility = SearchSummaryBar.Visibility = Visibility.Collapsed;
             SearchSubmittedSummary.Text = "";
             AutomationProperties.SetHelpText(SearchSubmittedSummary, "");
             ToolTipService.SetToolTip(SearchSubmittedSummary, null);
@@ -435,11 +432,11 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     }
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width);
-        bool wrap = args.NewSize.Width < 640;
-        Grid.SetRow(ResultType, wrap ? 1 : 0);
-        Grid.SetColumn(ResultType, wrap ? 0 : 3);
-        Grid.SetColumnSpan(ResultType, wrap ? 2 : 1);
+        if (sender is not Grid grid) return;
+        grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width);
+        // On resize, WinUI keeps the previous ListViewItem extent for the duration
+        // of its focus animation. The item's visual bounds belong to this pane.
+        grid.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };
     }
 
     private void OnUi(Action action)

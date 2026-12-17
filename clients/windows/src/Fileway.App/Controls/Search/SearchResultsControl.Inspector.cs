@@ -42,22 +42,39 @@ public sealed partial class SearchResultsControl
         if (highlight.Ranges.Count != 0) text.TextHighlighters.Add(highlight);
     }
 
-    private void InspectSelection()
+    private void ClearInspector()
     {
         StopPreview(InspectorImage);
+        Inspector.Visibility = Visibility.Collapsed;
+        InspectorColumn.Width = new GridLength(0);
+        InspectorName.Text = InspectorProperties.Text = InspectorPath.Text = InspectorIdentity.Text = "";
+        InspectorIdentity.Visibility = Visibility.Collapsed;
+    }
+
+    private void InspectSelection()
+    {
         if (SearchRecords.SelectedItem is not SearchResultRow row)
         {
-            Inspector.Visibility = Visibility.Collapsed;
-            InspectorColumn.Width = new GridLength(0);
+            ClearInspector();
             return;
         }
         InspectorName.Text = row.Name;
         InspectorProperties.Text = row.Summary;
         InspectorPath.Text = row.Hit.Resource?.DisplayPath ?? row.DisplayPath;
         InspectorIdentity.Text = row.IdentityHint;
+        InspectorIdentity.Visibility = row.IdentityVisibility;
         Inspector.Visibility = Visibility.Visible;
+        InspectorScroll.ChangeView(null, 0, null, disableAnimation: true);
         LayoutInspector();
         StartPreview(InspectorImage, row);
+        // Wait for the split and compact path labels to settle before revealing
+        // a row near the bottom. A stale selection must never move the list.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_disposed && !_suspended && _viewActive && SearchRecords.IsLoaded &&
+                ReferenceEquals(SearchRecords.SelectedItem, row))
+                SearchRecords.ScrollIntoView(row);
+        });
     }
 
     private void DismissInspector_Click(object sender, RoutedEventArgs args)
@@ -70,27 +87,37 @@ public sealed partial class SearchResultsControl
     private void LayoutInspector()
     {
         if (Inspector is null || Inspector.Visibility != Visibility.Visible) return;
-        bool docked = ResultArea.ActualWidth >= 920;
-        double width = Math.Min(360, Math.Max(280, ResultArea.ActualWidth * 0.34));
-        InspectorColumn.Width = new GridLength(docked ? width : 0);
-        Grid.SetColumn(Inspector, docked ? 1 : 0);
-        Inspector.Width = docked ? double.NaN : Math.Min(ResultArea.ActualWidth, 320);
-        Inspector.HorizontalAlignment = docked ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        // Leave the visible results and their keyboard focus ring in the layout.
+        // The host keeps at least 480 DIPs for the page, including its insets.
+        var area = ResultArea.ActualWidth;
+        if (area <= 0) return;
+        var width = Math.Min(area * .45, Math.Clamp(area * .34, 242, 360));
+        InspectorColumn.Width = new GridLength(width);
+        PreviewFrame.Height = Math.Clamp(Math.Min((width - 25) * 9 / 16, ResultArea.ActualHeight - 246), 72, 184);
     }
 
     private void Columns_Changed(object sender, SizeChangedEventArgs args)
     {
         var grid = (Grid)sender;
-        bool compact = args.NewSize.Width < 640;
-        grid.ColumnDefinitions[2].Width = compact ? new GridLength(0) : new GridLength(0.9, GridUnitType.Star);
-        grid.ColumnDefinitions[4].Width = new GridLength(args.NewSize.Width < 450 ? 0 : 144);
+        var width = args.NewSize.Width;
+        bool directory = width >= 640, modified = width >= 464, size = width >= 348;
+        grid.ColumnSpacing = width < 348 ? 6 : 10;
+        grid.ColumnDefinitions[0].Width = new GridLength(width < 348 ? 36 : 52);
+        grid.ColumnDefinitions[2].Width = directory ? new GridLength(0.9, GridUnitType.Star) : new GridLength(0);
+        grid.ColumnDefinitions[3].Width = new GridLength(size ? 80 : 0);
+        grid.ColumnDefinitions[4].Width = new GridLength(modified ? 144 : 0);
         foreach (var element in grid.Children.OfType<FrameworkElement>())
         {
-            if (Grid.GetColumn(element) == 2) element.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            if (Grid.GetColumn(element) == 4) element.Visibility = args.NewSize.Width < 450 ? Visibility.Collapsed : Visibility.Visible;
-            if (element is StackPanel labels)
-                foreach (var child in labels.Children.OfType<FrameworkElement>())
-                    if (child.Tag is "CompactPath") child.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            switch (Grid.GetColumn(element))
+            {
+                case 1 when element is StackPanel labels:
+                    foreach (var child in labels.Children.OfType<FrameworkElement>())
+                        if (child.Tag is "CompactPath") child.Visibility = directory ? Visibility.Collapsed : Visibility.Visible;
+                    break;
+                case 2: element.Visibility = directory ? Visibility.Visible : Visibility.Collapsed; break;
+                case 3: element.Visibility = size ? Visibility.Visible : Visibility.Collapsed; break;
+                case 4: element.Visibility = modified ? Visibility.Visible : Visibility.Collapsed; break;
+            }
         }
     }
 
@@ -144,8 +171,9 @@ public sealed partial class SearchResultsControl
             using var bitmap = await Task.Run(() => BrowserThumbnailController.DecodeAsync(service, resource, token), token);
             if (!Current()) return;
             image.Source = BrowserThumbnailController.CopyPreview(bitmap);
-            image.Stretch = Stretch.UniformToFill;
-            image.Height = ReferenceEquals(image, InspectorImage) ? 176 : 40;
+            var isInspector = ReferenceEquals(image, InspectorImage);
+            image.Stretch = isInspector ? Stretch.Uniform : Stretch.UniformToFill;
+            image.Height = isInspector ? double.NaN : 40;
         }
         catch (Exception) { /* Keep the packaged icon. Never fall back to downloading the original file. */ }
         finally
