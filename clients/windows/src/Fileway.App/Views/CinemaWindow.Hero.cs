@@ -2,6 +2,7 @@ using Fileway.App.Controls;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
@@ -14,49 +15,65 @@ public sealed partial class CinemaWindow
     private CancellationTokenSource? _heroRequest;
 
     private sealed record HeroExtras(string? Overview, CinemaHeroResume? Resume);
-    private sealed record HeroContent(StackPanel Panel, TextBlock Title, TextBlock Overview, Action<CinemaHeroResume> OfferResume);
+    private sealed record HeroContent(StackPanel Panel, TextBlock Title, string OriginalTitle, TextBlock Overview,
+        Action<CinemaHeroResume> OfferResume);
+
+    private static readonly SolidColorBrush HeroTitleBrush = new(Color.FromArgb(255, 248, 244, 235));
+    private static readonly SolidColorBrush HeroSecondaryBrush = new(Color.FromArgb(255, 197, 209, 223));
+    private static readonly SolidColorBrush HeroSynopsisBrush = new(Color.FromArgb(255, 224, 231, 239));
+    private static readonly SolidColorBrush HeroAccentBrush = new(Color.FromArgb(255, 137, 193, 255));
+    private static readonly SolidColorBrush BrightSelectorBrush = new(Color.FromArgb(177, 12, 21, 32));
+    private static readonly SolidColorBrush HeroRatingBrush = new(Color.FromArgb(255, 235, 200, 130));
+    private static readonly SolidColorBrush HeroSurfaceBrush = new(Color.FromArgb(112, 24, 37, 52));
+    private static readonly SolidColorBrush FilmTrackBrush = new(Color.FromArgb(154, 16, 25, 36));
+    private static readonly SolidColorBrush FilmStrokeBrush = new(Color.FromArgb(24, 224, 235, 248));
+    private static readonly SolidColorBrush FilmPlaceholderBrush = new(Color.FromArgb(255, 22, 32, 45));
 
     private HeroContent BuildHero(CinemaCard card, CancellationToken token)
     {
         var panel = new StackPanel
         {
-            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(16, 0, 0, 22),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
         };
         if (card.OriginalTitle is { Length: > 0 } original &&
             !string.Equals(original, card.Title.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            var overline = Label(original, 14);
+            // Preserve non-Latin original titles as supplied; case and tracking do not
+            // change stored text or the accessible name.
+            var overline = Label(original, 12);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
             overline.FontStyle = FontStyle.Italic;
-            overline.CharacterSpacing = 385;
-            overline.Margin = new Thickness(3, 0, 0, 2);
+            overline.CharacterSpacing = 215;
+            overline.Margin = new Thickness(0, 0, 0, 4);
+            if (!_access.HighContrast) overline.Foreground = HeroAccentBrush;
             panel.Children.Add(overline);
         }
         var title = Label(card.Title, 56, true, lines: 2);
         title.FontFamily = new FontFamily("Georgia, STSong, SimSun, Microsoft YaHei UI");
         title.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
-        title.CharacterSpacing = 66;
-        title.Margin = new Thickness(-2, 0, 0, 0);
-        if (!_access.HighContrast) title.Foreground = new SolidColorBrush(Color.FromArgb(255, 251, 247, 239));
+        title.CharacterSpacing = 20;
+        if (!_access.HighContrast) title.Foreground = HeroTitleBrush;
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        AutomationProperties.SetName(title, card.Title);
         ToolTipService.SetToolTip(title, card.Title);
         panel.Children.Add(title);
 
-        var metadata = new Grid { ColumnSpacing = 16, Margin = new Thickness(0, 8, 0, 0) };
+        var metadata = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 10, 0, 0) };
         metadata.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         metadata.ColumnDefinitions.Add(new ColumnDefinition());
         if (_preferences.ShowRatings && card.Rating is > 0)
         {
             var rating = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-            var star = Label("★", 17);
-            if (!_access.HighContrast) star.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 197, 62));
+            var star = Label("★", 14);
+            var value = Label($"{card.Rating:0.0}", 14, true);
+            if (!_access.HighContrast) star.Foreground = value.Foreground = HeroRatingBrush;
             rating.Children.Add(star);
-            rating.Children.Add(Label($"{card.Rating:0.0}", 15));
+            rating.Children.Add(value);
             AutomationProperties.SetName(rating, $"评分 {card.Rating:0.0}");
             metadata.Children.Add(rating);
         }
         else metadata.ColumnSpacing = 0;
-        var info = string.Join("   ·   ", new string?[]
+        var info = string.Join("  ·  ", new string?[]
         {
             card.Year?.ToString(System.Globalization.CultureInfo.CurrentCulture),
             card.GenreLabel,
@@ -66,18 +83,20 @@ public sealed partial class CinemaWindow
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (info.Length > 0)
         {
-            var label = Label(info, 15);
+            var label = Label(info, 14);
+            if (!_access.HighContrast) label.Foreground = HeroSecondaryBrush;
             ToolTipService.SetToolTip(label, info);
             Grid.SetColumn(label, 1);
             metadata.Children.Add(label);
         }
         if (metadata.Children.Count != 0) panel.Children.Add(metadata);
 
-        var overview = Label("", 15);
-        overview.Margin = new Thickness(0, 12, 0, 0);
+        var overview = Label("", 15, lines: 2);
+        overview.Margin = new Thickness(0, 10, 0, 0);
+        if (!_access.HighContrast) overview.Foreground = HeroSynopsisBrush;
         overview.Visibility = Visibility.Collapsed;
         panel.Children.Add(overview);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 18, 0, 0) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 17, 0, 0) };
         CinemaHeroResume? verified = null;
         bool playable = card.ContinueVersion != null || card.CanPlay;
         string caption = card.ContinueVersion != null ? "继续播放" : card.CanPlay ? "播放" :
@@ -90,10 +109,11 @@ public sealed partial class CinemaWindow
             else if (playable) _ = PlayCardAsync(card, token);
             else Go(new(Card: card));
         }, primary: true);
-        primary.Height = 42;
-        primary.MinWidth = 126;
-        primary.Padding = new Thickness(20, 0, 20, 0);
-        primary.CornerRadius = new CornerRadius(7);
+        primary.Height = double.NaN;
+        primary.MinHeight = 42;
+        primary.MinWidth = 142;
+        primary.Padding = new Thickness(17, 9, 17, 9);
+        primary.CornerRadius = new CornerRadius(10);
         var labelPanel = (StackPanel)primary.Content;
         labelPanel.Spacing = 10;
         labelPanel.Children.Insert(0, playable
@@ -126,7 +146,65 @@ public sealed partial class CinemaWindow
             actions.Children.Add(view);
         }
         panel.Children.Add(actions);
-        return new(panel, title, overview, offer => { pending = offer; ApplyOffer(); });
+        return new(panel, title, card.Title, overview, offer => { pending = offer; ApplyOffer(); });
+    }
+
+    private static void WrapHeroTitle(HeroContent content, double textScale)
+    {
+        var title = content.Title;
+        var text = content.OriginalTitle;
+        if (text.Length < 9 || text.Length > 80 || text.Any(char.IsControl) || !double.IsFinite(content.Panel.MaxWidth))
+        {
+            title.Text = text;
+            return;
+        }
+        var measure = new TextBlock
+        {
+            FontFamily = title.FontFamily, FontWeight = title.FontWeight, FontSize = title.FontSize,
+            CharacterSpacing = title.CharacterSpacing, TextWrapping = TextWrapping.NoWrap, IsTextScaleFactorEnabled = false,
+        };
+        double Width(string value)
+        {
+            measure.Text = value;
+            measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return measure.DesiredSize.Width * Math.Max(1, textScale);
+        }
+        double maximum = content.Panel.MaxWidth - 2;
+        double width = Width(text);
+        if (width <= maximum || width > maximum * 2)
+        {
+            title.Text = text;
+            return;
+        }
+
+        // Rebalance a title only when it really needs two lines. Prefer punctuation
+        // or word boundaries; never leave an orphan glyph or split a surrogate pair.
+        var boundaries = System.Globalization.StringInfo.ParseCombiningCharacters(text);
+        double best = double.PositiveInfinity;
+        string? result = null;
+        foreach (int i in boundaries)
+        {
+            if (i < 3 || i > text.Length - 3) continue;
+            char previous = text[i - 1], next = text[i];
+            if ("、，。：；？！）》】」』,.:;?!)]".Contains(next, StringComparison.Ordinal) ||
+                "《【「『（([".Contains(previous, StringComparison.Ordinal)) continue;
+            if (char.IsAsciiLetterOrDigit(previous) && char.IsAsciiLetterOrDigit(next)) continue;
+            var left = text[..i].TrimEnd();
+            var right = text[i..].TrimStart();
+            var first = Width(left);
+            var second = Width(right);
+            if (first > maximum || second > maximum) continue;
+            bool breakBetweenWords = char.IsWhiteSpace(previous) || char.IsWhiteSpace(next);
+            bool afterClause = "：，；。！？,:;.!?".Contains(previous, StringComparison.Ordinal);
+            // A short enumerating pause (“、”) is intentionally less desirable than a
+            // nearby natural break. Boundaries win only within a narrow balance range.
+            var score = Math.Abs(first - second) - (breakBetweenWords || afterClause ? maximum * .08 : 0)
+                + (previous == '、' ? maximum * .14 : 0);
+            if (score >= best) continue;
+            best = score;
+            result = left + "\n" + right;
+        }
+        title.Text = result ?? text;
     }
 
     private Button HeroButton(string icon, string name)
@@ -135,10 +213,10 @@ public sealed partial class CinemaWindow
         {
             Content = new LucideIcon { IconName = icon, Width = 19, Height = 19 },
             Style = (Style)Application.Current.Resources["FwIconButtonStyle"],
-            Width = 44, Height = 42, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1),
+            Width = 42, Height = 42, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
         };
         if (!_access.HighContrast)
-            button.Background = new SolidColorBrush(Color.FromArgb(84, 14, 28, 41));
+            button.Background = HeroSurfaceBrush;
         Hint(button, name);
         return button;
     }

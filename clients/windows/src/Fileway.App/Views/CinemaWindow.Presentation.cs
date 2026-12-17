@@ -2,6 +2,7 @@ using Fileway.App.Controls;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -52,7 +53,33 @@ public sealed partial class CinemaWindow
         }
     }
 
-    private sealed record DecodedArtwork(BitmapImage Image, BitmapImage? Ambient);
+    private sealed record DecodedArtwork(BitmapImage Image, BitmapImage? Ambient, double Contrast = 0);
+
+    private static double RequiredVeil(ImageAmbientSample? sample)
+    {
+        if (sample is null) return .38;
+        // Use the upper tail from the existing 48×32 sample, not its mean: a bright
+        // patch behind glyphs disappears in the global average of a dark photograph.
+        // This is a presentation hint only. No new decode or artwork IO.
+        Span<int> buckets = stackalloc int[32];
+        int total = 0;
+        for (int i = 0; i + 3 < sample.Pixels.Length; i += 4)
+        {
+            var px = sample.Pixels;
+            if (px[i + 3] < 176) continue;
+            int luma = (54 * px[i + 2] + 183 * px[i + 1] + 19 * px[i]) >> 8;
+            buckets[luma >> 3]++;
+            total++;
+        }
+        if (total == 0) return .38;
+        int cutoff = (int)Math.Ceiling(total * .12);
+        for (int bin = buckets.Length - 1; bin >= 0; bin--)
+        {
+            cutoff -= buckets[bin];
+            if (cutoff <= 0) return Math.Clamp((bin * 8 - 118) / 122d, 0, 1);
+        }
+        return 0;
+    }
 
     private async Task<DecodedArtwork?> DecodeArtworkAsync(Image target, CinemaArtwork? artwork, CancellationToken token)
     {
@@ -67,11 +94,13 @@ public sealed partial class CinemaWindow
             await stream.CopyToAsync(memory.AsStreamForWrite(), token);
             memory.Seek(0);
             BitmapImage? ambient = null;
+            double contrast = 0;
             if (target == Backdrop)
             {
                 var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(memory).AsTask(token);
                 var swatch = await ImagePreviewDecoder.ReadAmbientAsync(decoder, token);
                 token.ThrowIfCancellationRequested();
+                contrast = RequiredVeil(swatch);
                 if (swatch != null) ambient = await swatch.CreateBackdropAsync(dark: true);
                 memory.Seek(0);
             }
@@ -85,7 +114,7 @@ public sealed partial class CinemaWindow
             };
             await source.SetSourceAsync(memory).AsTask(token);
             token.ThrowIfCancellationRequested();
-            return new(source, ambient);
+            return new(source, ambient, contrast);
         }
         finally { _images.Release(); }
     }
@@ -109,6 +138,7 @@ public sealed partial class CinemaWindow
     }
 
     private Storyboard? _backdropTransition;
+    private bool _brightBackdrop;
     private CancellationTokenSource? _slideRequest;
 
     private bool MotionEnabled => _ui.AnimationsEnabled && !PresentationPreferences.ReduceMotion;
@@ -120,6 +150,8 @@ public sealed partial class CinemaWindow
         PreviousBackdrop.Source = Backdrop.Source;
         if (_access.HighContrast) frame = null;
         Ambient.Source = frame?.Ambient;
+        _brightBackdrop = (frame?.Contrast ?? 0) >= .30;
+        ContrastVeil.Opacity = frame?.Contrast ?? 0;
         Backdrop.Source = frame?.Image;
         if (frame == null)
         {
@@ -182,23 +214,28 @@ public sealed partial class CinemaWindow
     {
         int count = Math.Min(featured.Count, 5);
         if (count == 0) return;
-        var box = new Grid { Padding = new Thickness(0, 10, 0, 0) };
-        var hero = new Grid();
+        // Reserve the selector column on the action line. It is a sibling of the
+        // scene content so a slide swap never drops keyboard focus.
+        var box = new Grid();
+        var hero = new Grid { VerticalAlignment = VerticalAlignment.Center };
         var dots = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             Orientation = Orientation.Horizontal };
+        AutomationProperties.SetName(dots, "切换精选作品");
         box.Children.Add(hero);
         box.Children.Add(dots);
         int current = -1;
         var extras = new Dictionary<CinemaItemRef, HeroExtras>();
         HeroContent? active = null;
+        bool compactEmpty = count == 1 && featured[0] is { Backdrop: null, Poster: null };
         for (int i = 0; count > 1 && i < count; i++)
         {
             int index = i;
             var dot = new Button
             {
                 Content = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
-                    Background = new SolidColorBrush(_access.HighContrast ? _ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText) : Microsoft.UI.Colors.White) },
-                Style = (Style)Application.Current.Resources["FwIconButtonStyle"], Width = 30, Height = 32,
+                    Background = _access.HighContrast
+                        ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText)) : HeroAccentBrush },
+                Style = (Style)Application.Current.Resources["FwIconButtonStyle"], Width = 28, Height = 30,
             };
             Hint(dot, "切换到 " + featured[i].Title);
             dot.Click += (_, _) => _ = ShowAsync(index, automatic: false);
@@ -217,8 +254,9 @@ public sealed partial class CinemaWindow
             {
                 var button = (Button)dots.Children[i];
                 var mark = (Border)button.Content;
-                mark.Width = i == index ? 19 : 5;
-                mark.Opacity = i == index || _access.HighContrast ? 1 : .56;
+                mark.Width = i == index ? 18 : 4;
+                mark.Height = i == index ? 4 : 5;
+                mark.Opacity = i == index || _access.HighContrast ? 1 : .80;
                 AutomationProperties.SetItemStatus(button, i == index ? "当前推荐" : "");
             }
         }
@@ -249,6 +287,8 @@ public sealed partial class CinemaWindow
                     Present(index);
                 }
                 ApplyBackdrop(frame);
+                dots.Background = _brightBackdrop && !_access.HighContrast ? BrightSelectorBrush : null;
+                dots.CornerRadius = new CornerRadius(15);
             }
             finally
             {
@@ -263,17 +303,37 @@ public sealed partial class CinemaWindow
         box.PointerExited += (_, _) => _hovered = false;
         void Resize(double width)
         {
-            box.MinHeight = Math.Clamp(Root.ActualHeight * .45 - 80, 215, 480);
-            Scene.Height = box.MinHeight + 128;
+            var height = Root.ActualHeight;
+            if (!double.IsFinite(height) || height <= 1) height = 820;
+            var compact = width < 760 || height < 705;
+            bool wrapSelectors = width < 460 || _ui.TextScaleFactor > 1.35;
+            box.MinHeight = compactEmpty ? 142 : Math.Clamp(height * .36 - 22, 206, 350);
+            box.Padding = new Thickness(0, 0, 0, wrapSelectors && count > 1 ? 30 : 0);
+            hero.HorizontalAlignment = HorizontalAlignment.Left;
+            hero.MinWidth = 0;
+            dots.RenderTransform = wrapSelectors ? new TranslateTransform { Y = 30 } : null;
+            dots.Margin = new Thickness(0, 0, 0, compact ? 15 : 20);
+            Scene.Height = Math.Ceiling(box.MinHeight) + 119;
             if (active is not { } content) return;
-            var compact = width < 780 || Root.ActualHeight < 685;
-            content.Panel.MaxWidth = Math.Min(width - 24, Math.Clamp(width * .56, 440, 780));
-            content.Panel.Margin = new Thickness(compact ? 2 : 16, 0, 0, compact ? 32 : 30);
-            var size = Math.Clamp(Math.Min(width * .068, Root.ActualHeight * .084), 38, 84);
-            if (content.Title.Text.Length > 10) size *= .76;
+            var contentMax = Math.Clamp(width * .54, 410, 672);
+            var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
+            content.Panel.MaxWidth = Math.Min(width - reserved, contentMax);
+            content.Panel.Margin = new Thickness(0, compactEmpty ? 2 : 10, 0, compact ? 9 : 13);
+            var size = Math.Clamp(Math.Min(width * .065, height * .078), 39, 79);
+            int titleLength = content.OriginalTitle.Length;
+            if (titleLength > 10) size *= .78;
             content.Title.FontSize = Math.Floor(size);
-            content.Title.CharacterSpacing = content.Title.Text.Length > 7 ? 4 : 100;
+            content.Title.CharacterSpacing = titleLength > 7 ? 4 : 42;
+            WrapHeroTitle(content, _ui.TextScaleFactor);
+            content.Overview.MaxLines = width < 496 ? 1 : 2;
         }
+        box.SizeChanged += (_, args) =>
+        {
+            // Text-size changes and two-line content can exceed the design floor.
+            // Extend the fade to the actual measured hero instead of cutting across it.
+            if (box.Parent is not null && !token.IsCancellationRequested && args.NewSize.Height > 0)
+                Scene.Height = Math.Ceiling(args.NewSize.Height) + 119;
+        };
         Resize(ContentWidth);
         _measure.Add(Resize);
         Sections.Children.Add(box);
@@ -305,37 +365,52 @@ public sealed partial class CinemaWindow
     private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null)
     {
         var image = new Image { Stretch = Stretch.UniformToFill };
-        var visual = new Grid { Background = new SolidColorBrush(Color.FromArgb(255, 30, 41, 54)), CornerRadius = new CornerRadius(9) };
-        visual.Children.Add(new LucideIcon { IconName = "film-strip", Width = 26, Height = 26, Opacity = .4,
+        var visual = new Grid { CornerRadius = new CornerRadius(10), UseLayoutRounding = true };
+        if (!_access.HighContrast) visual.Background = FilmPlaceholderBrush;
+        visual.Children.Add(new LucideIcon { IconName = "film-strip", Width = 24, Height = 24, Opacity = _access.HighContrast ? 1 : .54,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         visual.Children.Add(image);
         visual.SizeChanged += (_, args) =>
         {
-            var target = Math.Round(args.NewSize.Width * (landscape ? 9d / 16 : 1.48));
+            var target = Math.Round(args.NewSize.Width * (landscape ? 9d / 16 : 1.5));
             if (target > 0 && visual.Height != target) visual.Height = target;
         };
         LoadVisibleArtwork(image, landscape ? card.Backdrop ?? card.Poster : card.Poster ?? card.Backdrop, token);
         if (_preferences.ShowRatings && !landscape && card.Rating is > 0)
         {
             var score = Label($"★ {card.Rating:0.0}", 13, true);
-            score.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 200, 98));
+            if (!_access.HighContrast) score.Foreground = HeroRatingBrush;
             visual.Children.Add(new Border { Child = score, HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(6, 2, 6, 3), Margin = new Thickness(6),
-                Background = new SolidColorBrush(Color.FromArgb(192, 12, 15, 21)), CornerRadius = new CornerRadius(5) });
+                Background = _access.HighContrast
+                    ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.Window)) : HeroSurfaceBrush,
+                CornerRadius = new CornerRadius(6) });
+        }
+        if (!_access.HighContrast)
+        {
+            visual.Children.Add(new Border { BorderBrush = FilmStrokeBrush, BorderThickness = new Thickness(1),
+                CornerRadius = visual.CornerRadius, IsHitTestVisible = false });
         }
         if (card.Progress is > 0 and <= 1)
         {
             var progress = new ProgressBar
             {
                 Height = 4, Maximum = 1, Value = card.Progress.Value,
-                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(9, 0, 9, 7),
+                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 10, 8),
                 IsHitTestVisible = false,
             };
             AutomationProperties.SetName(progress, card.Title + " · 观看进度");
             if (!_access.HighContrast)
             {
-                progress.Foreground = Accent;
-                progress.Background = new SolidColorBrush(Color.FromArgb(108, 227, 235, 246));
+                progress.Opacity = 0;
+                // Keep the native range for UIA. Use an equal-height two-tone track
+                // for the visible affordance instead of the native hairline rail.
+                var fill = new Grid { Height = 4, CornerRadius = new CornerRadius(2), Background = FilmTrackBrush,
+                    Margin = progress.Margin, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+                fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(card.Progress.Value, GridUnitType.Star) });
+                fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - card.Progress.Value, GridUnitType.Star) });
+                fill.Children.Add(new Border { Background = HeroAccentBrush });
+                visual.Children.Add(fill);
             }
             visual.Children.Add(progress);
         }
@@ -346,7 +421,7 @@ public sealed partial class CinemaWindow
         var tile = new StackPanel { Spacing = 3 };
         tile.Children.Add(visual);
         var caption = Label(title, 15, true);
-        caption.Margin = new Thickness(4, 1, 4, 0);
+        caption.Margin = new Thickness(1, 3, 1, 0);
         tile.Children.Add(caption);
         string info = card.Position is { } position && card.Duration is { } duration && duration > position
             ? $"剩余 {Math.Ceiling((duration - position).TotalMinutes)} 分钟" : Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
@@ -354,12 +429,14 @@ public sealed partial class CinemaWindow
             info = $"第 {episode} 集" + (info.Length == 0 ? "" : "  ·  " + info);
         if (queue != null && string.IsNullOrWhiteSpace(info))
             info = card.Progress is >= .99 ? "已看完" : card.Progress is > 0 ? $"进度 {card.Progress:P0}" : card.Overview ?? "";
-        var secondary = Label(info, 13, muted: true);
-        secondary.Margin = new Thickness(4, 0, 4, 0);
+        var secondary = Label(info, 13);
+        if (!_access.HighContrast) secondary.Foreground = HeroSecondaryBrush;
+        secondary.Margin = new Thickness(1, 0, 1, 0);
         tile.Children.Add(secondary);
         var button = new Button { Content = tile, Padding = new Thickness(0), BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch };
+            VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(10) };
         Hint(button, (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle);
         if (queue != null) button.IsEnabled = card.CanPlay;
         if (queue != null) button.Click += (_, _) => _ = PlayCardAsync(card, token, queue: queue);
@@ -387,30 +464,54 @@ public sealed partial class CinemaWindow
     private StackPanel RailSection(string title, IReadOnlyList<CinemaCard> cards, bool landscape, Action viewAll, CancellationToken token)
     {
         var section = new StackPanel { Spacing = 8 };
-        var heading = Command(title, viewAll);
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        header.Children.Add(Label(title, 20, true));
-        header.Children.Add(new LucideIcon { IconName = "caret-down", Width = 18, Height = 18,
-            VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Windows.Foundation.Point(.5, .5),
-            RenderTransform = new RotateTransform { Angle = -90 } });
-        heading.Content = header;
-        heading.MinHeight = heading.Height = 32;
-        heading.Padding = new Thickness(0);
-        Hint(heading, "查看全部" + title);
-        section.Children.Add(heading);
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token));
+        var viewer = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled,
+            VerticalScrollMode = ScrollMode.Disabled };
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = Label(title, 20, true);
+        AutomationProperties.SetHeadingLevel(label, AutomationHeadingLevel.Level2);
+        header.Children.Add(label);
+        var view = Command("查看全部", viewAll);
+        view.Height = double.NaN;
+        view.MinHeight = 32;
+        view.Padding = new Thickness(8, 4, 2, 4);
+        view.CornerRadius = new CornerRadius(8);
+        if (view.Content is StackPanel viewText)
+        {
+            var viewLabel = (TextBlock)viewText.Children[0];
+            viewLabel.FontSize = 13;
+            if (!_access.HighContrast) viewLabel.Foreground = HeroSecondaryBrush;
+        }
+        Hint(view, "查看全部" + title);
+        Grid.SetColumn(view, 1);
+        header.Children.Add(view);
+        section.Children.Add(header);
         void Resize(double width)
         {
-            double pitch = landscape ? Math.Clamp(width / 4, 220, 345) : Math.Clamp(_previewPosterWidth ?? _preferences.PosterWidth, 150, 250);
-            int count = Math.Max(2, (int)Math.Round((width + strip.Spacing) / pitch, MidpointRounding.AwayFromZero));
-            double itemWidth = (width + strip.Spacing) / count - strip.Spacing;
-            foreach (var child in strip.Children.OfType<FrameworkElement>()) child.Width = itemWidth;
+            strip.Spacing = width >= 1200 ? 16 : 12;
+            double pitch = landscape ? Math.Clamp(width / 4, 220, 360)
+                : Math.Clamp(_previewPosterWidth ?? _preferences.PosterWidth, 150, 250);
+            int filled = Math.Max(2, (int)Math.Round((width + strip.Spacing) / pitch, MidpointRounding.AwayFromZero));
+            int slots = landscape ? Math.Min(4, filled) : filled;
+            double scale = Root.XamlRoot?.RasterizationScale ?? 1;
+            double pitchWidth = (width + strip.Spacing) / slots;
+            double Gap(double position) => Math.Round(position * scale) / scale;
+            int index = 0;
+            foreach (var child in strip.Children.OfType<FrameworkElement>())
+            {
+                double left = Gap(index * pitchWidth);
+                double right = Gap((index + 1) * pitchWidth - strip.Spacing);
+                child.Width = Math.Max(1, right - left);
+                index++;
+            }
         }
         Resize(ContentWidth);
         _measure.Add(Resize);
-        section.Children.Add(new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled });
+        section.Children.Add(viewer);
         return section;
     }
 

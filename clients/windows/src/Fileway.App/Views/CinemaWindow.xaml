@@ -9,22 +9,43 @@
    </Style>
   </Grid.Resources>
   <Grid x:Name="Scene" VerticalAlignment="Top" Height="420" IsHitTestVisible="False">
-   <Image x:Name="PreviousBackdrop" Stretch="UniformToFill"/>
-   <Image x:Name="Backdrop" Stretch="UniformToFill" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-   <Image x:Name="Ambient" Stretch="Fill" Opacity="0.10"/>
+   <!-- End the artwork before the final opaque gradient band. If the photographs
+        share an antialiased clip edge with the scrim, a physical-pixel seam can show. -->
+   <Grid Margin="0,0,0,9">
+    <Image x:Name="PreviousBackdrop" Stretch="UniformToFill"/>
+    <Image x:Name="Backdrop" Stretch="UniformToFill"/>
+    <Image x:Name="Ambient" Stretch="Fill" Opacity="0.08"/>
+   </Grid>
    <Rectangle>
     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#F00B1017" Offset="0"/><GradientStop Color="#9E0B1017" Offset="0.32"/>
-     <GradientStop Color="#260B1017" Offset="0.64"/><GradientStop Color="#070B1017" Offset="0.85"/>
+     <GradientStop Color="#F60B1017" Offset="0"/>
+     <GradientStop Color="#ED0B1017" Offset="0.16"/>
+     <GradientStop Color="#C00B1017" Offset="0.37"/>
+     <GradientStop Color="#6A0B1017" Offset="0.58"/>
+     <GradientStop Color="#280B1017" Offset="0.80"/>
+     <GradientStop Color="#000B1017" Offset="1"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
+   <Rectangle x:Name="ContrastVeil" Opacity="0">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+     <GradientStop Color="#980B1017" Offset="0"/>
+     <GradientStop Color="#AC0B1017" Offset="0.49"/>
+     <GradientStop Color="#870B1017" Offset="0.68"/>
+     <GradientStop Color="#350B1017" Offset="0.84"/>
+     <GradientStop Color="#000B1017" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
    <Rectangle>
     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <!-- Maintain contrast behind the caption even on snowy or bright cover art. -->
-     <GradientStop Color="#B8060A11" Offset="0"/><GradientStop Color="#8C060A11" Offset="0.12"/>
-     <GradientStop Color="#120B1017" Offset="0.25"/>
-     <GradientStop Color="#150B1017" Offset="0.55"/><GradientStop Color="#870B1017" Offset="0.80"/>
-     <GradientStop Color="#EA0B1017" Offset="0.95"/>
+     <GradientStop Color="#CA0B1017" Offset="0"/>
+     <GradientStop Color="#AD0B1017" Offset="0.10"/>
+     <GradientStop Color="#320B1017" Offset="0.24"/>
+     <GradientStop Color="#0A0B1017" Offset="0.49"/>
+     <GradientStop Color="#240B1017" Offset="0.62"/>
+     <GradientStop Color="#720B1017" Offset="0.74"/>
+     <GradientStop Color="#CE0B1017" Offset="0.86"/>
+     <GradientStop Color="#FA0B1017" Offset="0.95"/>
+     <GradientStop Color="#FF0B1017" Offset="0.974"/>
      <GradientStop Color="#FF0B1017" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
@@ -42,7 +63,7 @@
    </Grid>
    <Grid Grid.Column="1" Margin="0,50,0,0">
     <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" ViewChanged="ScrollChanged">
-     <StackPanel x:Name="Sections" Padding="24,12,24,32" Spacing="20"/>
+     <StackPanel x:Name="Sections" Padding="24,10,24,32" Spacing="18"/>
     </ScrollViewer>
     <ProgressRing x:Name="Busy" Width="30" Height="30" IsActive="False" Visibility="Collapsed" HorizontalAlignment="Center"/>
     <InfoBar x:Name="Notice" VerticalAlignment="Top" MaxWidth="540" HorizontalAlignment="Center" Margin="12" IsClosable="True"/>
@@ -51,9 +72,9 @@
   <ui:WindowTitleBar x:Name="Chrome" VerticalAlignment="Top" Caption="栖卷影视"/>
   <Grid x:Name="CaptionContent" Height="50" Padding="18,0,0,0" VerticalAlignment="Top">
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center" IsHitTestVisible="False">
-    <Image Width="28" Height="28" Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"/>
-    <TextBlock Text="栖卷影视" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+   <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+    <Image Width="20" Height="20" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"/>
+    <TextBlock Text="栖卷影视" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,2" VerticalAlignment="Center"/>
    </StackPanel>
    <StackPanel x:Name="HistoryBar" Grid.Column="1" Orientation="Horizontal" Spacing="4">
     <Button x:Name="Back" Style="{StaticResource CinemaTool}" Click="Back_Click" ToolTipService.ToolTip="返回" AutomationProperties.Name="返回"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
@@ -63,14 +84,32 @@
    <Grid x:Name="SearchRegion" Grid.Column="2" Width="360" Margin="14,0,0,0" VerticalAlignment="Center">
     <AutoSuggestBox x:Name="Search" Height="34" MinHeight="34" VerticalAlignment="Center" PlaceholderText="搜索影视作品"
       TextChanged="SearchTextChanged" QuerySubmitted="SubmitSearch" AutomationProperties.Name="搜索影视作品">
+     <AutoSuggestBox.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <SolidColorBrush x:Key="TextControlBorderBrush" Color="#35E6F1FF"/>
+         <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#63E6F1FF"/>
+         <SolidColorBrush x:Key="TextControlBackground" Color="#55222C39"/>
+         <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#70334152"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+         <StaticResource x:Key="TextControlBorderBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+         <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="SystemColorHighlightColorBrush"/>
+         <StaticResource x:Key="TextControlBackground" ResourceKey="SystemColorWindowColorBrush"/>
+         <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SystemColorWindowColorBrush"/>
+        </ResourceDictionary>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </AutoSuggestBox.Resources>
      <AutoSuggestBox.TextBoxStyle>
       <Style TargetType="TextBox" BasedOn="{StaticResource FwSearchTextBoxStyle}">
        <Setter Property="Padding" Value="34,4,10,4"/>
-       <Setter Property="CornerRadius" Value="7"/>
+       <Setter Property="CornerRadius" Value="9"/>
        <Setter Property="Height" Value="34"/>
        <Setter Property="MinHeight" Value="34"/>
-       <Setter Property="Background" Value="#2A192735"/>
-       <Setter Property="BorderBrush" Value="#57DCE7F0"/>
+       <Setter Property="Background" Value="{ThemeResource TextControlBackground}"/>
+       <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}"/>
       </Style>
      </AutoSuggestBox.TextBoxStyle>
     </AutoSuggestBox>

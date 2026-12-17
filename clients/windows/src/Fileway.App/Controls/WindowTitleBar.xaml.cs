@@ -49,6 +49,7 @@ public sealed partial class WindowTitleBar : UserControl
         BrandSurface.ColumnSpacing = 0;
         BrandSurface.Padding = new Thickness(18, 0, 12, 0);
         CaptionText.FontSize = 13;
+        CaptionText.Margin = new Thickness(0);
         foreach (var button in new[] { MinimizeButton, MaximizeButton, CloseButton })
         {
             button.Width = 36;
@@ -71,19 +72,22 @@ public sealed partial class WindowTitleBar : UserControl
     }
 
     /// <summary>Both workspaces host their navigation in the native caption.</summary>
-    public void SetBrowserMenu(UIElement content, IReadOnlyList<FrameworkElement> interactiveRegions)
+    public void SetBrowserMenu(UIElement content, IReadOnlyList<FrameworkElement> interactiveRegions, bool showBrand = false)
     {
         Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = 50;
         MinimumWindowWidth = 800; MinimumWindowHeight = 600;
-        BrandColumn.Width = new GridLength(0);
+        BrandColumn.Width = showBrand ? GridLength.Auto : new GridLength(0);
         NavigationColumn.Width = new GridLength(1, GridUnitType.Star);
         NavigationPresenter.Margin = new Thickness(0);
-        BrandSurface.Visibility = Visibility.Collapsed;
+        BrandSurface.Visibility = showBrand ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(DragSurface, null);
         NavigationPresenter.Content = content;
         NavigationPresenter.Visibility = Visibility.Visible;
         _browserMenuRegions = InteractiveRegions = interactiveRegions;
     }
+
+    internal void SetWelcomeMode(bool visible) =>
+        WelcomeBackdrop.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
     internal void SetNoticeRegion(FrameworkElement? notice)
     {
