@@ -26,9 +26,10 @@ public sealed partial class SettingsControl : UserControl
     public SettingsControl()
     {
         InitializeComponent();
-        LightPreview.Content = Preview(ElementTheme.Light);
-        DarkPreview.Content = Preview(ElementTheme.Dark);
-        SystemPreview.Content = Preview(ElementTheme.Default);
+        ActualThemeChanged += (_, _) =>
+        {
+            if (LightPreview.Content != null) UpdatePreviews();
+        };
         Tint.ColorChanged += (_, args) => { if (!_loading) Save(() => PresentationPreferences.ShellTint = args.NewColor); };
         ReduceMotion.Toggled += (_, _) => { if (!_loading) Save(() => PresentationPreferences.ReduceMotion = ReduceMotion.IsOn); };
         LineNumbers.Toggled += (_, _) => { if (!_loading) Save(() => PresentationPreferences.CodeLineNumbers = LineNumbers.IsOn); };
@@ -89,6 +90,10 @@ public sealed partial class SettingsControl : UserControl
 
     internal void Initialize(ElementTheme theme, bool closeToTray, PopupMaterial popupMaterial)
     {
+        // Build the decorative samples once, when settings first opens, not at app startup.
+        LightPreview.Content ??= Preview(ElementTheme.Light);
+        DarkPreview.Content ??= Preview(ElementTheme.Dark);
+        SystemPreview.Content ??= Preview(ElementTheme.Default);
         _loading = true;
         var choice = theme switch { ElementTheme.Light => LightChoice, ElementTheme.Dark => DarkChoice, _ => SystemChoice };
         choice.IsChecked = true;
@@ -225,34 +230,37 @@ public sealed partial class SettingsControl : UserControl
 
     internal void ShowAppearance() { FindPreference.Text = ""; Groups.SelectedIndex = 0; UpdateSections(); }
 
-    private static Grid Preview(ElementTheme theme)
+    private Viewbox Preview(ElementTheme theme)
     {
-        var panel = new Grid { Height = 92, IsHitTestVisible = false, CornerRadius = new CornerRadius(8),
-            RequestedTheme = theme, Background = ThemePalette.Brush("FileContentSurfaceBrush", theme) };
-        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-        var nav = new StackPanel { Background = ThemePalette.Brush("FwRailGlazeBrush", theme), Spacing = 9, Padding = new Thickness(7, 12, 7, 0) };
-        nav.Children.Add(new Image { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Left, Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png")) });
-        for (var n = 0; n < 3; n++)
-            nav.Children.Add(new Border { Height = 5, CornerRadius = new CornerRadius(2), Opacity = n == 0 ? .8 : .22,
-                Background = ThemePalette.Brush(n == 0 ? "FwPrimaryButtonBackgroundBrush" : "FwTextSecondaryBrush", theme) });
-        panel.Children.Add(nav);
-        var body = new StackPanel { Spacing = 6, Padding = new Thickness(8, 12, 8, 0) };
-        for (var n = 0; n < 4; n++)
+        var template = (DataTemplate)Resources["AppearanceSample"];
+        Grid Sample(ElementTheme requested)
         {
-            var line = new Grid { ColumnSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new ColumnDefinition());
-            line.Children.Add(new Image { Width = 13, Height = 13, Source = FileTypePresentation.Artwork(n == 2 ? "表格.xlsx" : "文档.txt", n < 2) });
-            var bar = new Border { Background = ThemePalette.Brush("FwTextSecondaryBrush", theme), Opacity = .32, Height = 4,
-                CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, n % 2 == 0 ? 2 : 14, 0) };
-            Grid.SetColumn(bar, 1);
-            line.Children.Add(bar);
-            body.Children.Add(line);
+            var sample = (Grid)template.LoadContent();
+            sample.RequestedTheme = requested;
+            return sample;
         }
-        Grid.SetColumn(body, 1);
-        panel.Children.Add(body);
-        return panel;
+
+        var scene = Sample(theme == ElementTheme.Default ? ElementTheme.Light : theme);
+        var layers = new Grid { Width = scene.Width, Height = scene.Height, CornerRadius = new CornerRadius(8) };
+        layers.Children.Add(scene);
+        if (theme == ElementTheme.Default)
+        {
+            // Split at the rail boundary so no filename or label is cut.
+            var split = scene.ColumnDefinitions[0].Width.Value;
+            var dark = Sample(ElementTheme.Dark);
+            dark.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(split, 0, scene.Width - split, scene.Height),
+            };
+            layers.Children.Add(dark);
+        }
+
+        return new Viewbox
+        {
+            Child = layers,
+            Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+            IsHitTestVisible = false,
+        };
     }
 
     private void Preview_Click(object sender, RoutedEventArgs args)
