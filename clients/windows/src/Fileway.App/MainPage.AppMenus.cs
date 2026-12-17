@@ -419,17 +419,29 @@ public sealed partial class MainPage
     {
         if (_disposed) return;
         var version = typeof(App).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version;
-        using var content = new Fileway.App.Controls.AboutContent(version, new Fileway.Infrastructure.Services.GitHubAppUpdateService(), _lifetime.Token);
-        var dialog = new ContentDialog
-        {
-            Content = new ScrollViewer
-            {
-                Content = content, MaxHeight = Fileway.App.Controls.DialogOrdering.ContentMaxHeight(this, 530, reserved: 128),
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            },
-        };
+        await ShowAboutApplicationAsync(version, new Fileway.Infrastructure.Services.GitHubAppUpdateService());
+    }
+
+    private async Task ShowAboutApplicationAsync(string? version, IAppUpdateService updates)
+    {
+        if (_disposed || XamlRoot is not { } root || _browserDialog is not null) return;
+        using var content = new Fileway.App.Controls.AboutContent(version, updates, _lifetime.Token);
+        var dialog = new ContentDialog { Content = content };
+        var textSettings = new Windows.UI.ViewManagement.UISettings();
+        void UpdateViewport() => content.SetViewport(root.Size.Width, root.Size.Height, textSettings.TextScaleFactor);
+        void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateViewport();
+        void ScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
+            DispatcherQueue.TryEnqueue(() => { if (content.IsLoaded) UpdateViewport(); });
         AutomationProperties.SetName(dialog, content.DialogName);
         content.CloseRequested += (_, _) => dialog.Hide();
-        await ShowBrowserDialogAsync(dialog);
+        UpdateViewport();
+        root.Changed += RootChanged;
+        textSettings.TextScaleFactorChanged += ScaleChanged;
+        try { await ShowBrowserDialogAsync(dialog); }
+        finally
+        {
+            root.Changed -= RootChanged;
+            textSettings.TextScaleFactorChanged -= ScaleChanged;
+        }
     }
 }

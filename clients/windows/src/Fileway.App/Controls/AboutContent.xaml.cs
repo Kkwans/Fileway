@@ -30,6 +30,7 @@ public sealed partial class AboutContent : UserControl, IDisposable
         _token = _cancellation.Token;
         InitializeComponent();
         ProductName.Text = Label("栖卷", "Fileway");
+        BuildHeading.Text = Label("本机构建", "Local build");
         ProductDescription.Text = Label("Windows 原生文件客户端 · x64", "Native Windows app · x64");
         BuildLabel.Text = Label("构建", "Build");
         ModuleLabel.Text = Label("模块标识", "Module ID");
@@ -57,6 +58,38 @@ public sealed partial class AboutContent : UserControl, IDisposable
         CopyBuild.IsEnabled = false;
         SourceText.Text = Label("正在核对本机发行清单…", "Checking the local release manifest…");
         _ = LoadOriginAsync(version);
+    }
+
+    // Resolve the available lane at the owning dialog, including live host
+    // resizing and accessibility text scale, without changing result or focus.
+    internal void SetViewport(double width, double height, double textScale)
+    {
+        AboutLayout.Width = Math.Clamp(width - 80, 180, 460);
+        AboutLayout.MaxHeight = Math.Clamp(height - 100, 185, 570);
+        var stack = AboutLayout.Width < 360 || textScale >= 1.35;
+        BuildHeader.ColumnSpacing = stack ? 0 : 10;
+        Grid.SetColumnSpan(CopyBuild, stack ? 2 : 1);
+        UpdateActions.MaxWidth = ResourceActions.MaxWidth = stack ? double.PositiveInfinity : 292;
+        UpdateActions.HorizontalAlignment = ResourceActions.HorizontalAlignment =
+            stack ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        Grid.SetColumn(CopyBuild, stack ? 0 : 1);
+        Grid.SetRow(CopyBuild, stack ? 1 : 0);
+        CopyBuild.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        BuildFields.ColumnSpacing = stack ? 0 : 12;
+        for (var i = 0; i < 3; i++)
+        {
+            var (label, value) = i switch
+            {
+                0 => (BuildLabel, BuildText),
+                1 => (ModuleLabel, ModuleText),
+                _ => (SourceLabel, SourceText),
+            };
+            Grid.SetRow(label, stack ? i * 2 : i);
+            Grid.SetRow(value, stack ? i * 2 + 1 : i);
+            Grid.SetColumn(value, stack ? 0 : 1);
+            Grid.SetColumnSpan(value, stack ? 2 : 1);
+            label.Margin = stack && i != 0 ? new Thickness(0, 4, 0, 0) : new Thickness(0);
+        }
     }
 
     private async Task LoadOriginAsync(string? version)
