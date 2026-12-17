@@ -28,7 +28,7 @@ internal static class ServerInstaller
 
     internal static string GenerateUsername() => "fileway-" + Guid.NewGuid().ToString("N")[..6].ToLowerInvariant();
 
-    internal static void Validate(LocalServerDeploymentRequest request)
+    internal static string Validate(LocalServerDeploymentRequest request, string defaultFilesRoot)
     {
         ValidateEndpoint(request.Port, request.Address);
         if (string.IsNullOrWhiteSpace(request.AdminUsername) || request.AdminUsername.Length > 64 ||
@@ -37,9 +37,7 @@ internal static class ServerInstaller
         if (request.AdminPassword.Length < MinimumPasswordLength || request.AdminPassword.Length > 128 ||
             request.AdminPassword.Contains('\0', StringComparison.Ordinal))
             throw Invalid($"管理员密码需要至少 {MinimumPasswordLength} 位，且不超过 128 位。");
-        if (!request.MountsWholeComputer &&
-            (string.IsNullOrWhiteSpace(request.FilesRoot) || !Path.IsPathFullyQualified(request.FilesRoot)))
-            throw Invalid("限定共享范围时需要一个完整的文件夹路径。");
+        return request.MountsWholeComputer ? defaultFilesRoot : LocalServerLayout.NormalizeSharedFolder(request.FilesRoot);
     }
 
     internal static void ValidateEndpoint(int port, string address)
@@ -80,9 +78,9 @@ internal static class ServerInstaller
     /// <summary>Creates the database and its single administrator; never adopts a foreign database.</summary>
     internal static async Task PrepareAsync(LocalServerLayout layout, LocalServerDocument document, string password, CancellationToken cancellationToken)
     {
+        string root = LocalServerLayout.RootArgument(document);
         layout.EnsureDirectories();
-        if (!document.MountsWholeComputer && !string.IsNullOrWhiteSpace(document.FilesRoot))
-            Directory.CreateDirectory(document.FilesRoot);
+        if (!document.MountsWholeComputer) Directory.CreateDirectory(root);
         if (File.Exists(layout.DatabasePath))
         {
             // The deployment document is what makes a database ours; a stray file must not be adopted.
@@ -96,7 +94,7 @@ internal static class ServerInstaller
             "--database", layout.DatabasePath,
             "--address", document.Address,
             "--port", document.Port.ToString(CultureInfo.InvariantCulture),
-            "--root", LocalServerLayout.RootArgument(document),
+            "--root", root,
             "--log", layout.RuntimeLogPath,
             "--disableExec=true",
         ], cancellationToken).ConfigureAwait(false);

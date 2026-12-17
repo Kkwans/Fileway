@@ -215,24 +215,76 @@ internal sealed class LocalServerLayout
     /// <summary>Display text for the virtual computer root; the server itself receives the literal token.</summary>
     internal const string ComputerRootLabel = "整台电脑（所有盘符）";
 
-    /// <summary>The virtual root that exposes every drive, matching the server's Windows filesystem adapter.</summary>
+    internal static ErrorInfo InvalidSharedFolder => new(ErrorCode.InvalidRequest,
+        "指定的共享文件夹无效。请在部署设置中重新选择文件夹。");
+
+    internal static string NormalizeSharedFolder(string? path) =>
+        TryNormalizeSharedFolder(path, out string root) ? root : throw new FilewayException(InvalidSharedFolder);
+
+    private static bool TryNormalizeSharedFolder(string? path, out string root)
+    {
+        root = string.Empty;
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
+        try
+        {
+            root = Path.GetFullPath(path);
+            return true;
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryRootArgument(LocalServerDocument document, out string root)
+    {
+        if (document.MountsWholeComputer)
+        {
+            root = ComputerRoot;
+            return true;
+        }
+
+        if (TryNormalizeSharedFolder(document.FilesRoot, out _))
+        {
+            // Keep a valid saved value identical for existing launch and startup registration.
+            root = document.FilesRoot;
+            return true;
+        }
+
+        root = string.Empty;
+        return false;
+    }
+
     internal static string RootArgument(LocalServerDocument document) =>
-        document.MountsWholeComputer || string.IsNullOrWhiteSpace(document.FilesRoot) ? ComputerRoot : document.FilesRoot;
+        TryRootArgument(document, out string root) ? root : throw new FilewayException(InvalidSharedFolder);
 
     /// <summary>Arguments shared by the interactive launch and the boot registration so both agree.</summary>
-    internal IReadOnlyList<string> LaunchArguments(LocalServerDocument document) => new[]
+    internal IReadOnlyList<string> LaunchArguments(LocalServerDocument document) =>
+        TryLaunchArguments(document, out var arguments) ? arguments : throw new FilewayException(InvalidSharedFolder);
+
+    internal bool TryLaunchArguments(LocalServerDocument document, out IReadOnlyList<string> arguments)
     {
-        "--address", document.Address,
-        "--port", document.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        "--root", RootArgument(document),
-        "--database", DatabasePath,
-        "--cacheDir", CacheRoot,
-        "--hlsCacheDir", HlsRoot,
-        "--log", RuntimeLogPath,
-        "--disableExec=true",
-        "--tokenExpirationTime", "168h",
-        "--windowsStopEvent", StopEventName,
-    };
+        if (!TryRootArgument(document, out string root))
+        {
+            arguments = Array.Empty<string>();
+            return false;
+        }
+
+        arguments = new[]
+        {
+            "--address", document.Address,
+            "--port", document.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--root", root,
+            "--database", DatabasePath,
+            "--cacheDir", CacheRoot,
+            "--hlsCacheDir", HlsRoot,
+            "--log", RuntimeLogPath,
+            "--disableExec=true",
+            "--tokenExpirationTime", "168h",
+            "--windowsStopEvent", StopEventName,
+        };
+        return true;
+    }
 
     internal bool TryReadReceipt(out ServerBuildReceipt receipt)
     {
