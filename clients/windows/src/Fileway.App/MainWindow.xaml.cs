@@ -1,6 +1,5 @@
 using Fileway.Core.Contracts;
 using Fileway.App.MediaSurfaces;
-using Fileway.App.Branding;
 using Fileway.App.Windowing;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -10,12 +9,12 @@ public sealed partial class MainWindow : Window, IDisposable
 {
     private readonly FramelessWindowChrome _chrome;
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _shutdownDispatcher;
+    private bool _applicationTitleActive;
 
     public MainWindow()
     {
         InitializeComponent();
         _shutdownDispatcher = DispatcherQueue;
-        Title = AppTitleBar.Caption = AppBranding.DisplayName;
         _chrome = new FramelessWindowChrome(this, AppTitleBar, recordShutdownStages: true);
         _chrome.CloseRequested += Chrome_CloseRequested;
         _chrome.ExitRequested += Chrome_ExitRequested;
@@ -58,7 +57,31 @@ public sealed partial class MainWindow : Window, IDisposable
         ((MainPage)RootFrame.Content).AttachTitleBar(AppTitleBar, CompactNoticeLayer);
         InitializeAppearance();
         Closed += MainWindow_Closed;
+        // MainPage loads the saved UI language before the first caption update.
+        _applicationTitleActive = true;
+        Localization.CultureChanged += RefreshApplicationTitle;
+        RefreshApplicationTitle();
     }
+    private void RefreshApplicationTitle()
+    {
+        if (!_shutdownDispatcher.HasThreadAccess)
+        {
+            _shutdownDispatcher.TryEnqueue(RefreshApplicationTitle);
+            return;
+        }
+        if (!_applicationTitleActive) return;
+        var chinese = !Localization.IsEnglish;
+        var title = chinese ? "栖卷" : "Fileway";
+        if (Title != title) Title = title;
+        AppTitleBar.SetApplicationBrand(title, chinese);
+    }
+
+    private void StopApplicationTitleRefresh()
+    {
+        _applicationTitleActive = false;
+        Localization.CultureChanged -= RefreshApplicationTitle;
+    }
+
     public Task SetServicesAsync(IConnectionService connection, IFileRepository files, IImageContentService images,
         IPlaybackService playback, IConnectionCatalog catalog, IThumbnailContentService? thumbnails = null,
         ITextContentService? texts = null, IArchiveBrowseService? archiveBrowse = null, IFileBytesService? fileBytes = null,
@@ -78,6 +101,7 @@ public sealed partial class MainWindow : Window, IDisposable
     public void CompleteShutdown() => ((MainPage)RootFrame.Content).Shutdown();
     public void PrepareForClose()
     {
+        StopApplicationTitleRefresh();
         DisposeAppearance();
         // MicaBackdrop owns a composition target callback. Release it while
         // the Window is still alive instead of letting XAML tear it down from
@@ -114,6 +138,7 @@ public sealed partial class MainWindow : Window, IDisposable
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        StopApplicationTitleRefresh();
         SaveWindowBounds();
         var uiThread = _shutdownDispatcher.HasThreadAccess;
         ShutdownDiagnostics.Record(ShutdownDiagnosticStage.MainWindowClosedEntered, uiThread);
@@ -125,6 +150,7 @@ public sealed partial class MainWindow : Window, IDisposable
 
     public void Dispose()
     {
+        StopApplicationTitleRefresh();
         _chrome.CloseRequested -= Chrome_CloseRequested;
         _chrome.ExitRequested -= Chrome_ExitRequested;
         _chrome.Dispose();

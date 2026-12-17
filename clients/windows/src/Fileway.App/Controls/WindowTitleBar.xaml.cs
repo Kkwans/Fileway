@@ -15,6 +15,10 @@ public sealed partial class WindowTitleBar : UserControl
         nameof(Caption), typeof(string), typeof(WindowTitleBar),
         new PropertyMetadata(string.Empty, Caption_Changed));
 
+    private bool _hasBrowserMenu;
+    private bool? _applicationChinese;
+    private bool _maximized;
+
     public WindowTitleBar()
     {
         InitializeComponent();
@@ -74,6 +78,7 @@ public sealed partial class WindowTitleBar : UserControl
     /// <summary>Both workspaces host their navigation in the native caption.</summary>
     public void SetBrowserMenu(UIElement content, IReadOnlyList<FrameworkElement> interactiveRegions, bool showBrand = false)
     {
+        _hasBrowserMenu = true;
         Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = 50;
         MinimumWindowWidth = 800; MinimumWindowHeight = 600;
         BrandColumn.Width = showBrand ? GridLength.Auto : new GridLength(0);
@@ -119,12 +124,29 @@ public sealed partial class WindowTitleBar : UserControl
 
     internal void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
+    // Only the main application shell opts into the live UI language.
+    internal void SetApplicationBrand(string caption, bool chinese)
+    {
+        Caption = caption;
+        _applicationChinese = chinese;
+        SetButtonLabel(MinimizeButton, chinese ? "最小化" : "Minimize");
+        SetButtonLabel(CloseButton, chinese ? "关闭" : "Close");
+        RefreshMaximizeLabel();
+    }
+
     public void SetMaximized(bool maximized)
     {
+        _maximized = maximized;
         MaximizeIcon.IconName = maximized ? "copy" : "square";
-        SetButtonLabel(MaximizeButton, maximized
-            ? AppBranding.IsChinese ? "还原" : "Restore"
-            : AppBranding.IsChinese ? "最大化" : "Maximize");
+        RefreshMaximizeLabel();
+    }
+
+    private void RefreshMaximizeLabel()
+    {
+        var chinese = _applicationChinese ?? AppBranding.IsChinese;
+        SetButtonLabel(MaximizeButton, _maximized
+            ? chinese ? "还原" : "Restore"
+            : chinese ? "最大化" : "Maximize");
     }
 
     private static void Caption_Changed(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -133,7 +155,7 @@ public sealed partial class WindowTitleBar : UserControl
         if (titleBar.CaptionText is null) return;
         var caption = args.NewValue as string ?? string.Empty;
         titleBar.CaptionText.Text = caption;
-        ToolTipService.SetToolTip(titleBar.DragSurface, caption);
+        if (!titleBar._hasBrowserMenu) ToolTipService.SetToolTip(titleBar.DragSurface, caption);
         AutomationProperties.SetName(titleBar.CaptionText, caption);
     }
 
