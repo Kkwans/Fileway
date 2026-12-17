@@ -14,46 +14,89 @@ internal static class Localization
 {
     internal static event Action? CultureChanged;
 
-    internal static AppLanguage Language
+    private static readonly object LanguageGate = new();
+    private static volatile AppLanguage _language = AppLanguage.Chinese;
+    private static CultureInfo? _systemUiCulture;
+    private static bool _savedChoiceKnown;
+
+    internal static AppLanguage Language => _language;
+
+    internal static bool TrySetLanguage(AppLanguage value)
     {
-        get => (AppLanguage)Math.Clamp(ReadLanguage(), 0, 2);
-        set
+        if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+        lock (LanguageGate)
         {
-            if (ReadLanguage() == (int)value) return;
-            Microsoft.Win32.Registry.SetValue(Key, "Language", (int)value);
-            ApplyCulture();
-            CultureChanged?.Invoke();
+            if (_savedChoiceKnown && _language == value)
+            {
+                ApplyCurrentCulture();
+                return true;
+            }
+            try
+            {
+                Microsoft.Win32.Registry.SetValue(Key, "Language", (int)value);
+            }
+            catch (Exception error) when (PreferenceUnavailable(error))
+            {
+                _savedChoiceKnown = false;
+                return false;
+            }
+            _savedChoiceKnown = true;
+            _language = value;
         }
+        ApplyCurrentCulture();
+        CultureChanged?.Invoke();
+        return true;
     }
+
+    private static bool PreferenceUnavailable(Exception error) =>
+        error is UnauthorizedAccessException or System.Security.SecurityException or IOException;
 
     private const string Key = @"HKEY_CURRENT_USER\Software\Fileway\Preview\Presentation";
 
     private static int ReadLanguage() => Microsoft.Win32.Registry.GetValue(Key, "Language", 1) is int value ? Math.Clamp(value, 0, 2) : 1;
 
-    internal static bool IsEnglish => Language switch
-    {
-        AppLanguage.English => true,
-        AppLanguage.Chinese => false,
-        _ => !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase),
-    };
-
-    /// <summary>Applies the chosen UI culture at startup; re-run after a language change.</summary>
+    // CurrentUICulture flows with ExecutionContext. Capture the launch UI
+    // culture before the first override, not when FollowSystem is selected.
+    // Reopening the app picks up a changed Windows display language.
     internal static void ApplyCulture()
     {
-        var culture = Language switch
+        bool changed = false;
+        lock (LanguageGate)
         {
-            AppLanguage.Chinese => new CultureInfo("zh-CN"),
-            AppLanguage.English => new CultureInfo("en-US"),
-            _ => CultureInfo.CurrentUICulture,
-        };
-        CultureInfo.CurrentUICulture = culture;
+            _systemUiCulture ??= CultureInfo.CurrentUICulture;
+            try
+            {
+                var saved = (AppLanguage)ReadLanguage();
+                changed = _language != saved;
+                _language = saved;
+                _savedChoiceKnown = true;
+            }
+            catch (Exception error) when (PreferenceUnavailable(error))
+            {
+                // Keep the last confirmed language. An explicit choice, even
+                // the fallback language, must be able to retry persistence.
+                _savedChoiceKnown = false;
+            }
+        }
+        ApplyCurrentCulture();
+        if (changed) CultureChanged?.Invoke();
     }
+
+    private static CultureInfo UiCulture => Language switch
+    {
+        AppLanguage.Chinese => CultureInfo.GetCultureInfo("zh-CN"),
+        AppLanguage.English => CultureInfo.GetCultureInfo("en-US"),
+        _ => _systemUiCulture ?? CultureInfo.CurrentUICulture,
+    };
+
+    internal static bool IsEnglish => !UiCulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+
+    internal static void ApplyCurrentCulture() => CultureInfo.CurrentUICulture = UiCulture;
 
     /// <summary>Resolves a UI string in the active language; English falls back to the Chinese source when untranslated.</summary>
     internal static string T(string key) => T(key, IsEnglish);
 
-    // UI surfaces that already received CultureChanged can reuse the language
-    // they resolved once, without reading the registry for each dynamic label.
+    // Use one display language for all labels in a single page refresh.
     internal static string T(string key, bool english) => !english ? key
         : English.TryGetValue(key, out var value) ? value : key;
 
@@ -177,6 +220,8 @@ internal static class Localization
         ["移入回收站…"] = "Move to trash…",
         // 语言选择器
         ["语言"] = "Language",
+        ["语言未保存"] = "Language not saved",
+        ["仍使用原来的语言。请检查设置权限后重试。"] = "Your language is unchanged. Check your permissions and try again.",
         ["跟随系统"] = "Follow system",
         ["简体中文"] = "简体中文",
         ["English"] = "English",

@@ -92,6 +92,9 @@ public sealed partial class MainPage : Page, IDisposable
         ConfigurePopupMaterial(ViewOptionsButton.Flyout);
         ConfigurePopupMaterial(MoreBrowserActionsButton.Flyout);
         InitializePresentation();
+        // RadioMenuFlyoutItem group names are shared across menu instances.
+        // A second window must not uncheck this window's language.
+        LanguageFollowItem.GroupName = LanguageChineseItem.GroupName = LanguageEnglishItem.GroupName = Guid.NewGuid().ToString("N");
         ApplyLocalization();
         // AutoSuggestBox debounces TextChanged. Mirror its value immediately
         // so the collapsed search icon and its UIA name never lag behind edits.
@@ -813,7 +816,29 @@ public sealed partial class MainPage : Page, IDisposable
             : filtering ? "可清除类型筛选。" : "可以刷新目录，查看服务器上的最新内容。");
         RetryLoadButton.Visibility = _session is not null && _loadStateTitle is not null ? Visibility.Visible : Visibility.Collapsed;
     }
-    private static void SetLanguage(AppLanguage language) => Localization.Language = language;
+
+    private void SetLanguage(AppLanguage language)
+    {
+        if (_disposed) return;
+        if (Localization.TrySetLanguage(language)) return;
+        // RadioMenuFlyoutItem updates before Click. Restore the last confirmed
+        // choice and keep any unrelated notice or operation action untouched.
+        RefreshLanguageMenu();
+        _ = ShowBrowserDialogAsync(new ContentDialog
+        {
+            Title = BrowserText("语言未保存"),
+            Content = BrowserText("仍使用原来的语言。请检查设置权限后重试。"),
+            CloseButtonText = BrowserText("关闭"),
+        });
+    }
+
+    private void RefreshLanguageMenu()
+    {
+        var language = Localization.Language;
+        LanguageFollowItem.IsChecked = language == AppLanguage.FollowSystem;
+        LanguageChineseItem.IsChecked = language == AppLanguage.Chinese;
+        LanguageEnglishItem.IsChecked = language == AppLanguage.English;
+    }
 
     private void LanguageFollow_Click(object sender, RoutedEventArgs args) => SetLanguage(AppLanguage.FollowSystem);
     private void LanguageChinese_Click(object sender, RoutedEventArgs args) => SetLanguage(AppLanguage.Chinese);
@@ -822,8 +847,18 @@ public sealed partial class MainPage : Page, IDisposable
     /// <summary>Applies the active language to the named menu surfaces; keys fall back to Chinese.</summary>
     private void ApplyLocalization()
     {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(ApplyLocalization);
+            return;
+        }
+        if (_disposed) return;
+        Localization.ApplyCurrentCulture();
+        RefreshLanguageMenu();
         _browserEnglish = Localization.IsEnglish;
         string T(string key) => BrowserText(key);
+        KeyboardHelpItem.Text = T("键盘快捷键");
+        AboutApplicationItem.Text = T("关于");
         LanguageFollowItem.Text = T("语言：跟随系统");
         LanguageChineseItem.Text = T("语言：简体中文");
         LanguageEnglishItem.Text = T("语言：English（部分翻译）");
