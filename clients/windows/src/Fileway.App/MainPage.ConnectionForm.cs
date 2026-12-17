@@ -27,13 +27,15 @@ public sealed partial class MainPage
     {
         foreach (var box in new[] { ServerBox, ConnectionNameBox, UsernameBox })
         {
-            // TextChanged is asynchronous: mark only real edits here, not saved
-            // profile population. Defer visual changes until TextChanged or Enter.
+            // TextChanged can arrive after a queued action or a delayed layout.
+            // Batch edits outside TextChanging; Enter can still consume them first.
             box.TextChanging += (field, _) =>
             {
                 if (_applyingConnectionForm || _connecting || _disposed) return;
-                _pendingTextEdit = true;
                 _pendingAddressEdit |= ReferenceEquals(field, ServerBox);
+                if (_pendingTextEdit) return;
+                _pendingTextEdit = true;
+                DispatcherQueue.TryEnqueue(ApplyPendingConnectionText);
             };
             box.TextCompositionStarted += (_, _) =>
             {
@@ -130,7 +132,7 @@ public sealed partial class MainPage
 
     private void ApplyPendingConnectionText()
     {
-        if (!_pendingTextEdit) return;
+        if (!_pendingTextEdit || _disposed) return;
         _pendingTextEdit = false;
         if (_pendingAddressEdit)
         {
