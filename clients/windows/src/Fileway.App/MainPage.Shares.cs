@@ -203,42 +203,41 @@ public sealed partial class MainPage
             ShareDeletionChanged?.Invoke();
             try
             {
-                var result = await service.DeleteAsync(link.Account, link.Hash, _lifetime.Token);
+                ShareWriteResult result;
+                try { result = await service.DeleteAsync(link.Account, link.Hash, _lifetime.Token); }
+                catch (FilewayException error)
+                {
+                    if (!ShareDeletionDefinitelyRejected(error.Error.Code))
+                        _shareDeletions[identity] = ShareDeletionState.Uncertain;
+                    if (current())
+                    {
+                        if (_shareDeletions[identity] == ShareDeletionState.Uncertain) ShowUnknown();
+                        else feedback.Show("分享删除失败", InfoBarSeverity.Error,
+                            ShareReadbackMessage(error.Error.Code, "请刷新列表并核对这条分享。"));
+                    }
+                    return;
+                }
+                catch (Exception)
+                {
+                    _shareDeletions[identity] = ShareDeletionState.Uncertain;
+                    if (current()) ShowUnknown();
+                    return;
+                }
+
                 var confirmed = result.Outcome == OperationOutcome.Confirmed;
-                var uncertain = result.Outcome == OperationOutcome.OutcomeUnknown;
-                if (confirmed) _shareDeletions[identity] = ShareDeletionState.Confirmed;
-                else if (uncertain) _shareDeletions[identity] = ShareDeletionState.Uncertain;
+                _shareDeletions[identity] = confirmed ? ShareDeletionState.Confirmed : ShareDeletionState.Uncertain;
                 if (!current()) return;
-                if (confirmed)
+                if (!confirmed)
                 {
-                    ShareDeletionChanged?.Invoke();
-                    retireResult?.Invoke(link);
-                    feedback.ClearDetail();
-                    feedback.Show("分享已删除", InfoBarSeverity.Success);
-                    await refresh();
+                    ShowUnknown();
+                    return;
                 }
-                else if (uncertain)
-                {
-                    retireResult?.Invoke(link);
-                    feedback.Show("删除结果尚未确认", InfoBarSeverity.Warning,
-                        "请刷新列表核对这条分享。即使它仍显示，本次删除也可能尚未完成。");
-                }
-                else feedback.Show("分享删除失败", InfoBarSeverity.Warning,
-                    ShareReadbackMessage(result.Error?.Code, "请刷新列表并核对这条分享。"));
-            }
-            catch (FilewayException error)
-            {
-                var uncertain = error.Error.Code == ErrorCode.OutcomeUnknown;
-                if (uncertain) _shareDeletions[identity] = ShareDeletionState.Uncertain;
-                if (!current()) return;
-                if (uncertain)
-                {
-                    retireResult?.Invoke(link);
-                    feedback.Show("删除结果尚未确认", InfoBarSeverity.Warning,
-                        "请刷新列表核对这条分享。即使它仍显示，本次删除也可能尚未完成。");
-                }
-                else feedback.Show("分享删除失败", InfoBarSeverity.Error,
-                    ShareReadbackMessage(error.Error.Code, "请刷新列表并核对这条分享。"));
+
+                ShareDeletionChanged?.Invoke();
+                retireResult?.Invoke(link);
+                feedback.ClearDetail();
+                feedback.Show("分享已删除", InfoBarSeverity.Success);
+                await refresh();
             }
             finally
             {
@@ -247,18 +246,31 @@ public sealed partial class MainPage
                 ShareDeletionChanged?.Invoke();
             }
         };
+        void ShowUnknown()
+        {
+            retireResult?.Invoke(link);
+            feedback.Show("删除结果尚未确认", InfoBarSeverity.Warning,
+                "请刷新列表核对这条分享。即使它仍显示，本次删除也可能尚未完成。");
+        }
         actions.Children.Add(delete);
         row.Children.Add(actions);
         return row;
     }
 
-    private static string ShareReadbackMessage(ErrorCode? code, string fallback) => code switch
+    // The current share API defines local validation and explicit 401/403
+    // as rejection. Transport/protocol failures (including a session change
+    // during the call) do not prove whether the remote deletion ran.
+    private static bool ShareDeletionDefinitelyRejected(ErrorCode code) =>
+        code is ErrorCode.InvalidRequest or ErrorCode.PermissionDenied or ErrorCode.AuthenticationExpired;
+
+    private static string ShareReadbackMessage(ErrorCode code, string fallback) => code switch
     {
         ErrorCode.AuthenticationExpired => "登录已失效，请重新连接。",
         ErrorCode.PermissionDenied => "当前账户没有所需权限。",
         ErrorCode.SourceChanged => "连接已更换，请回到当前账户核实。",
         ErrorCode.Timeout => "服务器响应超时，请刷新列表后核对。",
         ErrorCode.Canceled => "操作已取消。",
+        ErrorCode.InvalidRequest => "删除请求无效，请刷新列表后核对。",
         _ => fallback,
     };
 
