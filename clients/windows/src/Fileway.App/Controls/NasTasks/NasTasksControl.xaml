@@ -22,7 +22,7 @@
     <ToggleButton x:Name="HistoryTab" Grid.Column="1" Content="操作记录与核实" Click="HistoryTab_Click" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="核对原操作的发送与确认记录，不会重新提交"/>
     <Button Grid.Column="2" x:Name="NextPending" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" Click="NextPending_Click" Style="{StaticResource FwTextIconButtonStyle}" ToolTipService.ToolTip="定位下一条待核实的已加载记录"/>
    </Grid>
-   <TextBlock x:Name="HistoryScope" Text="核实原操作的确认记录，不会重新提交任务。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed"/>
+   <TextBlock x:Name="HistoryScope" Text="核实原操作的确认记录，不会重新提交任务。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="TaskHistoryScope"/>
    <Grid x:Name="Filters" ColumnSpacing="8" HorizontalAlignment="Left" Margin="0,4,0,0">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <TextBlock Text="状态" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>

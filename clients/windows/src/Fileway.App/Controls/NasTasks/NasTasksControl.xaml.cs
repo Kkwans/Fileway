@@ -30,6 +30,8 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     private string? _uiMessage;
     private InfoBarSeverity _uiSeverity = InfoBarSeverity.Informational;
     private string? _relatedTaskId;
+    private OperationRef? _pendingHistoryReceipt;
+    private bool _historyReceiptUnavailable;
     private long _viewEpoch;
     private readonly long _visibilityCallback;
     private bool _active;
@@ -63,7 +65,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         if (generation != _controller.Generation)
         {
             RetireUi(); _active = false; _historyMode = false; _detailReference = null; _standaloneDetail = null;
-            _relatedTaskId = null; _shownOperation = null; _uiMessage = null;
+            ClearHistoryNavigation(); _shownOperation = null; _uiMessage = null;
             _rendering = true;
             try { StatusFilter.SelectedIndex = TypeFilter.SelectedIndex = 0; ArchivedFilter.IsChecked = false; }
             finally { _rendering = false; }
@@ -200,6 +202,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
                 ? _controller.HasLoadedOperations ? $"当前账号 · 已加载 {_operations.Count.ToString(CultureInfo.CurrentCulture)} 条任务操作记录" : "尚未读取操作记录"
                 : _controller.HasLoaded ? $"当前筛选 · 已加载 {_tasks.Count.ToString(CultureInfo.CurrentCulture)} / {_controller.Total.ToString(CultureInfo.CurrentCulture)} 条服务器任务" : "尚未读取服务器任务";
             MoreButton.Visibility = more ? Visibility.Visible : Visibility.Collapsed;
+            UpdateHistoryReceiptHint(more);
             MoreButton.IsEnabled = Active && !HasOpenDialog && (_historyMode ? _controller.CanLoadMoreOperations : _controller.CanLoadMore);
             // Stale rows can remain visible during refresh. Explain the temporary
             // action lock without presenting a normal in-flight read as a failure.
@@ -424,7 +427,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         _uiSeverity = result.Outcome == OperationOutcome.Confirmed ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
         if (result.Outcome == OperationOutcome.OutcomeUnknown)
         {
-            _relatedTaskId = task.Reference.Id;
+            BeginUnknownHistoryNavigation(account, result.Receipt);
             await ShowHistoryAsync();
         }
         Render(synchronizeRows: false);
@@ -521,13 +524,59 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         if (!_narrow) OperationRecords.ScrollIntoView(next);
     }
 
+    private void BeginUnknownHistoryNavigation(AccountKey account, OperationReceipt? receipt)
+    {
+        ClearHistoryNavigation();
+        _pendingHistoryReceipt = receipt is { OperationId: var id } && id != Guid.Empty ? new(account, id) : null;
+        _historyReceiptUnavailable = _pendingHistoryReceipt is null;
+        // No identifiable submission is a reason to avoid automatically selecting
+        // an older confirmed row, not a reason to infer that the request was not sent.
+        _rendering = true;
+        try { OperationRecords.SelectedItem = null; }
+        finally { _rendering = false; }
+    }
+
+    private void UpdateHistoryReceiptHint(bool hasMore)
+    {
+        const string ordinary = "核实原操作的确认记录，不会重新提交任务。";
+        string text = _historyMode ? (_pendingHistoryReceipt, _historyReceiptUnavailable) switch
+        {
+            (_, true) => "本次操作没有可定位的记录编号。请核对操作记录，不要重复提交。",
+            (not null, _) when _controller.IsLoadingOperations => "正在查找本次操作记录，不会重新提交任务。",
+            (not null, _) when _controller.OperationPageFailure != NasTaskPageFailure.None =>
+                "尚未找到本次操作记录。可刷新记录重试，不能据此判断原操作结果。",
+            (not null, _) when hasMore => "已加载的记录不含本次操作。请选择“加载更多”，不要重复提交。",
+            (not null, _) => "尚未找到本次操作记录。不能据此判断原操作结果，请刷新后核实。",
+            _ => ordinary,
+        } : ordinary;
+        if (HistoryScope.Text != text) HistoryScope.Text = text;
+    }
+
+    private void ClearHistoryNavigation()
+    {
+        _relatedTaskId = null;
+        _pendingHistoryReceipt = null;
+        _historyReceiptUnavailable = false;
+    }
+
     private void SelectRelatedOperation()
     {
+        if (!_historyMode || _historyReceiptUnavailable) return;
+        if (_pendingHistoryReceipt is { } reference)
+        {
+            var exact = _operations.FirstOrDefault(item => item.Record.Intent.Reference == reference);
+            if (exact is null) return;
+            OperationRecords.SelectedItem = exact;
+            if (!_narrow) OperationRecords.ScrollIntoView(exact);
+            _pendingHistoryReceipt = null;
+            return;
+        }
         if (_relatedTaskId is null) return;
         var row = _operations.FirstOrDefault(item => item.Record.Acknowledgement?.Task?.Id == _relatedTaskId ||
             item.Record.Intent.Options?.RecordId == _relatedTaskId);
         if (row is null) return;
-        OperationRecords.SelectedItem = row; _relatedTaskId = null;
+        OperationRecords.SelectedItem = row;
+        _relatedTaskId = null;
     }
 
     private void RetireUi()
@@ -614,8 +663,21 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     private async void UnarchiveTask_Click(object sender, RoutedEventArgs e) => await ExecuteAsync(ServerTaskActionKind.Unarchived);
     private async void Reconcile_Click(object sender, RoutedEventArgs e) => await ReconcileAsync();
     private async void HistoryTab_Click(object sender, RoutedEventArgs e) => await ShowHistoryAsync();
-    private void TasksTab_Click(object sender, RoutedEventArgs e) { if (Busy) return; _historyMode = false; Render(synchronizeRows: false); }
-    private async void RelatedHistory_Click(object sender, RoutedEventArgs e) { _relatedTaskId = DetailTask?.Reference.Id; await ShowHistoryAsync(); }
+    private void TasksTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy) return;
+        ClearHistoryNavigation();
+        _historyMode = false;
+        Render(synchronizeRows: false);
+    }
+
+    private async void RelatedHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Active || Busy || _historyService is null) return;
+        ClearHistoryNavigation();
+        _relatedTaskId = DetailTask?.Reference.Id;
+        await ShowHistoryAsync();
+    }
     private async void NewRetry_Click(object sender, RoutedEventArgs e)
     {
         if (!Active || Busy || RetryTask is not { } retry) return;
@@ -635,7 +697,12 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         _detailReference = (TaskRecords.SelectedItem as NasTaskRow)?.Task.Reference; _standaloneDetail = null;
         Render(synchronizeRows: false);
     }
-    private void Operation_Changed(object sender, SelectionChangedEventArgs e) { if (!_rendering && _ready) Render(synchronizeRows: false); }
+    private void Operation_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_rendering || !_ready) return;
+        if (OperationRecords.SelectedItem is not null) ClearHistoryNavigation();
+        Render(synchronizeRows: false);
+    }
     private async void TaskRecords_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Handled || e.Key != VirtualKey.Enter) return;
