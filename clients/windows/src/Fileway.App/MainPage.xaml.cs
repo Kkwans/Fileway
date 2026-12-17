@@ -1160,12 +1160,17 @@ public sealed partial class MainPage : Page, IDisposable
             FileList.Visibility = ListHeader.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
             FileGrid.ItemTemplate = (DataTemplate)Resources[mode switch
             {
+                BrowserViewMode.Mosaic => "BrowserMosaicTemplate",
                 BrowserViewMode.CompactList => "BrowserCompactListTemplate",
                 BrowserViewMode.WindowsIcons => "BrowserUnboundedGridTemplate",
                 _ => "BrowserGridTemplate",
             }];
-            FileGrid.ItemContainerStyle = (Style)Resources[mode == BrowserViewMode.WindowsIcons
-                ? "BrowserUnboundedGridItemStyle" : "BrowserGridItemStyle"];
+            FileGrid.ItemContainerStyle = (Style)Resources[mode switch
+            {
+                BrowserViewMode.Mosaic => "BrowserMosaicItemStyle",
+                BrowserViewMode.WindowsIcons => "BrowserUnboundedGridItemStyle",
+                _ => "BrowserGridItemStyle",
+            }];
             MosaicViewItem.IsChecked = mode == BrowserViewMode.Mosaic; CompactGridViewItem.IsChecked = mode == BrowserViewMode.CompactGrid; WindowsIconsViewItem.IsChecked = mode == BrowserViewMode.WindowsIcons; DetailsViewItem.IsChecked = mode == BrowserViewMode.Details; CompactListViewItem.IsChecked = mode == BrowserViewMode.CompactList;
             IconSizesMenu.Visibility = mode is BrowserViewMode.CompactGrid or BrowserViewMode.WindowsIcons ? Visibility.Visible : Visibility.Collapsed;
             var size = mode == BrowserViewMode.WindowsIcons ? _browserPreferences.WindowsIconSize : _browserPreferences.CompactGridSize;
@@ -1199,7 +1204,9 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void BrowserTextScaleChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
     {
-        if (!_disposed) QueueGridMetricsUpdate();
+        if (_disposed) return;
+        UpdateFileCommandLabels();
+        QueueGridMetricsUpdate();
     });
 
     private void UpdateGridMetrics()
@@ -1234,7 +1241,7 @@ public sealed partial class MainPage : Page, IDisposable
         var (height, textHeight) = mode switch
         {
             BrowserViewMode.CompactList => (64d, 36d),
-            BrowserViewMode.Mosaic => (216d, 56d),
+            BrowserViewMode.Mosaic => (178d, 48d),
             _ => (visual + 96, 40d),
         };
         panel.ItemHeight = mode == BrowserViewMode.WindowsIcons
@@ -1368,7 +1375,26 @@ public sealed partial class MainPage : Page, IDisposable
         foreach (var window in _imageWindows) window.SetTheme(theme);
         UpdateApplicationMenus();
     }
-    private void Workspace_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateDetailsLayout(); }
+    private void Workspace_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateDetailsLayout();
+        UpdateFileCommandLabels();
+    }
+
+    private void UpdateFileCommandLabels()
+    {
+        if (NewButtonLabel is null || UploadFileButtonLabel is null || DownloadFileButtonLabel is null) return;
+        var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
+        var width = Workspace.ActualWidth - Workspace.Padding.Left - Workspace.Padding.Right;
+        BrowserSearchLabel.Visibility = width >= 700 + (textScale - 1) * 275 ? Visibility.Visible : Visibility.Collapsed;
+        var wrap = width > 0 && width < 490 + (textScale - 1) * 225;
+        Grid.SetRow(BrowserCommands, wrap ? 1 : 0);
+        Grid.SetColumn(BrowserCommands, wrap ? 0 : 1);
+        Grid.SetColumnSpan(BrowserCommands, wrap ? 2 : 1);
+        NewButtonLabel.Visibility = width >= 542 + (textScale - 1) * 250 ? Visibility.Visible : Visibility.Collapsed;
+        UploadFileButtonLabel.Visibility = DownloadFileButtonLabel.Visibility =
+            width >= 670 + (textScale - 1) * 320 ? Visibility.Visible : Visibility.Collapsed;
+    }
 }
 
 public sealed record ConnectionChoice(SavedConnection Saved)
@@ -1407,9 +1433,11 @@ public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = n
     public bool IsText => !File.IsDirectory && (File.MediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true ||
         !IsMedia && File.Size <= 4 * 1024 * 1024 && TextExtensions.Contains(Path.GetExtension(Name)));
     public string Glyph => File.IsDirectory ? "\uE8B7" : IsImage ? "\uEB9F" : IsVideo ? "\uE714" : "\uE8A5";
+    public Microsoft.UI.Xaml.Media.Imaging.SvgImageSource Artwork => FileTypePresentation.Artwork(Name, File.IsDirectory, File.MediaType);
     public string IconName => FileTypePresentation.ResolveIconName(Name, File.IsDirectory, File.MediaType);
     public string Kind => File.IsDirectory ? "文件夹" : IsImage ? "图片" : IsVideo ? "视频" : IsAudio ? "音频" : IsText ? "文本" : string.IsNullOrEmpty(Path.GetExtension(Name)) ? "文件" : Path.GetExtension(Name).TrimStart('.').ToUpperInvariant() + " 文件";
     public string Size => File.IsDirectory ? "—" : FormatSize(File.Size);
+    public string MosaicTail => File.IsDirectory ? Kind : Size;
     public string Summary => File.IsDirectory ? Kind : $"{Kind} · {Size}";
     public string Metadata => $"{Kind} · {Size} · {Modified}";
     public Visibility GridMetadataVisibility => _presentation.ViewMode == BrowserViewMode.Mosaic ? Visibility.Visible : Visibility.Collapsed;

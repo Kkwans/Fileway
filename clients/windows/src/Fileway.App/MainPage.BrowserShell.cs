@@ -102,7 +102,6 @@ public sealed partial class MainPage
         Grid.SetColumnSpan(Sidebar, _sidebarOverlay ? 2 : 1);
         Sidebar.Visibility = !_sidebarOverlay || _sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
-        SidebarNavigationScroll.Padding = rail ? new Thickness(0) : new Thickness(0, 0, 12, 0);
         CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
         ConnectionLabel.Visibility = SidebarCollections.Visibility = labelVisibility;
