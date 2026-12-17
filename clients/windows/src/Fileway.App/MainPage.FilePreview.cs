@@ -16,6 +16,7 @@ public sealed partial class MainPage
     private CancellationTokenSource? _workspacePreviewRequest;
     private bool _workspacePreviewFailed;
     private bool? _workspacePreviewStacked;
+    private bool? _workspacePreviewCompact;
     // An old service may ignore cancellation. Cap outstanding payloads even then.
     private readonly SemaphoreSlim _workspacePreviewSlot = new(1, 1);
 
@@ -121,9 +122,6 @@ public sealed partial class MainPage
         WorkspacePreviewPath.Text = row.File.Resource.DisplayPath;
         ToolTipService.SetToolTip(WorkspacePreviewPath, row.File.Resource.DisplayPath);
         LayoutWorkspacePreviewDetails(_browserTextSettings.TextScaleFactor);
-        // Use the actual content lane after the left divider/margin and keep all
-        // corners of the source photo even when its own aspect ratio differs.
-        WorkspacePreviewArtwork.Height = (width - 17) * 10 / 16;
         WorkspacePreviewOpen.Content = BrowserText("打开");
         // Open and the requested thumbnail use the same canonical file category.
         WorkspacePreviewOpen.IsEnabled = canOpen;
@@ -157,6 +155,21 @@ public sealed partial class MainPage
     private void LayoutWorkspacePreviewDetails(double textScale)
     {
         var stacked = textScale > 1.3;
+        // Reserve short viewports for identity and actions; only artwork with
+        // real pixels needs the full preview height there. Keep the same buttons
+        // and logical read order rather than recreating focusable elements.
+        var compact = stacked || BrowserBody.ActualHeight < 440;
+        if (_workspacePreviewCompact != compact)
+        {
+            _workspacePreviewCompact = compact;
+            Grid.SetRow(WorkspacePreviewIdentity, compact ? 0 : 1);
+            Grid.SetRow(WorkspacePreviewCommands, compact ? 1 : 2);
+            Grid.SetRow(WorkspacePreviewArtwork, compact ? 2 : 0);
+        }
+
+        // Preserve the actual artwork frame and the complete, uncropped image.
+        var hasImage = WorkspacePreviewImage.Source is not null;
+        WorkspacePreviewArtwork.Height = compact && !hasImage ? 56 : (WorkspacePreviewColumn.Width.Value - 17) * 10 / 16;
         if (_workspacePreviewStacked == stacked) return;
         _workspacePreviewStacked = stacked;
         WorkspacePreviewActions.Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal;

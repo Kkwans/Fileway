@@ -616,23 +616,16 @@
           <TextBlock x:Name="WorkspacePreviewEmptyHint" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"/>
          </StackPanel>
         </Border>
-        <StackPanel x:Name="WorkspacePreviewItem" Spacing="12" Visibility="Collapsed">
-         <Border x:Name="WorkspacePreviewArtwork" CornerRadius="8" Visibility="Collapsed"
-                 Background="{ThemeResource SubtleFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw">
-          <Grid>
-           <ui:LucideIcon x:Name="WorkspacePreviewGlyph" Width="34" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center"
-                          Foreground="{ThemeResource FwTextSecondaryBrush}"/>
-           <ProgressRing x:Name="WorkspacePreviewProgress" Width="26" Height="26" Visibility="Collapsed"
-                         IsActive="False" AutomationProperties.AccessibilityView="Raw"/>
-           <Image x:Name="WorkspacePreviewImage" Stretch="Uniform" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                  Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/>
-          </Grid>
-         </Border>
-         <StackPanel Spacing="3">
+        <Grid x:Name="WorkspacePreviewItem" Visibility="Collapsed">
+         <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+         </Grid.RowDefinitions>
+         <StackPanel x:Name="WorkspacePreviewIdentity" Grid.Row="1" Spacing="3" Margin="0,0,0,12">
           <TextBlock x:Name="WorkspacePreviewName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="WorkspacePreviewKind" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
          </StackPanel>
-         <StackPanel Spacing="5">
+         <StackPanel x:Name="WorkspacePreviewCommands" Grid.Row="2" Spacing="5" Margin="0,0,0,12">
           <StackPanel x:Name="WorkspacePreviewActions" Orientation="Horizontal" Spacing="6">
            <Button x:Name="WorkspacePreviewOpen" Style="{StaticResource AccentButtonStyle}" Height="Auto" MinHeight="34" CornerRadius="7"
                    Click="WorkspacePreviewOpen_Click" AutomationProperties.AutomationId="WorkspacePreviewOpen"/>
@@ -644,7 +637,18 @@
           <TextBlock x:Name="WorkspacePreviewStatus" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="WorkspacePreviewStatus"/>
          </StackPanel>
-         <Border BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="0,12,0,0">
+         <Border x:Name="WorkspacePreviewArtwork" CornerRadius="8" Visibility="Collapsed" Margin="0,0,0,12"
+                 Background="{ThemeResource SubtleFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw">
+          <Grid>
+           <ui:LucideIcon x:Name="WorkspacePreviewGlyph" Width="34" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+           <ProgressRing x:Name="WorkspacePreviewProgress" Width="26" Height="26" Visibility="Collapsed"
+                         IsActive="False" AutomationProperties.AccessibilityView="Raw"/>
+           <Image x:Name="WorkspacePreviewImage" Stretch="Uniform" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                  Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/>
+          </Grid>
+         </Border>
+         <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="0,12,0,0">
           <Grid x:Name="WorkspacePreviewFields" RowSpacing="8" ColumnSpacing="10">
            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -654,7 +658,7 @@
            <TextBlock x:Name="WorkspacePreviewPath" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
           </Grid>
          </Border>
-        </StackPanel>
+        </Grid>
        </StackPanel>
       </ScrollViewer>
      </Grid>
