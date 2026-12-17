@@ -120,10 +120,13 @@ public sealed partial class MainPage
             }
             var name = Path.GetFileName(filePath);
             var content = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 440 };
-            content.Children.Add(new TextBlock { Text = name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            var reviewName = new TextBlock { Text = name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(reviewName, "UploadReviewName");
+            content.Children.Add(reviewName);
             var destinationLabel = new TextBlock { Text = "上传到" };
             destinationLabel.Style = (Style)Application.Current.Resources["FwCaptionTextStyle"];
             var destinationPath = new TextBlock { Text = parent.DisplayPath, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(destinationPath, "UploadReviewFolder");
             content.Children.Add(new StackPanel { Spacing = 4, Children = { destinationLabel, destinationPath } });
             var note = new TextBlock { Text = "仅上传这个文件。遇到同名项目会停止并报告冲突，不覆盖现有文件。" };
             note.Style = (Style)Application.Current.Resources["FwCaptionTextStyle"];
@@ -762,6 +765,8 @@ public sealed partial class MainPage
             """);
         public UploadDetailsView()
         {
+            AutomationProperties.SetAutomationId(Name, "UploadResultName");
+            AutomationProperties.SetAutomationId(Stage, "UploadResultStage");
             var resources = Application.Current.Resources;
             if (resources["FwSecondaryButtonStyle"] is Style secondary) { Cancel.Style = secondary; Keep.Style = secondary; }
             if (resources["FwPrimaryButtonStyle"] is Style primary) ConfirmCancel.Style = primary;

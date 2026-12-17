@@ -79,6 +79,22 @@ The harness selects its unique enabled identity, uses the pinned CLI's UIA
 freshly inspects and invokes only a visible enabled button. This does not use
 coordinates or invoke an offscreen control; the default connection layout's
 need to scroll remains a separate product usability issue.
+For both native login journeys, check the named keep-signed-in checkbox by
+automation ID and require its fresh toggle state to be off before connecting.
+The upload toolbar command opens a flyout; invoke only the single-file item
+after the same popup identity, PID and owner-family checks used for Save As.
+Never use a folder or another menu item as a fallback.
+
+Confirmation labels and values are separate controls. Each read requires the
+same visible dialog identity in the inspected subtree and the expected owned
+window. For upload, require the actual filename and root folder; for download,
+require the local name and full path. Save As also requires the original remote
+name. A value needs exactly one matching automation ID, type Text, enabled
+and onscreen, with full ordinal text equality (CRLF normalized to LF).
+Completion/conflict must belong to the matching filename in the result dialog,
+not a background notification. Save As also checks the entire two-line receipt.
+These checks do not replace the independent byte and no-clobber assertions.
+
 Nullable/omitted UIA names are excluded from dialog-title/close candidates;
 dialog closing still requires one matching dialog subtree and one enabled
 visible Close button. Unexpected harness errors retain only fixed numeric

@@ -220,7 +220,9 @@ public sealed partial class MainPage
                 throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "下载确认的源文件与原选择不一致。"));
             var caption = (Style)Application.Current.Resources["FwCaptionTextStyle"];
             var content = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 440 };
-            content.Children.Add(new TextBlock { Text = preview.Name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            var reviewName = new TextBlock { Text = preview.Name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(reviewName, "DownloadReviewName");
+            content.Children.Add(reviewName);
             var details = new StackPanel { Spacing = 10 };
             var sizeField = new StackPanel { Spacing = 2 };
             sizeField.Children.Add(new TextBlock { Text = "大小", Style = caption });
@@ -228,7 +230,9 @@ public sealed partial class MainPage
             details.Children.Add(sizeField);
             var destinationField = new StackPanel { Spacing = 2 };
             destinationField.Children.Add(new TextBlock { Text = "保存到", Style = caption });
-            destinationField.Children.Add(new TextBlock { Text = preview.DestinationDisplayPath, FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            var reviewDestination = new TextBlock { Text = preview.DestinationDisplayPath, FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            AutomationProperties.SetAutomationId(reviewDestination, "DownloadReviewDestination");
+            destinationField.Children.Add(reviewDestination);
             details.Children.Add(destinationField);
             content.Children.Add(new Border { Style = (Style)Application.Current.Resources["FwPreviewCardStyle"], Child = details });
             content.Children.Add(new TextBlock { Text = "使用已生效的默认下载目录。仅下载这个文件；同名文件会保留并报告冲突。", Style = caption });
@@ -296,6 +300,9 @@ public sealed partial class MainPage
                 row.Children.Add(value);
                 return row;
             }
+            AutomationProperties.SetAutomationId(remoteName, "SaveAsReviewRemote");
+            AutomationProperties.SetAutomationId(localName, "SaveAsReviewLocal");
+            AutomationProperties.SetAutomationId(destination, "SaveAsReviewDestination");
             previewPanel.Children.Add(Field("本地文件名", localName));
             previewPanel.Children.Add(Field("大小", size));
             previewPanel.Children.Add(Field("保存到", destination));
@@ -828,6 +835,9 @@ public sealed partial class MainPage
             """);
         public DownloadDetailsView()
         {
+            AutomationProperties.SetAutomationId(Name, "DownloadResultName");
+            AutomationProperties.SetAutomationId(Stage, "DownloadResultStage");
+            AutomationProperties.SetAutomationId(Destination, "DownloadResultDestination");
             var resources = Application.Current.Resources;
             if (resources["FwSecondaryButtonStyle"] is Style secondary)
             {

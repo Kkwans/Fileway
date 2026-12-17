@@ -198,11 +198,13 @@ try {
         $script:ownedHost = [Diagnostics.Process]::GetProcessById($hostId); $null = $script:ownedHost.Handle
         if (-not [IO.Path]::GetFullPath($script:ownedHost.MainModule.FileName).Equals((Join-Path ([IO.Path]::GetDirectoryName($AppPath)) 'fileway-host.exe'), [StringComparison]::OrdinalIgnoreCase) -or
             $script:ownedHost.StartTime -lt $script:app.StartTime) { Stop-Smoke 'owned_host_identity_mismatch' }
-        $script:stage = 'connect-name'; Set-Value $script:window '^连接名称（可选）$' 'fileway-ci'
+        $script:stage = 'connect-name'; Set-Value $script:window '^连接名称，可选$' 'fileway-ci'
         $script:stage = 'connect-address'; Set-Value $script:window '^服务器地址$' $baseAddress
         $script:stage = 'connect-auth-expand'; Act $script:window '^认证方式$' 'ComboBox' 'expand'
         $script:stage = 'connect-auth-select'; Act $script:window '^无需认证$' 'ListItem' 'select'
-        $script:stage = 'connect-persistence-off'; Act $script:window '^保持登录（仅在本机加密保存会话）$' 'CheckBox' 'toggle-off'
+        $script:stage = 'connect-persistence-off'; Act $script:window '^保持登录$' 'CheckBox' 'toggle-off'
+        $privacy = Control $script:window '^保持登录$' 'CheckBox'
+        if ($privacy['automationId'] -cne 'KeepSignedInBox' -or $privacy['toggleState'] -cne 'off') { Stop-Smoke 'connection_persistence_not_off' }
         Record-Observation 'connect-http-accepted-by-address' @{ scheme = 'http'; consentControl = 0 }
         Reveal-ConnectionSubmit $script:window
         $script:stage = 'connect-submit'; Act $script:window '^连接并浏览$'
