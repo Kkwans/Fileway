@@ -53,7 +53,7 @@ public sealed partial class MainPage
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
-        if (_disposed || _connecting) return;
+        if (_disposed || _connecting || IsStartupFailure) return;
         var fromSidebarDrawer = IsSidebarModal;
         if (_currentPane is not (MainPane.Settings or MainPane.ServerUsers))
         {

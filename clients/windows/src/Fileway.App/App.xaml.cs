@@ -15,6 +15,8 @@ using Fileway.App.Windowing;
 
 namespace Fileway.App;
 
+internal enum StartupFailureKind { DataInUse, CoreTimeout, LocalComponent }
+
 public partial class App : Application, IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
@@ -101,6 +103,16 @@ public partial class App : Application, IAsyncDisposable
         catch (Exception) { }
     }
 
+    private sealed class StartupDataInUseException(IOException cause)
+        : IOException("Local client data is in use.", cause);
+
+    private static StartupFailureKind ClassifyStartupFailure(Exception error) => error switch
+    {
+        StartupDataInUseException => StartupFailureKind.DataInUse,
+        FilewayException { Error.Code: ErrorCode.Timeout } => StartupFailureKind.CoreTimeout,
+        _ => StartupFailureKind.LocalComponent,
+    };
+
     private async Task InitializeServicesAsync()
     {
         try
@@ -115,9 +127,11 @@ public partial class App : Application, IAsyncDisposable
                 _dataDirectoryLock = new FileStream(Path.Combine(dataDirectory, ".client.lock"), FileMode.OpenOrCreate,
                     FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException)
+            // Only a real Win32 sharing/lock violation proves that the data file
+            // is in use. Generic I/O failures and upstream Busy are other causes.
+            catch (IOException error) when (error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021))
             {
-                throw new FilewayException(new ErrorInfo(ErrorCode.Busy, "已有栖卷窗口使用此数据目录。请使用现有窗口，或关闭它后重新打开。"));
+                throw new StartupDataInUseException(error);
             }
             _host = await GoHostClient.StartAsync(new HostClientOptions(
                 Path.Combine(directory, "fileway-host.exe"),
@@ -163,7 +177,7 @@ public partial class App : Application, IAsyncDisposable
             {
                 // Service diagnostics may contain developer-facing English.
                 // The recovery view describes only known failure categories.
-                _window?.ShowStartupError((exception as FilewayException)?.Error.Code);
+                _window?.ShowStartupError(ClassifyStartupFailure(exception));
             }
             return;
         }

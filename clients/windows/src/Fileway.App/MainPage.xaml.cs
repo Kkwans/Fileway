@@ -240,7 +240,7 @@ public sealed partial class MainPage : Page, IDisposable
             }
         }
     }
-    internal void ShowStartupError(ErrorCode? reason)
+    internal void ShowStartupError(StartupFailureKind reason)
     {
         if (_disposed) return;
         LoginNotice.IsOpen = false;
@@ -248,16 +248,16 @@ public sealed partial class MainPage : Page, IDisposable
         var english = Localization.IsEnglish;
         (StartupRecoveryTitle.Text, StartupRecoveryBody.Text, StartupRecoverySteps.Text) = (reason, english) switch
         {
-            (ErrorCode.Busy, false) => ("已有栖卷窗口正在运行",
-                "另一个窗口正在使用同一份本机数据。这一窗口尚未连接服务器。",
-                "请切回原窗口继续使用；如需重开，请先退出原窗口。"),
-            (ErrorCode.Busy, true) => ("Fileway is already running",
-                "Another window is using the same local data. This window hasn’t connected to a server.",
-                "Go back to the existing window. To start over, quit it first."),
-            (ErrorCode.Timeout, false) => ("核心服务启动超时",
+            (StartupFailureKind.DataInUse, false) => ("本机数据正在使用",
+                "此窗口未启动，也尚未连接服务器。",
+                "若栖卷已打开，请切回已有窗口。否则请关闭此窗口后手动重开。"),
+            (StartupFailureKind.DataInUse, true) => ("Local data is in use",
+                "This window couldn’t start or connect to a server.",
+                "If Fileway is already open, switch to it. Otherwise close this window and reopen Fileway yourself."),
+            (StartupFailureKind.CoreTimeout, false) => ("核心服务启动超时",
                 "栖卷尚未完成本机服务的启动，不需要更改服务器设置。",
                 "请退出后重新打开栖卷。如果仍无法启动，请检查安装是否完整。"),
-            (ErrorCode.Timeout, true) => ("Fileway’s core service timed out",
+            (StartupFailureKind.CoreTimeout, true) => ("Fileway’s core service timed out",
                 "The local service hasn’t started. You don’t need to change server settings.",
                 "Quit and reopen Fileway. If it still can’t start, check your installation."),
             (_, false) => ("栖卷未能启动",
@@ -269,10 +269,9 @@ public sealed partial class MainPage : Page, IDisposable
         };
         StartupRecoveryExit.Content = english ? "Close this window" : "关闭此窗口";
         ShowPane(MainPane.StartupFailure);
-        ApplicationCommandHost.Visibility = Visibility.Collapsed;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!_disposed && _currentPane == MainPane.StartupFailure)
+            if (!_disposed && IsStartupFailure)
                 StartupRecoveryExit.Focus(FocusState.Keyboard);
         });
     }
@@ -1211,7 +1210,11 @@ public sealed partial class MainPage : Page, IDisposable
         if (AuthenticationBox.SelectedIndex == 1) PasswordBox.Password = "";
         ConnectionDraftChanged(sender, e);
     }
-    private void Connection_Click(object sender, RoutedEventArgs e) { CloseSidebarOverlay(); SetConnectionView(true); FocusConnectionForm(); }
+    private void Connection_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsStartupFailure) return;
+        CloseSidebarOverlay(); SetConnectionView(true); FocusConnectionForm();
+    }
     private void DismissConnection_Click(object sender, RoutedEventArgs e) => SetConnectionView(false);
     private void Search_Changed(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {

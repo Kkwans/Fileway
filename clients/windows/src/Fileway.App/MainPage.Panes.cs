@@ -23,11 +23,12 @@ public sealed partial class MainPage
     }
 
     private MainPane _currentPane = MainPane.Connection;
+    private bool IsStartupFailure => _currentPane == MainPane.StartupFailure;
 
     private void ShowPane(MainPane pane)
     {
         if (_disposed || Workspace is null || ConnectionPanel is null ||
-            _currentPane == MainPane.StartupFailure && pane != MainPane.StartupFailure) return;
+            IsStartupFailure && pane != MainPane.StartupFailure) return;
         var collectionStatusChanged = _currentPane != pane &&
             (_currentPane == MainPane.Collections || pane == MainPane.Collections);
         if (_currentPane != pane && pane is MainPane.Search or MainPane.Trash)
@@ -38,6 +39,7 @@ public sealed partial class MainPage
         }
         if (_currentPane != pane) ++_navigationRevision;
         _currentPane = pane;
+        ApplicationCommandHost.Visibility = IsStartupFailure ? Visibility.Collapsed : Visibility.Visible;
         if (pane != MainPane.ServerUsers) RetireServerUsers();
 
         Workspace.Visibility = pane == MainPane.Browser ? Visibility.Visible : Visibility.Collapsed;

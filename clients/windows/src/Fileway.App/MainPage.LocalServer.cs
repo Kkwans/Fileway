@@ -19,7 +19,7 @@ public sealed partial class MainPage
 
     private async void LocalServer_Click(object sender, RoutedEventArgs args)
     {
-        if (_disposed || _connecting) return;
+        if (_disposed || _connecting || IsStartupFailure) return;
         CloseSidebarOverlay();
         ShowPane(MainPane.LocalServer);
         LocalServerPane.SetReturnContext(_session is not null && _directory is not null);

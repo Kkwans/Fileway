@@ -72,7 +72,7 @@ public sealed partial class MainPage
     }
 
     private bool CanOpenWelcomeMenu() =>
-        !_disposed && ApplicationMenuButton.IsLoaded && ApplicationMenuButton.Visibility == Visibility.Visible &&
+        !_disposed && !IsStartupFailure && ApplicationMenuButton.IsLoaded && ApplicationMenuButton.Visibility == Visibility.Visible &&
         !_composingConnectionField && XamlRoot is { } root &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 
@@ -89,6 +89,7 @@ public sealed partial class MainPage
 
     private void ToggleApplicationMenus(FocusState focus)
     {
+        if (IsStartupFailure) return;
         var show = ApplicationMenus.Visibility != Visibility.Visible;
         ShowApplicationMenus(show);
         if (show) ApplicationMenus.Items[0].Focus(focus);
@@ -97,7 +98,7 @@ public sealed partial class MainPage
 
     private void ShowApplicationMenus(bool show)
     {
-        if (_disposed || ApplicationMenuButton.Visibility != Visibility.Visible || show == (ApplicationMenus.Visibility == Visibility.Visible)) return;
+        if (_disposed || IsStartupFailure || ApplicationMenuButton.Visibility != Visibility.Visible || show == (ApplicationMenus.Visibility == Visibility.Visible)) return;
         if (show) UpdateApplicationMenus();
         ApplicationMenus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText(show ? "已展开" : "已收起"));
@@ -243,6 +244,12 @@ public sealed partial class MainPage
     private void UpdateApplicationMenus()
     {
         if (!_applicationMenusReady || _disposed) return;
+        if (IsStartupFailure)
+        {
+            ApplicationMenuButton.Visibility = ApplicationMenus.Visibility = Visibility.Collapsed;
+            _menuReturnRow = null;
+            return;
+        }
         var connectionView = ConnectionPanel.Visibility == Visibility.Visible;
         _applicationTitleBar?.SetWelcomeMode(connectionView);
         var compact = connectionView ? Visibility.Visible : Visibility.Collapsed;

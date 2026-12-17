@@ -59,7 +59,7 @@ public sealed partial class MainPage
         var paneAccelerator = new KeyboardAccelerator { Key = VirtualKey.B, Modifiers = VirtualKeyModifiers.Control };
         paneAccelerator.Invoked += (_, args) =>
         {
-            if (_disposed) return;
+            if (_disposed || IsStartupFailure) return;
             args.Handled = true;
             Pane_Click(this, new RoutedEventArgs());
         };
@@ -74,7 +74,7 @@ public sealed partial class MainPage
             var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
             accelerator.Invoked += (_, args) =>
             {
-                if (args.Handled || _session is null || _connecting || _disposed || IsSidebarModal) return;
+                if (args.Handled || _session is null || _connecting || _disposed || IsStartupFailure || IsSidebarModal) return;
                 if (modifiers == VirtualKeyModifiers.Menu && !CanUseFolderShortcut()) return;
                 args.Handled = true;
                 action();
@@ -128,7 +128,7 @@ public sealed partial class MainPage
     private void UpdateSidebarLayout()
     {
         if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null) return;
-        if (_currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible })
+        if (_currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible })
         {
             ResetSidebarOverlayMode();
             SidebarColumn.Width = new GridLength(0);
@@ -174,7 +174,7 @@ public sealed partial class MainPage
 
     private void Pane_Click(object sender, RoutedEventArgs args)
     {
-        if (_disposed || _currentPane == MainPane.Settings || ConnectionPanel is { Visibility: Visibility.Visible }) return;
+        if (_disposed || _currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible }) return;
         if (_sidebarOverlay)
         {
             var fromButton = ReferenceEquals(sender, PaneButton);
@@ -209,7 +209,7 @@ public sealed partial class MainPage
 
     private void OpenSidebarOverlay(Control? origin, FocusState state)
     {
-        if (_disposed || XamlRoot is null || SidebarHasTransientSurface()) return;
+        if (_disposed || IsStartupFailure || XamlRoot is null || SidebarHasTransientSurface()) return;
         _sidebarReturnFocus = origin is not null && !InSidebar(origin) ? new(origin) : null;
         _sidebarOpen = true;
         UpdateSidebarLayout();
@@ -259,13 +259,13 @@ public sealed partial class MainPage
     }
     private void SidebarResize_DragDelta(object sender, DragDeltaEventArgs args)
     {
-        if (_sidebarCollapsed && !_sidebarOverlay) return;
+        if (IsStartupFailure || _sidebarCollapsed && !_sidebarOverlay) return;
         _sidebarWidth = Math.Clamp(_sidebarWidth + args.HorizontalChange, 192, 320);
         UpdateSidebarLayout();
     }
     private void SidebarResize_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (_sidebarCollapsed && !_sidebarOverlay) return;
+        if (IsStartupFailure || _sidebarCollapsed && !_sidebarOverlay) return;
         if (args.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
         args.Handled = true;
         _sidebarWidth = args.Key switch { VirtualKey.Home => 192, VirtualKey.End => 320, VirtualKey.Left => Math.Max(192, _sidebarWidth - 8), _ => Math.Min(320, _sidebarWidth + 8) };
