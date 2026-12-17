@@ -177,7 +177,7 @@ public sealed partial class MainPage
                     if (item is null)
                     {
                         _batchDownloadToastTasks.Remove(task);
-                        report.Fail(error, ErrorMessage(error));
+                        report.Fail(error, TransferErrorPresentation.Describe(DescribeError(error), TransferErrorSurface.Download));
                         break;
                     }
                 }

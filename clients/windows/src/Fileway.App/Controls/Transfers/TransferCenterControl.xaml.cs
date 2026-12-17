@@ -163,7 +163,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         {
             string title = key switch
             {
-                TransferBand.Active => _direction == TransferDirection.Upload ? "正在上传" : "正在下载",
+                TransferBand.Active => "进行中",
                 TransferBand.Attention => "需要处理", TransferBand.Paused => "已暂停",
                 TransferBand.Completed => "已完成", TransferBand.Folder => "文件夹上传", _ => "已结束",
             };
