@@ -20,7 +20,7 @@ public sealed partial class PdfWindow : Window, IAsyncDisposable
 {
     public const long MaximumPdfBytes = 64L * 1024 * 1024;
     public const uint MaximumPages = 500;
-    private const double MaximumRenderEdge = 4096;
+    private const int MaximumRasterPixels = 4096;
     private const double MaximumLayoutEdge = 2400;
 
     private enum ViewZoom { FitWidth, ActualSize, Manual }
@@ -415,7 +415,12 @@ public sealed partial class PdfWindow : Window, IAsyncDisposable
             if (!double.IsFinite(size.Width) || !double.IsFinite(size.Height) || size.Width <= 0 || size.Height <= 0)
                 throw new InvalidDataException("Invalid PDF page dimensions.");
             var longEdge = Math.Max(size.Width, size.Height);
-            var rasterScale = Math.Min(2, MaximumRenderEdge / longEdge);
+            // Windows.Data.Pdf takes DIPs and produces a DPI-scaled bitmap. Keep the
+            // physical pixel budget stable across monitors without changing reading zoom.
+            var rasterization = _page.XamlRoot?.RasterizationScale ?? _chrome.RasterizationScale;
+            var pixelScale = Math.Max(1, rasterization);
+            var edgeBudgetInDips = Math.Floor(MaximumRasterPixels / pixelScale);
+            var rasterScale = Math.Min(2, edgeBudgetInDips / longEdge);
             var options = new PdfPageRenderOptions
             {
                 DestinationWidth = (uint)Math.Max(1, Math.Round(size.Width * rasterScale)),
