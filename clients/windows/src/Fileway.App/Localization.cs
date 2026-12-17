@@ -225,6 +225,7 @@ internal static class Localization
         ["当前连接无法读取缩略图。"] = "Thumbnails aren’t available for this connection.",
         ["仅显示文件信息。"] = "Showing file information only.",
         ["文件空间"] = "File space",
+        ["管理与任务"] = "Tasks & tools",
         // 独立图片查看器
         ["上一张"] = "Previous image",
         ["下一张"] = "Next image",

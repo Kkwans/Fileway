@@ -140,8 +140,10 @@ public sealed partial class MainPage
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
         CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionLabel.Visibility = SidebarCollections.Visibility = BrowserRailLabel.Visibility = labelVisibility;
+        ConnectionLabel.Visibility = SidebarCollections.Visibility = BrowserRailLabel.Visibility =
+            BrowserRailToolsLabel.Visibility = labelVisibility;
         BrowserRailLabel.Text = BrowserText("文件空间");
+        BrowserRailToolsLabel.Text = BrowserText("管理与任务");
         foreach (var (button, label, _) in SidebarCommands())
         {
             var tip = button == CinemaButton ? BrowserText("在独立窗口打开影视中心") : label.Text;

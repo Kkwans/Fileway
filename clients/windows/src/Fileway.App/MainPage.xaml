@@ -102,7 +102,7 @@
   <Style x:Key="BrowserNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}"><Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="MinHeight" Value="32"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="10"/></Style>
   <Style x:Key="BrowserToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}"><Setter Property="Width" Value="40"/><Setter Property="Height" Value="40"/><Setter Property="MinHeight" Value="40"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="10"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
   <Style x:Key="SidebarNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource FwNavigationButtonStyle}"><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Height" Value="36"/><Setter Property="MinHeight" Value="36"/><Setter Property="Padding" Value="12,0"/><Setter Property="CornerRadius" Value="10"/><Setter Property="FontSize" Value="14"/></Style>
-  <Style x:Key="SidebarSelectedNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource SidebarNavigationButtonStyle}"><Setter Property="Background" Value="{ThemeResource FwSelectionBrush}"/><Setter Property="BorderBrush" Value="{ThemeResource FwNavSelectedBorderBrush}"/><Setter Property="BorderThickness" Value="{ThemeResource FwNavSelectedBorderThickness}"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style x:Key="SidebarSelectedNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource SidebarNavigationButtonStyle}"><Setter Property="Background" Value="{ThemeResource FwNavSelectedBackgroundBrush}"/><Setter Property="BorderBrush" Value="{ThemeResource FwNavSelectedBorderBrush}"/><Setter Property="BorderThickness" Value="{ThemeResource FwNavSelectedBorderThickness}"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
   <Style x:Key="BrowserListItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource FwWorkspaceRowStyle}">
    <Setter Property="MinHeight" Value="48"/>
   </Style>
@@ -392,9 +392,11 @@
   </Grid>
   <Grid x:Name="Sidebar" Grid.RowSpan="2" Padding="12,16,12,12" Background="Transparent" Canvas.ZIndex="3">
    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Border Grid.RowSpan="2" Margin="-12,-16,-12,-12" Background="{ThemeResource FwRailGlazeBrush}"
+   <Border x:Name="FileRailMaterial" Grid.RowSpan="2" Margin="-12,-16,-12,-12" Background="{ThemeResource FwRailGlazeBrush}"
+           BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,0,1,0"
            Visibility="{x:Bind Workspace.Visibility, Mode=OneWay}" IsHitTestVisible="False"/>
-   <Border x:Name="SidebarOverlayBackground" Grid.RowSpan="2" Margin="-12,-16,-12,-12" Background="{ThemeResource FileContentSurfaceBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+   <Border x:Name="SidebarOverlayBackground" Grid.RowSpan="2" Margin="-12,-16,-12,-12" Background="{ThemeResource FwRailGlazeBrush}"
+           BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,0,1,0" Visibility="Collapsed" IsHitTestVisible="False"/>
    <ScrollViewer x:Name="SidebarNavigationScroll" Padding="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="16">
     <StackPanel Spacing="4">
      <TextBlock x:Name="BrowserRailLabel" Margin="12,0,0,2" Style="{StaticResource FwCaptionTextStyle}"
@@ -404,6 +406,11 @@
      <Button x:Name="CinemaButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="OpenCinema_Click" IsEnabled="False" AutomationProperties.Name="影视中心" ToolTipService.ToolTip="在独立窗口打开影视中心">
       <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="film-strip" Width="16" Height="16"/><TextBlock x:Name="CinemaLabel" Text="影视中心"/><ui:LucideIcon x:Name="CinemaLaunchGlyph" IconName="arrows-out" Width="12" Height="12" Opacity="0.65"/></StackPanel>
      </Button>
+    </StackPanel>
+    <StackPanel Spacing="4">
+     <Border x:Name="BrowserRailGroupsDivider" Height="1" Margin="12,0,12,6" Background="{ThemeResource FileContentEdgeBrush}" IsHitTestVisible="False"/>
+     <TextBlock x:Name="BrowserRailToolsLabel" Margin="12,0,0,2" Style="{StaticResource FwCaptionTextStyle}"
+                Text="管理与任务" AutomationProperties.AccessibilityView="Raw"/>
      <Button x:Name="TransferCenterButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="TransferCenter_Click" IsEnabled="False" AutomationProperties.Name="传输中心" ToolTipService.ToolTip="传输中心"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-down-up" Width="16" Height="16"/><TextBlock x:Name="TransferCenterLabel" Text="传输中心"/></StackPanel></Button>
      <Button x:Name="NasTasksButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="NasTasks_Click" IsEnabled="False" AutomationProperties.Name="文件任务" ToolTipService.ToolTip="文件任务"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="file-code" Width="16" Height="16"/><TextBlock x:Name="NasTasksLabel" Text="文件任务"/></StackPanel></Button>
      <Button x:Name="StorageToolsButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="StorageTools_Click" IsEnabled="False" AutomationProperties.Name="存储工具" ToolTipService.ToolTip="存储工具"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="hard-drive" Width="16" Height="16"/><TextBlock x:Name="StorageToolsLabel" Text="存储工具"/></StackPanel></Button>
@@ -527,7 +534,9 @@
          <ColumnDefinition Width="88"/><ColumnDefinition Width="136"/>
         </Grid.ColumnDefinitions>
         <Grid Width="44" Height="30" VerticalAlignment="Center" CornerRadius="4">
-         <Image x:Name="ThumbnailIcon" Source="{x:Bind Artwork}" Width="30" Height="30" Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+         <ui:LucideIcon x:Name="ThumbnailIcon" IconName="{x:Bind IconName}" Width="22" Height="22"
+                        Foreground="{ThemeResource FwTextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
          <Image x:Name="ThumbnailImage" Stretch="UniformToFill" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
         </Grid>
         <TextBlock Grid.Column="1" Text="{x:Bind Name}" VerticalAlignment="Center" FontSize="14"
