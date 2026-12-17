@@ -38,8 +38,6 @@ internal static class UiPreferences
 
     internal static WindowState LoadWindowState() => Store.LoadWindowState();
     internal static bool LoadSidebarCollapsed() => Store.SidebarCollapsed;
-    internal static bool LoadCompactDetailsRows() => Store.CompactDetailsRows;
-    internal static bool TrySaveCompactDetailsRows(bool compact) => Store.TrySaveCompactDetailsRows(compact);
     internal static void SaveSidebarCollapsed(bool collapsed) => Store.SaveSidebarCollapsed(collapsed);
     internal static void SaveWindowState(WindowBounds? bounds, bool maximized) => Store.SaveWindowState(bounds, maximized);
 }

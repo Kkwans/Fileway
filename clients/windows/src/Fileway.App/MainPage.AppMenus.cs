@@ -17,7 +17,6 @@ public sealed partial class MainPage
 {
     private WindowTitleBar? _applicationTitleBar;
     private ElementTheme _applicationTheme = UiPreferences.LoadTheme();
-    private bool _compactDetailsRows = UiPreferences.LoadCompactDetailsRows();
     private bool _applicationMenusReady;
     private WeakReference<FileRow>? _menuReturnRow;
     private readonly List<(UIElement Element, long Token)> _applicationMenuViews = [];
@@ -25,7 +24,6 @@ public sealed partial class MainPage
     private void InitializeApplicationMenus()
     {
         _applicationMenusReady = true;
-        MenuStandardDetailsSpacingItem.GroupName = MenuCompactDetailsSpacingItem.GroupName = Guid.NewGuid().ToString("N");
         AccessKeyManager.IsDisplayModeEnabledChanged += MenuKeyTips_Changed;
         var menuKey = new KeyboardAccelerator { Key = VirtualKey.F10 };
         menuKey.Invoked += (_, args) =>
@@ -202,9 +200,6 @@ public sealed partial class MainPage
         MenuWindowsIconsItem.Text = T("无界网格");
         MenuDetailsViewItem.Text = T("详细列表");
         MenuCompactListItem.Text = T("紧凑列表");
-        MenuDetailsSpacingItem.Text = T("详表行距");
-        MenuStandardDetailsSpacingItem.Text = T("标准");
-        MenuCompactDetailsSpacingItem.Text = T("紧凑");
         MenuThemeItem.Text = T("界面主题");
         MenuSystemThemeItem.Text = T("跟随系统");
         MenuLightThemeItem.Text = T("浅色");
@@ -312,8 +307,6 @@ public sealed partial class MainPage
         MenuWindowsIconsItem.IsChecked = _browserPreferences.ViewMode == BrowserViewMode.WindowsIcons;
         MenuDetailsViewItem.IsChecked = _browserPreferences.ViewMode == BrowserViewMode.Details;
         MenuCompactListItem.IsChecked = _browserPreferences.ViewMode == BrowserViewMode.CompactList;
-        MenuDetailsSpacingItem.IsEnabled = browser && _browserPreferences.ViewMode == BrowserViewMode.Details;
-        RefreshDetailsSpacingMenu();
         RefreshThemeMenu();
         RefreshCloseBehavior();
 
@@ -373,35 +366,6 @@ public sealed partial class MainPage
         MenuCloseToTrayItem.IsEnabled = app.TrayAvailable;
         MenuCloseToTrayItem.IsChecked = app.CloseToTray;
         SettingsPane.SetCloseBehavior(MenuCloseToTrayItem.IsChecked, app.TrayAvailable);
-    }
-
-    private void RefreshDetailsSpacingMenu()
-    {
-        MenuStandardDetailsSpacingItem.IsChecked = !_compactDetailsRows;
-        MenuCompactDetailsSpacingItem.IsChecked = _compactDetailsRows;
-    }
-
-    private void DetailsSpacing_Click(object sender, RoutedEventArgs args)
-    {
-        if (_disposed || !MenuDetailsSpacingItem.IsEnabled ||
-            sender is not RadioMenuFlyoutItem { Tag: string tag } || tag is not ("Standard" or "Compact")) return;
-        bool compact = tag == "Compact";
-        if (compact == _compactDetailsRows) return;
-
-        // WinUI checks a radio item before its Click callback. On a failed write
-        // restore the displayed choice and leave the current rows unchanged.
-        string error = BrowserText("详表行距未保存");
-        if (!UiPreferences.TrySaveCompactDetailsRows(compact))
-        {
-            RefreshDetailsSpacingMenu();
-            SetNotice(error, BrowserText("已保留原行距，请检查本机设置文件和写入权限。"), InfoBarSeverity.Error);
-            return;
-        }
-
-        _compactDetailsRows = compact;
-        ApplyDetailsSpacing();
-        RefreshDetailsSpacingMenu();
-        if (Notice.IsOpen && Notice.Title == error) Notice.IsOpen = false;
     }
 
     private void RefreshThemeMenu()
