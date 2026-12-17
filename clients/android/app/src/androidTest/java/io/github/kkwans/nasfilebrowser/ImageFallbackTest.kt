@@ -59,8 +59,18 @@ class ImageFallbackTest {
     }
 
     private fun click(text: String) {
-        val action = device.wait(Until.findObject(By.text(text)), 5000) ?: error("Missing image action: $text")
-        action.click()
+        val screen = android.graphics.Rect(0, 0, device.displayWidth, device.displayHeight)
+        val until = android.os.SystemClock.uptimeMillis() + 5000
+        do {
+            val action = freshAccessibilityBounds(instrumentation, screen)
+                ?.firstOrNull { it.text == text && it.visible && it.enabled }
+            if (action != null) {
+                assertTrue(device.click(action.bounds.centerX(), action.bounds.centerY()))
+                return
+            }
+            device.waitForIdle(100)
+        } while (android.os.SystemClock.uptimeMillis() < until)
+        error("Missing image action: $text")
     }
 
     private suspend fun withLowFixture(source: ClientSearchTest.Fixture, test: suspend (ClientModel) -> Unit) {
@@ -135,12 +145,20 @@ class ImageFallbackTest {
             assertTrue(device.wait(Until.hasObject(By.text("已保留预览图")), 5000))
             pixels(30, 180, 220)
             click("查看原图")
-            withTimeout(5000) { while (source.imageMetadataRequests.get() < 2) delay(25) }
-            val next = device.wait(Until.findObject(By.desc("下一张图片")), 5000) ?: error("Next image action missing")
-            next.click()
+            // Neighbour prefetch is a distinct request and cannot prove the
+            // original of this file was actually requested after cancellation.
+            withTimeout(5000) { while (source.heldImageMetadataRequests.get() < 2) delay(25) }
+            val next = device.findObject(By.desc("下一张图片"))
+            if (next != null) next.click() else {
+                val image = device.wait(Until.findObject(By.desc("图片画面")), 5000) ?: error("No image pager")
+                val bounds = image.visibleBounds
+                assertTrue(device.swipe(bounds.right - bounds.width() / 8, bounds.centerY(),
+                    bounds.left + bounds.width() / 8, bounds.centerY(), 24))
+            }
             withTimeout(5000) { model.state.first { it.image?.name == "01-animated.gif" } }
             assertTrue(device.wait(Until.hasObject(By.textContains("图片读取失败")), 5000))
             click("查看原图")
+            withTimeout(5000) { while ("01-animated.gif" !in source.rawImages) delay(25) }
             pixels(230, 40, 60)
             assertEquals("Superseded reads must remain held until the new page renders", 0, source.heldImageMetadataFinished.get())
             source.releaseMetadata.countDown()

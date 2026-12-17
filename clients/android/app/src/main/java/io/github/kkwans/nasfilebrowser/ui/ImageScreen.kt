@@ -405,7 +405,10 @@ import kotlin.math.abs
     var current by remember { mutableStateOf(file) }
     var attempt by remember { mutableIntStateOf(0) }
     var requestToken by remember { mutableLongStateOf(0) }
-    var canceled by rememberSaveable { mutableStateOf(false) }
+    var canceled by rememberSaveable(file.mediaKey) { mutableStateOf(false) }
+    LaunchedEffect(forceOriginal) {
+        if (forceOriginal) canceled = false
+    }
     var forceWorkingFile by remember(quality, cache.revision) { mutableStateOf(false) }
     var fetched by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -551,18 +554,39 @@ import kotlin.math.abs
             showLoading = false
             if (active && !ready && failure == null && !canceled) { delay(350); showLoading = true }
         }
-        if (showLoading) Surface(Modifier.align(Alignment.Center), color = Color.Black.copy(alpha = .35f), shape = MaterialTheme.shapes.medium) {
-            Box(Modifier.padding(14.dp)) {
-                val progress = readProgress
-                if (progress == null) CircularProgressIndicator(Modifier.size(30.dp), color = Color.White, strokeWidth = 2.dp)
-                else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(30.dp), color = Color.White, strokeWidth = 2.dp)
-            }
-        }
-        if (active && (failure != null || canceled)) Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp, start = 16.dp, end = 16.dp),
-            color = Color.Black.copy(alpha = .65f), contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                FilewayTextButton({ canceled = false; failure = null; attempt++ }) { Text("重试", color = Color.White) }
+        val reading = showLoading && !ready && failure == null && !canceled
+        if (active && (reading || failure != null || canceled)) {
+            val canRequestOriginal = !local && !temporarySource && quality != ImageQuality.ORIGINAL
+            Surface(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp)
+                    .padding(bottom = if (chrome) 64.dp else 12.dp).widthIn(max = 420.dp),
+                color = Color.Black.copy(alpha = .76f), contentColor = Color.White, shape = MaterialTheme.shapes.medium,
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (reading) {
+                            val progress = readProgress
+                            if (progress == null) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                            else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        }
+                        Text(message, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+                        if (reading) FilewayTextButton({
+                            // Invalidate late Coil callbacks before cancelling the lease effect.
+                            requestToken++
+                            canceled = true
+                        }) { Text("取消读取", color = Color.White) }
+                    }
+                    if (!reading) Row(Modifier.align(Alignment.End)) {
+                        FilewayTextButton({ canceled = false; failure = null; attempt++ }) {
+                            Text(if (canceled) "继续读取" else "重试", color = Color.White)
+                        }
+                        if (canRequestOriginal) FilewayTextButton({
+                            originalRequested = true
+                            canceled = false
+                            failure = null
+                        }) { Text("查看原图", color = Color.White) }
+                    }
+                }
             }
         }
     }

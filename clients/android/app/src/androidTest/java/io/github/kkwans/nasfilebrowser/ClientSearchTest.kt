@@ -202,6 +202,7 @@ class ClientSearchTest {
         val rawImages = ConcurrentHashMap.newKeySet<String>()
         val previewFailures = AtomicInteger()
         val imageMetadataRequests = AtomicInteger(); val heldImageMetadataFinished = AtomicInteger()
+        val heldImageMetadataRequests = AtomicInteger()
         @Volatile var heldImageMetadata: String? = null
         val favoriteRecords = JSONArray()
         val favoriteGroups = JSONArray()
@@ -295,7 +296,11 @@ class ClientSearchTest {
                 imageMetadataRequests.incrementAndGet()
                 val held = heldImageMetadata == name
                 try {
-                    if (held) { metadataStarted.countDown(); releaseMetadata.await(10, TimeUnit.SECONDS) }
+                    if (held) {
+                        heldImageMetadataRequests.incrementAndGet()
+                        metadataStarted.countDown()
+                        releaseMetadata.await(45, TimeUnit.SECONDS)
+                    }
                     reply(socket, JSONObject().put("path", "/$name").put("wirePath", SearchResult.encodePath("/$name"))
                         .put("name", name).put("isDir", false).put("type", "image").put("size", imageBodies.getValue(name).size)
                         .put("modified", modified).toString())
