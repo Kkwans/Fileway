@@ -198,18 +198,6 @@ public sealed partial class CinemaWindow
         card.Duration is { } duration && duration.TotalMinutes >= 1 ? $"{(int)duration.TotalMinutes} 分钟" : null,
     }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
-    private StackPanel Feature(CinemaCard card, CancellationToken token, bool detail = false)
-    {
-        if (detail) _ = SetDetailBackdropAsync(card, token);
-        var panel = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 570 };
-        var title = Label(card.Title, 44, true, lines: 2);
-        title.FontFamily = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI");
-        panel.Children.Add(title);
-        if (Description(card) is { Length: > 0 } info) panel.Children.Add(Label(info, 15));
-        if (card.Overview is { Length: > 0 } overview) panel.Children.Add(Label(overview, 15, muted: true, lines: detail ? 3 : 2));
-        return panel;
-    }
-
     private void ShowFeatured(IReadOnlyList<CinemaCard> featured, CancellationToken token)
     {
         int count = Math.Min(featured.Count, 5);
@@ -362,7 +350,8 @@ public sealed partial class CinemaWindow
         ToolTipService.SetToolTip(element, name);
     }
 
-    private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null)
+    private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
+        bool showResume = false)
     {
         var image = new Image { Stretch = Stretch.UniformToFill };
         var visual = new Grid { CornerRadius = new CornerRadius(10), UseLayoutRounding = true };
@@ -414,6 +403,17 @@ public sealed partial class CinemaWindow
             }
             visual.Children.Add(progress);
         }
+        if (showResume)
+        {
+            var resumeLabel = Label("上次观看", 12, true);
+            if (!_access.HighContrast) resumeLabel.Foreground = HeroTitleBrush;
+            visual.Children.Add(new Border { Child = resumeLabel, Padding = new Thickness(7, 2, 7, 3),
+                Background = _access.HighContrast
+                    ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.Window))
+                    : BrightSelectorBrush,
+                CornerRadius = new CornerRadius(5), Margin = new Thickness(8),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false });
+        }
         bool continuing = landscape && queue is null && card.ContinueVersion != null;
         var title = continuing ? card.ContinueCaption?.SeriesTitle ?? card.Title :
             card.EpisodeNumber is { } number ? $"第 {number} 集  {card.Title}" : card.Title;
@@ -427,8 +427,15 @@ public sealed partial class CinemaWindow
             ? $"剩余 {Math.Ceiling((duration - position).TotalMinutes)} 分钟" : Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
         if (continuing && (card.ContinueCaption?.Number ?? card.EpisodeNumber) is > 0 and int episode)
             info = $"第 {episode} 集" + (info.Length == 0 ? "" : "  ·  " + info);
-        if (queue != null && string.IsNullOrWhiteSpace(info))
-            info = card.Progress is >= .99 ? "已看完" : card.Progress is > 0 ? $"进度 {card.Progress:P0}" : card.Overview ?? "";
+        if (queue != null)
+        {
+            var durationLabel = card.Duration is { TotalMinutes: >= 1 } episodeLength ? $"{(int)episodeLength.TotalMinutes} 分钟" : "";
+            var progressLabel = !card.CanPlay ? "暂无可用片源" : card.Progress is >= .99 and <= 1 ? "已看完" :
+                card.Position is { TotalSeconds: > 0 } watched && card.Duration is { } length && watched < length
+                    ? $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}" :
+                card.Progress is > 0 and <= 1 ? $"进度 {card.Progress:P0}" : "";
+            info = string.Join("  ·  ", new[] { durationLabel, progressLabel }.Where(value => value.Length > 0));
+        }
         var secondary = Label(info, 13);
         if (!_access.HighContrast) secondary.Foreground = HeroSecondaryBrush;
         secondary.Margin = new Thickness(1, 0, 1, 0);

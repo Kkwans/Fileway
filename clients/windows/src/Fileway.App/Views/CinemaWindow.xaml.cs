@@ -156,8 +156,12 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _preferences = _preferences with { Numbers = numbers };
         if (_page.Card != null && !_savingDisplay)
         {
-            _page = _page with { Offset = Scroll.VerticalOffset };
-            _ = RenderAsync();
+            if (_refreshDetailEpisodeMode is { } refresh) refresh();
+            else
+            {
+                _page = _page with { Offset = Scroll.VerticalOffset };
+                _ = RenderAsync();
+            }
         }
     }
 
@@ -165,6 +169,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
     {
         if (_closed) return;
         _closed = true;
+        _retireDetailSeason?.Invoke();
+        _retireDetailSeason = _refreshDetailEpisodeMode = null;
         FloatingNotice.Detach(Notice);
         AppWindow.Changed -= OnWindowChanged;
         AppWindow.Closing -= HandleClosing;
@@ -250,6 +256,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private async Task RenderAsync()
     {
         if (_closed) return;
+        _retireDetailSeason?.Invoke();
+        _retireDetailSeason = _refreshDetailEpisodeMode = null;
         _current?.Cancel(); _current?.Dispose();
         _current = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _current.Token;
