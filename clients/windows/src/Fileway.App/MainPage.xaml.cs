@@ -292,9 +292,11 @@ public sealed partial class MainPage : Page, IDisposable
         if (ConnectionBrandHost is null || ConnectionBrandColumn is null || ConnectionCardColumn is null) return;
         var wide = args.NewSize.Width >= 1000;
         ConnectionBrandHost.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionBrandColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        ConnectionCardColumn.Width = new GridLength(wide ? 440 : Math.Clamp(args.NewSize.Width - 96, 300, 440));
-        ConnectionFormGrid.ColumnSpacing = wide ? 64 : 0;
+        ConnectionBrandColumn.Width = wide ? ConnectionCardColumn.Width : new GridLength(0);
+        ConnectionFormGrid.ColumnSpacing = wide ? 48 : 0;
+        bool compact = args.NewSize.Height < 620;
+        ConnectionFormGrid.Padding = new Thickness(0, compact ? 8 : 16, 0, compact ? 8 : 16);
+        ConnectionFormFields.Spacing = compact ? 8 : 12;
     }
 
     private async Task ConnectFromFormAsync()
@@ -500,7 +502,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (SavedConnectionBox.SelectedItem is not ConnectionChoice choice)
         {
             _selectedProfile = null;
-            ConnectionModeTitle.Text = "新建连接";
+            ConnectionModeTitle.Text = "连接服务器";
             ForgetSavedButton.Visibility = Visibility.Collapsed;
             UpdateConnectionPrimaryAction();
             return;
@@ -545,7 +547,7 @@ public sealed partial class MainPage : Page, IDisposable
         {
             SavedConnectionBox.SelectedItem = null;
             _selectedProfile = null;
-            ConnectionModeTitle.Text = "新建连接";
+            ConnectionModeTitle.Text = "连接服务器";
             ConnectionNameBox.Text = string.Empty;
             ServerBox.Text = string.Empty;
             ConnectionNetworkBox.SelectedIndex = (int)NetworkMode.SystemNetwork;
@@ -985,7 +987,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (RetentionDescription is not null)
         {
             string saved = AuthenticationBox.SelectedIndex == 1 ? "会话" : "密码和会话";
-            RetentionDescription.Text = $"加密保存{saved}，共用电脑请取消。";
+            RetentionDescription.Text = $"加密保存{saved}，共用电脑请取消勾选。";
         }
         if (AuthenticationBox.SelectedIndex == 1) PasswordBox.Password = "";
         ConnectionDraftChanged(sender, e);

@@ -110,17 +110,15 @@ public sealed partial class MainPage
         AutomationProperties.SetItemStatus(ServerBox, AddressHint.Text.Length > 0
             ? AddressHint.Text : needsAddress ? "尚未填写" : string.Empty);
         AutomationProperties.SetHelpText(ConnectButton, needsAddress ? "请先填写服务器地址。" : "");
-        var style = Controls.SurfaceGeometry.Style(networkReady ? "FwPrimaryButtonStyle" : "FwSecondaryButtonStyle");
-        if (!ReferenceEquals(ConnectButton.Style, style)) ConnectButton.Style = style;
         UpdateConnectionSecondaryActions();
     }
 
     private void UpdateConnectionSecondaryActions()
     {
-        if (LoginErrorDetailsButton is null || LocalServerFromConnectionButton is null || _disposed) return;
+        if (LoginErrorDetailsButton is null || ConnectionFooter is null || _disposed) return;
         bool hasDetails = !_connecting && LoginNotice.IsOpen && LoginErrorDetailsButton.Tag is ErrorInfo;
         LoginErrorDetailsButton.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
-        LocalServerFromConnectionButton.Visibility = !_connecting && !hasDetails && _session is null
+        ConnectionFooter.Visibility = !_connecting && !hasDetails && _session is null
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
