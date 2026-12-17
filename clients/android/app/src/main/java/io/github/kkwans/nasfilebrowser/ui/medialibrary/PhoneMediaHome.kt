@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -1002,7 +1003,8 @@ private data class BrowseChoice(val key: String, val label: String, val active: 
                         Text(
                             entry.title,
                             modifier = Modifier.align(Alignment.BottomStart)
-                                .padding(horizontal = 18.dp, vertical = if (edgeToEdge) 22.dp else 16.dp),
+                                .padding(horizontal = 18.dp, vertical = if (edgeToEdge) 22.dp else 16.dp)
+                                .padding(end = if (entries.size > 1) (entries.size * 11 + 7).dp else 0.dp),
                             color = Color.White,
                             style = if (largeText) phoneMediaTextStyle(19, 25, androidx.compose.ui.text.font.FontWeight.Bold)
                                 else phoneMediaTextStyle(if (compactHeight) 22 else 24, 30, androidx.compose.ui.text.font.FontWeight.Bold),
@@ -1109,18 +1111,30 @@ private data class BrowseChoice(val key: String, val label: String, val active: 
                 }
             }
         }
-        if (!compact && entries.size > 1) {
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 28.dp)
-                .height(48.dp), contentAlignment = Alignment.Center) {
+        if (entries.size > 1) {
+            // Reserve this same strip at the end of the title, including during swipes.
+            val bottom = if (!compact) 28.dp else if (edgeToEdge) 22.dp else 16.dp
+            val line = if (largeText) 25.sp else 30.sp
+            val stripHeight = if (compact) with(LocalDensity.current) { line.toDp() } else 48.dp
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = if (compact) 18.dp else 28.dp, bottom = bottom)
+                .height(stripHeight), contentAlignment = Alignment.Center) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     repeat(entries.size) { index ->
                         val active = index == pager.currentPage
-                        val dotWidth by animateDpAsState(if (active) 16.dp else 5.dp, tween(220), label = "heroDot")
-                        Box(Modifier.width(dotWidth).height(5.dp).clip(CircleShape)
-                            .background(if (active) Color.White else Color.White.copy(alpha = 0.42f)))
+                        if (compact) {
+                            val color by animateColorAsState(
+                                if (active) Color.White else Color.White.copy(alpha = 0.42f),
+                                tween(160), label = "phoneHeroDot",
+                            )
+                            Box(Modifier.size(6.dp).background(color, CircleShape))
+                        } else {
+                            val dotWidth by animateDpAsState(if (active) 16.dp else 5.dp, tween(220), label = "heroDot")
+                            Box(Modifier.width(dotWidth).height(5.dp).clip(CircleShape)
+                                .background(if (active) Color.White else Color.White.copy(alpha = 0.42f)))
+                        }
                     }
                 }
             }
