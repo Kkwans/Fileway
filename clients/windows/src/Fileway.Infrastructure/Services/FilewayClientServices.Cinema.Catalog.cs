@@ -3,7 +3,7 @@ using Fileway.Core.Contracts;
 
 namespace Fileway.Infrastructure.Services;
 
-public sealed partial class FilewayClientServices
+public sealed partial class FilewayClientServices : ICinemaHeroService
 {
     // The server publishes the exact version only in continuing. Keep that
     // object (including its private checkpoint) within the active session.
@@ -109,13 +109,31 @@ public sealed partial class FilewayClientServices
             var duration = MillisecondsOf(entry, "durationMs");
             if (position is null || position <= TimeSpan.Zero || position > duration) throw InvalidResponse();
             var version = LocalVersion(card.Ref, Member(entry, "variant"), IdOf(entry, "revision"), position, duration);
+            var display = OptionalText(entry, "displayTitle") ?? card.Title;
             cards.Add(card with
             {
-                Title = OptionalText(entry, "displayTitle") ?? card.Title, ContinueVersion = version,
+                Title = display, ContinueVersion = version, ContinueCaption = ContinueCaption(card, display),
                 Position = position, Duration = duration, Progress = position?.TotalSeconds / duration?.TotalSeconds,
             });
         }
         return new(id, TextOf(row, "state"), new(cards, NextPage(scope, route, OptionalText(row, "nextCursor"), previous)));
+    }
+
+    private static CinemaEpisodeCaption? ContinueCaption(CinemaCard card, string display)
+    {
+        // The continue API localizes its single display field as "series · 第 N 集 · title".
+        // Only split this exact format, and retain the complete label on the card for UIA.
+        // No identity, playback or navigation decision may depend on these strings.
+        if (card.Ref.Kind != "episode" || display == card.Title) return null;
+        string suffix = " 集 · " + card.Title.Trim();
+        if (!display.EndsWith(suffix, StringComparison.Ordinal)) return null;
+        var prefix = display[..^suffix.Length];
+        const string delimiter = " · 第 ";
+        int index = prefix.LastIndexOf(delimiter, StringComparison.Ordinal);
+        if (index <= 0 || !int.TryParse(prefix.AsSpan(index + delimiter.Length), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int n) || n <= 0) return null;
+        string series = prefix[..index].Trim();
+        return series.Length > 0 ? new(series, n) : null;
     }
 
     private CinemaCard LocalCard(CinemaScope scope, JsonElement row)
@@ -130,7 +148,96 @@ public sealed partial class FilewayClientServices
             Artwork(scope, Member(row, "artwork"), item.LibraryId), Artwork(scope, Member(row, "backdrop"), item.LibraryId),
             DecimalOf(rating, "value"), SecondsOf(Member(row, "duration"), "seconds"),
             availability == "available" && CinemaFlag(Member(row, "canActions"), "play"), availability,
-            IntegerOf(episodes, "available") ?? IntegerOf(episodes, "collected"));
+            IntegerOf(episodes, "available") ?? IntegerOf(episodes, "collected"))
+        {
+            OriginalTitle = Caption(Member(row, "originalTitle")),
+            GenreLabel = GenreLabel(Member(row, "contentCategories")),
+        };
+    }
+
+    private static string? Caption(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return null;
+        var text = value.GetString()?.Trim();
+        return text is { Length: > 0 and <= 256 } && !text.Any(char.IsControl) ? text : null;
+    }
+
+    private static string? GenreLabel(JsonElement categories)
+    {
+        if (categories.ValueKind != JsonValueKind.Array) return null;
+        var labels = categories.EnumerateArray().Select(Caption).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(3);
+        var text = string.Join(" / ", labels);
+        return text.Length > 0 ? text : null;
+    }
+
+    private static string? Synopsis(JsonElement detail)
+    {
+        var plot = Member(Member(detail, "fields"), "plot");
+        if (CinemaFlag(plot, "explicitClear")) return null;
+        var value = RowsOf(plot, "values").FirstOrDefault();
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    public async Task<string?> GetSynopsisAsync(CinemaItemRef item, CancellationToken cancellationToken)
+    {
+        // Unlike GetDetailAsync this never walks seasons, episodes, or metadata pages.
+        if (item.Scope.Source != CinemaSource.Fileway) return null;
+        var detail = await CinemaReadAsync(item.Scope, ItemPath(item), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (OptionalText(detail, "pageState") == "partial") return null;
+        var entity = Member(detail, "item");
+        var card = Member(detail, "card");
+        var reference = Member(card, "ref");
+        if (IdOf(entity, "id") != item.ItemId || IdOf(entity, "libraryId") != item.LibraryId ||
+            IdOf(reference, "itemId") != item.ItemId || IdOf(reference, "libraryId") != item.LibraryId ||
+            TextOf(card, "structureKind") != item.Kind) throw CinemaChanged();
+        return Synopsis(detail);
+    }
+
+    public async Task<CinemaHeroResume?> GetHeroResumeAsync(CinemaCard card, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var item = card.Ref;
+        if (item.Scope.Source != CinemaSource.Fileway || card.Availability != "available") return null;
+        if (item.Kind != "series")
+            return card.CanPlay && WithCheckpoint(card with { ContinueVersion = null }).ContinueVersion is { } exact && exact.Item == item ? new(exact) : null;
+
+        // No N+1 probe of episode details. Only try a small, single-season show with a
+        // confirmed continuation in this library. At most two reads; otherwise open details.
+        if (card.EpisodeCount is not (> 0 and <= 32)) return null;
+        var state = CinemaState(item.Scope);
+        CinemaVersion[] candidates;
+        lock (_gate)
+        {
+            if (!_cinemaHistory.TryGetValue(state, out var history)) return null;
+            candidates = history.Versions.Values.Where(v => v.Item.Kind == "episode" &&
+                v.Item.Scope == item.Scope && v.Item.LibraryId == item.LibraryId).ToArray();
+        }
+        if (candidates.Length == 0) return null;
+        var page = await CinemaReadAsync(item.Scope, ItemPath(item) + "/seasons?limit=2", cancellationToken).ConfigureAwait(false);
+        if (OptionalText(page, "pageState") != "ready" || CinemaFlag(page, "hasMore") || OptionalText(page, "nextCursor") != null ||
+            Member(page, "items") is not { ValueKind: JsonValueKind.Array } rows || rows.GetArrayLength() != 1) return null;
+        var value = rows[0];
+        string id = IdOf(value, "seasonId");
+        var seasonCard = Member(value, "card");
+        var reference = Member(seasonCard, "ref");
+        if (IdOf(reference, "itemId") != id || IdOf(reference, "libraryId") != item.LibraryId ||
+            TextOf(seasonCard, "structureKind") != "season" || IntegerOf(value, "number") is not int number) return null;
+        var season = new CinemaSeason(item, id, number, TextOf(value, "label"), IdOf(value, "orderId"));
+        var episodes = await LocalEpisodesAsync(season, null, hero: true, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (episodes.NextCursor != null || episodes.Items.Count != card.EpisodeCount ||
+            episodes.Items.Any(e => e.SeasonNumber != number)) return null;
+        var queue = new CinemaEpisodeSequence(this, episodes.Items, card.Title);
+        foreach (var candidate in candidates)
+        {
+            if (queue.Find(candidate.Item) is { CanPlay: true, EpisodeNumber: > 0 } episode &&
+                ReferenceEquals(episode.ContinueVersion, candidate) &&
+                ReferenceEquals(WithCheckpoint(card with { ContinueVersion = null }, candidate).ContinueVersion, candidate))
+                return new(candidate, episode.EpisodeNumber, queue);
+        }
+        return null;
     }
 
     public async Task<CinemaDetail> GetDetailAsync(CinemaItemRef item, CancellationToken cancellationToken)
@@ -153,12 +260,7 @@ public sealed partial class FilewayClientServices
         var data = Member(detail, "card");
         var card = LocalCard(item.Scope, data);
         if (card.Ref != item) throw CinemaChanged();
-        var plot = Member(Member(detail, "fields"), "plot");
-        if (!CinemaFlag(plot, "explicitClear"))
-        {
-            var overview = RowsOf(plot, "values").FirstOrDefault();
-            if (overview.ValueKind == JsonValueKind.String) card = card with { Overview = overview.GetString() };
-        }
+        card = card with { Overview = Synopsis(detail) };
         var credits = RowsOf(detail, "credits").Select(c => LocalCredit(item, c)).ToArray();
         var actions = Member(data, "canActions");
         var seasons = item.Kind == "series" ? await LocalSeasonsAsync(item, cancellationToken).ConfigureAwait(false) : [];
@@ -193,9 +295,19 @@ public sealed partial class FilewayClientServices
         var item = season.Series;
         if (item.Scope.Source == CinemaSource.UGreen)
             return await GreenEpisodesAsync(season, cursor, cancellationToken).ConfigureAwait(false);
-        string route = $"{ItemPath(item)}/episodes?seasonId={RouteId(season.Id)}&limit=100&orderId={RouteId(season.OrderId ?? throw InvalidResponse())}";
+        return await LocalEpisodesAsync(season, cursor, hero: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<CinemaPage<CinemaCard>> LocalEpisodesAsync(CinemaSeason season, string? cursor,
+        bool hero, CancellationToken cancellationToken)
+    {
+        var item = season.Series;
+        int limit = hero ? 32 : 100;
+        string route = $"{ItemPath(item)}/episodes?seasonId={RouteId(season.Id)}&limit={limit}&orderId={RouteId(season.OrderId ?? throw InvalidResponse())}";
         string? previous = PageValue(item.Scope, route, cursor);
         var data = await CinemaReadAsync(item.Scope, AppendCursor(route, previous), cancellationToken).ConfigureAwait(false);
+        if (hero && (OptionalText(data, "pageState") != "ready" || CinemaFlag(data, "hasMore") ||
+            OptionalText(data, "nextCursor") is not null)) return new([]);
         List<CinemaCard> cards = [];
         foreach (var episode in RowsOf(data, "items"))
         {
