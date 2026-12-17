@@ -241,15 +241,125 @@ namespace Fileway.PlayerSmoke {
     }
 
     public sealed class InternalTiming {
-        public readonly int Metric, StartEvent, Value;
-        public readonly long StartSequence, EndSequence, DurationMicroseconds;
-        internal InternalTiming(int metric,int startEvent,int value,long start,long end,long duration) {
+        public readonly int Metric, StartEvent;
+        public readonly long Value, StartSequence, EndSequence, DurationMicroseconds;
+        internal InternalTiming(int metric,int startEvent,long value,long start,long end,long duration) {
             Metric=metric; StartEvent=startEvent; Value=value; StartSequence=start; EndSequence=end; DurationMicroseconds=duration;
         }
     }
     public static class ResponsivenessEvidence {
         // Existing app-handler/presenter events only: never physical input-to-pixel
         // latency. A missing or ambiguous endpoint cannot produce a measurement.
+        // The numeric report is also consumed from a packaged app without its
+        // sources. The offline contract compares every name/ID with the app.
+        enum AppEvent : long {
+            CaptureStarted, PointerPressed, FullscreenInput, SettingsInput, SettingsPresentBegin,
+            NativeFullscreenInput, FullscreenUiEntered, FullscreenPresenterBegin, FullscreenPresenterEnd,
+            SettingsCreateBegin, SettingsCreateEnd, SettingsMeasureBegin, SettingsMeasureEnd,
+            SettingsShowBegin, SettingsShowEnd, SettingsLayoutBegin, SettingsLayoutEnd,
+            SettingsActivateBegin, SettingsActivateEnd, HitTestDuration, SnapshotApplyDuration,
+            BoundsDuration, OverlayActivation, SettingsActivation, OverlayVisibility, UiProbeQueued,
+            UiProbeCompleted, UiProbeRejected, UiProbePending, SubtitlePickerConstructionFailed,
+            SubtitlePickerConfigurationFailed, SubtitlePickerOpenFailed, SubtitleFileInspectFailed,
+            SubtitleLoadFailed, SeekDispatched, SeekCommandAccepted, SeekPositionObserved,
+            HudMoveDuration, HudResizeDuration, VideoChildResizeDuration, OverlaySyncDuration,
+            SettingsCreateStage
+        }
+
+        static bool ValidValue(AppEvent kind,long value) {
+            switch(kind) {
+                case AppEvent.CaptureStarted: case AppEvent.PointerPressed: case AppEvent.FullscreenInput:
+                case AppEvent.SettingsPresentBegin: case AppEvent.NativeFullscreenInput:
+                case AppEvent.SettingsCreateBegin: case AppEvent.SettingsCreateEnd:
+                case AppEvent.SettingsMeasureBegin: case AppEvent.SettingsMeasureEnd:
+                case AppEvent.SettingsShowBegin: case AppEvent.SettingsShowEnd:
+                case AppEvent.SettingsActivateBegin: case AppEvent.SettingsActivateEnd:
+                    return value==0;
+                case AppEvent.SettingsInput: return value>=1 && value<=8;
+                case AppEvent.FullscreenUiEntered: case AppEvent.FullscreenPresenterBegin:
+                case AppEvent.FullscreenPresenterEnd: case AppEvent.OverlayVisibility:
+                    return value==0 || value==1;
+                case AppEvent.SettingsLayoutBegin: case AppEvent.SettingsLayoutEnd:
+                    return value==1 || value==2;
+                case AppEvent.OverlayActivation: case AppEvent.SettingsActivation:
+                    return value>=0 && value<=2;
+                case AppEvent.HitTestDuration: case AppEvent.SnapshotApplyDuration: case AppEvent.BoundsDuration:
+                case AppEvent.UiProbeCompleted: case AppEvent.UiProbePending: case AppEvent.HudMoveDuration:
+                case AppEvent.HudResizeDuration: case AppEvent.VideoChildResizeDuration: case AppEvent.OverlaySyncDuration:
+                    return value>=0;
+                case AppEvent.UiProbeQueued: case AppEvent.UiProbeRejected:
+                case AppEvent.SeekDispatched: case AppEvent.SeekCommandAccepted: case AppEvent.SeekPositionObserved:
+                    return value>0;
+                case AppEvent.SubtitlePickerConstructionFailed: case AppEvent.SubtitlePickerConfigurationFailed:
+                case AppEvent.SubtitlePickerOpenFailed: case AppEvent.SubtitleFileInspectFailed: case AppEvent.SubtitleLoadFailed:
+                    return value>=int.MinValue && value<=int.MaxValue; // signed HRESULT, not a duration
+                case AppEvent.SettingsCreateStage: return value>=1 && value<=6;
+                default: return false;
+            }
+        }
+
+        // Older recordings have no stage markers. New recordings must have a
+        // complete cold (1..5) or reused (6) chain to produce creation samples.
+        sealed class Creation {
+            readonly long[][] marks = new long[6][];
+            int stage;
+            public void Reset() { stage=0; marks[0]=null; }
+            public void Begin(long[] row) {
+                if(marks[0]!=null) { stage=-1; return; }
+                marks[0]=row; stage=0;
+            }
+            public void Mark(long[] row) {
+                if(marks[0]==null || stage<0) return;
+                var next=(int)row[3];
+                if(next==6 && stage==0 && row[1]>=marks[0][1]) { marks[1]=row; stage=6; return; }
+                if(next!=stage+1 || next>5 || row[1]<marks[stage][1]) { stage=-1; return; }
+                marks[next]=row; stage=next;
+            }
+            public void End(List<InternalTiming> result,long[] row) {
+                var first=marks[0];
+                if(first!=null && (stage==0 || stage==5 || stage==6) && row[1]>=marks[stage==6?1:stage][1]) {
+                    result.Add(new InternalTiming(4,(int)first[2],stage==0?0:stage==5?1:2,first[0],row[0],row[1]-first[1]));
+                    if(stage==5) for(int i=1;i<=5;i++) {
+                        var start=marks[i-1]; var end=marks[i];
+                        result.Add(new InternalTiming(5,(int)start[2],i,start[0],end[0],end[1]-start[1]));
+                    }
+                }
+                Reset();
+            }
+        }
+
+        sealed class Seek {
+            long[] dispatch,accepted,observed;
+            bool ambiguous;
+            public void Add(long[] row) {
+                switch((AppEvent)row[2]) {
+                    case AppEvent.SeekDispatched:
+                        if(dispatch!=null) ambiguous=true;
+                        dispatch=row; break;
+                    case AppEvent.SeekCommandAccepted:
+                        if(dispatch==null || accepted!=null) ambiguous=true;
+                        accepted=row; break;
+                    case AppEvent.SeekPositionObserved:
+                        if(dispatch==null || observed!=null) ambiguous=true;
+                        observed=row; break;
+                }
+            }
+            public void Emit(List<InternalTiming> result) {
+                if(ambiguous || dispatch==null) return;
+                AddInterval(result,accepted,6);
+                AddInterval(result,observed,7);
+            }
+            void AddInterval(List<InternalTiming> result,long[] end,int metric) {
+                if(end==null || end[1]<dispatch[1]) return;
+                result.Add(new InternalTiming(metric,(int)dispatch[2],dispatch[3],dispatch[0],end[0],end[1]-dispatch[1]));
+            }
+        }
+
+        static void FlushSeeks(List<InternalTiming> result,Dictionary<long,Seek> seeks) {
+            foreach(var seek in seeks.Values) seek.Emit(result);
+            seeks.Clear();
+        }
+
         sealed class Pending {
             internal int State, Event, Value;
             internal long Sequence, Time;
@@ -269,34 +379,48 @@ namespace Fileway.PlayerSmoke {
             // Validate everything before deriving records, so invalid suffixes
             // cannot leave an apparently valid prefix in exported evidence.
             foreach(var row in rows) {
-                if(row==null||row.Length!=4||row[0]<=previous||row[1]<0||row[2]<0||row[2]>28||row[3]<0)
+                if(row==null||row.Length!=4||row[0]<=previous||row[1]<0)
                     throw new InvalidDataException("timing_row_invalid");
-                if((row[2]==3&&(row[3]<1||row[3]>8))||((row[2]==6||row[2]==7||row[2]==8)&&row[3]>1)||
-                    ((row[2]==2||row[2]==5||row[2]==18)&&row[3]!=0)) throw new InvalidDataException("timing_event_value_invalid");
+                if(!ValidValue((AppEvent)row[2],row[3])) throw new InvalidDataException("timing_event_value_invalid");
                 previous=row[0];
             }
             previous=0; var settings=new Pending(); var fullscreenInput=new Pending(); var fullscreenUi=new Pending();
             var result=new List<InternalTiming>();
+            var creation=new Creation();
+            var seeks=new Dictionary<long,Seek>();
             foreach(var row in rows) {
-                if(previous!=0&&row[0]-previous!=1) settings.State=fullscreenInput.State=fullscreenUi.State=0;
+                if(previous!=0&&row[0]-previous!=1) {
+                    settings.State=fullscreenInput.State=fullscreenUi.State=0;
+                    creation.Reset();
+                    FlushSeeks(result,seeks);
+                }
                 previous=row[0];
-                switch(row[2]) {
-                    case 3: settings.Begin(row); break;
-                    case 18: settings.End(result,row,1,false); break;
-                    case 2: case 5:
+                switch((AppEvent)row[2]) {
+                    case AppEvent.SettingsInput: settings.Begin(row); creation.Reset(); break;
+                    case AppEvent.SettingsActivateEnd: settings.End(result,row,1,false); creation.Reset(); break;
+                    case AppEvent.SettingsCreateBegin: creation.Begin(row); break;
+                    case AppEvent.SettingsCreateStage: creation.Mark(row); break;
+                    case AppEvent.SettingsCreateEnd: creation.End(result,row); break;
+                    case AppEvent.SeekDispatched: case AppEvent.SeekCommandAccepted: case AppEvent.SeekPositionObserved:
+                        Seek seek;
+                        if(!seeks.TryGetValue(row[3],out seek)) seeks.Add(row[3],seek=new Seek());
+                        seek.Add(row);
+                        break;
+                    case AppEvent.FullscreenInput: case AppEvent.NativeFullscreenInput:
                         fullscreenInput.Begin(row);
                         if(fullscreenInput.State==1) fullscreenInput.Value=-1;
                         break;
-                    case 6:
+                    case AppEvent.FullscreenUiEntered:
                         if(fullscreenUi.State!=0) fullscreenInput.State=-1;
                         else if(fullscreenInput.State==1) fullscreenInput.Value=(int)row[3];
                         fullscreenUi.Begin(row); break;
-                    case 8:
+                    case AppEvent.FullscreenPresenterEnd:
                         fullscreenInput.End(result,row,2,true);
                         fullscreenUi.End(result,row,3,true);
                         break;
                 }
             }
+            FlushSeeks(result,seeks);
             return result.ToArray();
         }
     }
@@ -1535,7 +1659,7 @@ function Copy-SafeDiagnostics {
             $timings = @([Fileway.PlayerSmoke.ResponsivenessEvidence]::Pair($rows.ToArray()))
             foreach ($timing in $timings) {
                 Record-Observation 'player-internal-timing' @{
-                    metric = [int]$timing.Metric; startEvent = [int]$timing.StartEvent; value = [int]$timing.Value
+                    metric = [int]$timing.Metric; startEvent = [int]$timing.StartEvent; value = [long]$timing.Value
                     startSequence = [long]$timing.StartSequence; endSequence = [long]$timing.EndSequence; durationMicroseconds = [long]$timing.DurationMicroseconds
                 }
             }
