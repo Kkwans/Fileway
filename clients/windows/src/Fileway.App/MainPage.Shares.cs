@@ -263,6 +263,14 @@ public sealed partial class MainPage
     private static bool ShareDeletionDefinitelyRejected(ErrorCode code) =>
         code is ErrorCode.InvalidRequest or ErrorCode.PermissionDenied or ErrorCode.AuthenticationExpired;
 
+    private static string ShareListError(Exception error) => error is FilewayException known
+        ? ShareReadbackMessage(known.Error.Code, "请稍后刷新列表。")
+        : "服务器返回的分享记录格式不受支持，请刷新列表。";
+
+    private static bool IsShareListError(Exception error)
+        => error is FilewayException or System.Text.Json.JsonException or FormatException
+            or ArgumentOutOfRangeException or OverflowException;
+
     private static string ShareReadbackMessage(ErrorCode code, string fallback) => code switch
     {
         ErrorCode.AuthenticationExpired => "登录已失效，请重新连接。",
@@ -270,7 +278,7 @@ public sealed partial class MainPage
         ErrorCode.SourceChanged => "连接已更换，请回到当前账户核实。",
         ErrorCode.Timeout => "服务器响应超时，请刷新列表后核对。",
         ErrorCode.Canceled => "操作已取消。",
-        ErrorCode.InvalidRequest => "删除请求无效，请刷新列表后核对。",
+        ErrorCode.InvalidRequest => "请求无效，请刷新列表后核对。",
         _ => fallback,
     };
 
@@ -426,7 +434,14 @@ public sealed partial class MainPage
             refresh.IsEnabled = verifyButton.IsEnabled = false;
             try
             {
-                var links = await service.GetForResourceAsync(source, _lifetime.Token);
+                IReadOnlyList<ShareLink> links;
+                try { links = await service.GetForResourceAsync(source, _lifetime.Token); }
+                catch (Exception error) when (IsShareListError(error))
+                {
+                    if (DialogCurrent() && requestRevision == revision)
+                        feedback.Show("分享记录未能加载", InfoBarSeverity.Warning, ShareListError(error));
+                    return;
+                }
                 if (!DialogCurrent() || requestRevision != revision) return;
                 RenderShareLinks(linksHost, empty, links, service, () => RefreshLinks(), DialogCurrent, feedback, RetireResult);
                 if (verify)
@@ -443,11 +458,6 @@ public sealed partial class MainPage
                     }
                     SyncForm();
                 }
-            }
-            catch (FilewayException ex)
-            {
-                if (DialogCurrent() && requestRevision == revision)
-                    feedback.Show("分享记录未能加载", InfoBarSeverity.Warning, ex.Error.Message);
             }
             finally
             {
@@ -574,19 +584,20 @@ public sealed partial class MainPage
             dialog.IsPrimaryButtonEnabled = false;
             try
             {
-                var links = await service.ListAsync(session.Account, _lifetime.Token);
+                IReadOnlyList<ShareLink> links;
+                try { links = await service.ListAsync(session.Account, _lifetime.Token); }
+                catch (Exception error) when (IsShareListError(error))
+                {
+                    if (DialogCurrent() && requestRevision == revision)
+                        feedback.Show("分享列表未能加载", InfoBarSeverity.Warning, ShareListError(error));
+                    return;
+                }
                 if (!DialogCurrent() || requestRevision != revision) return;
                 // The account-wide list may retire records with an explicit
                 // successful write receipt. It never resolves unknown writes.
                 PruneConfirmedShareDeletions(session.Account, links);
                 feedback.ClearDetail();
                 RenderShareLinks(linksHost, empty, links, service, RefreshLinks, DialogCurrent, feedback);
-            }
-            catch (FilewayException ex)
-            {
-                if (DialogCurrent() && requestRevision == revision)
-                    feedback.Show("分享列表未能加载", InfoBarSeverity.Warning,
-                        ShareReadbackMessage(ex.Error.Code, "请稍后刷新列表。"));
             }
             finally
             {
