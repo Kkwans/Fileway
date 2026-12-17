@@ -669,7 +669,7 @@
       </Style>
      </Border.Resources>
      <Grid RowSpacing="12">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid Height="32" ToolTipService.ToolTip="按住标题区域拖动移动窗口">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsHitTestVisible="False">
@@ -693,8 +693,10 @@
        </StackPanel>
        <Button x:Name="DetailsOpenButton" Grid.Column="2" Content="打开" Click="DetailsOpen_Click" Style="{StaticResource AccentButtonStyle}" MinHeight="36" CornerRadius="8" Padding="16,4" VerticalAlignment="Center" AutomationProperties.Name="打开"/>
       </Grid>
-      <ScrollViewer x:Name="DetailsScroll" Grid.Row="2" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-       <StackPanel Spacing="10">
+      <ScrollViewer x:Name="DetailsScroll" Grid.Row="2" HorizontalScrollMode="Disabled"
+                    HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                    AutomationProperties.Name="文件属性与操作">
+       <StackPanel Spacing="12" Padding="0,0,10,4">
         <Grid ColumnSpacing="12">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <StackPanel x:Name="DetailsModified" Spacing="3">
@@ -709,7 +711,7 @@
         <Grid ColumnSpacing="12">
          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <TextBlock Text="位置" Style="{StaticResource FwCaptionTextStyle}" Margin="0,2,0,0"/>
-         <TextBlock Grid.Column="1" x:Name="DetailsPath" Margin="0,0,10,0" FontSize="13" LineHeight="20" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+         <TextBlock Grid.Column="1" x:Name="DetailsPath" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
         </Grid>
         <Grid x:Name="DetailsFolderStats" Visibility="Collapsed" ColumnSpacing="8">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -722,30 +724,36 @@
         </Grid>
         <Grid ColumnSpacing="6">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-         <Button x:Name="DetailsLocationButton" Content="所在目录" Click="DetailsLocation_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="打开所在目录"/>
-         <Button x:Name="DetailsChecksumButton" Grid.Column="1" Content="校验…" Click="DetailsChecksum_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="校验文件"/>
-         <Button x:Name="DetailsRefreshButton" Grid.Column="2" Content="刷新元数据" Click="DetailsRefreshMetadata_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="刷新文件元数据"/>
+         <Button x:Name="DetailsLocationButton" Click="DetailsLocation_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="打开所在目录"><TextBlock Text="所在目录" TextWrapping="Wrap" TextAlignment="Center"/></Button>
+         <Button x:Name="DetailsChecksumButton" Grid.Column="1" Click="DetailsChecksum_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="校验文件"><TextBlock Text="校验…" TextWrapping="Wrap" TextAlignment="Center"/></Button>
+         <Button x:Name="DetailsRefreshButton" Grid.Column="2" Click="DetailsRefreshMetadata_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="刷新文件元数据"><TextBlock Text="刷新元数据" TextWrapping="Wrap" TextAlignment="Center"/></Button>
         </Grid>
+        <Border BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+         <StackPanel Spacing="6">
+          <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="传输"/>
+          <Grid ColumnSpacing="6">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Button Grid.Column="0" x:Name="DetailsDownloadButton" Click="DownloadFile_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="下载" ToolTipService.ToolTip="下载"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="download-simple" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="下载" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+            <Button Grid.Column="1" x:Name="DetailsCopyButton" Click="CopyClipboard_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="复制" ToolTipService.ToolTip="复制"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="copy" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="复制" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+            <Button Grid.Column="2" x:Name="DetailsCutButton" Click="CutClipboard_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="剪切" ToolTipService.ToolTip="剪切"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="scissors" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="剪切" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+            <Button Grid.Column="3" x:Name="DetailsMoveButton" Click="MoveSelection_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="移动到" ToolTipService.ToolTip="移动到"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="folder" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="移动到" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+           </Grid>
+          </StackPanel>
+         </Border>
+         <Border BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+          <StackPanel Spacing="6">
+           <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="管理"/>
+           <Grid ColumnSpacing="6">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Button Grid.Column="0" x:Name="DetailsRenameButton" Click="Rename_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="重命名" ToolTipService.ToolTip="重命名"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="pencil-simple" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="重命名" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+            <Button Grid.Column="1" x:Name="DetailsFavoriteButton" Click="FavoriteResource_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="收藏" ToolTipService.ToolTip="收藏"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="heart" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="收藏" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+            <Button Grid.Column="2" x:Name="DetailsTagButton" Click="TagResource_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="标签" ToolTipService.ToolTip="标签"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="tag" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="标签" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+            <Button Grid.Column="3" x:Name="DetailsTrashButton" Click="Trash_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="移入回收站" ToolTipService.ToolTip="移入回收站"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="trash" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="移入回收站" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
+           </Grid>
+          </StackPanel>
+         </Border>
        </StackPanel>
       </ScrollViewer>
-      <StackPanel Grid.Row="3" Spacing="5">
-       <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="传输"/>
-       <Grid ColumnSpacing="6">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <Button Grid.Column="0" x:Name="DetailsDownloadButton" Click="DownloadFile_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="下载" ToolTipService.ToolTip="下载"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="download-simple" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="下载" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       <Button Grid.Column="1" x:Name="DetailsCopyButton" Click="CopyClipboard_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="复制" ToolTipService.ToolTip="复制"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="copy" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="复制" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       <Button Grid.Column="2" x:Name="DetailsCutButton" Click="CutClipboard_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="剪切" ToolTipService.ToolTip="剪切"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="scissors" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="剪切" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       <Button Grid.Column="3" x:Name="DetailsMoveButton" Click="MoveSelection_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="移动到" ToolTipService.ToolTip="移动到"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="folder" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="移动到" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       </Grid>
-       <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="管理" Margin="0,3,0,0"/>
-       <Grid ColumnSpacing="6">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <Button Grid.Column="0" x:Name="DetailsRenameButton" Click="Rename_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="重命名" ToolTipService.ToolTip="重命名"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="pencil-simple" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="重命名" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       <Button Grid.Column="1" x:Name="DetailsFavoriteButton" Click="FavoriteResource_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="收藏" ToolTipService.ToolTip="收藏"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="heart" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="收藏" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       <Button Grid.Column="2" x:Name="DetailsTagButton" Click="TagResource_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="标签" ToolTipService.ToolTip="标签"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="tag" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="标签" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       <Button Grid.Column="3" x:Name="DetailsTrashButton" Click="Trash_Click" Style="{StaticResource DetailTileStyle}" AutomationProperties.Name="移入回收站" ToolTipService.ToolTip="移入回收站"><StackPanel Spacing="3" VerticalAlignment="Center"><ui:LucideIcon IconName="trash" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="移入回收站" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/></StackPanel></Button>
-       </Grid>
-      </StackPanel>
      </Grid>
     </Border>
    </Grid>
