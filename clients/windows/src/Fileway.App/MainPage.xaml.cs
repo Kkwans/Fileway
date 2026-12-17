@@ -139,6 +139,7 @@ public sealed partial class MainPage : Page, IDisposable
         FileGrid.SizeChanged += (_, _) => UpdateGridMetrics();
         _browserTextSettings.TextScaleFactorChanged += BrowserTextScaleChanged;
         InitializeBrowserShell();
+        RefreshFolderButton.LosingFocus += (_, _) => _fileFocusRevision++;
         InitializeTransferCenter();
         InitializeRecentAccess();
         InitializeRemoteTools();
@@ -696,7 +697,7 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception) { /* Session leases are already retired by the connection service. */ }
     });
 
-    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null)
+    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null, long? returnFocus = null)
     {
         if (_files is null || _session is not { } session || _disposed || directory.Account != session.Account) return false;
         if (visit is not null && !visit.Matches(session, directory)) return false;
@@ -766,7 +767,7 @@ public sealed partial class MainPage : Page, IDisposable
         {
             if (_navigationRevision != visitNavigation || !BrowserReady) _pendingVisit = null;
             else if (loaded && !token.IsCancellationRequested)
-                await RestoreFolderAsync(visit, preferences, generation, visitNavigation);
+                await RestoreFolderAsync(visit, preferences, generation, visitNavigation, returnFocus);
         }
         return loaded && CurrentLoad();
     }

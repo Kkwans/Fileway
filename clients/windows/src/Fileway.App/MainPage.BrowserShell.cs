@@ -63,8 +63,8 @@ public sealed partial class MainPage
         };
         owner.KeyboardAccelerators.Add(paneAccelerator);
         Add(VirtualKey.L, VirtualKeyModifiers.Control, () => BeginPathEdit());
-        Add(VirtualKey.Left, VirtualKeyModifiers.Menu, () => Back_Click(this, new RoutedEventArgs()));
-        Add(VirtualKey.Right, VirtualKeyModifiers.Menu, () => Forward_Click(this, new RoutedEventArgs()));
+        Add(VirtualKey.Left, VirtualKeyModifiers.Menu, async () => await NavigateHistoryAsync(forward: false, keyboard: true));
+        Add(VirtualKey.Right, VirtualKeyModifiers.Menu, async () => await NavigateHistoryAsync(forward: true, keyboard: true));
         Add(VirtualKey.Up, VirtualKeyModifiers.Menu, () => Up_Click(this, new RoutedEventArgs()));
         Add(VirtualKey.F5, VirtualKeyModifiers.None, () => Refresh_Click(this, new RoutedEventArgs()));
         void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action action)

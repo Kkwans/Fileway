@@ -1,6 +1,7 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
@@ -10,6 +11,7 @@ public sealed partial class MainPage
 {
     private readonly BrowserFolderHistory _history = new();
     private BrowserFolderHistory.Visit? _pendingVisit;
+    private long _fileFocusRevision;
 
     private void ClearFolderHistory()
     {
@@ -63,14 +65,24 @@ public sealed partial class MainPage
     private async void Back_Click(object sender, RoutedEventArgs args) => await NavigateHistoryAsync(forward: false);
     private async void Forward_Click(object sender, RoutedEventArgs args) => await NavigateHistoryAsync(forward: true);
 
-    private async Task NavigateHistoryAsync(bool forward)
+    private async Task NavigateHistoryAsync(bool forward, bool keyboard = false)
     {
         if (!BrowserReady) return;
         var target = _history.Move(SnapshotFolder(), forward);
         if (target is null) { UpdateFolderCommands(); return; }
         _trail.Clear();
         _trail.AddRange(target.Trail);
-        await LoadAsync(target.Folder, target);
+        // The outgoing row disappears when switching ListView ↔ GridView.
+        // Move focus to a visible file command now, before any async work.
+        // Only that keyboard path may reclaim it after restoring the viewport.
+        var changesView = ReferenceEquals(ActiveFiles, FileList) != (target.Preferences.ViewMode == BrowserViewMode.Details);
+        long? returnFocus = null;
+        if (keyboard && changesView && XamlRoot is { } root &&
+            FocusManager.GetFocusedElement(root) is SelectorItem { FocusState: FocusState.Keyboard, Content: FileRow } item &&
+            ItemsControl.ItemsControlFromItemContainer(item) == ActiveFiles &&
+            RefreshFolderButton.Focus(FocusState.Keyboard))
+            returnFocus = _fileFocusRevision;
+        await LoadAsync(target.Folder, target, returnFocus);
     }
 
     private async void Root_Click(object sender, RoutedEventArgs args)
@@ -90,7 +102,10 @@ public sealed partial class MainPage
         PathBox.Visibility != Visibility.Visible && !IsTextInput(FocusManager.GetFocusedElement(root) as DependencyObject) &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 
-    private async Task RestoreFolderAsync(BrowserFolderHistory.Visit target, Task preferences, long generation, long navigation)
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetActiveWindow", ExactSpelling = true)]
+    private static extern nint ActiveBrowserWindow();
+
+    private async Task RestoreFolderAsync(BrowserFolderHistory.Visit target, Task preferences, long generation, long navigation, long? returnFocus)
     {
         // Listing and per-folder presentation read in parallel. Don't hold the
         // loading spinner (or any commands) open just to wait for a local read.
@@ -129,8 +144,54 @@ public sealed partial class MainPage
         {
             if (!Current()) return;
             _pendingVisit = null;
-            if (ReferenceEquals(view, ActiveFiles) && view.Items.Contains(first))
-                view.ScrollIntoView(first, ScrollIntoViewAlignment.Leading);
+            if (!ReferenceEquals(view, ActiveFiles) || !view.Items.Contains(first)) return;
+            view.ScrollIntoView(first, ScrollIntoViewAlignment.Leading);
+            if (returnFocus is null || view.SelectedItems.Count == 0) return;
+
+            // The virtualized containers from ScrollIntoView are not available
+            // synchronously. Recheck ownership after WinUI realizes them.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_fileFocusRevision != returnFocus || _generation != generation || _navigationRevision != navigation ||
+                    !CanUseFolderShortcut() || !ReferenceEquals(view, ActiveFiles) || (_sidebarOverlay && _sidebarOpen) ||
+                    _browserDialog is not null || _storageDialog is not null || XamlRoot is not { IsHostVisible: true } root ||
+                    RefreshFolderButton.FocusState != FocusState.Keyboard ||
+                    !ReferenceEquals(FocusManager.GetFocusedElement(root), RefreshFolderButton) ||
+                    ActiveBrowserWindow() != Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId)) return;
+
+                var (start, end) = view.ItemsPanelRoot switch
+                {
+                    ItemsStackPanel list => (list.FirstVisibleIndex, list.LastVisibleIndex),
+                    ItemsWrapGrid grid => (grid.FirstVisibleIndex, grid.LastVisibleIndex),
+                    _ => (-1, -1),
+                };
+                for (int i = start; i >= 0 && i <= end && i < view.Items.Count; i++)
+                {
+                    if (view.ContainerFromIndex(i) is not SelectorItem { IsLoaded: true, IsSelected: true } item ||
+                        view.ItemFromContainer(item) is not FileRow row || !selected.Contains(row.File)) continue;
+                    var top = item.TransformToVisual(view).TransformPoint(default).Y;
+                    if (top < -0.5 || top + item.ActualHeight > view.ActualHeight + 0.5) continue;
+                    FocusVisibleItem(item);
+                    break;
+                }
+            });
         })) _pendingVisit = null;
+    }
+
+    private void FocusVisibleItem(SelectorItem item)
+    {
+        // WinUI requests an extra focus margin even for a fully visible row.
+        // Suppress only this request, never the user's next scroll or key.
+        void KeepAnchor(UIElement sender, BringIntoViewRequestedEventArgs args)
+        {
+            if (!ReferenceEquals(args.TargetElement, item)) return;
+            item.BringIntoViewRequested -= KeepAnchor;
+            args.Handled = true;
+        }
+
+        item.BringIntoViewRequested += KeepAnchor;
+        if (!item.Focus(FocusState.Keyboard) ||
+            !DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => item.BringIntoViewRequested -= KeepAnchor))
+            item.BringIntoViewRequested -= KeepAnchor;
     }
 }
