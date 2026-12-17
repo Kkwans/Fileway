@@ -275,6 +275,7 @@ public sealed partial class MainPage : Page, IDisposable
         SearchBox.UnregisterPropertyChangedCallback(AutoSuggestBox.TextProperty, _searchTextToken);
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
         _remoteClipboard.Clear();
+        StopWorkspacePreview();
         DisposePresentation();
         DisposeApplicationMenus();
         DisposeUploadPresentation();
@@ -900,6 +901,7 @@ public sealed partial class MainPage : Page, IDisposable
         StatusText.Text = _session is null ? T("尚未连接") :
             FileStatusText(_rows.Count, ActiveFiles.SelectedItems.Count, LoadingRing.IsActive);
         LocalizeBrowserCommands();
+        UpdateWorkspacePreview();
         if (DownloadHistoryButton is not null) DownloadHistoryButton.Text = T("下载记录");
         if (UploadHistoryButton is not null) UploadHistoryButton.Text = T("上传记录");
         if (FavoriteActionButton is not null) FavoriteActionButton.Text = T(CollectionsPanel.IsCurrentResourceFavorite ? "取消收藏" : "收藏");
@@ -1085,6 +1087,7 @@ public sealed partial class MainPage : Page, IDisposable
     private void SetLoading(bool loading)
     {
         LoadingRing.IsActive = loading;
+        UpdateWorkspacePreview();
         UpdateBrowserSearch();
         LoadingRing.Visibility = CancelButton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         if (loading) StatusText.Text = BrowserText("正在加载目录…");
@@ -1244,6 +1247,7 @@ public sealed partial class MainPage : Page, IDisposable
         UpdateCollectionsContext(); UpdateCollectionActions(); UpdateBrowserCommands(); UpdateUploadContext(); UpdateDownloadContext(); UpdateRecentAccessContext(); UpdateRemoteToolsContext(); UpdateChecksumContext(); UpdateShareContext(); UpdateMediaInfoContext(); UpdateCacheGalleryContext();
         UpdateServerSettingsContext();
         UpdateApplicationMenus();
+        UpdateWorkspacePreview();
     }
     private void ViewMode_Click(object sender, RoutedEventArgs e)
     {
@@ -1472,14 +1476,8 @@ public sealed partial class MainPage : Page, IDisposable
         }
         catch (Exception) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; SetNotice("详情未能打开", "请重新选择项目后重试。", InfoBarSeverity.Warning); }
     }
-    private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateDetailsLayout(); UpdateGridMetrics(); }
+    private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateWorkspacePreview(); UpdateGridMetrics(); }
     private void FilesArea_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateGridMetrics();
-    private void UpdateDetailsLayout()
-    {
-        if (DetailsColumn is null) return;
-        DetailsColumn.Width = new GridLength(0);
-        DetailsRow.Height = new GridLength(0);
-    }
     private void ApplyTheme()
     {
         if (Shell is null) return;
@@ -1493,7 +1491,7 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void Workspace_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateDetailsLayout();
+        UpdateWorkspacePreview();
         UpdateFileCommandLabels();
     }
 

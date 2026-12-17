@@ -212,6 +212,18 @@ internal static class Localization
         ["大小 ↓"] = "Size ↓",
         ["类型 ↑"] = "Type ↑",
         ["类型 ↓"] = "Type ↓",
+        // 文件预览
+        ["位置"] = "Location",
+        ["文件预览"] = "File preview",
+        ["关闭预览"] = "Close preview",
+        ["请扩大窗口以使用预览"] = "Widen the window to use preview",
+        ["选择一个文件或文件夹"] = "Select a file or folder",
+        ["预览仅支持单个项目"] = "Preview is available for one item at a time",
+        ["加载缩略图"] = "Load thumbnail",
+        ["正在加载缩略图…"] = "Loading thumbnail…",
+        ["缩略图暂不可用，可重试。"] = "Thumbnail unavailable. You can retry.",
+        ["当前连接无法读取缩略图。"] = "Thumbnails aren’t available for this connection.",
+        ["仅显示文件信息。"] = "Showing file information only.",
         // 侧栏与行内类型
         ["我的文件"] = "My files",
         ["我的文件根目录"] = "My files root",
