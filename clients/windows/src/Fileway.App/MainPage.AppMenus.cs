@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
@@ -17,6 +18,7 @@ public sealed partial class MainPage
     private WindowTitleBar? _applicationTitleBar;
     private ElementTheme _applicationTheme = UiPreferences.LoadTheme();
     private bool _applicationMenusReady;
+    private WeakReference<FileRow>? _menuReturnRow;
     private readonly List<(UIElement Element, long Token)> _applicationMenuViews = [];
 
     private void InitializeApplicationMenus()
@@ -61,6 +63,7 @@ public sealed partial class MainPage
     private void DisposeApplicationMenus()
     {
         _applicationMenusReady = false;
+        _menuReturnRow = null;
         AccessKeyManager.IsDisplayModeEnabledChanged -= MenuKeyTips_Changed;
         ((App)Application.Current).CloseToTraySaveCompleted -= CloseToTraySaveCompleted;
         foreach (var (element, token) in _applicationMenuViews)
@@ -102,12 +105,26 @@ public sealed partial class MainPage
 
     private void ApplicationCommands_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (!args.Handled && args.Key == VirtualKey.Escape && ApplicationMenuButton.Visibility == Visibility.Visible && ApplicationMenus.Visibility == Visibility.Visible)
+        if (args.Handled || args.Key != VirtualKey.Escape || ApplicationMenus.Visibility != Visibility.Visible) return;
+        if (ApplicationMenuButton.Visibility == Visibility.Visible)
         {
             args.Handled = true;
             ShowApplicationMenus(false);
             ApplicationMenuButton.Focus(FocusState.Keyboard);
+            return;
         }
+
+        // The first Escape belongs to the flyout. On the bare menu bar,
+        // return to the invoking file only if its container is still current.
+        if (args.OriginalSource is not MenuBarItem || !BrowserReady || LoadingRing.IsActive || _currentPane != MainPane.Browser ||
+            (_sidebarOverlay && _sidebarOpen) || _browserSearchComposing || PathBox.Visibility == Visibility.Visible ||
+            _browserDialog is not null || _storageDialog is not null || XamlRoot is not { } root ||
+            VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip) ||
+            _menuReturnRow is not { } target) return;
+        _menuReturnRow = null;
+        if (target.TryGetTarget(out var row) && ActiveFiles.ContainerFromItem(row) is SelectorItem item &&
+            item.IsLoaded && ReferenceEquals(ActiveFiles.ItemFromContainer(item), row))
+            args.Handled = item.Focus(FocusState.Keyboard);
     }
 
     private void ApplicationCommands_LostFocus(object sender, RoutedEventArgs args) => DismissMenusWhenFocusLeaves();
@@ -128,7 +145,15 @@ public sealed partial class MainPage
         });
     }
 
-    private void ApplicationMenus_GettingFocus(UIElement sender, GettingFocusEventArgs args) => UpdateApplicationMenus();
+    private void ApplicationMenus_GettingFocus(UIElement sender, GettingFocusEventArgs args)
+    {
+        UpdateApplicationMenus();
+        // WinUI hands focus back through its Popup after closing a menu.
+        if (args.OldFocusedElement is MenuBarItem or MenuFlyoutItemBase or Popup { Child: MenuFlyoutPresenter }) return;
+        _menuReturnRow = args.InputDevice == FocusInputDeviceKind.Keyboard && BrowserReady && !LoadingRing.IsActive &&
+            args.OldFocusedElement is SelectorItem item && ItemsControl.ItemsControlFromItemContainer(item) == ActiveFiles &&
+            ActiveFiles.ItemFromContainer(item) is FileRow row ? new(row) : null;
+    }
     private void ApplicationMenus_PointerEntered(object sender, PointerRoutedEventArgs args) => UpdateApplicationMenus();
 
     private void UpdateApplicationMenus()
@@ -144,6 +169,7 @@ public sealed partial class MainPage
             AutomationProperties.SetItemStatus(ApplicationMenuButton, "已收起");
         }
         var browser = BrowserReady && !connectionView;
+        if (!browser || LoadingRing.IsActive) _menuReturnRow = null;
         var selected = SelectedRows();
         var hasSelection = browser && selected.Length > 0;
         var connected = !_connecting && _session is not null;
