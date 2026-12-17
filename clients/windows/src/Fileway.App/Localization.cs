@@ -118,6 +118,13 @@ internal static class Localization
         ["收藏"] = "Favorite",
         ["标记"] = "Tag",
         ["上次操作的完整结果"] = "Last operation result",
+        // 内置预览。标题栏只显示第一行，大小上限应在标题中可见。
+        ["PDF 超过 64 MiB"] = "PDF exceeds 64 MiB",
+        ["ZIP 超过 64 MiB"] = "ZIP exceeds 64 MiB",
+        ["文本超过 4 MiB"] = "Text exceeds 4 MiB",
+        ["预览服务不可用"] = "Preview unavailable",
+        ["暂不支持打开此文件"] = "Unsupported format",
+        ["可下载后使用本机应用打开。"] = "Download a copy to open in a local app.",
         // 文件工具栏与当前目录搜索
         ["上传"] = "Upload",
         ["上传文件或文件夹"] = "Upload files or folders",

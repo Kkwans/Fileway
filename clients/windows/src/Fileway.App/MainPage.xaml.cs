@@ -64,12 +64,11 @@ public sealed partial class MainPage : Page, IDisposable
     private readonly HashSet<ArchiveWindow> _archiveWindows = [];
     private readonly HashSet<PdfWindow> _pdfWindows = [];
     private const long ArchiveBrowseBudget = 64L * 1024 * 1024;
-    private static bool IsPdf(FileRow row) => !row.File.IsDirectory && row.File.Size <= PdfWindow.MaximumPdfBytes &&
+    private static bool IsPdf(FileRow row) => !row.File.IsDirectory &&
         (row.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ||
          row.File.MediaType?.Equals("application/pdf", StringComparison.OrdinalIgnoreCase) == true);
 
     private static bool IsZipArchive(FileRow row) => !row.File.IsDirectory &&
-        row.File.Size <= ArchiveBrowseBudget &&
         (row.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
          row.File.MediaType?.Equals("application/zip", StringComparison.OrdinalIgnoreCase) == true);
     private CancellationTokenSource? _loadCancellation;
@@ -887,6 +886,18 @@ public sealed partial class MainPage : Page, IDisposable
         if (_disposed || _connecting || _session is not { } session || ActiveFiles.SelectedItem is not FileRow row) return;
         await OpenFileAsync(row, _rows.Where(item => item.IsImage).Select(item => item.File.Resource).ToArray());
     }
+    // The compact notification shows only its title; keep the limit visible there.
+    // Download advice must not imply another account or a stale session can fetch this file.
+    private void PreviewUnavailable(string title)
+    {
+        var advice = _session?.Permissions.Download != true ? "当前账号没有下载权限。" :
+            ActiveDownloadContext is null ? "下载尚未就绪，请检查当前连接。" :
+            LoadingRing.IsActive ? "目录仍在加载，请稍候。" :
+            _downloadOperationBusy || _downloadPreparing ? "下载操作进行中，请稍候。" :
+            "可下载后使用本机应用打开。";
+        SetNotice(BrowserText(title), BrowserText(advice), InfoBarSeverity.Informational);
+    }
+
     private async Task OpenFileAsync(FileRow row, IReadOnlyList<RemoteResourceRef> images)
     {
         if (_disposed || _connecting || _session is not { } session || row.File.Resource.Account != session.Account) return;
@@ -897,7 +908,10 @@ public sealed partial class MainPage : Page, IDisposable
         if (row.File.IsDirectory) { await NavigateFolderAsync([.. _trail, row.File.Resource]); return; }
         try
         {
-            if (CategoryOf(row) is { } openCategory)
+            // Use the same classification for preferences and the viewer, even if
+            // the server's MIME hint conflicts with the file extension.
+            var category = CategoryOf(row);
+            if (category is { } openCategory)
             {
                 var preferences = OpenWith;
                 var preference = preferences.For(openCategory);
@@ -908,14 +922,16 @@ public sealed partial class MainPage : Page, IDisposable
                     return;
                 }
             }
-            if (row.IsImage && _images is not null)
+            if (category == OpenWithCategory.Image)
             {
+                if (_images is null) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new ImageWindow(_images, row.File.Resource, images, _files as IRecentAccessService); _imageWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _imageWindows.Remove(window); window.Activate();
             }
-            else if (row.IsMedia && _playback is not null)
+            else if (category is OpenWithCategory.Video or OpenWithCategory.Audio)
             {
+                if (_playback is null) { PreviewUnavailable("预览服务不可用"); return; }
                 var openingTitle = row.IsAudio ? "正在打开音频" : "正在打开视频";
                 SetNotice(openingTitle, string.Empty, InfoBarSeverity.Informational);
                 try
@@ -928,8 +944,10 @@ public sealed partial class MainPage : Page, IDisposable
                         Notice.IsOpen = false;
                 }
             }
-            else if (IsPdf(row) && _fileBytes is { } pdfBytes)
+            else if (category == OpenWithCategory.Pdf)
             {
+                if (row.File.Size > PdfWindow.MaximumPdfBytes) { PreviewUnavailable("PDF 超过 64 MiB"); return; }
+                if (_fileBytes is not { } pdfBytes) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new PdfWindow(pdfBytes, row.File.Resource); _pdfWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += async (_, _) =>
@@ -940,23 +958,24 @@ public sealed partial class MainPage : Page, IDisposable
                 };
                 window.Activate();
             }
-            else if (IsZipArchive(row) && _archiveBrowse is { } archives)
+            else if (category == OpenWithCategory.Archive)
             {
-                if (row.File.Size > ArchiveBrowseBudget)
-                { SetNotice("压缩包过大", "超过 64 MB 的压缩包暂不支持在线浏览，请下载后解压。", InfoBarSeverity.Informational); return; }
-                var window = new ArchiveWindow(archives, _storageSettings!, row.File.Resource); _archiveWindows.Add(window);
+                if (row.File.Size > ArchiveBrowseBudget) { PreviewUnavailable("ZIP 超过 64 MiB"); return; }
+                if (_archiveBrowse is not { } archives || _storageSettings is not { } settings)
+                { PreviewUnavailable("预览服务不可用"); return; }
+                var window = new ArchiveWindow(archives, settings, row.File.Resource); _archiveWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _archiveWindows.Remove(window); window.Activate();
             }
-            else if (row.IsText && _texts is { } texts)
+            else if (category is OpenWithCategory.Text or OpenWithCategory.Markdown)
             {
-                if (row.File.Size > TextWindow.MaximumTextBytes)
-                { SetNotice("文本过大", "超过 4 MB 的文本暂不支持预览，请下载后查看。", InfoBarSeverity.Informational); return; }
+                if (row.File.Size > TextWindow.MaximumTextBytes) { PreviewUnavailable("文本超过 4 MiB"); return; }
+                if (_texts is not { } texts) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new TextWindow(texts, row.File.Resource); _textWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _textWindows.Remove(window); window.Activate();
             }
-            else SetNotice("暂不支持打开此文件", "本次原生预览支持图片、视频与音频。你仍可浏览其他文件的名称、大小和修改时间。", InfoBarSeverity.Informational);
+            else PreviewUnavailable("暂不支持打开此文件");
         }
         catch (OperationCanceledException) { if (CurrentOpen()) SetNotice("打开已取消", "可以重新选择文件。", InfoBarSeverity.Informational); }
         catch (Exception exception) { if (CurrentOpen()) SetNotice("无法打开文件", exception, InfoBarSeverity.Error); }
@@ -1506,7 +1525,7 @@ public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = n
     public bool IsAudio => !File.IsDirectory && (FileTypePresentation.HasAudioMediaType(File.MediaType) || AudioExtensions.Contains(Path.GetExtension(Name)));
     public bool IsMedia => IsVideo || IsAudio;
     public bool IsText => !File.IsDirectory && (File.MediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true ||
-        !IsMedia && File.Size <= 4 * 1024 * 1024 && TextExtensions.Contains(Path.GetExtension(Name)));
+        !IsMedia && TextExtensions.Contains(Path.GetExtension(Name)));
     public string Glyph => File.IsDirectory ? "\uE8B7" : IsImage ? "\uEB9F" : IsVideo ? "\uE714" : "\uE8A5";
     public Microsoft.UI.Xaml.Media.Imaging.SvgImageSource Artwork => FileTypePresentation.Artwork(Name, File.IsDirectory, File.MediaType);
     public string IconName => FileTypePresentation.ResolveIconName(Name, File.IsDirectory, File.MediaType);
