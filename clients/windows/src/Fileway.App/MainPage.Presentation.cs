@@ -48,6 +48,7 @@ public sealed partial class MainPage
         UpdateDownloadAvailability();
 
         Describe(BackButton, "返回", BrowserText("返回") + " (Alt+Left)");
+        Describe(ForwardButton, "前进", BrowserText("前进") + " (Alt+Right)");
         Describe(UpButton, "上一级", BrowserText("上一级") + " (Alt+Up)");
         Describe(RefreshFolderButton, "刷新目录", BrowserText("刷新") + " (F5)");
         Describe(EditPathButton, "编辑路径", BrowserText("编辑路径") + " (Ctrl+L)");
@@ -263,6 +264,7 @@ public sealed partial class MainPage
     {
         if (_applyingPreferences || sender is not ToggleButton { Tag: string tag } item ||
             !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value)) return;
+        _pendingVisit = null;
         _typeFiltersEdited = true;
         if (value == BrowserFileTypeFilter.All) _typeFilters.Clear();
         else if (item.IsChecked == true) _typeFilters.Add(value);

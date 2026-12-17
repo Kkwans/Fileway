@@ -49,7 +49,6 @@ public sealed partial class MainPage : Page, IDisposable
     private RemoteResourceRef? _root;
     private RemoteResourceRef? _directory;
     private readonly List<RemoteResourceRef> _trail = [];
-    private readonly Stack<RemoteResourceRef[]> _history = [];
     private readonly List<RemoteFile> _items = [];
     private readonly BrowserRows _rows = new();
     private readonly UISettings _browserTextSettings = new();
@@ -96,7 +95,11 @@ public sealed partial class MainPage : Page, IDisposable
         ApplyLocalization();
         // AutoSuggestBox debounces TextChanged. Mirror its value immediately
         // so the collapsed search icon and its UIA name never lag behind edits.
-        _searchTextToken = SearchBox.RegisterPropertyChangedCallback(AutoSuggestBox.TextProperty, (_, _) => UpdateSearchLabel(force: false));
+        _searchTextToken = SearchBox.RegisterPropertyChangedCallback(AutoSuggestBox.TextProperty, (_, _) =>
+        {
+            _pendingVisit = null;
+            UpdateSearchLabel(force: false);
+        });
         InitializeConnectionForm();
         _thumbnailController = new BrowserThumbnailController(_lifetime.Token, FileList, FileGrid);
         CollectionsPanel.CloseRequested += (_, _) => HideCollections();
@@ -264,6 +267,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         FileGrid.LayoutUpdated -= FileGrid_LayoutUpdated;
+        _history.Clear(); _pendingVisit = null;
         Localization.CultureChanged -= ApplyLocalization;
         SearchBox.UnregisterPropertyChangedCallback(AutoSuggestBox.TextProperty, _searchTextToken);
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
@@ -407,7 +411,7 @@ public sealed partial class MainPage : Page, IDisposable
                 catch (FilewayException error) when (error.Error.Code == ErrorCode.LocalStorageUnavailable)
                 { SetNotice("已连接", "上次浏览位置暂不可用，已打开根目录。", InfoBarSeverity.Warning); }
             }
-            _trail.Clear(); _trail.Add(_root); _history.Clear();
+            _trail.Clear(); _trail.Add(_root); ClearFolderHistory();
             if (initialDirectory.WirePath != _root.WirePath) _trail.Add(initialDirectory);
             _workspaceRetrySession = null;
             ConnectionLabel.Text = _session.DisplayName; SidebarConnectionActionLabel.Text = "切换连接";
@@ -640,7 +644,7 @@ public sealed partial class MainPage : Page, IDisposable
         CollectionsPanel.SetContext(null, null, null, null);
         SidebarCollections.SetSnapshot(null); SidebarCollections.IsEnabled = false;
         UpdateThumbnailContext();
-        _items.Clear(); _sortedItems = null; _rows.Clear(); _trail.Clear(); _history.Clear();
+        _items.Clear(); _sortedItems = null; _rows.Clear(); _trail.Clear(); ClearFolderHistory(); SearchBox.Text = "";
         NavigationCommands.IsEnabled = false; LogoutButton.Visibility = DismissConnection.Visibility = Visibility.Collapsed;
         ConnectionLabel.Text = "尚未连接"; SidebarConnectionActionLabel.Text = "连接服务器"; PathBox.Text = "尚未连接";
         UpdateBreadcrumbs(); ResetOperationContext();
@@ -652,7 +656,11 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (!_disposed && _session?.Id == session.Id && _session.Account == session.Account)
         {
-            if (session.Permissions != _session.Permissions) CloseCinema();
+            if (session.Permissions != _session.Permissions)
+            {
+                _pendingVisit = null;
+                CloseCinema();
+            }
             _session = session;
             ConnectionLabel.Text = session.DisplayName;
             UpdateSelection();
@@ -685,9 +693,12 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception) { /* Session leases are already retired by the connection service. */ }
     });
 
-    private async Task<bool> LoadAsync(RemoteResourceRef directory)
+    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null)
     {
-        if (_files is null || _session is not { } session || _disposed) return false;
+        if (_files is null || _session is not { } session || _disposed || directory.Account != session.Account) return false;
+        if (visit is not null && !visit.Matches(session, directory)) return false;
+        _pendingVisit = null;
+        var visitNavigation = _navigationRevision;
         ClearFileMoveDrag();
         _loadCancellation?.Cancel(); _loadCancellation?.Dispose();
         _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -697,10 +708,14 @@ public sealed partial class MainPage : Page, IDisposable
         bool CurrentLoad() => !_disposed && generation == _generation && _session?.Id == session.Id && _session.Account == session.Account;
         _loadStateTitle = _loadStateDescription = null;
         _directory = directory; PathBox.Text = directory.DisplayPath; UpdateBreadcrumbs(); CloseSidebarOverlay();
-        _items.Clear(); _sortedItems = null; _rows.Clear(); SearchBox.Text = "";
+        _items.Clear(); _sortedItems = null; _rows.Clear(); SearchBox.Text = visit?.Filter ?? "";
         var preferenceRevision = ++_preferenceRevision;
-        RestoreDirectoryTypeFilters(directory); _browserPreferences = new BrowserPreferences(); ApplyBrowserPresentation();
-        _ = ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
+        RestoreDirectoryTypeFilters(directory);
+        _browserPreferences = visit?.Preferences ?? new BrowserPreferences();
+        ApplyBrowserPresentation();
+        UpdateFolderCommands();
+        _pendingVisit = visit;
+        var preferences = ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
         SetLoading(true); Notice.IsOpen = false; EmptyState.Visibility = Visibility.Collapsed;
         bool loaded = false;
         try
@@ -713,6 +728,10 @@ public sealed partial class MainPage : Page, IDisposable
                 var page = await _files.ListAsync(directory, query with { Cursor = cursor }, token);
                 if (!CurrentLoad()) return false;
                 token.ThrowIfCancellationRequested();
+                if (page.Directory.Account != session.Account || page.Items.Any(file => file.Resource.Account != session.Account))
+                    throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "文件列表与当前连接不一致。"));
+                if (visit is not null && !visit.Matches(session, page.Directory))
+                    throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "目录已变化，请重新打开。"));
                 _items.AddRange(page.Items); _sortedItems = null; cursor = page.NextCursor;
                 if (cursor is not null && !seenCursors.Add(cursor)) throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "服务器返回了重复的分页标记。"));
                 ApplyFilter();
@@ -739,7 +758,13 @@ public sealed partial class MainPage : Page, IDisposable
                 SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
             }
         }
-        finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); BackButton.IsEnabled = _history.Count > 0; UpButton.IsEnabled = _trail.Count > 1; } }
+        finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); } }
+        if (visit is not null && CurrentLoad() && ReferenceEquals(_pendingVisit, visit))
+        {
+            if (_navigationRevision != visitNavigation || !BrowserReady) _pendingVisit = null;
+            else if (loaded && !token.IsCancellationRequested)
+                await RestoreFolderAsync(visit, preferences, generation, visitNavigation);
+        }
         return loaded && CurrentLoad();
     }
     private DirectoryQuery Query() => new(_browserPreferences.SortBy, _browserPreferences.Descending);
@@ -830,7 +855,7 @@ public sealed partial class MainPage : Page, IDisposable
         var navigation = _navigationRevision;
         bool CurrentOpen() => !_disposed && generation == _generation && navigation == _navigationRevision &&
             _session?.Id == session.Id && _session.Account == session.Account;
-        if (row.File.IsDirectory) { _history.Push(_trail.ToArray()); _trail.Add(row.File.Resource); await LoadAsync(row.File.Resource); return; }
+        if (row.File.IsDirectory) { await NavigateFolderAsync([.. _trail, row.File.Resource]); return; }
         try
         {
             if (CategoryOf(row) is { } openCategory)
@@ -1049,12 +1074,9 @@ public sealed partial class MainPage : Page, IDisposable
         if (SearchPane.Visibility == Visibility.Visible) { await SearchPane.RefreshAsync(); return; }
         if (NasTasksPane.Visibility == Visibility.Visible) { await NasTasksPane.RefreshAsync(); return; }
         if (TrashPane.Visibility == Visibility.Visible) { await TrashPane.RefreshAsync(); return; }
-        if (_directory is not null) await LoadAsync(_directory);
+        if (BrowserReady) await LoadAsync(_directory!, SnapshotFolder());
         if (!_disposed && !_connecting && _session is not null) { UpdateCollectionsContext(); await CollectionsPanel.RefreshAsync(); }
     }
-    private async void Root_Click(object sender, RoutedEventArgs e) { HideCollections(); if (_root is null) { SetConnectionView(true); return; } _history.Push(_trail.ToArray()); _trail.Clear(); _trail.Add(_root); await LoadAsync(_root); }
-    private async void Back_Click(object sender, RoutedEventArgs e) { if (!_history.TryPop(out var previous)) return; HideCollections(); _trail.Clear(); _trail.AddRange(previous); await LoadAsync(_trail[^1]); }
-    private async void Up_Click(object sender, RoutedEventArgs e) { if (_trail.Count < 2) return; HideCollections(); _history.Push(_trail.ToArray()); _trail.RemoveAt(_trail.Count - 1); await LoadAsync(_trail[^1]); }
     private void Cancel_Click(object sender, RoutedEventArgs e) => _loadCancellation?.Cancel();
     private async void FileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -1085,7 +1107,14 @@ public sealed partial class MainPage : Page, IDisposable
         e.Handled = true; CloseDetails_Click(sender, e);
     }
     private async void DetailsOpen_Click(object sender, RoutedEventArgs e) { SetDetailsVisible(false); await OpenSelectedAsync(); }
-    private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (StatusText is not null && !_changingView && ReferenceEquals(sender, ActiveFiles)) UpdateSelection(); }
+    private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StatusText is not null && !_changingView && ReferenceEquals(sender, ActiveFiles))
+        {
+            _pendingVisit = null;
+            UpdateSelection();
+        }
+    }
     private void UpdateSelection()
     {
         if (DetailsName is null) return;
@@ -1133,6 +1162,7 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void ChangeBrowserPreferences(BrowserPreferences preferences)
     {
+        _pendingVisit = null;
         ++_preferenceRevision; _browserPreferences = preferences; ApplyBrowserPresentation(); RebuildPresentation(); QueuePreferenceSave();
     }
     private void ApplyBrowserPresentation()
@@ -1305,7 +1335,7 @@ public sealed partial class MainPage : Page, IDisposable
             _browserPreferences = preferences; ApplyBrowserPresentation(); RebuildPresentation();
         }
         catch (OperationCanceledException) { }
-        catch (Exception) { if (CurrentRead()) SetNotice("视图偏好未能读取", "已使用默认视图；仍可继续浏览和调整布局。", InfoBarSeverity.Warning); }
+        catch (Exception) { if (CurrentRead()) SetNotice("视图偏好未能读取", "已保留当前视图；仍可继续浏览和调整布局。", InfoBarSeverity.Warning); }
     }
     private void QueuePreferenceSave()
     {

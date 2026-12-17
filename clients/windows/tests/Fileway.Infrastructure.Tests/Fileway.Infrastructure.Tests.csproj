@@ -17,6 +17,7 @@
     <Compile Include="..\..\src\Fileway.App\SearchResultsController.cs" Link="Search\SearchResultsController.cs" />
     <Compile Include="..\..\src\Fileway.App\NasTaskListController.cs" Link="Presentation\NasTaskListController.cs" />
     <Compile Include="..\..\src\Fileway.App\NasTaskPresentationPolicy.cs" Link="Presentation\NasTaskPresentationPolicy.cs" />
+    <Compile Include="..\..\src\Fileway.App\BrowserFolderHistory.cs" Link="Presentation\BrowserFolderHistory.cs" />
     <Compile Include="..\..\src\Fileway.App\TrashListController.cs" Link="Trash\TrashListController.cs" />
     <Compile Include="..\..\src\Fileway.App\RemoteClipboardState.cs" Link="Clipboard\RemoteClipboardState.cs" />
     <Compile Include="..\..\src\Fileway.App\FileChecksumController.cs" Link="Files\FileChecksumController.cs" />

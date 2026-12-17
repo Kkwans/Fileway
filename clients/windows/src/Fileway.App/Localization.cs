@@ -88,6 +88,7 @@ internal static class Localization
         ["更多文件操作"] = "More file actions",
         ["取消收藏"] = "Remove from favorites",
         ["返回"] = "Back",
+        ["前进"] = "Forward",
         ["上一级"] = "Up one level",
         ["刷新目录"] = "Refresh folder",
         ["目录导航"] = "Folder navigation",

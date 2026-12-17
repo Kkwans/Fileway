@@ -64,12 +64,19 @@ public sealed partial class MainPage
         owner.KeyboardAccelerators.Add(paneAccelerator);
         Add(VirtualKey.L, VirtualKeyModifiers.Control, () => BeginPathEdit());
         Add(VirtualKey.Left, VirtualKeyModifiers.Menu, () => Back_Click(this, new RoutedEventArgs()));
+        Add(VirtualKey.Right, VirtualKeyModifiers.Menu, () => Forward_Click(this, new RoutedEventArgs()));
         Add(VirtualKey.Up, VirtualKeyModifiers.Menu, () => Up_Click(this, new RoutedEventArgs()));
         Add(VirtualKey.F5, VirtualKeyModifiers.None, () => Refresh_Click(this, new RoutedEventArgs()));
         void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
         {
             var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-            accelerator.Invoked += (_, args) => { if (_session is null || _connecting || _disposed) return; args.Handled = true; action(); };
+            accelerator.Invoked += (_, args) =>
+            {
+                if (args.Handled || _session is null || _connecting || _disposed) return;
+                if (modifiers == VirtualKeyModifiers.Menu && !CanUseFolderShortcut()) return;
+                args.Handled = true;
+                action();
+            };
             owner.KeyboardAccelerators.Add(accelerator);
         }
     }
@@ -261,12 +268,13 @@ public sealed partial class MainPage
                     var metadata = await _files.GetAsync(new RemoteResourceRef(session.Account, prefix, segment, prefix), _lifetime.Token);
                     if (!Current()) return false;
                     if (!metadata.IsDirectory) throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "目标不是文件夹。"));
+                    if (metadata.Resource.Account != session.Account)
+                        throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "此目录不属于当前连接。"));
                     trail.Add(metadata.Resource);
                 }
             }
             if (!Current()) return false;
-            _history.Push(_trail.ToArray()); _trail.Clear(); _trail.AddRange(trail);
-            HideCollections(); await LoadAsync(trail[^1]); return true;
+            return await NavigateFolderAsync(trail);
         }
         catch (OperationCanceledException) { return false; }
         catch (Exception error) { if (Current()) SetNotice("无法导航到目录", ErrorMessage(error), InfoBarSeverity.Error); return false; }

@@ -289,6 +289,7 @@
    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
     <ContentControl VerticalContentAlignment="Center" VerticalAlignment="Center" x:Name="NavigationCommands" IsEnabled="False" IsTabStop="False"><StackPanel Orientation="Horizontal" Spacing="4">
      <Button x:Name="BackButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Back_Click" IsEnabled="False" AutomationProperties.Name="返回" ToolTipService.ToolTip="返回 (Alt+Left)"><ui:LucideIcon IconName="arrow-left" Width="16" Height="16"/></Button>
+     <Button x:Name="ForwardButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Forward_Click" IsEnabled="False" AutomationProperties.Name="前进" ToolTipService.ToolTip="前进 (Alt+Right)"><ui:LucideIcon IconName="arrow-left" Width="16" Height="16" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon></Button>
      <Button x:Name="UpButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Up_Click" IsEnabled="False" AutomationProperties.Name="上一级" ToolTipService.ToolTip="上一级 (Alt+Up)"><ui:LucideIcon IconName="arrow-up" Width="16" Height="16"/></Button>
      <Button x:Name="RefreshFolderButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Refresh_Click" AutomationProperties.Name="刷新目录" ToolTipService.ToolTip="刷新 (F5)"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button>
     </StackPanel></ContentControl>
