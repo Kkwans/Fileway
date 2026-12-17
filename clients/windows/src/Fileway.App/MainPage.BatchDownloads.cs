@@ -224,23 +224,13 @@ public sealed partial class MainPage
         finally { if (ReferenceEquals(_downloadDialog, dialog)) _downloadDialog = null; }
     }
 
-    private async Task<DownloadItem?> FindSubmittedDownloadAsync(IDownloadService service, DownloadContext context, TransferTaskRef task)
-    {
-        try
+    private Task<DownloadItem?> FindSubmittedDownloadAsync(IDownloadService service, DownloadContext context, TransferTaskRef task) =>
+        BatchTransferPolicy.FindSubmittedAsync<DownloadItem>(async (cursor, token) =>
         {
-            string? cursor = null;
-            while (IsCurrentDownloadContext(context))
-            {
-                var page = await service.ListAsync(context, cursor, 30, _lifetime.Token);
-                if (!IsCurrentDownloadContext(context)) break;
-                if (page.Items.FirstOrDefault(item => item.Snapshot.Task == task) is { } hit) return hit;
-                if (page.NextCursor is null || page.NextCursor == cursor) break;
-                cursor = page.NextCursor;
-            }
-        }
-        catch (Exception) { /* A failed read is not permission to replay the draft. */ }
-        return null;
-    }
+            var page = await service.ListAsync(context, cursor, BatchTransferPolicy.ReceiptPageSize, token);
+            return (page.Items, page.NextCursor);
+        }, () => IsCurrentDownloadContext(context),
+            item => item.Context == context && item.Snapshot.Task == task, _lifetime.Token);
 
     private static string? FindBatchDownloadDirectory(string[] destinations)
     {

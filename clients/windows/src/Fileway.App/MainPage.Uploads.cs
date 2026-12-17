@@ -365,23 +365,13 @@ public sealed partial class MainPage
         }
     }
 
-    private async Task<UploadItem?> FindSubmittedUploadAsync(IUploadService service, UploadContext context, Guid id)
-    {
-        try
+    private Task<UploadItem?> FindSubmittedUploadAsync(IUploadService service, UploadContext context, Guid id) =>
+        BatchTransferPolicy.FindSubmittedAsync<UploadItem>(async (cursor, token) =>
         {
-            string? cursor = null;
-            while (IsCurrentUploadContext(context))
-            {
-                var page = await service.ListAsync(context, cursor, 30, _lifetime.Token);
-                if (!IsCurrentUploadContext(context)) break;
-                if (page.Items.FirstOrDefault(item => item.Snapshot.Task == new TransferTaskRef(context.Account, id)) is { } hit) return hit;
-                if (page.NextCursor is null || page.NextCursor == cursor) break;
-                cursor = page.NextCursor;
-            }
-        }
-        catch (Exception) { /* No proof of admission. Keep the request unresolved. */ }
-        return null;
-    }
+            var page = await service.ListAsync(context, cursor, BatchTransferPolicy.ReceiptPageSize, token);
+            return (page.Items, page.NextCursor);
+        }, () => IsCurrentUploadContext(context),
+            item => item.Context == context && item.Snapshot.Task == new TransferTaskRef(context.Account, id), _lifetime.Token);
 
     private void FilesArea_DragOver(object sender, DragEventArgs args)
     {

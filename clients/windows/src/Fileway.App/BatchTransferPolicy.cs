@@ -15,6 +15,36 @@ internal static class BatchTransferPolicy
         error is FilewayException { Error.Code: ErrorCode.InvalidRequest or ErrorCode.Conflict
             or ErrorCode.CapabilityMissing or ErrorCode.Busy };
 
+    // This is a bounded check for a *new* submission, not a history import.
+    // Stop on a malformed cursor, a retired activation or a stalled store. A
+    // missing receipt never authorizes a replay of the original request.
+    internal const int ReceiptPageSize = 30;
+    internal const int MaximumReceiptPages = 100;
+
+    internal static async Task<T?> FindSubmittedAsync<T>(
+        Func<string?, CancellationToken, Task<(IReadOnlyList<T> Items, string? NextCursor)>> read,
+        Func<bool> isCurrent, Func<T, bool> matches, CancellationToken token) where T : class
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            for (int i = 0; i < MaximumReceiptPages && !budget.IsCancellationRequested && isCurrent(); i++)
+            {
+                var page = await read(cursor, budget.Token).WaitAsync(budget.Token);
+                if (budget.IsCancellationRequested || !isCurrent()) break;
+                if (page.NextCursor is { } next && (next.Length == 0 || !seen.Add(next))) break;
+                if (page.Items.FirstOrDefault(matches) is { } hit) return hit;
+                if (page.NextCursor is null) break;
+                cursor = page.NextCursor;
+            }
+        }
+        catch (Exception) { /* An unavailable receipt stays unresolved. */ }
+        return null;
+    }
+
     internal static LocalUploadPlan InspectFiles(IEnumerable<string> paths, CancellationToken token)
     {
         var plan = new LocalUploadPlan();
