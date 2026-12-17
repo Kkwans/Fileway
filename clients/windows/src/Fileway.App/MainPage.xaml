@@ -484,8 +484,13 @@
         <Button x:Name="ForgetSavedButton" Grid.Column="2" Content="忘记" Click="ForgetSaved_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="忘记连接"/>
        </Grid>
        <StackPanel Spacing="6">
-        <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="服务器地址"/>
+        <Grid ColumnSpacing="8">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+         <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="服务器地址"/>
+         <TextBlock x:Name="AddressHint" Grid.Column="1" Style="{StaticResource FwDangerTextStyle}" HorizontalAlignment="Right" TextAlignment="Right" AutomationProperties.LiveSetting="Polite"/>
+        </Grid>
         <TextBox x:Name="ServerBox" Height="36" PlaceholderText="https://你的服务器地址" TextChanged="ConnectionDraftChanged" InputScope="Url"
+                 AutomationProperties.HelpText="请填写 HTTP 或 HTTPS 服务地址，不包含账号、查询参数或片段。"
                  KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="服务器地址" AutomationProperties.AutomationId="ServerBox"/>
        </StackPanel>
        <StackPanel Spacing="6">

@@ -300,10 +300,10 @@ public sealed partial class MainPage : Page, IDisposable
     private async Task ConnectFromFormAsync()
     {
         if (_connection is null || _files is null || _connecting || _tailnetBusy) return;
+        ApplyPendingConnectionText(); // Local-server handoff can also enter here directly.
         if (!TryReadConnectionAddress(out var address))
         {
-            LoginError("请输入有效的 HTTP 或 HTTPS 服务器地址，且不要包含账号、查询参数或片段。");
-            FocusConnectionField(ServerBox);
+            ShowAddressError();
             return;
         }
         if (PasswordAuthentication && string.IsNullOrWhiteSpace(UsernameBox.Text))
@@ -494,6 +494,7 @@ public sealed partial class MainPage : Page, IDisposable
 
     private void FillSavedSelection()
     {
+        ResetConnectionTextEdits();
         _workspaceRetrySession = null;
         LoginNotice.IsOpen = false;
         if (SavedConnectionBox.SelectedItem is not ConnectionChoice choice)
@@ -537,6 +538,7 @@ public sealed partial class MainPage : Page, IDisposable
     private void NewConnection_Click(object sender, RoutedEventArgs args)
     {
         if (_connecting) return;
+        ResetConnectionTextEdits();
         _workspaceRetrySession = null;
         _refreshingSavedConnections = _applyingConnectionForm = true;
         try

@@ -1,5 +1,6 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -11,6 +12,8 @@ public sealed partial class MainPage
     private enum ConnectionAction { Connect, Restore, RetryRestore, SignIn, OpenWorkspace }
     private readonly Dictionary<Guid, ConnectionAction> _savedConnectionRecovery = [];
     private bool _applyingConnectionForm;
+    private bool _pendingTextEdit;
+    private bool _pendingAddressEdit;
     private bool _restoringConnection;
     private Guid? _workspaceRetrySession;
     private bool _composingConnectionField;
@@ -24,6 +27,14 @@ public sealed partial class MainPage
     {
         foreach (var box in new[] { ServerBox, ConnectionNameBox, UsernameBox })
         {
+            // TextChanged is asynchronous: mark only real edits here, not saved
+            // profile population. Defer visual changes until TextChanged or Enter.
+            box.TextChanging += (field, _) =>
+            {
+                if (_applyingConnectionForm || _connecting || _disposed) return;
+                _pendingTextEdit = true;
+                _pendingAddressEdit |= ReferenceEquals(field, ServerBox);
+            };
             box.TextCompositionStarted += (_, _) =>
             {
                 ++_connectionCompositionRevision;
@@ -92,7 +103,13 @@ public sealed partial class MainPage
                 _ => "连接并浏览",
             };
         bool networkReady = ConnectionNetworkReady;
-        ConnectButton.IsEnabled = !_connecting && !_tailnetBusy && _connection is not null && networkReady;
+        // Reopening an authenticated workspace uses its session, not the address draft.
+        bool needsAddress = action != ConnectionAction.OpenWorkspace && string.IsNullOrWhiteSpace(ServerBox.Text);
+        ConnectButton.IsEnabled = !_connecting && !_tailnetBusy && _connection is not null && networkReady && !needsAddress;
+        AutomationProperties.SetIsRequiredForForm(ServerBox, action != ConnectionAction.OpenWorkspace);
+        AutomationProperties.SetItemStatus(ServerBox, AddressHint.Text.Length > 0
+            ? AddressHint.Text : needsAddress ? "尚未填写" : string.Empty);
+        AutomationProperties.SetHelpText(ConnectButton, needsAddress ? "请先填写服务器地址。" : "");
         var style = Controls.SurfaceGeometry.Style(networkReady ? "FwPrimaryButtonStyle" : "FwSecondaryButtonStyle");
         if (!ReferenceEquals(ConnectButton.Style, style)) ConnectButton.Style = style;
         UpdateConnectionSecondaryActions();
@@ -107,7 +124,31 @@ public sealed partial class MainPage
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void ResetConnectionTextEdits()
+    {
+        _pendingTextEdit = _pendingAddressEdit = false;
+        AddressHint.Text = string.Empty;
+    }
+
+    private void ApplyPendingConnectionText()
+    {
+        if (!_pendingTextEdit) return;
+        _pendingTextEdit = false;
+        if (_pendingAddressEdit)
+        {
+            _pendingAddressEdit = false;
+            AddressHint.Text = string.Empty;
+        }
+        UpdateConnectionDraft();
+    }
+
     private void ConnectionDraftChanged(object sender, RoutedEventArgs args)
+    {
+        if (sender is TextBox) ApplyPendingConnectionText();
+        else UpdateConnectionDraft(sender);
+    }
+
+    private void UpdateConnectionDraft(object? sender = null)
     {
         if (_applyingConnectionForm || _connecting || _disposed || ConnectButton is null) return;
         // WinUI can deliver PasswordChanged after the operation has cleared a failed password.
@@ -144,15 +185,37 @@ public sealed partial class MainPage
 
     private Task ExecutePrimaryConnectionActionAsync()
     {
-        if (_disposed || _connecting || _composingConnectionField || !ConnectButton.IsEnabled ||
-            ConnectionPanel.Visibility != Visibility.Visible) return Task.CompletedTask;
-        return PrimaryConnectionAction() switch
+        if (_disposed || _connecting || _composingConnectionField || _tailnetBusy || !ConnectionNetworkReady ||
+            _connection is null || ConnectionPanel.Visibility != Visibility.Visible) return Task.CompletedTask;
+        // Consume the last keystroke before choosing restore vs. connect.
+        // A later TextChanged must not erase validation or workspace retry.
+        ApplyPendingConnectionText();
+        var action = PrimaryConnectionAction();
+        // Enter can still reach the form when the default action is disabled.
+        if (action != ConnectionAction.OpenWorkspace && string.IsNullOrWhiteSpace(ServerBox.Text))
+        {
+            ShowAddressError();
+            return Task.CompletedTask;
+        }
+        if (!ConnectButton.IsEnabled) return Task.CompletedTask;
+        return action switch
         {
             ConnectionAction.Restore or ConnectionAction.RetryRestore => RestoreSelectedAsync(),
             ConnectionAction.OpenWorkspace when _session is { } session => RunConnectionAsync(_ => Task.FromResult(session),
                 session.Account.ProfileId, openingOnly: true),
             _ => ConnectFromFormAsync(),
         };
+    }
+
+    private void ShowAddressError()
+    {
+        var value = ServerBox.Text.Trim();
+        AddressHint.Text = value.Length == 0 ? "请填写地址" :
+            Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+                ? "请移除账号、查询参数或片段"
+                : "请检查 HTTP 或 HTTPS 地址";
+        AutomationProperties.SetItemStatus(ServerBox, AddressHint.Text);
+        FocusConnectionField(ServerBox);
     }
 
     private async void ConnectionField_KeyDown(object sender, KeyRoutedEventArgs args)
