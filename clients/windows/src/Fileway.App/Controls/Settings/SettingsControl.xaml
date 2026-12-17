@@ -166,6 +166,7 @@
        <TextBlock Text="底色配色" Style="{StaticResource SettingsLabel}"/>
        <ui:ChoiceBox VerticalAlignment="Center" x:Name="ToneBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="底色配色"><ComboBoxItem Content="雾灰"/><ComboBoxItem Content="暖灰"/><ComboBoxItem Content="冷灰"/><ComboBoxItem Content="自定义取色"/></ui:ChoiceBox>
       </Grid>
+      <TextBlock x:Name="TintSearchHeading" Text="自定义窗口底色" Style="{StaticResource SettingsGroupTitle}" TextWrapping="Wrap" Visibility="Collapsed"/>
       <ColorPicker x:Name="Tint" HorizontalAlignment="Right" Visibility="Collapsed" Width="264" IsAlphaEnabled="False" IsHexInputVisible="True" IsMoreButtonVisible="False" IsColorSliderVisible="True" AutomationProperties.Name="自定义窗口底色"/>
       <Grid x:Name="PopupMaterialRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>

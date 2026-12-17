@@ -148,7 +148,12 @@ public sealed partial class SettingsControl : UserControl
     {
         if (TraySwitch.IsEnabled != available)
         {
+            var wasFocused = XamlRoot is { } root &&
+                ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root), TraySwitch);
             TraySwitch.IsEnabled = available;
+            UpdateSections(resetScroll: false);
+            if (wasFocused && !available && TrayRow.Visibility == Visibility.Collapsed && Visibility == Visibility.Visible)
+                FindPreference.Focus(FocusState.Keyboard);
             string hint = available ? "" : "系统托盘当前不可用，关闭窗口将退出应用。";
             AutomationProperties.SetHelpText(TraySwitch, hint);
             ToolTipService.SetToolTip(TraySwitch, available ? null : hint);
@@ -334,12 +339,28 @@ public sealed partial class SettingsControl : UserControl
 
     private void UpdateTint()
     {
+        var focused = XamlRoot is { } root ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject : null;
         ToneBox.IsEnabled = MaterialBox.SelectedIndex == 0;
-        UpdateTintVisibility();
+        if (!_loading)
+        {
+            UpdateSections(resetScroll: false);
+            RestoreHiddenFocus(focused);
+        }
     }
 
-    private void UpdateTintVisibility() =>
-        Show(Tint, ToneRow.Visibility == Visibility.Visible && ToneBox.IsEnabled && ToneBox.SelectedIndex == 3);
+    private bool HasCustomTint => ToneBox.IsEnabled && ToneBox.SelectedIndex == 3;
+
+    private void RestoreHiddenFocus(DependencyObject? focused)
+    {
+        for (var node = focused; node is not null && node != this; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node != ToneRow && node != Tint) continue;
+            if (node is UIElement { Visibility: Visibility.Collapsed } &&
+                !string.IsNullOrWhiteSpace(FindPreference.Text) && Visibility == Visibility.Visible)
+                FindPreference.Focus(FocusState.Keyboard);
+            return;
+        }
+    }
 
     private void UpdateMaterialHintVisibility() =>
         Show(MaterialHint, _popupMaterialFallback && PopupMaterialRow.Visibility == Visibility.Visible);
@@ -367,10 +388,11 @@ public sealed partial class SettingsControl : UserControl
     private SearchRow[] SearchRows() => _searchRows ??=
     [
         new(0, ThemeGallery, $"{ThemeHeading.Text} {LightChoice.Content} {DarkChoice.Content} {SystemChoice.Content}"),
-        Setting(0, MaterialRow, "窗口与材质 云母 Mica 实时模糊 任意底色"),
-        Setting(0, ToneRow, "窗口与材质 任意底色 自定义色 自定义取色 自动取色 冷灰 暖灰"),
-        Setting(0, PopupMaterialRow, "窗口与材质 菜单材质 高级毛玻璃 实时模糊 轻度模糊 柔和模糊 实色 透明"),
-        Setting(0, TrayRow, "交互 系统托盘 退出应用"),
+        Setting(0, MaterialRow, $"窗口与材质 任意底色 {ChoiceNames(MaterialBox)}"),
+        Setting(0, ToneRow, $"窗口与材质 自定义色 自动取色 {ChoiceNames(ToneBox)}"),
+        new(0, Tint, $"{TintSearchHeading.Text} 自定义取色 颜色选择器"),
+        Setting(0, PopupMaterialRow, $"窗口与材质 菜单材质 实时模糊 柔和模糊 透明 {ChoiceNames(PopupMaterialBox)}"),
+        Setting(0, TrayRow, $"交互 系统托盘 {TraySwitch.OnContent} {TraySwitch.OffContent}"),
         Setting(0, ToastRow, "交互 提示 通知"),
         Setting(0, MotionRow, "交互 动效 动画"),
         Action(1, FileOpenSettings, "文档 预览应用 外部打开"),
@@ -391,6 +413,8 @@ public sealed partial class SettingsControl : UserControl
 
     private static SearchRow Setting(int category, Grid row, string aliases) =>
         new(category, row, $"{row.Children.OfType<TextBlock>().FirstOrDefault()?.Text} {aliases}");
+
+    private static string ChoiceNames(ComboBox box) => string.Join(" ", box.Items.OfType<ComboBoxItem>().Select(item => item.Content));
 
     private static SearchRow Action(int category, Button row, string aliases, bool restricted = false) =>
         new(category, row, $"{AutomationProperties.GetName(row)} {aliases}", restricted ? row : null);
@@ -420,17 +444,24 @@ public sealed partial class SettingsControl : UserControl
             var matchesQuery = searching &&
                 (Headings[item.Category].Equals(query, StringComparison.OrdinalIgnoreCase) ||
                  words.All(word => item.Terms.Contains(word, StringComparison.CurrentCultureIgnoreCase)));
-            // The connection summary belongs to the normal section even when
-            // its action is unavailable. A search result must have an action.
+            // Permission-dependent commands stay hidden. The normal category
+            // still explains connection state and presents disabled preferences.
             var available = item.Gate is null || item.Gate.IsEnabled;
-            var visible = searching ? available && matchesQuery : available || item.Row == ConnectionCard;
+            var visible = searching
+                ? available && matchesQuery &&
+                    (item.Row != ToneRow || ToneBox.IsEnabled) &&
+                    (item.Row != TrayRow || TraySwitch.IsEnabled) &&
+                    (item.Row != Tint || HasCustomTint)
+                : (available || item.Row == ConnectionCard) && (item.Row != Tint || HasCustomTint);
             Show(item.Row, visible);
             matches[item.Category] |= visible;
         }
 
+        Show(TintSearchHeading, searching && Tint.Visibility == Visibility.Visible);
+        Tint.HorizontalAlignment = searching ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        Tint.Width = searching && double.IsFinite(SettingsPage.Width) ? Math.Clamp(SettingsPage.Width - 16, 1, 360) : 264;
         Show(OpenConnection, OpenConnection.IsEnabled);
         Show(GalleryHint, !searching && !Gallery.IsEnabled);
-        UpdateTintVisibility();
         UpdateMaterialHintVisibility();
         Show(ThemeHeading, ThemeGallery.Visibility == Visibility.Visible);
         foreach (var decoration in new FrameworkElement[]
@@ -464,6 +495,7 @@ public sealed partial class SettingsControl : UserControl
         SettingsCanvas.Padding = new Thickness(gutter, 14, gutter, 16);
         var lane = Math.Min(860, Math.Max(1, width - rail - 2 * gutter));
         SettingsPage.Width = lane;
+        if (TintSearchHeading.Visibility == Visibility.Visible) Tint.Width = Math.Min(360, Math.Max(1, lane - 16));
         var stacked = lane < 620 || textScale > 1.3;
         if (_stackedRows == stacked) return;
         _stackedRows = stacked;
