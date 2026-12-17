@@ -85,9 +85,11 @@ class NativeSubtitleTest {
         val nodes = freshAccessibilityBounds(instrumentation, Rect(0, 0, device.displayWidth, device.displayHeight)) ?: return null
         // Throughput is always present, even after the transport HUD hides.
         // A tree without it cannot establish the current player's HUD mask.
-        if (nodes.none { it.visible && it.description == "实际网络下载速度" }) return null
-        val hudLabels = setOf("实际网络下载速度", "锁定触控", "解除触控锁定")
-        val hudBounds = nodes.filter { it.visible && it.description != null && it.description in hudLabels }.map { it.bounds }
+        fun isThroughput(node: FreshAccessibilityNodeBounds) =
+            node.visible && node.description?.startsWith("实际网络读取速度 ") == true
+        if (nodes.none(::isThroughput)) return null
+        val hudBounds = nodes.filter { isThroughput(it) ||
+            it.visible && (it.description == "锁定触控" || it.description == "解除触控锁定") }.map { it.bounds }
         val captured = instrumentation.uiAutomation.takeScreenshot() ?: return null
         val screenshot = if (captured.config == Bitmap.Config.HARDWARE) {
             try { captured.copy(Bitmap.Config.ARGB_8888, false) ?: return null }
@@ -146,6 +148,13 @@ class NativeSubtitleTest {
     }
 
     /** Every gate owns its fixture/session, so ASS failure cannot hide PGS results. */
+    // The fixture's first cue starts at 500 ms. Freeze a frame reached by
+    // playback so a slow accessibility or compositor read cannot sample EOF.
+    private suspend fun holdCue(model: ClientModel, atMs: Long = 900) {
+        withTimeout(5000) { pauseAtLivePosition(model, atMs) }
+        assertTrue("Capture must stay in the authored interval", model.player.state.value.positionMs in atMs..(atMs + 750))
+    }
+
     private suspend fun withFixture(label: String, asset: String = "subtitle-fixture.mkv",
                                     verify: suspend (ClientModel) -> Unit) {
         val media = instrumentation.context.assets.open("media/$asset").use { it.readBytes() }
@@ -218,12 +227,14 @@ class NativeSubtitleTest {
         withFixture("fade", "ass-animation-fixture.mkv") { model ->
             select(model, "NFB ASS Attachment")
             checking = "ASS opaque region before fade"
+            holdCue(model, 2100)
             rendered(checking) { frame -> fadeRoi.count { index ->
                 val pixel = frame[index]
                 Color.alpha(pixel) > 200 && Color.red(pixel) > 220 && Color.green(pixel) > 220 && Color.blue(pixel) > 220
             } > 300 }
             assertTrue("Opaque baseline must precede fade-out", model.player.state.value.positionMs < 9000)
             capture("fade-opaque")
+            onMain { model.player.toggle() }
             withTimeout(10_000) { model.player.state.first { it.positionMs >= 9900 } }
             checking = "ASS independent visible fade-out"
             holdLiveFadeForCapture(model)
@@ -235,6 +246,7 @@ class NativeSubtitleTest {
     @Test fun actualTextRendersAtCueStartThroughNativeLease(): Unit = runBlocking {
         withFixture("text") { model ->
             select(model, "NFB Text")
+            holdCue(model)
             textPixels()
             capture("text")
         }
@@ -243,8 +255,8 @@ class NativeSubtitleTest {
     @Test fun subtitleDelayUpdatesPausedPixelsWithoutSeekingOrResuming(): Unit = runBlocking {
         withFixture("delay") { model ->
             select(model, "NFB Text")
+            holdCue(model)
             textPixels()
-            onMain { model.player.pause() }
             withTimeout(5000) { model.player.state.first { !it.playing } }
             val paused = model.player.state.value.positionMs
             val generation = model.player.state.value.mediaGeneration
@@ -303,8 +315,8 @@ class NativeSubtitleTest {
             try {
                 withContext(Dispatchers.Main) { model.playbackPreferences.saveTextSubtitleAppearance(TextSubtitleAppearance()) }
                 select(model, "NFB Text")
+                holdCue(model)
                 textPixels()
-                onMain { model.player.pause() }
                 fun white(frame: IntArray) = frame.indices.filter { index ->
                     val p = frame[index]
                     Color.alpha(p) > 100 && Color.red(p) > 200 && Color.green(p) > 200 && Color.blue(p) > 200
@@ -331,6 +343,7 @@ class NativeSubtitleTest {
     @Test fun actualAssAttachedFontAndDrawingRenderThroughNativeLease(): Unit = runBlocking {
         withFixture("ass") { model ->
             select(model, "NFB ASS Attachment")
+            holdCue(model)
             val ass = rendered(checking) { count(it, listOf(255, 0, 0)) > 30 && count(it, listOf(0, 0, 255)) > 150 }
             var runs = 0; var active = false
             for (x in 0 until 140) {
@@ -377,6 +390,7 @@ class NativeSubtitleTest {
         withFixture("seek") { model ->
             checking = "text before mid-cue seek"
             select(model, "NFB Text")
+            holdCue(model)
             textPixels()
             checking = "text mid-cue seek"
             onMain { model.player.seek(3000) }

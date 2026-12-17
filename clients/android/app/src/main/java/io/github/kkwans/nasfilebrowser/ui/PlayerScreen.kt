@@ -177,10 +177,18 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val levelLayout by model.playbackPreferences.levelLayout.collectAsStateWithLifecycle()
     val hdrSettings by model.playbackPreferences.hdrDisplaySettings.collectAsStateWithLifecycle()
     var savingHdrBrightnessLock by remember { mutableStateOf(false) }
-    // A save acknowledgement must not replace edits made while the write was in flight.
-    var subtitlePreview by remember(file.mediaKey) { mutableStateOf(savedSubtitleAppearance) }
+    // Follow the saved style until the viewer edits this video. A late
+    // acknowledgement can only retire its own draft, never a newer edit.
+    var subtitleDraft by remember(file.mediaKey) { mutableStateOf<TextSubtitleAppearance?>(null) }
+    val subtitlePreview = subtitleDraft ?: savedSubtitleAppearance
     var savingSubtitle by remember { mutableStateOf(false) }
-    LaunchedEffect(subtitlePreview) { model.player.textSubtitleAppearance(subtitlePreview) }
+    fun previewSubtitle(value: TextSubtitleAppearance) {
+        subtitleDraft = value.takeUnless { !savingSubtitle && it == savedSubtitleAppearance }
+    }
+    LaunchedEffect(file.mediaKey, savedSubtitleAppearance) {
+        if (subtitleDraft == savedSubtitleAppearance) subtitleDraft = null
+    }
+    LaunchedEffect(file.mediaKey, subtitlePreview) { model.player.textSubtitleAppearance(subtitlePreview) }
     val liveHoldRate by rememberUpdatedState(holdRate)
     var holding by remember(file) { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
@@ -1935,7 +1943,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 else { model.player.subtitleDelay(delay); subtitleOffsetError = null }
                             },
                             appearance = subtitlePreview,
-                            onAppearance = { subtitlePreview = it },
+                            onAppearance = ::previewSubtitle,
                             onChooseFont = { sheet = PlayerSheet.SUBTITLE_FONT; touch() },
                             canSave = subtitlePreview != savedSubtitleAppearance,
                             saving = savingSubtitle,
@@ -1956,7 +1964,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         )
                         PlayerSheet.SUBTITLE_FONT -> PlayerSubtitleFontPicker(subtitlePreview,
                             defaultFontKey = savedSubtitleAppearance.fontKey, saving = savingSubtitle,
-                            onChoose = { subtitlePreview = it; touch() },
+                            onChoose = { previewSubtitle(it); touch() },
                             onUseOnce = { sheet = PlayerSheet.SUBTITLE_ADJUST; touch() },
                             onSetDefault = {
                                 if (!savingSubtitle) {
