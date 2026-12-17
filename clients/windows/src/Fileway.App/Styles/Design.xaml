@@ -205,6 +205,8 @@
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 
+  <x:Double x:Key="FwDisabledCommandOpacity">0.35</x:Double>
+
   <ctl:FwBoolToVisibilityConverter x:Key="FwBoolToVisibilityConverter" />
 
   <!-- ===== Typography ===== -->
@@ -462,7 +464,7 @@
                 <VisualState x:Name="Disabled">
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="Opacity"
-                                     To="0.35" Duration="0:0:0.12" />
+                                     To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12" />
                   </Storyboard>
                 </VisualState>
               </VisualStateGroup>
@@ -538,7 +540,7 @@
                 <VisualState x:Name="Disabled">
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="Opacity"
-                                     To="0.35" Duration="0:0:0.12" />
+                                     To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12" />
                   </Storyboard>
                 </VisualState>
               </VisualStateGroup>
@@ -960,7 +962,7 @@
                 <VisualState x:Name="Disabled">
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="Opacity"
-                                     To="0.35" Duration="0:0:0.12" />
+                                     To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12" />
                   </Storyboard>
                 </VisualState>
               </VisualStateGroup>

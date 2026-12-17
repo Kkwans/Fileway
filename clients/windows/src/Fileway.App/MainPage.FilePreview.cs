@@ -59,7 +59,8 @@ public sealed partial class MainPage
             (IsWithinPreviewControl(focus, WorkspacePreviewPanel) || !fits && IsWithinPreviewControl(focus, WorkspacePreviewToggle)))
             RestoreWorkspaceFileFocus();
         // Narrow windows keep the original toolbar and full file list.
-        WorkspacePreviewToggle.Visibility = BrowserBody.ActualWidth >= 860 ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceViewDivider.Visibility = WorkspacePreviewToggle.Visibility =
+            BrowserBody.ActualWidth >= 860 ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewToggle.IsChecked = visible;
         WorkspacePreviewToggle.IsEnabled = ready && fits;
         var title = BrowserText("文件预览");

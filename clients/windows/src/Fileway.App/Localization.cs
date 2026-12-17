@@ -224,6 +224,7 @@ internal static class Localization
         ["缩略图暂不可用，可重试。"] = "Thumbnail unavailable. You can retry.",
         ["当前连接无法读取缩略图。"] = "Thumbnails aren’t available for this connection.",
         ["仅显示文件信息。"] = "Showing file information only.",
+        ["文件空间"] = "File space",
         // 侧栏与行内类型
         ["我的文件"] = "My files",
         ["我的文件根目录"] = "My files root",

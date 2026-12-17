@@ -140,7 +140,8 @@ public sealed partial class MainPage
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
         CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionLabel.Visibility = SidebarCollections.Visibility = labelVisibility;
+        ConnectionLabel.Visibility = SidebarCollections.Visibility = BrowserRailLabel.Visibility = labelVisibility;
+        BrowserRailLabel.Text = BrowserText("文件空间");
         foreach (var (button, label, _) in SidebarCommands())
         {
             var tip = button == CinemaButton ? BrowserText("在独立窗口打开影视中心") : label.Text;
@@ -207,6 +208,11 @@ public sealed partial class MainPage
         EditPathButton.IsEnabled = _directory is not null && !_connecting;
         if (_directory is null) EndPathEdit();
     }
+    private void PathLocationHost_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (PathBreadcrumb is not null) PathBreadcrumb.MaxWidth = Math.Max(1, args.NewSize.Width - 46);
+    }
+
     private void EditPath_Click(object sender, RoutedEventArgs args) => BeginPathEdit();
     private void PathLocationHost_Tapped(object sender, TappedRoutedEventArgs args)
     {
