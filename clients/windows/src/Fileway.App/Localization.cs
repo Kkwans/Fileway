@@ -225,6 +225,15 @@ internal static class Localization
         ["当前连接无法读取缩略图。"] = "Thumbnails aren’t available for this connection.",
         ["仅显示文件信息。"] = "Showing file information only.",
         ["文件空间"] = "File space",
+        // 独立图片查看器
+        ["上一张"] = "Previous image",
+        ["下一张"] = "Next image",
+        ["全屏 (F11)"] = "Fullscreen (F11)",
+        ["退出全屏 (F11)"] = "Exit fullscreen (F11)",
+        ["全屏切换失败，请重试。"] = "Couldn't switch fullscreen mode. Try again.",
+        ["图片列表"] = "Image list",
+        ["缩略图大小"] = "Thumbnail size",
+        ["重试"] = "Retry",
         // 侧栏与行内类型
         ["我的文件"] = "My files",
         ["我的文件根目录"] = "My files root",

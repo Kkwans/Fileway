@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using Fileway.App.Branding;
 using Fileway.Core.Contracts;
 
 namespace Fileway.App.Controls;
@@ -22,8 +21,8 @@ internal sealed class ViewerChrome : Grid, IDisposable
         Visibility = Visibility.Collapsed,
     };
     private readonly Border _actionDivider = ToolbarDivider(new Thickness(4, 0, 4, 0));
-    private readonly Button _previous = NavigationButton("上一张", false);
-    private readonly Button _next = NavigationButton("下一张", true);
+    private readonly Button _previous = NavigationButton(false);
+    private readonly Button _next = NavigationButton(true);
     private readonly LucideIcon _fullscreenIcon = new() { Width = 18, Height = 18 };
     private readonly Button _fullscreen = new()
     {
@@ -55,6 +54,8 @@ internal sealed class ViewerChrome : Grid, IDisposable
     private bool? _playlistPreference;
     private bool _updatingPlaylistToggle;
     private bool _isFullscreen;
+    private bool _languageSubscribed;
+    private bool _disposed;
     private readonly InfoBar _fullscreenNotice = new()
     {
         Severity = InfoBarSeverity.Warning, HorizontalAlignment = HorizontalAlignment.Center,
@@ -67,6 +68,10 @@ internal sealed class ViewerChrome : Grid, IDisposable
         TextWrapping = TextWrapping.Wrap,
     };
     private readonly StackPanel _loading;
+    private readonly Button _retry = new()
+    {
+        Style = SurfaceGeometry.Style("FwSecondaryButtonStyle"), HorizontalAlignment = HorizontalAlignment.Center,
+    };
     private readonly Border _error;
     private readonly TextBlock _errorTitle = new()
     {
@@ -122,12 +127,8 @@ internal sealed class ViewerChrome : Grid, IDisposable
         Canvas.SetZIndex(_loading, 1);
         _content.Children.Add(_loading);
 
-        var retry = new Button
-        {
-            Content = "重试", Style = SurfaceGeometry.Style("FwSecondaryButtonStyle"),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        retry.Click += (_, _) => RetryRequested?.Invoke(this, EventArgs.Empty);
+        AutomationProperties.SetAutomationId(_retry, "ImageRetry");
+        _retry.Click += (_, _) => RetryRequested?.Invoke(this, EventArgs.Empty);
         var errorBody = new StackPanel { Spacing = 10 };
         errorBody.Children.Add(new LucideIcon
         {
@@ -136,7 +137,7 @@ internal sealed class ViewerChrome : Grid, IDisposable
         });
         errorBody.Children.Add(_errorTitle);
         errorBody.Children.Add(_errorMessage);
-        errorBody.Children.Add(retry);
+        errorBody.Children.Add(_retry);
         _error = new Border
         {
             Style = SurfaceGeometry.Style("FwErrorCardStyle"), MaxWidth = 420, Margin = new Thickness(12),
@@ -146,7 +147,59 @@ internal sealed class ViewerChrome : Grid, IDisposable
         SurfaceStyles.SetUsePopupMaterial(_error, true);
         Canvas.SetZIndex(_error, 1);
         _content.Children.Add(_error);
+        RefreshLabels();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
+
+    private void OnLoaded(object sender, RoutedEventArgs args)
+    {
+        if (_disposed) return;
+        if (!_languageSubscribed)
+        {
+            Localization.CultureChanged += RefreshLabels;
+            _languageSubscribed = true;
+        }
+        RefreshLabels();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs args) => UnsubscribeLanguage();
+
+    private void UnsubscribeLanguage()
+    {
+        if (!_languageSubscribed) return;
+        Localization.CultureChanged -= RefreshLabels;
+        _languageSubscribed = false;
+    }
+
+    private void RefreshLabels()
+    {
+        var english = Localization.IsEnglish;
+        Label(_previous, Localization.T("上一张", english));
+        Label(_next, Localization.T("下一张", english));
+        Label(_fullscreen, FullscreenLabel(english));
+        _fullscreenNotice.Title = Localization.T("全屏切换失败，请重试。", english);
+        var playlistLabel = Localization.T("图片列表", english);
+        Label(_playlistToggle, playlistLabel);
+        _playlist.SetAccessibleName(playlistLabel);
+        var sizeLabel = Localization.T("缩略图大小", english);
+        Label(_playlistSize, sizeLabel);
+        if (_playlistSizeFlyout?.Content is Slider slider)
+        {
+            slider.Header = sizeLabel;
+            AutomationProperties.SetName(slider, sizeLabel);
+        }
+        _retry.Content = Localization.T("重试", english);
+    }
+
+    private static void Label(FrameworkElement element, string text)
+    {
+        AutomationProperties.SetName(element, text);
+        ToolTipService.SetToolTip(element, text);
+    }
+
+    private string FullscreenLabel(bool english) =>
+        Localization.T(_isFullscreen ? "退出全屏 (F11)" : "全屏 (F11)", english);
 
     internal void SetImageReady(bool ready)
     {
@@ -194,17 +247,13 @@ internal sealed class ViewerChrome : Grid, IDisposable
     {
         _isFullscreen = fullscreen;
         _fullscreenIcon.IconName = fullscreen ? "minimize" : "maximize";
-        var label = AppBranding.IsChinese
-            ? fullscreen ? "退出全屏 (F11)" : "全屏 (F11)"
-            : fullscreen ? "Exit fullscreen (F11)" : "Fullscreen (F11)";
-        AutomationProperties.SetName(_fullscreen, label);
-        ToolTipService.SetToolTip(_fullscreen, label);
+        Label(_fullscreen, FullscreenLabel(Localization.IsEnglish));
         UpdatePlaylistLayout();
     }
 
     internal void ShowFullscreenFailure()
     {
-        _fullscreenNotice.Title = AppBranding.IsChinese ? "全屏切换失败，请重试。" : "Couldn't switch fullscreen mode. Try again.";
+        _fullscreenNotice.Title = Localization.T("全屏切换失败，请重试。");
         FloatingNotice.Show(_fullscreenNotice, _fullscreenNotice.Title, repeat: true, compact: true);
     }
 
@@ -212,6 +261,11 @@ internal sealed class ViewerChrome : Grid, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
+        UnsubscribeLanguage();
         SaveThumbnailHeight();
         FloatingNotice.Detach(_fullscreenNotice);
         _playlist.Dispose();
@@ -249,10 +303,7 @@ internal sealed class ViewerChrome : Grid, IDisposable
         _fullscreen.Click += (_, _) => FullscreenRequested?.Invoke(this, EventArgs.Empty);
         AutomationProperties.SetAutomationId(_fullscreen, "ImageFullscreenButton");
         AutomationProperties.SetAutomationId(_zoomActions, "ImageZoomBar");
-        var playlistLabel = AppBranding.IsChinese ? "图片列表" : "Image list";
         _playlistToggle.Content = new LucideIcon { IconName = "image", Width = 17, Height = 17 };
-        AutomationProperties.SetName(_playlistToggle, playlistLabel);
-        ToolTipService.SetToolTip(_playlistToggle, playlistLabel);
         AutomationProperties.SetAutomationId(_playlistToggle, "ImagePlaylistToggle");
         _playlistToggle.Checked += (_, _) => OnPlaylistToggleChanged();
         _playlistToggle.Unchecked += (_, _) => OnPlaylistToggleChanged();
@@ -284,19 +335,15 @@ internal sealed class ViewerChrome : Grid, IDisposable
 
     private void ConfigurePlaylistSizing()
     {
-        var label = AppBranding.IsChinese ? "缩略图大小" : "Thumbnail size";
         var slider = new Slider
         {
-            Header = label, Width = 218, StepFrequency = 2, IsThumbToolTipEnabled = false,
+            Width = 218, StepFrequency = 2, IsThumbToolTipEnabled = false,
             Minimum = PresentationPreferences.MinimumImageThumbnailHeight,
             Maximum = PresentationPreferences.MaximumImageThumbnailHeight,
             Value = _preferredThumbnailHeight,
         };
         AutomationProperties.SetAutomationId(_playlistSize, "ImagePlaylistSizeButton");
-        AutomationProperties.SetName(_playlistSize, label);
         AutomationProperties.SetAutomationId(slider, "ImagePlaylistSizeSlider");
-        AutomationProperties.SetName(slider, label);
-        ToolTipService.SetToolTip(_playlistSize, label);
         var flyout = new Flyout { Content = slider, Placement = FlyoutPlacementMode.Bottom };
         flyout.Opening += (_, _) =>
         {
@@ -344,7 +391,7 @@ internal sealed class ViewerChrome : Grid, IDisposable
         Margin = margin, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
     };
 
-    private static Button NavigationButton(string label, bool next)
+    private static Button NavigationButton(bool next)
     {
         var glyph = new LucideIcon { IconName = "arrow-left", Width = 17, Height = 17 };
         if (next) glyph.RenderTransform = new RotateTransform { Angle = 180, CenterX = 8.5, CenterY = 8.5 };
@@ -356,8 +403,6 @@ internal sealed class ViewerChrome : Grid, IDisposable
             VerticalAlignment = VerticalAlignment.Center, Content = glyph, Visibility = Visibility.Collapsed,
         };
         SurfaceStyles.SetUsePopupMaterial(button, true);
-        ToolTipService.SetToolTip(button, label);
-        AutomationProperties.SetName(button, label);
         button.Click += (_, _) => { if (button.Tag is Action action) action(); };
         return button;
     }

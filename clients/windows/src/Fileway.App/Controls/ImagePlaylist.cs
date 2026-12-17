@@ -1,4 +1,3 @@
-using Fileway.App.Branding;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -91,7 +90,6 @@ internal sealed class ImagePlaylist : UserControl, IDisposable
             </ListView>
             """);
         AutomationProperties.SetAutomationId(_list, "ImagePlaylist");
-        AutomationProperties.SetName(_list, AppBranding.IsChinese ? "图片列表" : "Image playlist");
         _list.ContainerContentChanging += OnContainerContentChanging;
         _list.SelectionChanged += OnSelectionChanged;
         _list.Loaded += OnLoaded;
@@ -101,6 +99,8 @@ internal sealed class ImagePlaylist : UserControl, IDisposable
         UpdateListSize();
         _visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, OnVisibilityChanged);
     }
+
+    internal void SetAccessibleName(string name) => AutomationProperties.SetName(_list, name);
 
     internal void SetThumbnailHeight(int height)
     {
