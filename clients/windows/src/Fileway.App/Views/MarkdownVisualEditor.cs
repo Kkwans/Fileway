@@ -32,6 +32,14 @@ internal sealed class MarkdownVisualEditor : IDisposable
     internal event Action<int, int, int>? FindResult;
     internal event Action? SaveRequested;
     internal event Action<Uri>? LinkRequested;
+    internal event Action? OutlineChanged;
+    internal const int MaximumOutlineHeadings = 256;
+    private const int MaximumOutlineTitle = 256;
+    internal readonly record struct Heading(int Level, string Title);
+    internal IReadOnlyList<Heading> Headings { get; private set; } = [];
+    internal bool OutlineTruncated { get; private set; }
+    internal int OutlineDocument => _documentId;
+    private int _outlineDocument;
 
     internal MarkdownVisualEditor()
     {
@@ -46,6 +54,9 @@ internal sealed class MarkdownVisualEditor : IDisposable
         if (!await _connected.Task.WaitAsync(TimeSpan.FromSeconds(18), token) || _disposed) return false;
         ClearFind();
         IsReady = false;
+        Headings = [];
+        OutlineTruncated = false;
+        OutlineChanged?.Invoke();
         _loaded?.TrySetResult(false);
         var load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _loaded = load;
@@ -56,6 +67,36 @@ internal sealed class MarkdownVisualEditor : IDisposable
 
     private void RefreshAccessibilityName() => AutomationProperties.SetName(View,
         Localization.IsEnglish ? "Markdown reading and editing" : "Markdown 阅读与编辑");
+
+    internal bool JumpToHeading(int index, int document)
+    {
+        if (_disposed || !IsReady || document != _documentId || document != _outlineDocument ||
+            index < 0 || index >= Headings.Count) return false;
+        Send(new { kind = "outlineJump", id = document, index });
+        return true;
+    }
+
+    private void ReadOutline(JsonElement message)
+    {
+        if (_outlineDocument == _documentId || !message.TryGetProperty("items", out var items) ||
+            items.ValueKind != JsonValueKind.Array || items.GetArrayLength() > MaximumOutlineHeadings ||
+            !message.TryGetProperty("truncated", out var truncated) ||
+            truncated.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return;
+        var headings = new List<Heading>(items.GetArrayLength());
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.TryGetProperty("level", out var level) || level.ValueKind != JsonValueKind.Number ||
+                !level.TryGetInt32(out var depth) || depth is < 1 or > 6 ||
+                !item.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String ||
+                title.GetString() is not { Length: <= MaximumOutlineTitle } label) return;
+            headings.Add(new(depth, label));
+        }
+        Headings = headings;
+        OutlineTruncated = truncated.GetBoolean();
+        _outlineDocument = _documentId;
+        OutlineChanged?.Invoke();
+    }
 
     internal async Task<string> SnapshotAsync(CancellationToken token)
     {
@@ -179,6 +220,9 @@ internal sealed class MarkdownVisualEditor : IDisposable
                 case "loaded":
                     IsReady = true;
                     _loaded?.TrySetResult(true);
+                    break;
+                case "outline" when IsReady:
+                    ReadOutline(message);
                     break;
                 case "unsupported":
                 case "failed":

@@ -250,10 +250,13 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             Child = _text,
         };
         _editor.Children.Add(_textFrame);
+        if (_isMarkdown) BuildMarkdownOutline();
         var renderColumn = new Grid { MaxWidth = 780, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(48, 36, 48, 64) };
         _renderScroll.Content = renderColumn;
         renderColumn.Children.Add(_renderHost);
+        if (_isMarkdown) Grid.SetColumnSpan(_renderScroll, 2);
         _editor.Children.Add(_renderScroll);
+        if (_isMarkdown) Grid.SetColumnSpan(_tableScroll, 2);
         _editor.Children.Add(_tableScroll);
         var emptyPanel = new StackPanel { Spacing = 14, MaxWidth = 420, Margin = new Thickness(12), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         emptyPanel.Children.Add(new Border
@@ -269,10 +272,13 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             Style = (Style)Application.Current.Resources["FwCaptionTextStyle"],
         });
         _emptyState = new Border { Child = emptyPanel, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        if (_isMarkdown) Grid.SetColumnSpan(_emptyState, 2);
         _editor.Children.Add(_emptyState);
+        if (_isMarkdown) Grid.SetColumnSpan(_loading, 2);
         _editor.Children.Add(_loading);
         FloatingNotice.Attach(_toast, automatic: false);
         Canvas.SetZIndex(_toast, 5);
+        if (_isMarkdown) Grid.SetColumnSpan(_toast, 2);
         _editor.Children.Add(_toast);
         Grid.SetRow(_editor, 2);
         _root.Children.Add(_editor);
@@ -298,6 +304,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         Closed += (_, _) =>
         {
             _closed = true;
+            _outlineFlyout?.Hide();
             CloseFind();
             CancelFind();
             FloatingNotice.Detach(_toast);
@@ -354,6 +361,12 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
+        if (args.Key == VirtualKey.Escape && _outlineFlyout is { IsOpen: true } outline)
+        {
+            outline.Hide();
+            args.Handled = true;
+            return;
+        }
         if (HandleFindKeys(args)) return;
         // While editing, caret and clipboard keys belong to the text box itself.
         if (_editing) return;
@@ -476,6 +489,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         if (!_closed)
         {
             _closed = true;
+            _outlineFlyout?.Hide();
             CloseFind();
             CancelFind();
             _codePreview?.Dispose();
@@ -511,6 +525,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _mode.Style = (Style)resources["FwCaptionTextStyle"];
         _summary.Style = (Style)resources["FwCaptionTextStyle"];
         _titleBar.RequestedTheme = theme;
+        RefreshOutlineTheme();
         RefreshFindColors();
     }
 
@@ -684,6 +699,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _discardButton.IsEnabled = ready;
         if (!_loaded) return;
         UpdateFindSurface();
+        RefreshOutlineLayout();
 
         var view = _isMarkdown ? MarkdownStatusText(rendered) : table ? "表格视图" : _isTable ? "纯文本视图" : _sourceLabel;
         if (_editing && !_isMarkdown) view = _dirty ? "编辑中 · 未保存" : "编辑中";
@@ -1103,7 +1119,12 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     {
         var editor = new MarkdownVisualEditor();
         _markdownEditor = editor;
+        Grid.SetColumn(editor.View, 1);
         _editor.Children.Insert(1, editor.View);
+        editor.OutlineChanged += () =>
+        {
+            if (!_closed && ReferenceEquals(_markdownEditor, editor)) RefreshOutlineEntries(editor);
+        };
         editor.SetTheme(_windowRoot.ActualTheme == ElementTheme.Dark);
         _windowRoot.ActualThemeChanged += (_, _) => _markdownEditor?.SetTheme(_windowRoot.ActualTheme == ElementTheme.Dark);
         editor.DraftChanged += draft =>

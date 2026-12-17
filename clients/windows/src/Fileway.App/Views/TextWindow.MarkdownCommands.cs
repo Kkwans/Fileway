@@ -12,6 +12,7 @@ public sealed partial class TextWindow
 
     private Grid BuildMarkdownToolbar(StackPanel left)
     {
+        left.Children.Add(CreateOutlineButton());
         left.Children.Add(_renderButton);
         left.Children.Add(new Border
         {

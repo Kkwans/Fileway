@@ -99,6 +99,21 @@ function attachCodeControlLabels(view, labels) {
   };
 }
 
+const maximumOutlineHeadings = 256;
+const maximumOutlineTitle = 256;
+
+function prepareOutline(element) {
+  const headings = [];
+  let truncated = false;
+  for (const node of element.children) {
+    if (!/^H[1-6]$/.test(node.tagName)) continue;
+    if (headings.length === maximumOutlineHeadings) { truncated = true; break; }
+    const clipped = node.textContent.trim().slice(0, maximumOutlineTitle).replace(/[\ud800-\udbff]$/, "");
+    headings.push({ node, level: Number(node.tagName[1]), title: clipped });
+  }
+  return { headings, truncated };
+}
+
 function fingerprint(tree) {
   return JSON.stringify(tree, (key, value) => {
     if (key === "position") return undefined;
@@ -186,10 +201,14 @@ async function openDocument(message) {
     element.setAttribute("role", "textbox");
     element.setAttribute("aria-label", labels.editorName);
     documentState.removeCodeControlLabels = attachCodeControlLabels(view, labels);
+    documentState.outline = prepareOutline(element);
     element.setAttribute("aria-multiline", "true");
     element.setAttribute("aria-readonly", "true");
   });
   channel.postMessage({ kind: "loaded", id: message.id });
+  const { headings, truncated } = documentState.outline;
+  channel.postMessage({ kind: "outline", id: message.id, truncated,
+    items: headings.map(({ level, title }) => ({ level, title })) });
 }
 
 async function receive(message) {
@@ -202,6 +221,12 @@ async function receive(message) {
     return;
   }
   if (!current || message.id !== current.id) return;
+  if (message.kind === "outlineJump") {
+    if (!current.editor.readonly || !Number.isInteger(message.index)) return;
+    const entry = current.outline.headings[message.index];
+    if (entry?.node.isConnected) entry.node.scrollIntoView({ block: "start", behavior: "instant" });
+    return;
+  }
   if (message.kind === "editable") {
     current.editor.setReadonly(!message.value);
     current.editor.editor.action((ctx) => ctx.get(editorViewCtx).dom.setAttribute("aria-readonly", String(!message.value)));
