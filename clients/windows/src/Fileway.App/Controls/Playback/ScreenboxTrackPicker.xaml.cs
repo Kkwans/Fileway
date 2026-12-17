@@ -21,12 +21,21 @@ public sealed partial class ScreenboxTrackPicker : UserControl
     internal event EventHandler? TrackLayoutChanged;
 
     public ScreenboxTrackPicker(MediaTrackKind kind, IReadOnlyList<MediaTrack> tracks, Action<long?> select, Action addSubtitle)
+        : this(kind, tracks, select, addSubtitle, null) { }
+
+    internal ScreenboxTrackPicker(MediaTrackKind kind, IReadOnlyList<MediaTrack> tracks, Action<long?> select,
+        Action addSubtitle, Action? remoteSubtitle)
     {
         _kind = kind; _select = select; _addSubtitle = addSubtitle;
         InitializeComponent();
         Loaded += (_, _) => QueueRevealConfirmedTrack();
         Heading.Text = kind == MediaTrackKind.Audio ? "音轨" : "字幕";
         SubtitleActions.Visibility = kind == MediaTrackKind.Subtitle ? Visibility.Visible : Visibility.Collapsed;
+        if (remoteSubtitle is not null && kind == MediaTrackKind.Subtitle)
+        {
+            RemoteSubtitleButton.Visibility = Visibility.Visible;
+            RemoteSubtitleButton.Click += (_, _) => remoteSubtitle();
+        }
         ApplyTracks(tracks);
     }
 
@@ -73,7 +82,8 @@ public sealed partial class ScreenboxTrackPicker : UserControl
         foreach (var track in filtered)
         {
             var name = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : track.Language ?? $"轨道 {track.Id}";
-            var metadata = string.Join(" · ", new[] { track.Language, track.Codec, track.External ? "外挂" : null }.Where(value => !string.IsNullOrWhiteSpace(value)));
+            var metadata = string.Join(" · ", new[] { track.Language, track.Codec, track.External ? "外挂" : null }
+                .Where(value => !string.IsNullOrWhiteSpace(value) && !string.Equals(value, name, StringComparison.OrdinalIgnoreCase)));
             var item = MakeItem(name, metadata, track.Id);
             Tracks.Items.Add(item);
             if (track.Selected) _confirmed = item;

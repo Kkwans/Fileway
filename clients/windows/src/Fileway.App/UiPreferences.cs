@@ -6,6 +6,14 @@ namespace Fileway.App;
 internal readonly record struct WindowBounds(int X, int Y, int Width, int Height);
 
 internal readonly record struct WindowState(WindowBounds? Bounds, bool Maximized);
+internal sealed record CinemaPreferences(WindowBounds? Bounds = null, bool Maximized = false, bool Green = false,
+    bool Rotate = true, bool Numbers = false, int PosterWidth = 184, string[]? HomeOrder = null,
+    string[]? HiddenRows = null, bool ShowRatings = true);
+
+internal sealed record OfflineCopy(string Work, string Title, string? Season, string Path, long Bytes, long Modified)
+{
+    public override string ToString() => "OfflineCopy (private destination)";
+}
 
 internal enum PopupMaterial { Acrylic, SoftBlur, Solid }
 
@@ -25,10 +33,51 @@ internal static class UiPreferences
         public WindowBounds? Window { get; set; }
         public bool Maximized { get; set; }
         public bool SidebarCollapsed { get; set; }
+        public Dictionary<string, CinemaPreferences>? Cinema { get; set; }
+        public Dictionary<string, List<OfflineCopy>>? CompletedOriginals { get; set; }
     }
 
     internal static void Configure(string dataDirectory) =>
         _path = Path.Combine(dataDirectory, "ui-preferences.json");
+
+    internal static string CinemaKey(Fileway.Core.Contracts.AccountKey account)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes($"{account.ProfileId:N}/{account.SourceRevision:N}/{account.ServerUserId}");
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
+    internal static CinemaPreferences ReadCinema(string key) =>
+        Read().Cinema?.GetValueOrDefault(key) ?? new CinemaPreferences();
+
+    internal static event Action<string, bool>? CinemaNumbersChanged;
+
+    internal static void SetCinemaNumbers(string key, bool numbers)
+    {
+        var current = ReadCinema(key);
+        if (current.Numbers == numbers) return;
+        WriteCinema(key, current with { Numbers = numbers });
+        CinemaNumbersChanged?.Invoke(key, numbers);
+    }
+
+    internal static void WriteCinema(string key, CinemaPreferences value)
+    {
+        var preferences = Read();
+        preferences.Cinema ??= new(StringComparer.Ordinal);
+        preferences.Cinema[key] = value;
+        Write(preferences);
+    }
+
+    internal static IEnumerable<OfflineCopy> OfflineCopies(string key) =>
+        Read().CompletedOriginals?.GetValueOrDefault(key)?.Where(x => x is { Bytes: > 0 } &&
+            !string.IsNullOrWhiteSpace(x.Path) && !string.IsNullOrWhiteSpace(x.Work)) ?? [];
+
+    internal static void SaveOfflineCopies(string key, List<OfflineCopy> copies)
+    {
+        var preferences = Read();
+        preferences.CompletedOriginals ??= new(StringComparer.Ordinal);
+        preferences.CompletedOriginals[key] = copies;
+        WriteAtomically(preferences);
+    }
 
     internal static ElementTheme LoadTheme()
     {

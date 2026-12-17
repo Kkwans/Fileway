@@ -107,7 +107,7 @@
                         <Setter Target="ChapterContainer.Visibility" Value="Visible"/>
                         <Setter Target="InlineVolumeHost.Visibility" Value="Visible"/>
                         <Setter Target="VolumeButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="MoreButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="MoreButton.Visibility" Value="Visible"/>
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="AdaptiveHidden">
