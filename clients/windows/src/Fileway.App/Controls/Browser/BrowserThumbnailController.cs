@@ -29,6 +29,7 @@ internal sealed class BrowserThumbnailController : IDisposable
     private long _generation;
     private bool _refreshQueued;
     private bool _waitingForTemplate;
+    private bool _viewportLayoutPending;
     private bool _disposed;
     private int _outstanding;
     private bool _parallelDisposed;
@@ -76,6 +77,7 @@ internal sealed class BrowserThumbnailController : IDisposable
     {
         if (_disposed) return;
         var container = args.ItemContainer;
+        _viewportLayoutPending = true;
         if (_containers.TryGetValue(container, out var previous))
         {
             if (!args.InRecycleQueue && ReferenceEquals(previous.Row, args.Item)) { QueueRefresh(); return; }
@@ -114,9 +116,17 @@ internal sealed class BrowserThumbnailController : IDisposable
         // LayoutUpdated does not always supply the list as sender.
         foreach (var view in _views)
             if (view.IsLoaded && view.Visibility == Visibility.Visible) AttachScrollViewer(view);
-        if (_waitingForTemplate) QueueRefresh();
+        if (!_waitingForTemplate && !_viewportLayoutPending) return;
+        _viewportLayoutPending = false;
+        QueueRefresh();
     }
-    private void ScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs args) => RefreshVisibility();
+    private void ScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs args)
+    {
+        // WinUI can deliver the final ViewChanged before recycled containers have their
+        // new bounds/content. Cancel old work now and recheck once after arrangement.
+        _viewportLayoutPending = true;
+        RefreshVisibility();
+    }
 
     private void QueueRefresh()
     {
@@ -141,7 +151,8 @@ internal sealed class BrowserThumbnailController : IDisposable
                 Stop(state);
                 // ContentChanging can arrive before the container has completed its first layout.
                 if (state.View.IsLoaded && state.View.Visibility == Visibility.Visible &&
-                    (!state.Container.IsLoaded || state.Container.ActualWidth <= 0 || state.Container.ActualHeight <= 0))
+                    (!state.Container.IsLoaded || state.Container.ActualWidth <= 0 || state.Container.ActualHeight <= 0 ||
+                     !ReferenceEquals(state.Container.Content, state.Row)))
                     _waitingForTemplate = true;
                 continue;
             }
