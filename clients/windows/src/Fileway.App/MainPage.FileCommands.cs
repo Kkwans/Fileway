@@ -205,20 +205,12 @@ public sealed partial class MainPage
                 var draft = new BatchRenameDraft(draftId, editor.Changes);
                 var preview = await management.PreviewBatchRenameAsync(draft, _lifetime.Token);
                 if (!Current() || preview.DraftId != draftId || preview.Account != session.Account || preview.SessionId != session.Id) return;
-                var summary = new StackPanel { Spacing = 8, MaxWidth = 460 };
-                summary.Children.Add(new TextBlock { Text = $"更改 {draft.Items.Count} 项 · 保留原名 {rows.Length - draft.Items.Count} 项", TextWrapping = TextWrapping.Wrap });
-                if (preview.Error is { } failure)
-                    summary.Children.Add(new TextBlock { Text = failure.Message, TextWrapping = TextWrapping.Wrap });
-                summary.Children.Add(new TextBlock
-                {
-                    Text = string.Join("\n", preview.Items.Select(item => $"{item.Source.DisplayName} → {item.Target.DisplayName}" +
-                        (item.Valid ? "" : $"\n  {item.Error?.Message ?? item.Status ?? "无效"}"))),
-                    FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-                });
+                var summary = new BatchRenameReview();
+                summary.Configure(this, preview, rows, draft.Items.Count);
                 var confirm = new ContentDialog
                 {
                     Title = preview.Valid ? "确认批量重命名" : "请修改命名冲突",
-                    Content = BatchPreview(summary), PrimaryButtonText = preview.Valid ? "执行重命名" : "",
+                    Content = summary, PrimaryButtonText = preview.Valid ? "执行重命名" : "",
                     IsPrimaryButtonEnabled = preview.Valid && preview.Executable is not null,
                     SecondaryButtonText = "返回修改", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
                 };
