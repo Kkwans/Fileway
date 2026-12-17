@@ -86,6 +86,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         Localization.ApplyCulture();
         InitializeComponent();
+        ApplyDetailsSpacing();
         ConfigurePopupMaterial(SortBox.Flyout);
         ConfigurePopupMaterial(TypeFilterBox.Flyout);
         ConfigurePopupMaterial(ViewOptionsButton.Flyout);
@@ -1340,6 +1341,12 @@ public sealed partial class MainPage : Page, IDisposable
         _pendingVisit = null;
         ++_preferenceRevision; _browserPreferences = preferences; ApplyBrowserPresentation(); RebuildPresentation(); QueuePreferenceSave();
     }
+    private void ApplyDetailsSpacing()
+    {
+        var style = (Style)Resources[_compactDetailsRows ? "BrowserCompactDetailsItemStyle" : "BrowserListItemStyle"];
+        if (!ReferenceEquals(FileList.ItemContainerStyle, style)) FileList.ItemContainerStyle = style;
+    }
+
     private void ApplyBrowserPresentation()
     {
         ClearFileMoveDrag();

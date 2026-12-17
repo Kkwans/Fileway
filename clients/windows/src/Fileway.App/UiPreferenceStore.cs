@@ -54,6 +54,7 @@ internal sealed class UiPreferenceStore
         public WindowBounds? Window { get; set; }
         public bool Maximized { get; set; }
         public bool SidebarCollapsed { get; set; }
+        public bool CompactDetailsRows { get; set; }
         public Dictionary<string, CinemaPreferences>? Cinema { get; set; }
         public Dictionary<string, List<OfflineCopy>>? CompletedOriginals { get; set; }
         [JsonExtensionData] public Dictionary<string, JsonElement>? Additional { get; set; }
@@ -150,6 +151,7 @@ internal sealed class UiPreferenceStore
     internal string? Theme => ReadOrDefaults().Theme;
     internal string? PopupMaterial => ReadOrDefaults().PopupMaterial;
     internal bool SidebarCollapsed => ReadOrDefaults().SidebarCollapsed;
+    internal bool CompactDetailsRows => ReadOrDefaults().CompactDetailsRows;
     internal WindowState LoadWindowState()
     {
         var settings = ReadOrDefaults();
@@ -157,6 +159,12 @@ internal sealed class UiPreferenceStore
     }
 
     internal bool TrySaveTheme(string theme) => TryUpdate(settings => { settings.Theme = theme; return true; });
+    internal bool TrySaveCompactDetailsRows(bool compact) => TryUpdate(settings =>
+    {
+        if (settings.CompactDetailsRows == compact) return false;
+        settings.CompactDetailsRows = compact;
+        return true;
+    });
     internal void SaveSidebarCollapsed(bool collapsed) => TryUpdate(settings => { settings.SidebarCollapsed = collapsed; return true; });
     internal void SaveWindowState(WindowBounds? bounds, bool maximized) =>
         TryUpdate(settings =>

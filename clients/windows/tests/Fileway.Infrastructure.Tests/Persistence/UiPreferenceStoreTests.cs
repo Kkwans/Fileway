@@ -112,6 +112,37 @@ public sealed class UiPreferenceStoreTests : IDisposable
     }
 
     [Fact]
+    public void DetailsSpacingDefaultsToStandardAndPersistsBothChoices()
+    {
+        Assert.False(_store.CompactDetailsRows);
+        File.WriteAllText(FileName, """{"theme":"Light","sidebarCollapsed":true,"future":{"value":3}}""");
+        Assert.False(Reopen().CompactDetailsRows);
+        Assert.True(_store.TrySaveCompactDetailsRows(true));
+        Assert.True(Reopen().CompactDetailsRows);
+        Assert.True(_store.TrySaveCompactDetailsRows(false));
+        var restored = Reopen();
+        Assert.False(restored.CompactDetailsRows);
+        Assert.Equal("Light", restored.Theme);
+        Assert.True(restored.SidebarCollapsed);
+        using var document = JsonDocument.Parse(File.ReadAllBytes(FileName));
+        Assert.Equal(3, document.RootElement.GetProperty("future").GetProperty("value").GetInt32());
+    }
+
+    [Fact]
+    public void DeniedDetailsSpacingChangeKeepsSavedValue()
+    {
+        Assert.True(_store.TrySaveCompactDetailsRows(true));
+        var original = File.ReadAllBytes(FileName);
+        using (var held = new FileStream(FileName, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.False(_store.TrySaveCompactDetailsRows(false));
+            Assert.True(Reopen().CompactDetailsRows);
+        }
+        Assert.Equal(original, File.ReadAllBytes(FileName));
+        Assert.Empty(_root.EnumerateFiles("*.tmp"));
+    }
+
+    [Fact]
     public void ThemeRetryAfterDeniedReplacementPreservesOtherSettingsAndFutureFields()
     {
         File.WriteAllText(FileName, """{"theme":"Light","sidebarCollapsed":true,"future":{"value":3}}""");

@@ -105,6 +105,10 @@
   <Style x:Key="SidebarSelectedNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource SidebarNavigationButtonStyle}"><Setter Property="Background" Value="{ThemeResource FwNavSelectedBackgroundBrush}"/><Setter Property="BorderBrush" Value="{ThemeResource FwNavSelectedBorderBrush}"/><Setter Property="BorderThickness" Value="{ThemeResource FwNavSelectedBorderThickness}"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
   <Style x:Key="BrowserListItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource FwWorkspaceRowStyle}">
    <Setter Property="MinHeight" Value="48"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="BrowserCompactDetailsItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource BrowserListItemStyle}">
+   <Setter Property="MinHeight" Value="40"/>
   </Style>
   <DataTemplate x:Key="CheckedBrowserTypeLabel">
    <Grid ColumnSpacing="10">
@@ -269,6 +273,11 @@
      <RadioMenuFlyoutItem x:Name="MenuWindowsIconsItem" Text="无界网格" Tag="WindowsIcons" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
      <RadioMenuFlyoutItem x:Name="MenuDetailsViewItem" Text="详细列表" Tag="Details" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
      <RadioMenuFlyoutItem x:Name="MenuCompactListItem" Text="紧凑列表" Tag="CompactList" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
+     <MenuFlyoutSeparator/>
+     <MenuFlyoutSubItem x:Name="MenuDetailsSpacingItem" Text="详表行距">
+      <RadioMenuFlyoutItem x:Name="MenuStandardDetailsSpacingItem" Text="标准" Tag="Standard" IsChecked="True" Click="DetailsSpacing_Click"/>
+      <RadioMenuFlyoutItem x:Name="MenuCompactDetailsSpacingItem" Text="紧凑" Tag="Compact" Click="DetailsSpacing_Click"/>
+     </MenuFlyoutSubItem>
     </MenuFlyoutSubItem>
     <MenuFlyoutSubItem x:Name="MenuThemeItem" Text="界面主题"><RadioMenuFlyoutItem x:Name="MenuSystemThemeItem" Text="跟随系统" Tag="Default" GroupName="ApplicationTheme" IsChecked="True" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuLightThemeItem" Text="浅色" Tag="Light" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuDarkThemeItem" Text="深色" Tag="Dark" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/></MenuFlyoutSubItem>
    </MenuBarItem>
@@ -550,7 +559,7 @@
      </ListView.Resources>
      <ListView.ItemTemplate>
       <DataTemplate x:DataType="local:FileRow">
-       <Grid Padding="14,5,16,5" MinHeight="48" ColumnSpacing="14">
+       <Grid Padding="14,5,16,5" ColumnSpacing="14">
         <Grid.ColumnDefinitions>
          <ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/>
          <ColumnDefinition Width="88"/><ColumnDefinition Width="136"/>
