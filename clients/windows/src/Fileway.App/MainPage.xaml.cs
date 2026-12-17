@@ -1401,7 +1401,9 @@ public sealed partial class MainPage : Page, IDisposable
                 FileSortField.Size => left.Size.CompareTo(right.Size),
                 FileSortField.Modified => Nullable.Compare(left.Modified, right.Modified),
                 FileSortField.Type => StringComparer.OrdinalIgnoreCase.Compare(left.MediaType, right.MediaType),
-                _ => StringComparer.OrdinalIgnoreCase.Compare(left.Resource.DisplayName, right.Resource.DisplayName),
+                // Keep the old wire-path tie-break for equivalent names, including case-only variations.
+                _ => StringComparer.OrdinalIgnoreCase.Equals(left.Resource.DisplayName, right.Resource.DisplayName)
+                    ? 0 : NaturalNameComparer.Instance.Compare(left.Resource.DisplayName, right.Resource.DisplayName),
             };
             if (order == 0) order = StringComparer.Ordinal.Compare(left.Resource.WirePath, right.Resource.WirePath);
             return orderKey.Descending ? -Math.Sign(order) : order;
