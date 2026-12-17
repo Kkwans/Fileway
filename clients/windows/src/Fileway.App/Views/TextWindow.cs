@@ -62,6 +62,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private readonly Border _emptyState;
     private readonly ProgressRing _loading = new() { IsActive = false, Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly Border _toolbar;
+    private readonly Border? _markdownStatus;
     private readonly Border _banner;
     private readonly TextBlock _bannerText;
     private readonly Button _renderButton;
@@ -137,8 +138,9 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         metadata.Children.Add(_summary);
         var actions = new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 4,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Orientation = Orientation.Horizontal, Spacing = _isMarkdown ? 6 : 4,
+            HorizontalAlignment = _isMarkdown ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
         };
 
         _renderButton = ViewerAction("file-code", "查看源码", () => _ = ToggleRenderedAsync());
@@ -148,7 +150,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             Style = SurfaceGeometry.Style("FwSegmentedChoiceStyle"),
             Width = 34, Height = 32, MinHeight = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(10),
         };
-        SetViewerActionIcon(_wrapButton, "text-wrap", "自动换行");
+        SetViewerActionIcon(_wrapButton, "text-wrap", _isMarkdown ? MarkdownCopy("自动换行", "Wrap lines") : "自动换行");
         AutomationProperties.SetAutomationId(_wrapButton, "WrapTextToggle");
         _wrapButton.Checked += (_, _) => { _text.TextWrapping = TextWrapping.Wrap; RefreshCodePreview(); };
         _wrapButton.Unchecked += (_, _) => { _text.TextWrapping = TextWrapping.NoWrap; RefreshCodePreview(); };
@@ -169,39 +171,54 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         AutomationProperties.SetName(_text, "文本内容");
         _findButton = ViewerAction("magnifying-glass", "文内查找 (Ctrl+F)", ToggleFindPopup);
         AutomationProperties.SetAutomationId(_findButton, "DocumentFindButton");
-        actions.Children.Add(_findButton);
-        actions.Children.Add(_renderButton);
-        actions.Children.Add(_tableButton);
-        actions.Children.Add(_wrapButton);
-        actions.Children.Add(_copyButton);
-        actions.Children.Add(_discardButton);
-        actions.Children.Add(_saveButton);
-        actions.Children.Add(_editButton);
-        if (_codeLanguage is not null)
+        Grid toolbarGrid;
+        if (_isMarkdown)
         {
-            _codeOptions = BuildCodeOptions();
-            actions.Children.Add(_codeOptions);
+            // Separate reading commands from mutations, keeping Save and its
+            // enabled state stable when the reading controls reflow.
+            toolbarGrid = BuildMarkdownToolbar(actions);
+            _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            _markdownStatus = BuildMarkdownStatus(metadata);
+            Grid.SetRow(_markdownStatus, 3);
+            _root.Children.Add(_markdownStatus);
         }
-
-        var toolbarGrid = new Grid { Padding = new Thickness(20, 6, 16, 6), MinHeight = 46, ColumnSpacing = 12 };
-        toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition());
-        toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        toolbarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        toolbarGrid.Children.Add(metadata);
-        Grid.SetColumn(actions, 1);
-        toolbarGrid.Children.Add(actions);
-        toolbarGrid.SizeChanged += (_, args) =>
+        else
         {
-            var stackCommands = args.NewSize.Width < 460;
-            if (stackCommands == (Grid.GetRow(actions) == 1)) return;
-            toolbarGrid.RowSpacing = stackCommands ? 4 : 0;
-            Grid.SetColumnSpan(metadata, stackCommands ? 2 : 1);
-            Grid.SetColumn(actions, stackCommands ? 0 : 1);
-            Grid.SetColumnSpan(actions, stackCommands ? 2 : 1);
-            Grid.SetRow(actions, stackCommands ? 1 : 0);
-        };
+            actions.Children.Add(_findButton);
+            actions.Children.Add(_renderButton);
+            actions.Children.Add(_tableButton);
+            actions.Children.Add(_wrapButton);
+            actions.Children.Add(_copyButton);
+            actions.Children.Add(_discardButton);
+            actions.Children.Add(_saveButton);
+            actions.Children.Add(_editButton);
+            if (_codeLanguage is not null)
+            {
+                _codeOptions = BuildCodeOptions();
+                actions.Children.Add(_codeOptions);
+            }
+
+            toolbarGrid = new Grid { Padding = new Thickness(20, 6, 16, 6), MinHeight = 46, ColumnSpacing = 12 };
+            toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            toolbarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            toolbarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            toolbarGrid.Children.Add(metadata);
+            Grid.SetColumn(actions, 1);
+            toolbarGrid.Children.Add(actions);
+            toolbarGrid.SizeChanged += (_, args) =>
+            {
+                var stackCommands = args.NewSize.Width < 460;
+                if (stackCommands == (Grid.GetRow(actions) == 1)) return;
+                toolbarGrid.RowSpacing = stackCommands ? 4 : 0;
+                Grid.SetColumnSpan(metadata, stackCommands ? 2 : 1);
+                Grid.SetColumn(actions, stackCommands ? 0 : 1);
+                Grid.SetColumnSpan(actions, stackCommands ? 2 : 1);
+                Grid.SetRow(actions, stackCommands ? 1 : 0);
+            };
+        }
         _toolbar = new Border { Child = toolbarGrid, BorderThickness = new Thickness(0, 0, 0, 1) };
+        AutomationProperties.SetAutomationId(_toolbar, "TextViewerCommands");
         _root.Children.Add(_toolbar);
         BuildFindPopup();
 
@@ -487,7 +504,8 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         var resources = Application.Current.Resources;
         _root.Style = (Style)resources["FwViewerCanvasStyle"];
         _windowRoot.Style = (Style)resources["FwViewerCanvasStyle"];
-        _toolbar.Style = (Style)resources["FwDocumentPanelStyle"];
+        _toolbar.Style = (Style)resources[_isMarkdown ? "FwViewerCommandStripStyle" : "FwDocumentPanelStyle"];
+        if (_markdownStatus is not null) _markdownStatus.Style = (Style)resources["FwDocumentPanelStyle"];
         _textFrame.Style = (Style)resources["FwDocumentPanelStyle"];
         _banner.Style = (Style)resources["FwDocumentNoticeStyle"];
         _mode.Style = (Style)resources["FwCaptionTextStyle"];
@@ -624,17 +642,22 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _findButton.IsEnabled = ready;
         var rendered = _renderScroll.Visibility == Visibility.Visible || _markdownEditor?.View.Visibility == Visibility.Visible;
         var table = _tableScroll.Visibility == Visibility.Visible;
-        var findLabel = table ? "在纯文本中查找 (Ctrl+F)" : "文内查找 (Ctrl+F)";
+        var findLabel = table ? "在纯文本中查找 (Ctrl+F)" : _isMarkdown
+            ? MarkdownCopy("文内查找 (Ctrl+F)", "Find in document (Ctrl+F)") : "文内查找 (Ctrl+F)";
         AutomationProperties.SetName(_findButton, findLabel);
         ToolTipService.SetToolTip(_findButton, findLabel);
-        SetViewerActionIcon(_renderButton, rendered ? "file-code" : "book-open", rendered ? "查看源码" : "查看渲染");
+        if (_isMarkdown)
+            SetMarkdownViewAction(rendered);
+        else
+            SetViewerActionIcon(_renderButton, rendered ? "file-code" : "book-open", rendered ? "查看源码" : "查看渲染");
         SetViewerActionIcon(_tableButton, table ? "article" : "table-2", table ? "查看纯文本" : "查看表格");
         _renderButton.Visibility = _isMarkdown && (!_editing || _markdownEditor is { IsConnected: true })
             ? Visibility.Visible : Visibility.Collapsed;
         _renderButton.IsEnabled = ready;
         _tableButton.Visibility = _grid is not null && !_editing ? Visibility.Visible : Visibility.Collapsed;
         _tableButton.IsEnabled = ready;
-        _wrapButton.Visibility = !rendered && !table && !_editing ? Visibility.Visible : Visibility.Collapsed;
+        _wrapButton.Visibility = !rendered && !table && (!_editing || _isMarkdown)
+            ? Visibility.Visible : Visibility.Collapsed;
         _wrapButton.IsEnabled = ready;
         if (_codeOptions is { } codeOptions)
         {
@@ -642,7 +665,9 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 ? Visibility.Visible : Visibility.Collapsed;
             codeOptions.IsEnabled = ready;
         }
-        SetViewerActionIcon(_copyButton, "copy", _editing ? "复制当前草稿" : "复制全文");
+        SetViewerActionIcon(_copyButton, "copy", _isMarkdown
+            ? _editing ? MarkdownCopy("复制当前草稿", "Copy draft") : MarkdownCopy("复制全文", "Copy document")
+            : _editing ? "复制当前草稿" : "复制全文");
         _verifyButton.Visibility = _pendingSave is null ? Visibility.Collapsed : Visibility.Visible;
         _verifyButton.IsEnabled = ready;
         _copyButton.IsEnabled = ready;
@@ -650,15 +675,22 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _editButton.IsEnabled = ready && _expectation is not null;
         _saveButton.Visibility = _editing ? Visibility.Visible : Visibility.Collapsed;
         _saveButton.IsEnabled = ready && _dirty && _expectation is not null;
+        if (_isMarkdown)
+        {
+            var saveStyle = SurfaceGeometry.Style(_saveButton.IsEnabled ? "FwPrimaryButtonStyle" : "FwSecondaryButtonStyle");
+            if (_saveButton.Style != saveStyle) _saveButton.Style = saveStyle;
+        }
         _discardButton.Visibility = _editing ? Visibility.Visible : Visibility.Collapsed;
         _discardButton.IsEnabled = ready;
         if (!_loaded) return;
         UpdateFindSurface();
 
-        var view = rendered ? "Markdown 渲染视图" : table ? "表格视图" : _isMarkdown ? "源码视图" : _isTable ? "纯文本视图" : _sourceLabel;
-        if (_editing) view = _dirty ? "编辑中 · 未保存" : "编辑中";
+        var view = _isMarkdown ? MarkdownStatusText(rendered) : table ? "表格视图" : _isTable ? "纯文本视图" : _sourceLabel;
+        if (_editing && !_isMarkdown) view = _dirty ? "编辑中 · 未保存" : "编辑中";
         _mode.Text = view;
-        var access = _editing ? "" : _expectation is null ? " · 只读" : " · 可编辑";
+        var access = _editing ? "" : _expectation is null
+            ? (_isMarkdown ? MarkdownCopy(" · 只读", " · Read only") : " · 只读")
+            : (_isMarkdown ? MarkdownCopy(" · 可编辑", " · Editable") : " · 可编辑");
         var summary = $"{_encodingName} · {_lineEndings} · {DownloadPresentationPolicy.FormatBytes(_contentLength)}{access}";
         if (_summary.Text != summary)
         {
