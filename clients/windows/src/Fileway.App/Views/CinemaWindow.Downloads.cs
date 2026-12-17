@@ -52,7 +52,21 @@ public sealed partial class CinemaWindow
                 } while (cursor != null);
             }
             token.ThrowIfCancellationRequested();
-            if (available.Count == 0) { Warn("没有获得原画下载授权的片源。"); return; }
+            // Playback and original download have different prerequisites. Keep the server's
+            // season plan intact, and never present definitively ineligible entries as selectable.
+            int unverified = 0;
+            available.RemoveAll(version =>
+            {
+                if (service.OriginalChoice(version) == CinemaOriginalChoice.CanSelect) return false;
+                unverified++;
+                return true;
+            });
+            if (available.Count == 0)
+            {
+                Warn(unverified > 0 ? "这些片源的文件信息未通过原画下载核对。请刷新后重试。"
+                    : "没有获得原画下载授权的片源。");
+                return;
+            }
             var list = new ListView
             {
                 SelectionMode = season == null ? ListViewSelectionMode.Single : ListViewSelectionMode.Multiple,
@@ -68,7 +82,10 @@ public sealed partial class CinemaWindow
             }
             var note = Label("", 13, muted: true, lines: 3);
             var panel = new StackPanel { Spacing = 10 };
-            panel.Children.Add(Label(season == null ? "选择要下载的原画版本" : $"{season.Label} · 每集列出服务端推荐的可下载版本", muted: true, lines: 2));
+            panel.Children.Add(Label(season == null ? "选择要下载的原画版本。开始前还会复核授权。"
+                : $"{season.Label} · 每集列出服务端推荐的原画版本，开始前还会复核授权。", muted: true, lines: 3));
+            if (unverified > 0)
+                panel.Children.Add(Label($"另有 {unverified} 个片源未通过原画下载核对，未列为可选。", muted: true, lines: 2));
             panel.Children.Add(list);
             panel.Children.Add(note);
             var dialog = new ContentDialog
@@ -91,6 +108,11 @@ public sealed partial class CinemaWindow
             if (await dialog.ShowAsync().AsTask(token) != ContentDialogResult.Primary || token.IsCancellationRequested) return;
             var selection = Selected();
             if (selection.Length == 0) return;
+            if (!CanDownload || selection.Any(version => service.OriginalChoice(version) != CinemaOriginalChoice.CanSelect))
+            {
+                Warn("原画下载条件已变化，请重新核对后选择。");
+                return;
+            }
             var names = selection.Select(service.GetDownloadName).ToArray();
             if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() < names.Length)
             {

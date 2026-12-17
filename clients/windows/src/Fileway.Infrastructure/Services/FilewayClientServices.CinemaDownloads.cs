@@ -26,6 +26,20 @@ public sealed partial class FilewayClientServices : ICinemaDownloadService
         return state;
     }
 
+    public CinemaOriginalChoice OriginalChoice(CinemaVersion version)
+    {
+        try { _ = DownloadCinemaState(version.Item.Scope); }
+        catch (FilewayException error) when (error.Error.Code == ErrorCode.PermissionDenied) { return CinemaOriginalChoice.NotAllowed; }
+        catch (FilewayException) { return CinemaOriginalChoice.CheckRequired; }
+
+        if (!_cinemaVersions.TryGetValue(version, out var binding) || binding is not LocalBinding local)
+            return CinemaOriginalChoice.CheckRequired;
+        if (version.Availability == "denied") return CinemaOriginalChoice.NotAllowed;
+        if (version.Availability != "available" || version.Size is not > 0 || local.Weak)
+            return CinemaOriginalChoice.CannotVerify;
+        return CinemaOriginalChoice.CanSelect;
+    }
+
     private LocalBinding RequireDownloadVersion(CinemaVersion version)
     {
         _ = DownloadCinemaState(version.Item.Scope);
