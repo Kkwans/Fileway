@@ -16,7 +16,7 @@ using Windows.System;
 namespace Fileway.App.Views;
 
 /// <summary>Read-only PDF preview. The visible page changes only after its bitmap is decoded.</summary>
-public sealed class PdfWindow : Window, IAsyncDisposable
+public sealed partial class PdfWindow : Window, IAsyncDisposable
 {
     public const long MaximumPdfBytes = 64L * 1024 * 1024;
     public const uint MaximumPages = 500;
@@ -48,11 +48,6 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
-    private readonly TextBlock _pageLabel = new()
-    {
-        MinWidth = 100, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        Style = SurfaceGeometry.Style("FwToolbarTextStyle"),
-    };
     private readonly Button _previous;
     private readonly Button _next;
     private readonly ToggleButton _fit;
@@ -81,21 +76,22 @@ public sealed class PdfWindow : Window, IAsyncDisposable
     {
         _bytes = bytes;
         _resource = resource;
-        Title = _titleBar.Caption = resource.DisplayName + " · " + AppBranding.DisplayName;
+        Title = resource.DisplayName + " · " + AppBranding.DisplayName;
+        _titleBar.SetViewerCaption();
+        _titleBar.SetApplicationBrand(resource.DisplayName, chinese: !Localization.IsEnglish);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1000, 760));
 
-        _previous = NavigationButton("PdfPrevious", "上一页", false, () => Step(-1));
-        _next = NavigationButton("PdfNext", "下一页", true, () => Step(1));
-        _fit = ZoomButton("PdfFitWidth", "适宽", "缩放至适应窗口宽度", ViewZoom.FitWidth);
-        _actual = ZoomButton("PdfActualSize", "100%", "原始大小", ViewZoom.ActualSize);
+        _previous = CommandButton("PdfPrevious", Copy("上一页", "Previous page"), "arrow-left", () => Step(-1));
+        _next = CommandButton("PdfNext", Copy("下一页", "Next page"), "arrow-left", () => Step(1), reverseIcon: true);
+        _fit = ZoomButton("PdfFitWidth", Copy("适合宽度", "Fit width"), Copy("缩放至适应窗口宽度", "Fit to window width"), ViewZoom.FitWidth);
+        _actual = ZoomButton("PdfActualSize", Copy("原始大小", "Actual size"), Copy("缩放至原始大小", "Zoom to actual size"), ViewZoom.ActualSize);
         AutomationProperties.SetAutomationId(_scroll, "PdfViewport");
-        AutomationProperties.SetName(_scroll, "PDF 阅读区");
+        AutomationProperties.SetName(_scroll, Copy("PDF 阅读区", "PDF reading area"));
         AutomationProperties.SetAutomationId(_page, "PdfPageImage");
-        AutomationProperties.SetName(_page, "PDF 页面");
-        AutomationProperties.SetAutomationId(_pageLabel, "PdfPageLabel");
+        AutomationProperties.SetName(_page, Copy("PDF 页面", "PDF page"));
         AutomationProperties.SetAutomationId(_notice, "PdfNotice");
         AutomationProperties.SetAutomationId(_retry, "PdfRetryRender");
+        _retry.Content = Copy("重试", "Try again");
         _retry.Click += (_, _) =>
         {
             if (_closed || !_work.IsCompleted) return;
@@ -105,7 +101,7 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         _notice.ActionButton = _retry;
         FloatingNotice.Attach(_notice, automatic: false);
 
-        var viewport = new Grid { Margin = new Thickness(12, 8, 12, 0) };
+        var viewport = new Grid { Margin = new Thickness(16, 10, 16, 12) };
         _scroll.Content = _page;
         viewport.Children.Add(_scroll);
         viewport.Children.Add(_progress);
@@ -113,16 +109,18 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         var root = new Grid { Style = SurfaceGeometry.Style("FwViewerCanvasStyle"), IsTabStop = true };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition());
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition());
         root.Children.Add(_titleBar);
-        Grid.SetRow(_notice, 1); root.Children.Add(_notice);
-        Grid.SetRow(viewport, 2); root.Children.Add(viewport);
+        Grid.SetRow(_notice, 2); root.Children.Add(_notice);
+        Grid.SetRow(viewport, 3); root.Children.Add(viewport);
         var toolbar = BuildToolbar();
-        Grid.SetRow(toolbar, 3); root.Children.Add(toolbar);
+        Grid.SetRow(toolbar, 1); root.Children.Add(toolbar);
 
         Content = root;
         _chrome = new FramelessWindowChrome(this, _titleBar);
+        DocumentWindowLayout.Center(AppWindow, _chrome.RasterizationScale, 1000, 780);
+        AttachNavigationShortcuts(root);
         root.PreviewKeyDown += OnPreviewKeyDown;
         root.Loaded += async (_, _) =>
         {
@@ -149,6 +147,7 @@ public sealed class PdfWindow : Window, IAsyncDisposable
                 _manualScale = _scroll.ZoomFactor * _layoutScale;
                 SetZoomMode(ViewZoom.Manual);
             }
+            UpdateZoomReadout();
         };
         _scroll.DirectManipulationStarted += (_, _) =>
         {
@@ -178,6 +177,8 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         if (_shutdown is not null) return _shutdown;
         _closed = true;
         _lifetime.Cancel();
+        _jumpMenu.Hide();
+        _zoomMenu.Hide();
         FloatingNotice.Detach(_notice);
         _chrome.Dispose();
         return _shutdown = ReleaseDocumentAsync();
@@ -206,47 +207,6 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         if (!_closed && Content is FrameworkElement root) root.RequestedTheme = theme;
     }
 
-    private Border BuildToolbar()
-    {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        bar.Children.Add(_previous);
-        bar.Children.Add(_pageLabel);
-        bar.Children.Add(_next);
-        bar.Children.Add(new Border
-        {
-            Width = 1, Height = 18, Margin = new Thickness(4, 0, 4, 0),
-            VerticalAlignment = VerticalAlignment.Center, Style = SurfaceGeometry.Style("FwDividerStrongStyle"),
-        });
-        bar.Children.Add(_fit);
-        bar.Children.Add(_actual);
-        var pill = new Border
-        {
-            Style = SurfaceGeometry.Style("FwPillStyle"), Padding = new Thickness(4),
-            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 8), Child = bar,
-        };
-        SurfaceStyles.SetUsePopupMaterial(pill, true);
-        return pill;
-    }
-
-    private static Button NavigationButton(string id, string label, bool next, Action click)
-    {
-        var glyph = new LucideIcon
-        {
-            IconName = "arrow-left", Width = 18, Height = 18,
-            Style = SurfaceGeometry.Style("FwPrimaryIconStyle"),
-        };
-        if (next) glyph.RenderTransform = new RotateTransform { Angle = 180, CenterX = 9, CenterY = 9 };
-        var button = new Button
-        {
-            Style = SurfaceGeometry.Style("FwIconButtonStyle"), Width = 36, Height = 36, Content = glyph,
-        };
-        AutomationProperties.SetAutomationId(button, id);
-        AutomationProperties.SetName(button, label);
-        ToolTipService.SetToolTip(button, label);
-        button.Click += (_, _) => click();
-        return button;
-    }
-
     private ToggleButton ZoomButton(string id, string text, string label, ViewZoom mode)
     {
         var button = new ToggleButton { Content = text, MinWidth = 52, Style = SurfaceGeometry.Style("FwSegmentedChoiceStyle") };
@@ -262,6 +222,7 @@ public sealed class PdfWindow : Window, IAsyncDisposable
     {
         if (_closed || _visibleIndex is null) return;
         SetZoomMode(mode);
+        _zoomMenu.Hide();
         QueueZoom();
     }
 
@@ -315,21 +276,32 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         var pointer = args.GetCurrentPoint(_scroll);
         var delta = pointer.Properties.MouseWheelDelta;
         if (delta == 0) return;
+        var point = pointer.Position;
+        StepZoom(delta > 0, point.X, point.Y);
+        args.Handled = true;
+    }
+
+    private void StepZoom(bool increase, double? anchorX = null, double? anchorY = null)
+    {
+        if (_closed || _rendering || _page.Source is null) return;
         var old = _scroll.ZoomFactor;
-        var zoom = Math.Clamp(old * (delta > 0 ? 1.12f : 1 / 1.12f), _scroll.MinZoomFactor, _scroll.MaxZoomFactor);
+        var zoom = Math.Clamp(old * (increase ? 1.12f : 1 / 1.12f), _scroll.MinZoomFactor, _scroll.MaxZoomFactor);
+        if (Math.Abs(zoom - old) < 0.0001) return;
+        var x = anchorX ?? _scroll.ViewportWidth / 2;
+        var y = anchorY ?? _scroll.ViewportHeight / 2;
         _manualScale = zoom * _layoutScale;
         SetZoomMode(ViewZoom.Manual);
         var ratio = zoom / old;
-        var point = pointer.Position;
         _scroll.ChangeView(
-            Math.Max(0, (_scroll.HorizontalOffset + point.X) * ratio - point.X),
-            Math.Max(0, (_scroll.VerticalOffset + point.Y) * ratio - point.Y),
+            Math.Max(0, (_scroll.HorizontalOffset + x) * ratio - x),
+            Math.Max(0, (_scroll.VerticalOffset + y) * ratio - y),
             zoom, disableAnimation: true);
-        args.Handled = true;
+        UpdateZoomReadout();
     }
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
+        if (_jumpMenu.IsOpen || _zoomMenu.IsOpen) return;
         if (args.Key is VirtualKey.Left or VirtualKey.Right)
             for (var element = args.OriginalSource as DependencyObject; element is not null;
                  element = VisualTreeHelper.GetParent(element))
@@ -464,8 +436,10 @@ public sealed class PdfWindow : Window, IAsyncDisposable
             _page.Height = size.Height * _layoutScale;
             _page.Source = bitmap;
             _visibleIndex = index;
-            _pageLabel.Text = $"第 {index + 1} / {document.PageCount} 页";
-            AutomationProperties.SetHelpText(_page, _pageLabel.Text);
+            _pageLabel.Text = $"{index + 1} / {document.PageCount}";
+            var position = Copy($"第 {index + 1} 页，共 {document.PageCount} 页", $"Page {index + 1} of {document.PageCount}");
+            AutomationProperties.SetHelpText(_page, position);
+            AutomationProperties.SetHelpText(_jump, position);
             QueueZoom(resetScroll: true);
         }
         catch (Exception)
@@ -513,6 +487,8 @@ public sealed class PdfWindow : Window, IAsyncDisposable
         _previous.IsEnabled = ready && _visibleIndex > 0;
         _next.IsEnabled = ready && _document is { } document && _visibleIndex + 1 < document.PageCount;
         _fit.IsEnabled = _actual.IsEnabled = ready;
+        _jump.IsEnabled = _zoomMenuButton.IsEnabled = ready;
+        UpdateZoomReadout();
         _retry.IsEnabled = !_rendering && (_failedIndex.HasValue || _retryLoad);
         SetZoomMode(_zoom);
     }

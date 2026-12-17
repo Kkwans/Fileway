@@ -608,6 +608,11 @@
   <Style x:Key="FwViewerCanvasStyle" TargetType="Grid">
     <Setter Property="Background" Value="{ThemeResource FwCanvasBrush}" />
   </Style>
+  <Style x:Key="FwViewerCommandStripStyle" TargetType="Border">
+    <Setter Property="Background" Value="{ThemeResource FileContentSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{ThemeResource FwStrokeStrongBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
   <Style x:Key="FwViewerChromeStyle" TargetType="ctl:ViewerChrome" BasedOn="{StaticResource FwViewerCanvasStyle}" />
   <Style x:Key="FwPhotoViewportStyle" TargetType="UserControl">
     <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource FwStrokeStrongBrush}" />
