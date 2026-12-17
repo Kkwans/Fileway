@@ -63,25 +63,39 @@ internal sealed class ApplicationTray : IDisposable
     private void ContextMenu(object? sender, TrayIconEventArgs args)
     {
         if (_disposed) return;
+        args.Flyout = BuildContextMenu(() => CloseToTray, _trySaveCloseBehavior,
+            () => { _icon.CloseFlyout(); _show(); },
+            () => { _icon.CloseFlyout(); _exit(); },
+            _show, () => !_disposed);
+    }
+
+    // Menu actions use the current in-app language at the time this menu is
+    // opened. The Windows tray icon and the installed identity remain unchanged.
+    internal static MenuFlyout BuildContextMenu(Func<bool> readCloseBehavior, Func<bool, bool> trySaveCloseBehavior,
+        Action show, Action exit, Action recoverSave, Func<bool>? active = null)
+    {
+        var english = Localization.IsEnglish;
         var menu = new MenuFlyout();
-        var open = new MenuFlyoutItem { Text = "打开" + AppBranding.DisplayName };
-        open.Click += (_, _) => { _icon.CloseFlyout(); _show(); };
-        var closeBehavior = new ToggleMenuFlyoutItem { Text = "关闭窗口后保留在托盘", IsChecked = CloseToTray };
-        closeBehavior.Click += CloseBehavior_Click;
-        var exit = new MenuFlyoutItem { Text = "退出" + AppBranding.DisplayName };
-        exit.Click += (_, _) => { _icon.CloseFlyout(); _exit(); };
+        var open = new MenuFlyoutItem { Text = english ? "Open Fileway" : "打开栖卷" };
+        open.Click += (_, _) => { if (active?.Invoke() != false) show(); };
+        var closeBehavior = new ToggleMenuFlyoutItem
+        {
+            Text = Localization.T("关闭窗口后保留在托盘", english),
+            IsChecked = readCloseBehavior(),
+        };
+        closeBehavior.Click += (_, _) =>
+        {
+            if (active?.Invoke() == false || trySaveCloseBehavior(closeBehavior.IsChecked)) return;
+            closeBehavior.IsChecked = readCloseBehavior();
+            recoverSave();
+        };
+        var quit = new MenuFlyoutItem { Text = english ? "Exit Fileway" : "退出栖卷" };
+        quit.Click += (_, _) => { if (active?.Invoke() != false) exit(); };
         menu.Items.Add(open);
         menu.Items.Add(closeBehavior);
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(exit);
-        args.Flyout = menu;
-    }
-
-    private void CloseBehavior_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs args)
-    {
-        if (_disposed || sender is not ToggleMenuFlyoutItem item || _trySaveCloseBehavior(item.IsChecked)) return;
-        item.IsChecked = CloseToTray;
-        _show();
+        menu.Items.Add(quit);
+        return menu;
     }
 
     public void Dispose()
