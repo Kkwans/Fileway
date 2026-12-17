@@ -170,6 +170,8 @@ public sealed partial class SettingsControl : UserControl
         RefreshPopupMaterialFallback();
     }
 
+    private bool _popupMaterialFallback;
+
     private void RefreshPopupMaterialFallback()
     {
         var usesFallback = PopupMaterialBox.SelectedIndex >= 0
@@ -177,10 +179,11 @@ public sealed partial class SettingsControl : UserControl
             && PopupMaterials.Effective == PopupMaterial.Solid;
         var visibility = usesFallback ? Visibility.Visible : Visibility.Collapsed;
         var explanation = usesFallback ? $"{PopupMaterials.FallbackReason ?? "系统正在限制透明效果"}。菜单和播放器面板暂用实色，条件恢复后自动使用所选材质。" : "";
-        if (MaterialHint.Visibility == visibility && PopupMaterialFallback.Text == explanation) return;
-        MaterialHint.Visibility = visibility;
+        if (_popupMaterialFallback == usesFallback && PopupMaterialFallback.Text == explanation) return;
+        _popupMaterialFallback = usesFallback;
         PopupMaterialFallback.Visibility = visibility;
         PopupMaterialFallback.Text = explanation;
+        UpdateMaterialHintVisibility();
         ToolTipService.SetToolTip(PopupMaterialFallback, usesFallback ? explanation : null);
         AutomationProperties.SetHelpText(PopupMaterialBox, usesFallback ? explanation : "");
         if (usesFallback)
@@ -190,17 +193,6 @@ public sealed partial class SettingsControl : UserControl
     internal bool FocusServerUsers() => ServerUsersButton.Visibility == Visibility.Visible && ServerUsersButton.Focus(FocusState.Keyboard);
 
     private static readonly string[] Headings = ["外观与交互", "文件浏览", "播放与预览", "传输与缓存", "连接与安全", "本地服务端", "关于与更新"];
-    private static readonly string[] Terms =
-    [
-        "主题 浅色 深色 跟随系统 窗口背景 云母 Mica 窗口与材质 弹窗材质 高级毛玻璃 实时模糊 柔和模糊 实色 中性底色 底色配色 自定义取色 提示显示时间 关闭窗口后保留在托盘 动效 减少动态效果 透明",
-        "打开方式 代码预览显示行号 文档 预览应用",
-        "播放器 再次打开视频保留上次窗口大小 播放控件自动隐藏 图片查看器 缩略图高度",
-        "缓存与存储 缓存图库 本机缓存占用 默认下载目录",
-        "连接服务器 打开连接页 存储工具 重复文件 服务器管理 全局设置 用户管理 分享管理 权限",
-        "局域网 共享目录 部署",
-        "版本 构建 更新 开源许可",
-    ];
-
     private SettingsAccess? _access;
     private string? _backLabel;
 
@@ -225,7 +217,6 @@ public sealed partial class SettingsControl : UserControl
         {
             if (focused == button && !allowed) restoreFocus = true;
             button.IsEnabled = allowed;
-            button.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
         }
 
         Available(OpenConnection, open);
@@ -234,7 +225,6 @@ public sealed partial class SettingsControl : UserControl
         Available(ServerSettingsButton, current && access.CanConfigure);
         Available(ServerUsersButton, current && access.CanManageUsers);
         Available(ServerSharesButton, current && access.CanManageShares);
-        GalleryHint.Visibility = gallery ? Visibility.Collapsed : Visibility.Visible;
         GalleryHint.Text = current ? "当前账号或服务器不支持查看缓存图库。" : "连接有下载权限的账号后，可查看其缓存图库。";
         ToolTipService.SetToolTip(Gallery, gallery ? "管理本机缓存缩略图" : null);
         (ConnectionHeading.Text, ConnectionExplanation.Text) = access.Connecting
@@ -246,7 +236,12 @@ public sealed partial class SettingsControl : UserControl
                 : open
                     ? ("尚未连接服务器", "连接后，可按账号权限使用存储分析、分享与管理工具。")
                     : ("连接服务暂不可用", "请返回连接页查看连接状态。");
-        if (restoreFocus && Visibility == Visibility.Visible) FocusBackButton();
+        UpdateSections(resetScroll: false);
+        if (restoreFocus && Visibility == Visibility.Visible)
+        {
+            if (string.IsNullOrWhiteSpace(FindPreference.Text)) FocusBackButton();
+            else FindPreference.Focus(FocusState.Keyboard);
+        }
     }
 
     internal void FocusBackButton() => LeaveSettings.Focus(FocusState.Keyboard);
@@ -340,8 +335,14 @@ public sealed partial class SettingsControl : UserControl
     private void UpdateTint()
     {
         ToneBox.IsEnabled = MaterialBox.SelectedIndex == 0;
-        Tint.Visibility = ToneBox.IsEnabled && ToneBox.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTintVisibility();
     }
+
+    private void UpdateTintVisibility() =>
+        Show(Tint, ToneRow.Visibility == Visibility.Visible && ToneBox.IsEnabled && ToneBox.SelectedIndex == 3);
+
+    private void UpdateMaterialHintVisibility() =>
+        Show(MaterialHint, _popupMaterialFallback && PopupMaterialRow.Visibility == Visibility.Visible);
 
     private int _lastGroup;
     private bool _updatingGroups;
@@ -359,25 +360,87 @@ public sealed partial class SettingsControl : UserControl
         if (!_loading) UpdateSections();
     }
 
-    private void UpdateSections()
+    private sealed record SearchRow(int Category, FrameworkElement Row, string Terms, Button? Gate = null);
+
+    private SearchRow[]? _searchRows;
+
+    private SearchRow[] SearchRows() => _searchRows ??=
+    [
+        new(0, ThemeGallery, $"{ThemeHeading.Text} {LightChoice.Content} {DarkChoice.Content} {SystemChoice.Content}"),
+        Setting(0, MaterialRow, "窗口与材质 云母 Mica 实时模糊 任意底色"),
+        Setting(0, ToneRow, "窗口与材质 任意底色 自定义色 自定义取色 自动取色 冷灰 暖灰"),
+        Setting(0, PopupMaterialRow, "窗口与材质 菜单材质 高级毛玻璃 实时模糊 轻度模糊 柔和模糊 实色 透明"),
+        Setting(0, TrayRow, "交互 系统托盘 退出应用"),
+        Setting(0, ToastRow, "交互 提示 通知"),
+        Setting(0, MotionRow, "交互 动效 动画"),
+        Action(1, FileOpenSettings, "文档 预览应用 外部打开"),
+        Setting(1, LineNumberRow, "文档 代码预览 行号"),
+        Setting(2, PlayerSizeRow, $"{PlayerHeading.Text} 再次打开视频保留上次窗口大小 记住上次窗口大小"),
+        Setting(2, PlaybackTimeoutRow, PlayerHeading.Text),
+        Setting(2, ThumbnailRow, ImageHeading.Text),
+        Action(3, LocalCache, "缓存占用 磁盘缓存 默认下载目录"),
+        Action(3, Gallery, "本机缩略图", restricted: true),
+        new(4, ConnectionCard, $"{OpenConnection.Content} 连接服务器", OpenConnection),
+        Action(4, ServerToolsButton, "容量分析 重复文件 服务器存储", restricted: true),
+        Action(4, ServerUsersButton, "访问范围 权限", restricted: true),
+        Action(4, ServerSettingsButton, "服务器管理 服务器设置 服务端设置 全局策略", restricted: true),
+        Action(4, ServerSharesButton, "分享 链接 到期 撤销", restricted: true),
+        Action(5, LocalService, "本地服务器 共享目录 自启 局域网 部署"),
+        Action(6, AppInfo, "版本 构建 更新 开源许可"),
+    ];
+
+    private static SearchRow Setting(int category, Grid row, string aliases) =>
+        new(category, row, $"{row.Children.OfType<TextBlock>().FirstOrDefault()?.Text} {aliases}");
+
+    private static SearchRow Action(int category, Button row, string aliases, bool restricted = false) =>
+        new(category, row, $"{AutomationProperties.GetName(row)} {aliases}", restricted ? row : null);
+
+    private static void Show(FrameworkElement element, bool visible)
+    {
+        var state = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (element.Visibility != state) element.Visibility = state;
+    }
+
+    private void UpdateSections(bool resetScroll = true)
     {
         if (Section6 == null) return;
         var sections = new[] { Section0, Section1, Section2, Section3, Section4, Section5, Section6 };
         var query = FindPreference.Text.Trim();
-        // A result can span multiple categories. Do not highlight an unrelated
-        // category, and restore the previous location when the query is cleared.
+        bool searching = query.Length != 0;
+        // A search can span categories. Restore the previous category on clear.
         if (Groups.SelectedIndex >= 0) _lastGroup = Groups.SelectedIndex;
         _updatingGroups = true;
-        try { Groups.SelectedIndex = query.Length == 0 ? _lastGroup : -1; }
+        try { Groups.SelectedIndex = searching ? -1 : _lastGroup; }
         finally { _updatingGroups = false; }
-        GroupTitle.Text = query.Length == 0 ? Headings[_lastGroup] : "设置搜索";
-        for (int i = 0; i < sections.Length; i++)
+        GroupTitle.Text = searching ? "设置搜索" : Headings[_lastGroup];
+        var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var matches = new bool[sections.Length];
+        foreach (var item in SearchRows())
         {
-            bool show = query.Length == 0 ? i == _lastGroup : (Headings[i] + " " + Terms[i]).Contains(query, StringComparison.CurrentCultureIgnoreCase);
-            sections[i].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            var matchesQuery = searching &&
+                (Headings[item.Category].Equals(query, StringComparison.OrdinalIgnoreCase) ||
+                 words.All(word => item.Terms.Contains(word, StringComparison.CurrentCultureIgnoreCase)));
+            // The connection summary belongs to the normal section even when
+            // its action is unavailable. A search result must have an action.
+            var available = item.Gate is null || item.Gate.IsEnabled;
+            var visible = searching ? available && matchesQuery : available || item.Row == ConnectionCard;
+            Show(item.Row, visible);
+            matches[item.Category] |= visible;
         }
-        NoSettings.Visibility = sections.All(x => x.Visibility == Visibility.Collapsed) ? Visibility.Visible : Visibility.Collapsed;
-        Body.ChangeView(null, 0, null, true);
+
+        Show(OpenConnection, OpenConnection.IsEnabled);
+        Show(GalleryHint, !searching && !Gallery.IsEnabled);
+        UpdateTintVisibility();
+        UpdateMaterialHintVisibility();
+        Show(ThemeHeading, ThemeGallery.Visibility == Visibility.Visible);
+        foreach (var decoration in new FrameworkElement[]
+                 { ThemeDivider, MaterialHeading, InteractionDivider, InteractionHeading, PlayerHeading, PlayerDivider, ImageHeading })
+            Show(decoration, !searching);
+
+        for (int i = 0; i < sections.Length; i++)
+            Show(sections[i], searching ? matches[i] : i == _lastGroup);
+        Show(NoSettings, searching && !matches.Any(x => x));
+        if (resetScroll) Body.ChangeView(null, 0, null, true);
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();

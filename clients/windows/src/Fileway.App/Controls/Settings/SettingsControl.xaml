@@ -136,9 +136,12 @@
     <InfoBar x:Name="PopupMaterialError" IsOpen="False" IsClosable="True" Severity="Error" Title="设置未保存" Message="请检查本机设置的写入权限。" AutomationProperties.AutomationId="PopupMaterialSaveError"/>
     <ScrollViewer x:Name="Body" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch">
     <StackPanel Spacing="22" Padding="0,0,8,16" HorizontalAlignment="Stretch">
-     <TextBlock x:Name="NoSettings" Text="没有匹配的设置，请换个关键词。" Style="{StaticResource FwCaptionTextStyle}" Visibility="Collapsed"/>
+     <StackPanel x:Name="NoSettings" Spacing="5" Visibility="Collapsed">
+      <TextBlock Text="没有匹配的设置" Style="{StaticResource SettingsGroupTitle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2"/>
+      <TextBlock Text="请换一个关键词，或清空搜索返回上一分类。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+     </StackPanel>
      <StackPanel x:Name="Section0" Visibility="Visible" Spacing="6">
-      <TextBlock Text="主题" Style="{StaticResource SettingsGroupTitle}"/>
+      <TextBlock x:Name="ThemeHeading" Text="主题" Style="{StaticResource SettingsGroupTitle}"/>
       <Grid x:Name="ThemeGallery" ColumnSpacing="14" RowSpacing="4" Margin="0,4,0,4">
        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -149,8 +152,8 @@
        <RadioButton x:Name="DarkChoice" Grid.Column="1" Grid.Row="1" Tag="2" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="深色" AutomationProperties.Name="深色主题"/>
        <RadioButton x:Name="SystemChoice" Grid.Column="2" Grid.Row="1" Tag="0" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="跟随系统" AutomationProperties.Name="跟随系统主题"/>
       </Grid>
-      <Border Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock Text="窗口与材质" Style="{StaticResource SettingsGroupTitle}"/>
+      <Border x:Name="ThemeDivider" Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
+      <TextBlock x:Name="MaterialHeading" Text="窗口与材质" Style="{StaticResource SettingsGroupTitle}"/>
       <Grid x:Name="MaterialRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -182,8 +185,8 @@
        <TextBlock Text="关闭窗口后保留在托盘" Style="{StaticResource SettingsLabel}"/>
        <ToggleSwitch x:Name="TraySwitch" Grid.Column="1" Style="{StaticResource SettingsSwitch}" OnContent="保留在托盘" OffContent="退出应用" AutomationProperties.Name="关闭窗口后保留在托盘"/>
       </Grid>
-      <Border Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock Text="交互" Style="{StaticResource SettingsGroupTitle}"/>
+      <Border x:Name="InteractionDivider" Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
+      <TextBlock x:Name="InteractionHeading" Text="交互" Style="{StaticResource SettingsGroupTitle}"/>
       <Grid x:Name="ToastRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -218,7 +221,7 @@
       </Grid>
      </StackPanel>
      <StackPanel x:Name="Section2" Visibility="Collapsed" Spacing="8">
-      <TextBlock Text="播放器" Style="{StaticResource SettingsGroupTitle}"/>
+      <TextBlock x:Name="PlayerHeading" Text="播放器" Style="{StaticResource SettingsGroupTitle}"/>
       <Grid x:Name="PlayerSizeRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -235,8 +238,8 @@
         <TextBlock x:Name="ControlsValue" Grid.Column="1" MinWidth="54" Style="{StaticResource SettingsValue}"/>
        </Grid>
       </Grid>
-      <Border Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock Text="图片查看器" Style="{StaticResource SettingsGroupTitle}"/>
+      <Border x:Name="PlayerDivider" Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
+      <TextBlock x:Name="ImageHeading" Text="图片查看器" Style="{StaticResource SettingsGroupTitle}"/>
       <Grid x:Name="ThumbnailRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -268,13 +271,13 @@
       </Button>
      </StackPanel>
      <StackPanel x:Name="Section4" Visibility="Collapsed" Spacing="4">
-      <Grid Background="{ThemeResource FwRailGlazeBrush}" CornerRadius="12" Padding="22,18" ColumnSpacing="20" Margin="0,0,0,8">
+      <Grid x:Name="ConnectionCard" Background="{ThemeResource FwRailGlazeBrush}" CornerRadius="12" Padding="22,18" ColumnSpacing="20" Margin="0,0,0,8">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel VerticalAlignment="Center" Spacing="6">
         <TextBlock x:Name="ConnectionHeading" Style="{StaticResource SettingsGroupTitle}"
                    TextTrimming="CharacterEllipsis" MaxLines="2" AutomationProperties.LiveSetting="Polite"/>
         <TextBlock x:Name="ConnectionExplanation" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-        <Button x:Name="OpenConnection" Click="OpenConnection_Click" Visibility="Collapsed" Margin="0,8,0,0"
+        <Button x:Name="OpenConnection" Click="OpenConnection_Click" Visibility="Collapsed" IsEnabled="False" Margin="0,8,0,0"
                 Style="{StaticResource AccentButtonStyle}" MinHeight="36" Padding="16,6" CornerRadius="8"
                 AutomationProperties.AutomationId="OpenConnectionFromSettings" Content="打开连接页"/>
        </StackPanel>
