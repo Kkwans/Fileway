@@ -876,6 +876,13 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         menu.Items.Add(info);
         ShowFlyout(menu, ResolutionButton.Visibility == Visibility.Visible ? ResolutionButton : MoreButton);
     }
+    internal static string PlaybackOriginLabel(CinemaSource? source, bool download, bool remote) => source switch
+    {
+        CinemaSource.UGreen => "绿联影视",
+        CinemaSource.Fileway => Localization.IsEnglish ? "Fileway Cinema" : "栖卷影视",
+        _ => download ? "下载任务" : remote ? "服务器文件" : "本地文件",
+    };
+
     private void ShowMediaInformation()
     {
         if (_disposed || _audioOnly) return;
@@ -883,12 +890,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var panel = new StackPanel { Width = 300, Margin = new Thickness(20), Spacing = 16 };
         panel.Children.Add(new TextBlock { Text = "媒体信息", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         panel.Children.Add(new TextBlock { Text = _cinemaVersion?.DisplayName ?? _snapshot.DisplayName, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-        var origin = _snapshot.CinemaSource switch
-        {
-            CinemaSource.UGreen => "绿联影视",
-            CinemaSource.Fileway => "Fileway 影视",
-            _ => _snapshot.Download is not null ? "下载任务" : _snapshot.Origin is null ? "本地文件" : "服务器文件",
-        };
+        var origin = PlaybackOriginLabel(_snapshot.CinemaSource, _snapshot.Download is not null, _snapshot.Origin is not null);
         var mode = CompatibilityQuality is { } quality ? $"兼容播放（请求 {quality}）" : "直接播放";
         var dimensions = d is { VideoWidth: > 0, VideoHeight: > 0 } ? $"{d.VideoWidth} × {d.VideoHeight}" : "未知";
         var range = d.SourceDynamicRange?.ToLowerInvariant() switch

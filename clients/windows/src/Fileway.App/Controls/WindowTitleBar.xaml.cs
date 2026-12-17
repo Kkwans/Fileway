@@ -16,16 +16,30 @@ public sealed partial class WindowTitleBar : UserControl
         new PropertyMetadata(string.Empty, Caption_Changed));
 
     private bool _hasBrowserMenu;
-    private bool? _applicationChinese;
+    private bool _languageSubscribed;
     private bool _maximized;
 
     public WindowTitleBar()
     {
         InitializeComponent();
         Caption = AppBranding.DisplayName;
-        SetButtonLabel(MinimizeButton, AppBranding.IsChinese ? "最小化" : "Minimize");
-        SetButtonLabel(CloseButton, AppBranding.IsChinese ? "关闭" : "Close");
+        RefreshCommandLabels();
         SetMaximized(false);
+        Loaded += (_, _) =>
+        {
+            if (!_languageSubscribed)
+            {
+                _languageSubscribed = true;
+                Localization.CultureChanged += RefreshCommandLabels;
+            }
+            RefreshCommandLabels();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (!_languageSubscribed) return;
+            _languageSubscribed = false;
+            Localization.CultureChanged -= RefreshCommandLabels;
+        };
     }
 
     public string Caption
@@ -124,26 +138,31 @@ public sealed partial class WindowTitleBar : UserControl
 
     internal void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
-    // Only the main application shell opts into the live UI language.
-    internal void SetApplicationBrand(string caption, bool chinese)
+    private void RefreshCommandLabels()
     {
-        Caption = caption;
-        _applicationChinese = chinese;
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_languageSubscribed) RefreshCommandLabels();
+            });
+            return;
+        }
+        var chinese = !Localization.IsEnglish;
         SetButtonLabel(MinimizeButton, chinese ? "最小化" : "Minimize");
         SetButtonLabel(CloseButton, chinese ? "关闭" : "Close");
-        RefreshMaximizeLabel();
+        RefreshMaximizeLabel(chinese);
     }
 
     public void SetMaximized(bool maximized)
     {
         _maximized = maximized;
         MaximizeIcon.IconName = maximized ? "copy" : "square";
-        RefreshMaximizeLabel();
+        RefreshMaximizeLabel(!Localization.IsEnglish);
     }
 
-    private void RefreshMaximizeLabel()
+    private void RefreshMaximizeLabel(bool chinese)
     {
-        var chinese = _applicationChinese ?? AppBranding.IsChinese;
         SetButtonLabel(MaximizeButton, _maximized
             ? chinese ? "还原" : "Restore"
             : chinese ? "最大化" : "Maximize");

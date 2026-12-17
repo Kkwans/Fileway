@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window, IDisposable
         var chinese = !Localization.IsEnglish;
         var title = chinese ? "栖卷" : "Fileway";
         if (Title != title) Title = title;
-        AppTitleBar.SetApplicationBrand(title, chinese);
+        AppTitleBar.Caption = title;
     }
 
     private void StopApplicationTitleRefresh()

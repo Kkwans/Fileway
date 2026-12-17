@@ -78,7 +78,7 @@ public sealed partial class PdfWindow : Window, IAsyncDisposable
         _resource = resource;
         Title = resource.DisplayName + " · " + AppBranding.DisplayName;
         _titleBar.SetViewerCaption();
-        _titleBar.SetApplicationBrand(resource.DisplayName, chinese: !Localization.IsEnglish);
+        _titleBar.Caption = resource.DisplayName;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
 
         _previous = CommandButton("PdfPrevious", Copy("上一页", "Previous page"), "arrow-left", () => Step(-1));

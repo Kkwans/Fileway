@@ -16,6 +16,39 @@ public sealed partial class CinemaWindow
     private bool CanManageLibraries => !_closed && _scope.Source == CinemaSource.Fileway &&
         _managementHome is { CanManageLibraries: true } home && home.Scope == _scope && _service is ICinemaManagementService;
 
+    internal static string ScanIssueText(string code, bool english) => (code, english) switch
+    {
+        ("owner_unavailable", false) => "资料库所有者不可用",
+        ("permission_denied", false) => "无权访问扫描目录",
+        ("root_unavailable", false) => "无法读取来源目录",
+        ("unsupported_rules", false) => "服务器不支持当前扫描规则",
+        ("scheduler_unavailable", false) => "扫描调度暂不可用",
+        ("source_changed", false) => "来源已变化，请刷新后核对",
+        ("scan_failed", false) => "扫描未能完成",
+        ("owner_unavailable", true) => "Library owner unavailable",
+        ("permission_denied", true) => "No access to the scan folder",
+        ("root_unavailable", true) => "Source folder unavailable",
+        ("unsupported_rules", true) => "Scan rules are not supported",
+        ("scheduler_unavailable", true) => "Scan scheduling unavailable",
+        ("source_changed", true) => "Source changed. Refresh to check.",
+        ("scan_failed", true) => "Scan could not finish",
+        _ => english ? "Scan issue could not be identified" : "未能识别扫描失败原因",
+    };
+
+    internal static Expander ScanIssueControl(string code)
+    {
+        var english = Localization.IsEnglish;
+        var detail = Label($"{(english ? "Diagnostic code" : "诊断代码")}：{code}", muted: true, lines: 3);
+        detail.IsTextSelectionEnabled = true;
+        var issue = new Expander
+        {
+            Header = $"{(english ? "Error details" : "错误详情")} · {ScanIssueText(code, english)}",
+            Content = detail,
+        };
+        AutomationProperties.SetAutomationId(issue, "CinemaScanIssueDetails");
+        return issue;
+    }
+
     private async Task<ContentDialogResult> ManagementDialogAsync(string title, FrameworkElement panel, string primary,
         string close, CancellationToken token, string secondary = "", bool enabled = true)
     {
@@ -118,8 +151,10 @@ public sealed partial class CinemaWindow
                         };
                         string phase = scan.Phase switch { "enumerate" => "枚举目录", "reconcile" => "核对变动", "ready" => "就绪", _ => "" };
                         var text = $"{scan.SourceLabel ?? "来源目录"}  ·  {state}  ·  已处理 {scan.Processed} 项\n" +
-                            $"{scan.Updated.ToLocalTime():yyyy/M/d HH:mm}  {phase}" + (scan.ErrorCode is null ? "" : $"  ·  {scan.ErrorCode}");
+                            $"{scan.Updated.ToLocalTime():yyyy/M/d HH:mm}  {phase}";
                         body.Children.Add(Label(text, 13, lines: 4));
+                        if (scan.ErrorCode is { Length: > 0 } code)
+                            body.Children.Add(ScanIssueControl(code));
                     }
                     bool refresh = false, correct = false;
                     ContentDialog? owner = null;
