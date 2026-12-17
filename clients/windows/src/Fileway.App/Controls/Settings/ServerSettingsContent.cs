@@ -88,6 +88,11 @@ internal sealed class ServerSettingsContent : UserControl, IDisposable
     private readonly CancellationTokenSource _lifetime;
     private readonly CancellationToken _token;
     private readonly TextBlock _capabilities = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Expander _capabilityDetails = new()
+    {
+        Header = "身份验证诊断（只读）", Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Stretch,
+    };
+    private readonly TextBlock _authProtocol = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _header = new() { Spacing = 8 };
     private readonly StackPanel _footer = new() { Spacing = 8 };
@@ -125,6 +130,11 @@ internal sealed class ServerSettingsContent : UserControl, IDisposable
         _contentHeightLimit = height;
         var resources = Application.Current.Resources;
         _capabilities.Style = (Style)resources["FwCaptionTextStyle"];
+        AutomationProperties.SetAutomationId(_capabilities, "ServerSettingsCapabilities");
+        AutomationProperties.SetAutomationId(_capabilityDetails, "ServerSettingsCapabilityDetails");
+        AutomationProperties.SetAutomationId(_authProtocol, "ServerSettingsAuthenticationIdentifier");
+        _authProtocol.Style = (Style)resources["FwCaptionTextStyle"];
+        _capabilityDetails.Content = _authProtocol;
         _status.Style = (Style)resources["FwCaptionTextStyle"];
         AutomationProperties.SetAutomationId(_status, "ServerSettingsStatus");
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
@@ -144,6 +154,7 @@ internal sealed class ServerSettingsContent : UserControl, IDisposable
         _save.Click += async (_, _) => await SaveAsync();
         _close.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
         _header.Children.Add(_capabilities);
+        _header.Children.Add(_capabilityDetails);
         _header.Children.Add(_section);
         var actions = new Grid { ColumnSpacing = 8 };
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -300,11 +311,7 @@ internal sealed class ServerSettingsContent : UserControl, IDisposable
         _fields.Clear();
         _sectionContents.Clear();
         _rules = new ServerRulesEditor(draft?.Rules ?? snapshot.Rules, "GlobalRules");
-        string authentication = snapshot.AuthMethod switch { "json" => "账号密码", "noauth" => "无身份验证", "" => "未知", _ => snapshot.AuthMethod };
-        _capabilities.Text = $"身份验证：{authentication} · 命令执行：" + (snapshot.CommandExecutionEnabled switch
-        {
-            true => "已启用", false => "服务器未启用", null => "未知",
-        });
+        PresentCapabilities(snapshot);
         foreach (var section in Sections)
         {
             var content = new StackPanel { Spacing = 8, Padding = new Thickness(0, 0, 10, 12) };
@@ -341,6 +348,36 @@ internal sealed class ServerSettingsContent : UserControl, IDisposable
         }
         if (_section.SelectedIndex < 0) _section.SelectedIndex = 0;
         RenderSection(offset);
+    }
+
+    private void PresentCapabilities(ServerSettingsSnapshot snapshot)
+    {
+        // Keep server identifiers separate from display labels. An unfamiliar
+        // method and a server that did not report a method are not "no auth".
+        var method = snapshot.AuthMethod;
+        string authentication = method.ToUpperInvariant() switch
+        {
+            "JSON" => "账号密码",
+            "NOAUTH" => "无身份验证",
+            "PROXY" => "反向代理验证",
+            "HOOK" => "钩子验证",
+            _ => string.IsNullOrWhiteSpace(method) ? "服务器未报告" : "服务器报告了未识别的方式",
+        };
+        string execution = snapshot.CommandExecutionEnabled switch
+        {
+            true => "已启用",
+            false => "服务器未启用",
+            null => "服务器未报告",
+        };
+        _capabilities.Text = $"身份验证：{authentication} · 命令执行：{execution}";
+
+        // A bounded protocol identifier can be copied on demand for support.
+        // Do not place arbitrary descriptions or server-provided controls in UIA.
+        bool showIdentifier = method.Length is > 0 and <= 64 &&
+            method.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+        _capabilityDetails.Visibility = showIdentifier ? Visibility.Visible : Visibility.Collapsed;
+        _authProtocol.Text = showIdentifier ? $"服务器原始标识：{method}" : "";
+        if (!showIdentifier) _capabilityDetails.IsExpanded = false;
     }
 
     private void RenderSection(double offset = 0)
