@@ -66,9 +66,15 @@ public sealed partial class SettingsControl : UserControl
         Loaded += (_, _) =>
         {
             PopupMaterials.Changed += RefreshPopupMaterialFallback;
+            _textSettings.TextScaleFactorChanged += SettingsTextScaleChanged;
             RefreshPopupMaterialFallback();
+            UpdateReadingLayout(SettingsRoot.ActualWidth, _textSettings.TextScaleFactor);
         };
-        Unloaded += (_, _) => PopupMaterials.Changed -= RefreshPopupMaterialFallback;
+        Unloaded += (_, _) =>
+        {
+            PopupMaterials.Changed -= RefreshPopupMaterialFallback;
+            _textSettings.TextScaleFactorChanged -= SettingsTextScaleChanged;
+        };
         TraySwitch.Toggled += (_, _) =>
         {
             if (_loading) return;
@@ -372,9 +378,50 @@ public sealed partial class SettingsControl : UserControl
         Body.ChangeView(null, 0, null, true);
     }
 
-    private void SettingsRoot_SizeChanged(object sender, SizeChangedEventArgs args)
+    private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
+    private bool? _stackedRows;
+
+    private void SettingsTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsLoaded) UpdateReadingLayout(SettingsRoot.ActualWidth, _textSettings.TextScaleFactor);
+        });
+
+    private void SettingsRoot_SizeChanged(object sender, SizeChangedEventArgs args) =>
+        UpdateReadingLayout(args.NewSize.Width, _textSettings.TextScaleFactor);
+
+    private void UpdateReadingLayout(double width, double textScale)
     {
-        if (SettingsRail != null) SettingsRail.Width = new GridLength(args.NewSize.Width < 960 ? 176 : 224);
+        if (width <= 0 || SettingsPage is null || ThumbnailRowValueLane is null) return;
+        var rail = width < 960 ? 176d : 224d;
+        var gutter = width < 960 ? 22d : 32d;
+        SettingsRail.Width = new GridLength(rail);
+        SettingsCanvas.Padding = new Thickness(gutter, 14, gutter, 16);
+        var lane = Math.Min(860, Math.Max(1, width - rail - 2 * gutter));
+        SettingsPage.Width = lane;
+        var stacked = lane < 620 || textScale > 1.3;
+        if (_stackedRows == stacked) return;
+        _stackedRows = stacked;
+        Grid.SetRow(FindPreference, stacked ? 1 : 0);
+        Grid.SetColumn(FindPreference, stacked ? 0 : 1);
+        Grid.SetColumnSpan(FindPreference, stacked ? 2 : 1);
+        FindPreference.Width = stacked ? double.NaN : 190;
+        FindPreference.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        ThemeGallery.ColumnSpacing = stacked ? 8 : 14;
+        foreach (var (row, value) in new (Grid Row, FrameworkElement Value)[]
+        {
+            (MaterialRow, MaterialBox), (ToneRow, ToneBox), (PopupMaterialRow, PopupMaterialBox),
+            (TrayRow, TraySwitch), (MotionRow, ReduceMotion), (LineNumberRow, LineNumbers),
+            (PlayerSizeRow, RememberPlayerSwitch), (ToastRow, ToastRowValueLane),
+            (PlaybackTimeoutRow, PlaybackTimeoutRowValueLane), (ThumbnailRow, ThumbnailRowValueLane),
+        })
+        {
+            Grid.SetRow(value, stacked ? 1 : 0);
+            Grid.SetColumn(value, stacked ? 0 : 1);
+            row.ColumnDefinitions[1].Width = new GridLength(stacked ? 0 : 264);
+            row.ColumnSpacing = stacked ? 0 : 16;
+            row.RowSpacing = stacked ? 4 : 0;
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
