@@ -54,8 +54,37 @@ object ExternalPgs {
         var snapshot: FilePicture? = null
     }
     private class IndexedPalette {
-        val entries = mutableMapOf<Int, ByteArray>()
+        private val entries = mutableMapOf<Int, ByteArray>()
+        private var packed: ByteArray? = null
         var snapshot: ByteArray? = null
+        fun update(payload: ByteArray) {
+            payload[1] = 0 // The decoder receives a self-contained palette, independent of PDS version.
+            if (snapshot?.contentEquals(payload) == true) return
+            // Keep an already ordered first PDS intact. Only expand it when a
+            // later update needs merging. Older published arrays stay immutable.
+            if (packed == null && entries.isEmpty() && (7 until payload.size step 5).all { at ->
+                    (payload[at].toInt() and 255) > (payload[at - 5].toInt() and 255)
+                }) {
+                packed = payload
+                return
+            }
+            packed?.let { old ->
+                for (at in 2 until old.size step 5)
+                    entries[old[at].toInt() and 255] = old.copyOfRange(at, at + 5)
+                packed = null
+            }
+            for (at in 2 until payload.size step 5) {
+                val id = payload[at].toInt() and 255
+                val entry = payload.copyOfRange(at, at + 5)
+                if (entries[id]?.contentEquals(entry) != true) {
+                    entries[id] = entry; snapshot = null
+                }
+            }
+        }
+        fun bytes(id: Int): ByteArray = packed ?: ByteArrayOutputStream(2 + entries.size * 5).apply {
+            write(byteArrayOf(id.toByte(), 0))
+            entries.toSortedMap().values.forEach { write(it) }
+        }.toByteArray()
     }
 
     /** Immutable time index, one serialized file reader, no cached decoded bitmaps.
@@ -154,6 +183,25 @@ object ExternalPgs {
         private var sealed = false
         private var closed = false
         private val header = ByteArray(13)
+        private val lead = ByteArray(11)
+        private val window = ByteArray(512)
+        private var windowStart = 0L
+        private var windowEnd = 0L
+        // Coalesce adjacent headers and small payloads. Never prefetch beyond
+        // the producer's append-only prefix or scan through skipped ODS data.
+        private fun readAt(at: Long, bytes: ByteArray, size: Int = bytes.size) {
+            if (size > window.size) {
+                input.seek(at); input.readFully(bytes, 0, size)
+                return
+            }
+            if (at < windowStart || at + size > windowEnd) {
+                windowStart = at
+                windowEnd = minOf(at + window.size, lastAvailable)
+                input.seek(at); input.readFully(window, 0, (windowEnd - at).toInt())
+            }
+            val start = (at - windowStart).toInt()
+            window.copyInto(bytes, 0, start, start + size)
+        }
         var revision = 0L
             private set
         val eventCount get() = output.size
@@ -171,7 +219,7 @@ object ExternalPgs {
                 if (available - offset < 13) {
                     require(!finished) { "Truncated SUP header" }; break
                 }
-                input.seek(offset); input.readFully(header)
+                readAt(offset, header)
                 require(header[0] == 'P'.code.toByte() && header[1] == 'G'.code.toByte()) { "Invalid SUP header" }
                 val type = header[10].toInt() and 255
                 val size = u16(header, 11)
@@ -183,7 +231,7 @@ object ExternalPgs {
                 when (type) {
                     0x16 -> {
                         require(presentation == null && size >= 11)
-                        val payload = ByteArray(size).also(input::readFully)
+                        val payload = ByteArray(size).also { readAt(offset + 13, it) }
                         require(u16(payload, 0) in 1..8192 && u16(payload, 2) in 1..8192)
                         val pts = u32(header, 2)
                         if (lastPts > pts && lastPts - pts > 0x80000000L) wraps += 0x100000000L
@@ -196,20 +244,14 @@ object ExternalPgs {
                     }
                     0x14 -> {
                         require(size >= 2 && (size - 2) % 5 == 0)
-                        val payload = ByteArray(size).also(input::readFully)
+                        val payload = ByteArray(size).also { readAt(offset + 13, it) }
                         val palette = palettes.getOrPut(payload[0].toInt() and 255) { IndexedPalette() }
                         require(palettes.size <= 8)
-                        for (at in 2 until size step 5) {
-                            val id = payload[at].toInt() and 255
-                            val entry = payload.copyOfRange(at, at + 5)
-                            if (palette.entries[id]?.contentEquals(entry) != true) {
-                                palette.entries[id] = entry; palette.snapshot = null
-                            }
-                        }
+                        palette.update(payload)
                     }
                     0x15 -> {
                         require(size >= 4)
-                        val lead = ByteArray(minOf(size, 11)).also(input::readFully)
+                        readAt(offset + 13, lead, minOf(size, lead.size))
                         val id = u16(lead, 0); val flags = lead[3].toInt() and 255
                         val base = flags and 0x80 != 0
                         if (base) {
@@ -249,10 +291,8 @@ object ExternalPgs {
                             require(picture.complete)
                             val paletteId = pcs[9].toInt() and 255
                             val palette = requireNotNull(palettes[paletteId])
-                            if (paletteData == null) paletteData = palette.snapshot ?: ByteArrayOutputStream().apply {
-                                write(byteArrayOf(paletteId.toByte(), 0))
-                                palette.entries.toSortedMap().values.forEach { write(it) }
-                            }.toByteArray().also { reserve(it.size.toLong() + 32); palette.snapshot = it }
+                            if (paletteData == null) paletteData = palette.snapshot ?: palette.bytes(paletteId)
+                                .also { reserve(it.size.toLong() + 32); palette.snapshot = it }
                             val cropped = ref[3].toInt() and 0x80 != 0
                             ref[3] = 0; at += 8
                             val crop = if (cropped) {
