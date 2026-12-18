@@ -151,26 +151,36 @@ public sealed partial class CinemaWindow
     private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201));
     private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
     private static readonly SolidColorBrush CinemaTransparent = new(Microsoft.UI.Colors.Transparent);
-    private bool _homeScene;
+    private bool _homeScene, _immersiveBackdrop;
 
     private void SetHomeScene(bool home)
     {
         _homeScene = home;
-        bool immersive = home && !_access.HighContrast;
+        ResetBackdropArtwork();
+        SynchronizeBackdropSurfaces(home && !_access.HighContrast);
+    }
+
+    private void SynchronizeBackdropSurfaces(bool immersive)
+    {
+        _immersiveBackdrop = immersive;
         var homeLayer = immersive ? Visibility.Visible : Visibility.Collapsed;
         var normalLayer = immersive ? Visibility.Collapsed : Visibility.Visible;
         BackdropViewport.Visibility = homeLayer;
         PreviousBackdrop.Visibility = Backdrop.Visibility = normalLayer;
-        PreviousHomeBackdrop.Source = HomeBackdrop.Source = null;
-        AutomationProperties.SetAutomationId(HomeBackdrop, "");
         HomeReadingShade.Visibility = HomeBrightReadingShade.Visibility = HomeChromeShade.Visibility = HomeShelfShade.Visibility = homeLayer;
         StandardReadingShade.Visibility = ContrastVeil.Visibility = StandardBottomShade.Visibility = normalLayer;
         NavigationSurface.Background = immersive ? CinemaTransparent : CinemaNavSurface;
-        // The backdrop is replaced as a new route starts. Don't carry a bright
-        // protection hint into the dark fallback for the next work.
+    }
+
+    private void ResetBackdropArtwork()
+    {
+        PreviousHomeBackdrop.Source = HomeBackdrop.Source = Ambient.Source =
+            PreviousBackdrop.Source = Backdrop.Source = null;
+        AutomationProperties.SetAutomationId(HomeBackdrop, "");
+        AutomationProperties.SetAutomationId(Backdrop, "");
+        _brightBackdrop = false;
         _homeBackdropContrast = 0;
-        HomeBrightReadingShade.Opacity = 0;
-        ContrastVeil.Opacity = 0;
+        HomeBrightReadingShade.Opacity = ContrastVeil.Opacity = 0;
     }
 
     private double FeaturedSceneHeight(double contentHeight) =>
@@ -224,12 +234,21 @@ public sealed partial class CinemaWindow
 
     private bool MotionEnabled => _ui.AnimationsEnabled && !PresentationPreferences.ReduceMotion;
 
-    private void ApplyBackdrop(DecodedArtwork? frame)
+    private void ApplyBackdrop(DecodedArtwork? frame) => ApplyBackdrop(frame, _access.HighContrast);
+
+    private void ApplyBackdrop(DecodedArtwork? frame, bool highContrast)
     {
         _backdropTransition?.Stop();
         _backdropTransition = null;
-        if (_access.HighContrast) frame = null;
-        bool immersive = _homeScene && !_access.HighContrast;
+        if (highContrast) frame = null;
+        bool immersive = _homeScene && !highContrast;
+        // The system contrast can change while the current route stays open.
+        // Reconcile visibility before publishing so an inactive layer cannot keep showing stale art.
+        if (_immersiveBackdrop != immersive)
+        {
+            ResetBackdropArtwork();
+            SynchronizeBackdropSurfaces(immersive);
+        }
         var current = immersive ? HomeBackdrop : Backdrop;
         var previous = immersive ? PreviousHomeBackdrop : PreviousBackdrop;
         previous.Source = current.Source;

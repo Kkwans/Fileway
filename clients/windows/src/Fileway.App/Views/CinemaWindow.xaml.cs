@@ -266,8 +266,6 @@ public sealed partial class CinemaWindow : Window, IDisposable
         SetHomeScene((page with { Offset = 0 }) == new Destination());
         _measure.Clear();
         Sections.Children.Clear();
-        Ambient.Source = PreviousBackdrop.Source = Backdrop.Source = null;
-        AutomationProperties.SetAutomationId(Backdrop, "");
         Scene.Opacity = 1;
         Notice.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
