@@ -29,13 +29,14 @@ const (
 var errResponseTooLarge = errors.New("response too large")
 
 type githubAsset struct {
-	releaseTag string
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	State      string `json:"state"`
-	Size       int64  `json:"size"`
-	Digest     string `json:"digest"`
-	UpdatedAt  string `json:"updated_at"`
+	webVerified bool
+	releaseTag  string
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	Size        int64  `json:"size"`
+	Digest      string `json:"digest"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 type githubRelease struct {
@@ -231,7 +232,7 @@ func validReleaseAsset(tag, name string) bool {
 // Only the release list needs REST quota. Never follow a URL supplied by
 // an asset or client. Keep the listed ID for cache identity and withdrawal.
 func (source *githubSource) openAsset(ctx context.Context, asset githubAsset) (*http.Response, *Failure) {
-	if asset.ID <= 0 || !validReleaseAsset(asset.releaseTag, asset.Name) {
+	if (asset.ID <= 0 && !asset.webVerified) || !validReleaseAsset(asset.releaseTag, asset.Name) {
 		return nil, metadataUnavailable
 	}
 	response, failure := source.request(ctx, githubDownload+asset.releaseTag+"/"+asset.Name, "application/octet-stream", "")

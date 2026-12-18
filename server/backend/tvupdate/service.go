@@ -157,6 +157,7 @@ type Service struct {
 	catalog           map[string]candidate
 	catalogAt         time.Time
 	catalogIncomplete bool
+	webKey            string
 	failedUntil       time.Time
 	catalogFailure    *Failure
 	artifactBackoff   time.Time
@@ -221,6 +222,9 @@ func (s *Service) Check(ctx context.Context, owner Owner, device Device) (Direct
 	s.pruneHandles(now)
 	best := make(map[string]candidate, 2)
 	for _, c := range s.catalog {
+		if s.webKey != "" && c.key() != s.webKey {
+			continue
+		}
 		if device.supports(c.manifest) && c.manifest.VersionCode > best[c.manifest.Channel].manifest.VersionCode {
 			best[c.manifest.Channel] = c
 		}
@@ -235,7 +239,9 @@ func (s *Service) Check(ctx context.Context, owner Owner, device Device) (Direct
 			offers = append(offers, Offer{id, c.payload, c.signature})
 		}
 	}
-	return Directory{Offers: offers, Incomplete: s.catalogIncomplete}, nil
+	// A web result can prove a specific upgrade, not that no upgrade exists.
+	// Old TV clients interpret "incomplete" as a signature error on the offer.
+	return Directory{Offers: offers, Incomplete: s.catalogIncomplete && (s.webKey == "" || len(offers) == 0)}, nil
 }
 
 func bindHandle(handles map[string]handle, owner Owner, c candidate, now time.Time, ttl time.Duration) (string, *Failure) {
@@ -498,12 +504,41 @@ func (s *Service) refreshCatalog(ctx context.Context) *Failure {
 	if listed {
 		scan, failure = s.fetchCatalog(ctx, releases)
 	}
+	if source, ok := s.source.(*githubSource); ok && !listed && failure.Code == "UPSTREAM_RATE_LIMITED" {
+		if c, verified := source.publicCandidate(ctx, s.trust); verified {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.ctx.Err() != nil {
+				return unavailable
+			}
+			// Retain in-flight transfers on an incomplete listing. Offer only
+			// the release verified in this refresh, never a stale alternative.
+			if s.catalog == nil {
+				s.catalog = make(map[string]candidate)
+			}
+			for key, cached := range s.catalog {
+				if slices.Equal(cached.payload, c.payload) {
+					c = cached
+				} else if cached.apk.webVerified && s.downloads[key] == nil {
+					delete(s.catalog, key)
+				}
+			}
+			s.catalog[c.key()] = c
+			s.webKey = c.key()
+			s.catalogAt = time.Now()
+			s.catalogIncomplete = true
+			s.failedUntil = time.Time{}
+			s.catalogFailure = nil
+			return nil
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil {
 		return unavailable
 	}
 	if failure == nil {
+		s.webKey = ""
 		s.catalog = scan.candidates
 		s.catalogIncomplete = len(scan.rejected) != 0
 		s.catalogAt = time.Now()
