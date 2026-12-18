@@ -140,10 +140,13 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
     }
     // A registered page anchor takes precedence. A newly available body without an
     // anchor can still receive Down, including the repository failure actions.
-    LaunchedEffect(bodyActive, shell.enterRevision, catalog) {
+    LaunchedEffect(bodyActive, shell.enterRevision, catalog, media) {
         // File pages have an explicit anchor. A second request on the group can
         // focus the outgoing toolbar during an asynchronous directory change.
-        if (bodyActive && media != null) {
+        // Search restores its own virtual key. Focusing the group first would
+        // briefly activate the text editor and show the platform IME over it.
+        val ownsSearchFocus = media == TvDestination.SEARCH && catalog?.isSuccess == true
+        if (bodyActive && media != null && !ownsSearchFocus) {
             withFrameNanos { }
             if (!bodyFocused && !shell.ribbonFocused) body.requestFocus()
         }

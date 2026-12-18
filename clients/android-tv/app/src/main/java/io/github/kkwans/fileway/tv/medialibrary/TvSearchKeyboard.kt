@@ -14,6 +14,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +75,7 @@ internal fun rememberTvLocalMatches(source: List<TvMediaCard>, query: String): L
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TvSearchKeyboard(
     suggestions: List<String>, focus: FocusRequester, selected: Int, onKeyFocus: (Int) -> Unit,
@@ -81,6 +83,14 @@ internal fun TvSearchKeyboard(
 ) {
     val colors = LocalMediaColors.current
     val keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    var activeKey by remember { mutableIntStateOf(-1) }
+    val ime = LocalSoftwareKeyboardController.current
+    val visible = WindowInsets.isImeVisible
+    // Android can deliver an earlier text-field IME request after the first
+    // D-pad key has already received focus. Keep explicit text-field input intact.
+    LaunchedEffect(activeKey >= 0, visible) {
+        if (activeKey >= 0 && visible) ime?.hide()
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val hintWidth = maxWidth * .25f
         val hints = maxWidth >= 670.dp
@@ -98,7 +108,10 @@ internal fun TvSearchKeyboard(
                             MediaSurface({ onCharacter(key) }, Modifier.weight(1f).height(keyHeight).then(anchor)
                                 .onFocusChanged {
                                     focused = it.isFocused
-                                    if (focused) onKeyFocus(i)
+                                    if (focused) {
+                                        activeKey = i
+                                        onKeyFocus(i)
+                                    } else if (activeKey == i) activeKey = -1
                                 }, container = colors.text.copy(alpha = .065f)) {
                                 Box(Modifier.fillMaxSize().background(if (focused) colors.play else Color.Transparent,
                                     RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
