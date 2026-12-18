@@ -26,7 +26,7 @@ class CinemaRecentWatchProgressContract(unittest.TestCase):
     def test_recent_watch_palette_is_reachable_only_from_eligible_home_tiles(self):
         self.assertIn("bool continuing = landscape && queue is null && card.ContinueVersion != null;", self.tile)
         self.assertIn('RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",', read("xaml"))
-        self.assertIn("strip.Children.Add(Tile(card, landscape, token))", self.presentation)
+        self.assertIn("strip.Children.Add(Tile(card, landscape, token, homeRail: homeRail))", self.presentation)
         self.assertIn("Tile(episode, true, activeToken, activeQueue, resume)", read("Detail"))
         self.assertNotIn("Tile(episode, true, activeToken, null", read("Detail"))
         self.assertIn("Tile(card, false, token, catalog: true)", self.presentation)
