@@ -281,7 +281,7 @@ public sealed partial class MainPage
         MenuSaveAsItem.IsEnabled = browser && CanDownloadSaveAsSelection;
         MenuRenameItem.IsEnabled = hasSelection && CanWrite(p => p.Rename) && (selected.Length == 1 || FileManagement is not null);
         MenuCopyItem.IsEnabled = hasSelection && FileManagement is not null && CanWrite(p => p.Create);
-        MenuMoveItem.IsEnabled = hasSelection && FileManagement is not null && CanWrite(p => p.Create && p.Rename);
+        MenuMoveItem.IsEnabled = hasSelection && FileManagement is not null && CanWrite(CanMoveToFolder);
         MenuClipboardCopyItem.IsEnabled = CanCaptureClipboard(FileTransferAction.Copy);
         MenuClipboardCutItem.IsEnabled = CanCaptureClipboard(FileTransferAction.Move);
         MenuClipboardPasteItem.IsEnabled = CanPasteClipboard;

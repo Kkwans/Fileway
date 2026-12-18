@@ -1348,7 +1348,7 @@ public sealed partial class MainPage : Page, IDisposable
         DetailsCopyButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Copy);
         DetailsCutButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Move);
         DetailsRenameButton.IsEnabled = row is not null && CanWrite(p => p.Rename);
-        DetailsMoveButton.IsEnabled = row is not null && CanWrite(p => p.Rename && p.Create);
+        DetailsMoveButton.IsEnabled = row is not null && FileManagement is not null && CanWrite(CanMoveToFolder);
         DetailsTrashButton.IsEnabled = row is not null && CanWrite(p => p.Delete);
         CollectionsButton.IsEnabled = !_connecting && _session is not null && _collections is not null;
         SidebarCollections.IsEnabled = CollectionsButton.IsEnabled;

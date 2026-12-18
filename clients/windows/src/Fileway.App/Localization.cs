@@ -138,6 +138,7 @@ internal static class Localization
         // 文件工具栏与当前目录搜索
         ["上传"] = "Upload",
         ["上传文件或文件夹"] = "Upload files or folders",
+        ["移动还需要创建权限。"] = "Moving files also requires permission to create items.",
         ["下载所选项目"] = "Download selected items",
         ["当前账号没有下载权限。"] = "This account cannot download files.",
         ["下载尚未就绪，请检查当前连接。"] = "Downloads are not ready. Check your connection.",

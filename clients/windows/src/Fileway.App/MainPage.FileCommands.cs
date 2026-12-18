@@ -73,7 +73,9 @@ public sealed partial class MainPage
             if (permissions?.Rename == true)
             {
                 if (rows.Length == 1 || FileManagement is not null) Add(rows.Length == 1 ? "重命名" : "批量重命名…", () => Rename_Click(this, new RoutedEventArgs()), CanWrite(p => p.Rename));
-                if (FileManagement is not null) Add("移动到…", () => Transfer_Click(FileTransferAction.Move), CanWrite(p => p.Rename));
+                if (FileManagement is not null)
+                    Add("移动到…", () => Transfer_Click(FileTransferAction.Move), CanWrite(CanMoveToFolder),
+                        permissions.Create ? null : BrowserText("移动还需要创建权限。"));
             }
             if (permissions?.Create == true && FileManagement is not null) Add("复制到…", () => Transfer_Click(FileTransferAction.Copy), CanWrite(p => p.Create));
             if (rows.Length == 1 && _collections is not null)
@@ -363,10 +365,14 @@ public sealed partial class MainPage
         await ShowBrowserDialogAsync(new ContentDialog { Title = saved.Label + " · 完整逐项结果", CloseButtonText = "关闭", Content = new ScrollViewer { MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxWidth = 520 } } });
     }
 
+    private static bool CanMoveToFolder(PermissionSet permissions) => permissions.Create && permissions.Rename;
+
     private async void Transfer_Click(FileTransferAction action) => await TransferAsync(action);
     private async Task TransferAsync(FileTransferAction action, RemoteClipboardSnapshot? clipboard = null)
     {
-        bool Allowed(PermissionSet permissions) => permissions.Create && (action != FileTransferAction.Move || permissions.Rename);
+        bool Allowed(PermissionSet permissions) => action == FileTransferAction.Move
+            ? CanMoveToFolder(permissions)
+            : permissions.Create;
         if (!CanWrite(Allowed) || _session is not { } session || _directory is not { } directory || FileManagement is not { } management || _files is null) return;
         var resources = clipboard?.Sources.ToArray() ?? SelectedRows().Select(row => row.File.Resource).ToArray(); var generation = _generation;
         bool ClipboardCurrent() => clipboard is null || _remoteClipboard.IsCurrent(clipboard, _session);
