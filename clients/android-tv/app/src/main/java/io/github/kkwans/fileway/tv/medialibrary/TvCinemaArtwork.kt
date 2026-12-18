@@ -193,7 +193,8 @@ internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resum
     Column(Modifier.width(width).alpha(if (library || picked || focused) 1f else .8f)) {
         MediaSurface(onClick, modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f)
             .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "${card.title} $status" },
-            artworkStyle = if (library) MediaArtworkStyle.Library else MediaArtworkStyle.Home) {
+            artworkStyle = if (library) MediaArtworkStyle.Library else MediaArtworkStyle.Home,
+            usePosterFrame = library) {
             MediaArtwork(if (wide) card.backdrop ?: card.poster else card.poster ?: card.backdrop,
                 loader, Modifier.fillMaxSize(), fallbackTitle = if (wide) null else card.title)
             if (wide) {

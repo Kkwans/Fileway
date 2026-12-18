@@ -931,7 +931,12 @@ private fun tvSize(bytes: Long): String = if (bytes < 1024) "$bytes B" else if (
     "${bytes / 1024} KiB" else "${bytes / (1024 * 1024)} MiB"
 
 /** Request data carries no URL or credential; a lease exists only during the visible image load. */
-private class TvCatalogArtworkData(val session: SessionContext, val repository: MediaLibraryRepository, val artwork: MediaCatalogArtwork) {
+private class TvCatalogArtworkData(
+    val session: SessionContext,
+    val repository: MediaLibraryRepository,
+    val artwork: MediaCatalogArtwork,
+    val memoryIdentity: String,
+) {
     override fun toString(): String = "TvCatalogArtworkData(redacted)"
 }
 
@@ -942,6 +947,9 @@ private class TvCatalogPortraitData(val session: SessionContext, val endpoint: S
 internal class TvCatalogArtworkRequests(
     private val session: SessionContext, private val repository: MediaLibraryRepository, private val context: android.content.Context,
 ) {
+    // A new request owner is allocated on account, device-session or
+    // visibility changes. No cache key can escape its authorization scope.
+    private val memoryScope = java.util.UUID.randomUUID().toString()
     private val requests = object : LinkedHashMap<String, TvMediaArtwork>(96, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TvMediaArtwork>?): Boolean = size > 96
     }
@@ -955,9 +963,9 @@ internal class TvCatalogArtworkRequests(
     }
     fun forArtwork(artwork: MediaCatalogArtwork?): TvMediaArtwork? {
         artwork ?: return null
-        val key = "${artwork.ref.libraryId}/${artwork.ref.itemId}/${artwork.assetId}/${artwork.revision}"
+        val key = "${artwork.ref.libraryId}/${artwork.ref.itemId}/${artwork.role}/${artwork.assetId}/${artwork.revision}"
         return requests.getOrPut(key) {
-            TvMediaArtwork(ImageRequest.Builder(context).data(TvCatalogArtworkData(session, repository, artwork))
+            TvMediaArtwork(ImageRequest.Builder(context).data(TvCatalogArtworkData(session, repository, artwork, "$memoryScope/$key"))
                 .fetcherFactory(TvCatalogArtworkFetcher).memoryCachePolicy(CachePolicy.DISABLED)
                 .diskCachePolicy(CachePolicy.DISABLED).build())
         }
@@ -989,7 +997,11 @@ private object TvCatalogArtworkFetcher : Fetcher.Factory<TvCatalogArtworkData> {
             try {
                 lease = data.session.api.assetLease(data.repository.artworkEndpoint(data.artwork))
                 val request = ImageRequest.Builder(options.context).data(lease.url).size(options.size)
-                    .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
+                    // Only the inner request can reuse decoded pixels. Both the
+                    // permission check above and the post-fetch check below
+                    // still run, and the lease URL never becomes a cache key.
+                    .memoryCacheKey("tv-art/${data.memoryIdentity}/${options.size.width}/${options.size.height}")
+                    .memoryCachePolicy(CachePolicy.ENABLED).diskCachePolicy(CachePolicy.DISABLED).build()
                 val result = imageLoader.execute(request)
                 data.repository.artworkEndpoint(data.artwork)
                 return if (result is SuccessResult) ImageFetchResult(result.image, result.isSampled, result.dataSource)

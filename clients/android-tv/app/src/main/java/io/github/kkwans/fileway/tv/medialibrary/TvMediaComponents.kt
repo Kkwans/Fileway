@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -149,6 +150,7 @@ internal fun MediaSurface(
     contentColor: Color = LocalMediaColors.current.text,
     selectionContainer: Boolean = true,
     artworkStyle: MediaArtworkStyle? = null,
+    usePosterFrame: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalMediaColors.current
@@ -190,6 +192,15 @@ internal fun MediaSurface(
                     } else frame(1.dp, artworkStyle.ring.copy(alpha = .55f))
                 }
             }
+    }
+    if (usePosterFrame) {
+        // The poster already owns scale, outline and z order. A second focus
+        // animation from TV Surface would cause row placement on every frame.
+        Box(modifier.then(frame).clip(shape).background(surface)
+            .semantics { this.selected = selected }
+            .clickable(interactionSource = interaction, indication = null, enabled = interactive,
+                role = Role.Button, onClick = onClick), content = content)
+        return
     }
     Surface(onClick = onClick, enabled = interactive, interactionSource = interaction,
         modifier = modifier.tvTouch(onClick, interactive, interaction).hoverable(interaction, enabled = interactive)
