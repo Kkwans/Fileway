@@ -222,6 +222,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         if (_session.Permissions.Admin) _changedSource = _preferences.Green;
         _scope = new(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
+        UpdateSearchLabel(CinemaSearchCopy.Default);
         Search.Text = "";
         _page = new();
         _ = RenderAsync();
@@ -365,6 +366,12 @@ public sealed partial class CinemaWindow : Window, IDisposable
         return button;
     }
 
+    private void UpdateSearchLabel(string label)
+    {
+        if (Search.PlaceholderText != label) Search.PlaceholderText = label;
+        if (AutomationProperties.GetName(Search) != label) AutomationProperties.SetName(Search, label);
+    }
+
     private void ShowNavigation(CinemaHome home)
     {
         _managementHome = home;
@@ -404,19 +411,19 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Add("首页", new(), "home");
         if (home.Rows.Any(x => x.Id == "continue"))
             Add("继续观看", new(Row: "continue"), "clock");
-        Search.PlaceholderText = "搜索影视作品";
+        CinemaDiscoveryCapabilities? searchCapabilities = null;
         if (_service is ICinemaDiscoveryService discovery)
         {
             var capabilities = discovery.GetDiscoveryCapabilities(home.Scope);
+            searchCapabilities = capabilities;
             if (capabilities.Favorites) Add("我的收藏", new(Filter: new CinemaQuery(home.Scope, FavoritesOnly: true)), "heart");
             if (capabilities.StructureKind)
             {
                 Add("电影", new(Filter: new CinemaQuery(home.Scope, StructureKind: "movie")), "film-strip");
                 Add("电视剧", new(Filter: new CinemaQuery(home.Scope, StructureKind: "series")), "list-video");
             }
-            if (capabilities.People)
-                Search.PlaceholderText = capabilities.Collections ? "搜索作品、人物或合集" : "搜索作品或人物";
         }
+        UpdateSearchLabel(CinemaSearchCopy.Label(_scope, home, searchCapabilities));
         if (CanDownload) Add("下载管理", new(Row: DownloadsRow), "download-simple", utility: true);
         if (CanManageLibraries) Add("媒体库管理", new(Row: LibraryManagementRow), "gear", utility: true);
         if (home.Libraries.Count > 0)
@@ -466,6 +473,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
     private async Task HomeAsync(CancellationToken token)
     {
+        // Until this Home response is confirmed, don't advertise its previous discovery modes.
+        UpdateSearchLabel(CinemaSearchCopy.Default);
         var home = await _service.GetHomeAsync(_scope, token);
         token.ThrowIfCancellationRequested();
         Search.IsEnabled = CinemaSearchSubmit.IsEnabled = home.CanSearch;
