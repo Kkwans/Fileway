@@ -157,13 +157,18 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val closeLocation: () -> Unit = { locationOpen = false; returnFocus(locationFocus) }
     val closeDetails: () -> Unit = {
         details = null
-        if (restoringPreview) {
+        if (!restoringPreview) restoreRequest++
+    }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    // A Dialog owns a different Android window. A frame alone does not imply that
+    // focus has been handed back to the activity or that the preview is attached.
+    LaunchedEffect(restoringPreview, panelOpen, windowFocused, active, interactive) {
+        if (!restoringPreview || panelOpen || !windowFocused || !active || !interactive) return@LaunchedEffect
+        withFrameNanos { }
+        if (canRestore) {
+            if (!runCatching { previewDetails.requestFocus() }.getOrDefault(false)) restoreRequest++
             restoringPreview = false
-            scope.launch {
-                withFrameNanos { }
-                if (canRestore && !runCatching { previewDetails.requestFocus() }.getOrDefault(false)) restoreRequest++
-            }
-        } else restoreRequest++
+        }
     }
     val closeOptions: () -> Unit = { optionsOpen = false; returnFocus(optionsFocus) }
 
@@ -171,6 +176,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
         if (!interactive) {
             searchOpen = false
             details = null
+            restoringPreview = false
             locationOpen = false
             optionsOpen = false
             sortOpen = false
@@ -200,7 +206,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     if (panelOpen) ribbon.Hide()
     key(model.sessionEpoch) {
         BoxWithConstraints(
-            Modifier.fillMaxSize().tvRibbonBackdrop(state.dark)
+            Modifier.fillMaxSize()
                 .then(if (atHome) Modifier.onPreviewKeyEvent {
                     if (it.type == KeyEventType.KeyDown) homeEngaged = true
                     false
@@ -291,6 +297,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                                     onFiles = { selectRoute(TvRoute.FILES) },
                                     onDetails = { file, candidates -> details = file; detailCandidates = candidates },
                                     previewDetails = previewDetails,
+                                    previewOwnsFocus = restoringPreview,
                                     rememberPreview = { restoringPreview = true },
                                     locationFocus = locationFocus)
                             }
@@ -457,18 +464,34 @@ private fun TvHome(
     val interactive = LocalTvInteractive.current && LocalTvRibbon.current.bodyActive
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val pageKey = model.anchorKey()
-    val resourceKey = remember(pageKey, interactive, restoreRequest) { model.anchor().key }
-    val shelfIndex = shelves.indexOfFirst { (_, tiles) -> tiles.any { it.file.mediaKey == resourceKey } }.coerceAtLeast(0)
+    val entryKey = remember(pageKey, interactive, restoreRequest) { model.anchor().key }
+    var focusedTile by remember(pageKey) { mutableStateOf<Pair<TvHomeShelf, String>?>(null) }
+    // Capture the actual focused resource before a late row is composed. Reusing
+    // the original entry key would move the requester to a newly inserted row 0.
+    val retainedTile = remember(pageKey, interactive, restoreRequest, shelves) {
+        focusedTile?.takeIf { userEngaged && it.second == model.anchor().key }
+    }
+    val resourceKey = retainedTile?.second ?: entryKey
+    val preferred = shelves.indexOfFirst { (shelf, tiles) ->
+        shelf == retainedTile?.first && tiles.any { it.file.mediaKey == resourceKey }
+    }
+    val shelfIndex = if (preferred >= 0) preferred else
+        shelves.indexOfFirst { (_, tiles) -> tiles.any { it.file.mediaKey == resourceKey } }.coerceAtLeast(0)
     val rowIndex = shelves.getOrNull(shelfIndex)?.second?.indexOfFirst { it.file.mediaKey == resourceKey }
         ?.coerceAtLeast(0) ?: 0
     val list = rememberLazyListState(initialFirstVisibleItemIndex = shelfIndex)
     var restorePending by remember(pageKey, interactive, restoreRequest) { mutableStateOf(interactive) }
-    var entryFocused by remember(shelfIndex, rowIndex) { mutableStateOf(false) }
+    val targetTile = shelves.getOrNull(shelfIndex)?.let { (shelf, tiles) -> shelf to tiles[rowIndex].file.mediaKey }
     fun canUsePage() = interactive && model.media.state.value.file == null && model.anchorKey() == pageKey
     val compact = LocalTvCompact.current
     val latestEngagement by rememberUpdatedState(userEngaged)
     val firstShelf = shelves.firstOrNull()?.first
     var observedFirst by remember(pageKey) { mutableStateOf<TvHomeShelf?>(null) }
+    LaunchedEffect(shelves) {
+        if (retainedTile != null && retainedTile == targetTile && focusedTile == null && windowFocused && canUsePage()) {
+            restorePending = true
+        }
+    }
     LaunchedEffect(firstShelf, windowFocused, interactive, userEngaged) {
         if (!windowFocused || !interactive) return@LaunchedEffect
         val changed = firstShelf != observedFirst
@@ -504,7 +527,7 @@ private fun TvHome(
                 val row = rememberLazyListState(initialFirstVisibleItemIndex = if (isRestoreShelf) rowIndex else 0)
                 LaunchedEffect(windowFocused, restorePending, isRestoreShelf, rowIndex) {
                     if (windowFocused && restorePending && isRestoreShelf) {
-                        val result = restoreBrowseFocus(entryFocus, { entryFocused }, ::canUsePage) { row.scrollToItem(rowIndex) }
+                        val result = restoreBrowseFocus(entryFocus, { focusedTile == targetTile }, ::canUsePage) { row.scrollToItem(rowIndex) }
                         restorePending = result == BrowseFocusRestore.DEFERRED
                     }
                 }
@@ -536,8 +559,10 @@ private fun TvHome(
                                         }
                                     }
                                 },
-                                entry.width(tileWidth).onFocusChanged {
-                                    if (isEntry) entryFocused = it.isFocused
+                                entry.width(tileWidth).semantics { contentDescription = file.name }.onFocusChanged {
+                                    val tileKey = shelf to file.mediaKey
+                                    if (it.isFocused) focusedTile = tileKey
+                                    else if (focusedTile == tileKey) focusedTile = null
                                     if (it.isFocused && canUsePage() && (!restorePending || isEntry)) recordAnchor()
                                 },
                                 artworkHeight = artworkHeight,
@@ -657,6 +682,7 @@ private fun TvFiles(
     onFiles: () -> Unit,
     onDetails: (ResourceRef, List<ResourceRef>) -> Unit,
     previewDetails: FocusRequester,
+    previewOwnsFocus: Boolean,
     rememberPreview: () -> Unit,
     locationFocus: FocusRequester,
 ) {
@@ -668,9 +694,10 @@ private fun TvFiles(
     val canAct = interactive && enabled && (files.isNotEmpty() || !busy)
     val canFocusContent = canAct && LocalTvRibbon.current.bodyActive
     var restorePending by remember(canFocusContent, restoreRequest, files.isEmpty()) { mutableStateOf(canFocusContent) }
+    val mayRestore = canRestore()
     if (files.isEmpty()) {
-        LaunchedEffect(windowFocused, restorePending) {
-            if (windowFocused && restorePending) {
+        LaunchedEffect(windowFocused, restorePending, mayRestore) {
+            if (windowFocused && restorePending && mayRestore) {
                 withFrameNanos {}
                 if (canRestore() && requester.requestFocus()) restorePending = false
             }
@@ -724,7 +751,14 @@ private fun TvFiles(
     }
     val grid = rememberLazyGridState(initialIndex, anchor.offset)
     fun restoreItem() {
-        if (canRestore() && canUsePage()) restorePending = true
+        if (!canRestore() || !canUsePage()) return
+        // Left is a real directional move. Dispatch it before another repeat can
+        // reach the preview, falling back to lazy placement for off-screen rows.
+        if (grid.layoutInfo.visibleItemsInfo.any { it.index == current } &&
+            runCatching { requester.requestFocus() }.getOrDefault(false)) {
+            recordAnchor(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+            restorePending = false
+        } else restorePending = true
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val split = maxWidth >= 600.dp && maxHeight >= 206.dp
@@ -738,8 +772,14 @@ private fun TvFiles(
                     val showSize = !state.grid && maxWidth >= 312.dp
                     val requestIndex = current
                     val requestKey = files[requestIndex].mediaKey
-                    LaunchedEffect(windowFocused, restorePending, requestKey) {
-                        if (windowFocused && restorePending) {
+                    LaunchedEffect(windowFocused, restorePending, requestKey, previewOwnsFocus, mayRestore) {
+                        // The preview and the grid must never issue competing focus requests
+                        // when the details dialog hands its window back to this activity.
+                        if (previewOwnsFocus) {
+                            restorePending = false
+                            return@LaunchedEffect
+                        }
+                        if (windowFocused && restorePending && mayRestore) {
                             if (grid.layoutInfo.visibleItemsInfo.none { it.index == requestIndex }) grid.scrollToItem(requestIndex)
                             val result = restoreBrowseFocus(requester, { focusedKey == requestKey }, { canUsePage() && canRestore() }) {
                                 grid.scrollToItem(requestIndex)

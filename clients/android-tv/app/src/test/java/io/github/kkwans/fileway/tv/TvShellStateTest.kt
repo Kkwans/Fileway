@@ -52,6 +52,34 @@ class TvShellStateTest {
         assertTrue(shell.ribbonFocused)
     }
 
+    @Test fun transientAndroidFocusCannotCancelADirectBodyRequest() {
+        val shell = TvShellState()
+        shell.showFiles(TvRoute.FILES)
+        shell.onRibbonFocus(TvDestination.HOME)
+        assertFalse(shell.ribbonFocused)
+        shell.onBodyFocus()
+        shell.onRibbonFocus(TvDestination.FILES)
+        assertTrue(shell.ribbonFocused)
+        shell.showFiles(TvRoute.IMAGES)
+        shell.onRibbonFocus(TvDestination.LIBRARY, manual = true)
+        assertTrue(shell.ribbonFocused)
+    }
+
+    @Test fun nestedDirectoryReplacesTheOldAnchorButNeverStealsTheTab() {
+        val shell = TvShellState()
+        shell.showFiles(TvRoute.FILES)
+        shell.onBodyFocus()
+        val root = shell.enterRevision
+        shell.onDirectoryChanged()
+        shell.onRibbonFocus(TvDestination.FILES)
+        assertFalse(shell.ribbonFocused)
+        assertEquals(root + 1, shell.enterRevision)
+        shell.focusRibbon()
+        shell.onDirectoryChanged()
+        assertTrue(shell.ribbonFocused)
+        assertEquals(root + 1, shell.enterRevision)
+    }
+
     @Test fun legacyRoutesRemainDistinctWithoutAddingRibbonItems() {
         assertEquals(listOf("影视", "片库", "文件", "图片", "收藏", "搜索", "历史记录", "设置"),
             TvDestination.entries.map { it.title })

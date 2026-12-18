@@ -141,7 +141,9 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
     // A registered page anchor takes precedence. A newly available body without an
     // anchor can still receive Down, including the repository failure actions.
     LaunchedEffect(bodyActive, shell.enterRevision, catalog) {
-        if (bodyActive) {
+        // File pages have an explicit anchor. A second request on the group can
+        // focus the outgoing toolbar during an asynchronous directory change.
+        if (bodyActive && media != null) {
             withFrameNanos { }
             if (!bodyFocused && !shell.ribbonFocused) body.requestFocus()
         }

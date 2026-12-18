@@ -478,7 +478,12 @@ class TvModel(application: Application) : AndroidViewModel(application) {
 
             // The directory is already visible. Ancillary history failures cannot
             // turn that successful read into a failed navigation or a retry.
-            if (request.transition == DirectoryTransition.FROM_SOURCE) shell.showFiles(request.route)
+            when (request.transition) {
+                DirectoryTransition.FROM_SOURCE -> shell.showFiles(request.route)
+                DirectoryTransition.ENTER, DirectoryTransition.BACK,
+                DirectoryTransition.SWITCH_ROUTE -> shell.onDirectoryChanged()
+                DirectoryTransition.REFRESH -> Unit
+            }
             request.revealWire?.let { target ->
                 val sorted = visibleFiles()
                 val index = sorted.indexOfFirst { it.wirePath == target }

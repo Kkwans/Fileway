@@ -36,6 +36,7 @@ internal class TvShellState {
         private set
 
     private var cold = true
+    private var awaitingBody = false
 
     fun reset() {
         sessionRevision++
@@ -61,13 +62,18 @@ internal class TvShellState {
     }
 
     fun focusRibbon() {
+        awaitingBody = false
         cold = false
         ribbonFocused = true
         topRevision++
     }
 
-    fun onRibbonFocus(destination: TvDestination) {
-        if (destination != selected) cold = false
+    fun onRibbonFocus(destination: TvDestination, manual: Boolean = false) {
+        // During a directory transition the old focused node is disposed before the
+        // response arrives. TV may temporarily pick the first focusable tab.
+        if (awaitingBody && !manual) return
+        awaitingBody = false
+        if (manual || destination != selected) cold = false
         ribbonFocused = true
     }
 
@@ -76,12 +82,21 @@ internal class TvShellState {
     }
 
     fun onBodyFocus() {
+        awaitingBody = false
         cold = false
         ribbonFocused = false
     }
 
     fun enterBody() {
-        onBodyFocus()
+        cold = false
+        awaitingBody = true
+        ribbonFocused = false
         enterRevision++
+    }
+
+    fun onDirectoryChanged() {
+        // The old LazyGrid is about to leave composition. Its last focused item
+        // belongs to the old page, not to the incoming directory's focus request.
+        if (mediaDestination == null && !ribbonFocused) enterBody()
     }
 }

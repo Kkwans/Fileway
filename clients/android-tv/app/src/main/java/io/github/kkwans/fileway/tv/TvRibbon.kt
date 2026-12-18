@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -142,6 +144,7 @@ private fun RibbonItem(
         else -> palette.text
     }
     val index = destination.ordinal
+    val input = LocalInputModeManager.current
     Box(modifier.focusRequester(targets.getValue(destination))
         .onFocusChanged {
             focused = it.isFocused
@@ -160,7 +163,7 @@ private fun RibbonItem(
                 }
                 Key.DirectionLeft, Key.DirectionRight -> {
                     if (event.type == KeyEventType.KeyDown) {
-                        shell.onRibbonFocus(destination)
+                        shell.onRibbonFocus(destination, manual = true)
                         val next = index + if (event.key == Key.DirectionLeft) -1 else 1
                         TvDestination.entries.getOrNull(next)?.let { targets.getValue(it).requestFocus() }
                     }
@@ -171,7 +174,12 @@ private fun RibbonItem(
             }
         }
         .background(background, CircleShape).semantics { selected = current }
-        .clickable(interactionSource = interaction, indication = null, role = Role.Tab) { select(destination) },
+        .clickable(interactionSource = interaction, indication = null, role = Role.Tab) {
+            // Android 9 otherwise consumes the first D-pad event after a tap to
+            // leave touch mode and picks the first tab, not the one just selected.
+            if (input.inputMode == InputMode.Touch) input.requestInputMode(InputMode.Keyboard)
+            select(destination)
+        },
         contentAlignment = Alignment.Center) {
         if (icon == null) {
             Text(destination.title, color = foreground, style = tvTextStyle(17f, 24f, FontWeight.Medium), maxLines = 1)
