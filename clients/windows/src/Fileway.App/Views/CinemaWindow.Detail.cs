@@ -15,6 +15,8 @@ public sealed partial class CinemaWindow
 {
     private Action? _refreshDetailEpisodeMode;
     private Action? _retireDetailSeason;
+    private sealed class PlaybackNotice { internal bool Visible; }
+    private PlaybackNotice? _playbackNotice;
 
     private async Task DetailAsync(CinemaCard selection, CancellationToken token)
     {
@@ -895,14 +897,16 @@ public sealed partial class CinemaWindow
 
     private async Task PlayCardAsync(CinemaCard card, CancellationToken token, bool choose = false, CinemaEpisodeSequence? queue = null)
     {
-        if (_starting || token.IsCancellationRequested) return;
+        if (_starting || !CanPreparePlayback(card.Ref.Scope, token)) return;
         if (card.ContinueVersion != null && !choose) { await StartAsync(card.ContinueVersion, false, token, queue); return; }
         if (card.Ref.Kind == "series") { Go(new(Card: card)); return; }
         _starting = true;
-        CinemaVersion? version = null;
-        bool fromStart = false;
+        PlaybackNotice? preparation = null;
         try
         {
+            preparation = QueuePlaybackNotice(card.Ref.Scope, token);
+            CinemaVersion? version = null;
+            bool fromStart = false;
             var options = new List<CinemaVersion>();
             var cursors = new HashSet<string>(StringComparer.Ordinal);
             string? cursor = null;
@@ -974,6 +978,10 @@ public sealed partial class CinemaWindow
                 }
                 list.SelectionChanged += (_, _) => UpdateChoice();
                 UpdateChoice();
+                // The picker itself now explains what is happening. Do not cover it
+                // with a preparation notice, or resume the notice without confirmation.
+                CompletePlaybackNotice(preparation);
+                preparation = null;
                 var result = await dialog.ShowAsync().AsTask(token);
                 if (result != ContentDialogResult.None && list.SelectedIndex >= 0)
                 {
@@ -982,26 +990,62 @@ public sealed partial class CinemaWindow
                     if (version.Id == card.ContinueVersion?.Id) version = card.ContinueVersion;
                 }
             }
+            if (version is not null && CanPreparePlayback(version.Item.Scope, token))
+            {
+                preparation ??= QueuePlaybackNotice(version.Item.Scope, token);
+                await OpenPlaybackCoreAsync(version, fromStart, token, queue);
+            }
         }
-        catch (Exception e) { if (!token.IsCancellationRequested) Warn(Explain(e)); }
-        finally { _starting = false; }
-        if (version != null) await StartAsync(version, fromStart, token, queue);
+        catch (Exception e) { if (CanPreparePlayback(card.Ref.Scope, token)) Warn(Explain(e)); }
+        finally { CompletePlaybackNotice(preparation); _starting = false; }
     }
 
     private async Task StartAsync(CinemaVersion version, bool fromStart, CancellationToken token, CinemaEpisodeSequence? queue = null)
     {
-        if (_starting || token.IsCancellationRequested || version.Item.Scope != _scope) return;
+        if (_starting || !CanPreparePlayback(version.Item.Scope, token)) return;
         _starting = true;
+        PlaybackNotice? preparation = null;
         try
         {
-            var lease = await _service.OpenPlaybackAsync(version, fromStart, token);
-            if (token.IsCancellationRequested) { await lease.DisposeAsync(); return; }
-            // OpenAsync takes ownership even on failure. Page changes must not cancel accepted playback.
-            var session = await _player.OpenAsync(new PlaybackOpenRequest(new CinemaPlaybackInput(lease, queue), lease.ResumePosition), CancellationToken.None);
-            if (!_closed) _ = RefreshAfterPlaybackAsync(session, version.Item.Scope, _lifetime.Token);
+            preparation = QueuePlaybackNotice(version.Item.Scope, token);
+            await OpenPlaybackCoreAsync(version, fromStart, token, queue);
         }
-        catch (Exception error) { if (!token.IsCancellationRequested) Warn(Explain(error)); }
-        finally { _starting = false; }
+        catch (Exception error) { if (CanPreparePlayback(version.Item.Scope, token)) Warn(Explain(error)); }
+        finally { CompletePlaybackNotice(preparation); _starting = false; }
+    }
+
+    private async Task OpenPlaybackCoreAsync(CinemaVersion version, bool fromStart, CancellationToken token, CinemaEpisodeSequence? queue)
+    {
+        var lease = await _service.OpenPlaybackAsync(version, fromStart, token);
+        if (!CanPreparePlayback(version.Item.Scope, token)) { await lease.DisposeAsync(); return; }
+        // OpenAsync takes ownership even on failure. Page changes must not cancel accepted playback.
+        var session = await _player.OpenAsync(new PlaybackOpenRequest(new CinemaPlaybackInput(lease, queue), lease.ResumePosition), CancellationToken.None);
+        if (!_closed) _ = RefreshAfterPlaybackAsync(session, version.Item.Scope, _lifetime.Token);
+    }
+
+    private bool CanPreparePlayback(CinemaScope scope, CancellationToken token) =>
+        !_closed && !token.IsCancellationRequested && scope == _scope;
+
+    private PlaybackNotice QueuePlaybackNotice(CinemaScope scope, CancellationToken token)
+    {
+        var owner = _playbackNotice = new PlaybackNotice();
+        // Give already-completed calls a chance to retire their notice before paint.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!ReferenceEquals(_playbackNotice, owner) || !CanPreparePlayback(scope, token) || Notice.IsOpen) return;
+            owner.Visible = true;
+            Notice.Severity = InfoBarSeverity.Informational;
+            Notice.Title = Localization.IsEnglish ? "Preparing playback…" : "正在准备播放…";
+            FloatingNotice.Show(Notice);
+        });
+        return owner;
+    }
+
+    private void CompletePlaybackNotice(PlaybackNotice? owner)
+    {
+        if (owner is null || !ReferenceEquals(_playbackNotice, owner)) return;
+        _playbackNotice = null;
+        if (owner.Visible && Notice.IsOpen) Notice.IsOpen = false;
     }
 
     private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaScope scope, CancellationToken token)
