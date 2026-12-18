@@ -641,7 +641,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
         if (home.State == "restricted")
         {
-            ShowMessage("暂无可浏览的作品", "当前来源限制了部分作品的访问。请核对媒体库的访问权限。");
+            ShowMessage("暂无可浏览的作品", "当前账号没有足够的媒体库访问权限。");
             return;
         }
 
