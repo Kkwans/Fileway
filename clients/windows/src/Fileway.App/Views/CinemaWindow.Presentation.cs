@@ -736,7 +736,7 @@ public sealed partial class CinemaWindow
 
         async Task LoadPageAsync(string? next)
         {
-            if (loading || token.IsCancellationRequested) return;
+            if (loading || token.IsCancellationRequested || !CanVisit(route)) return;
             loading = true;
             if (next != null)
             {
@@ -745,7 +745,7 @@ public sealed partial class CinemaWindow
             }
             try
             {
-                var page = await CatalogPageAsync(route, next, token);
+                var page = await ReadCatalogPageAsync(route, () => CatalogPageAsync(route, next, token), token);
                 token.ThrowIfCancellationRequested();
                 var cards = page.Items.Select(card => Tile(card, false, token, catalog: true)).ToArray();
                 foreach (var card in cards) grid.Children.Add(card);
@@ -782,6 +782,11 @@ public sealed partial class CinemaWindow
             catch (Exception error)
             {
                 if (token.IsCancellationRequested) return;
+                if (route.RequiresSearch && !CanVisit(route))
+                {
+                    ShowSearchRecovery();
+                    return;
+                }
                 if (next == null)
                 {
                     ShowState("暂时无法读取影视内容", Explain(error),
