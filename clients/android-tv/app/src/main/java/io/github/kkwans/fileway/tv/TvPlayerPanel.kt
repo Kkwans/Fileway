@@ -291,11 +291,18 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                     val anchorX = quickAnchor?.let { with(density) { it.center.x.toDp() } }
                     val left = (anchorX?.minus(width / 2) ?: if (page == TvPlayerPage.QUEUE) horizontal else maxWidth - horizontal - width)
                         .coerceIn(horizontal, (maxWidth - horizontal - width).coerceAtLeast(horizontal))
-                    val anchorTop = quickAnchor?.let { with(density) { it.top.toDp() } }
-                    val popupBottom = (anchorTop?.let { maxHeight - it + 8.dp } ?: maxOf(bottom + 84.dp, hudHeight - 48.dp))
+                    // Clear the entire timeline, including the elapsed and total time slots.
+                    val popupBottom = (hudHeight.takeIf { it > 0.dp } ?: (bottom + 102.dp))
                         .coerceIn(bottom, (maxHeight - 144.dp).coerceAtLeast(bottom))
-                    val bodyHeight = (maxHeight * .46f).coerceIn(124.dp, 274.dp)
-                        .coerceAtMost((maxHeight - popupBottom - bottom - 44.dp).coerceAtLeast(0.dp))
+                    val availableBody = (maxHeight - popupBottom - bottom - 44.dp).coerceAtLeast(0.dp)
+                    // Allow four ordinary track rows (including Off) and a separate settings action.
+                    // Reserve the clock area if possible. Large text still wraps inside the list.
+                    val bodyHeight = if (tracks) {
+                        val footer = 6.dp + 48.dp + 8.dp
+                        val room = (availableBody - 50.dp).coerceAtLeast(footer + 48.dp)
+                        val lines = ((room - footer + 8.dp) / 56.dp).toInt().coerceIn(1, 4)
+                        (footer + 56.dp * lines - 8.dp).coerceAtMost(availableBody)
+                    } else (maxHeight * .46f).coerceIn(124.dp, 274.dp).coerceAtMost(availableBody)
                     val dismiss by rememberUpdatedState { onBack("quick-outside") }
                     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
                     saveable.SaveableStateProvider("quick/${page.name}") {
@@ -588,7 +595,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
             }
         }
     }
-    val visibility = if (alignSelectedRow) FullRowVisibility else LocalBringIntoViewSpec.current
+    val visibility = if (alignSelectedRow || trackWidth != null) FullRowVisibility else LocalBringIntoViewSpec.current
     val fling = if (alignSelectedRow) rememberSnapFlingBehavior(scroll, SnapPosition.Start) else ScrollableDefaults.flingBehavior()
     CompositionLocalProvider(LocalBringIntoViewSpec provides visibility) {
         LazyColumn(modifier.fillMaxWidth(), state = scroll, contentPadding = PaddingValues(0.dp),
