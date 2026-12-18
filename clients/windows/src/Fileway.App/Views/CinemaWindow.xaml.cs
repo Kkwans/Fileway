@@ -40,6 +40,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private bool? _changedSource;
     private WindowBounds? _bounds;
     private CinemaScope _scope;
+    private CinemaScope? _searchAuthorizedScope;
+    private bool SearchIsAuthorized => !_closed && CinemaSearchCopy.CanSearch(_scope, _searchAuthorizedScope);
     private CancellationTokenSource? _current;
     private Destination _page = new();
     private bool _ready, _closed, _starting, _hovered;
@@ -84,7 +86,12 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Sources.SelectedIndex = _scope.Source == CinemaSource.UGreen ? 1 : 0;
         Sources.IsEnabled = Sources.Items.Count > 1;
         var searchKey = new KeyboardAccelerator { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
-        searchKey.Invoked += (_, args) => { Search.Focus(FocusState.Keyboard); args.Handled = true; };
+        searchKey.Invoked += (_, args) =>
+        {
+            if (!SearchIsAuthorized) return;
+            Search.Focus(FocusState.Keyboard);
+            args.Handled = true;
+        };
         Root.KeyboardAccelerators.Add(searchKey);
         _chrome.ExitRequested += (_, _) => RequestClose();
         AppWindow.Closing += HandleClosing;
@@ -205,7 +212,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private void UpdateSearchHint()
     {
         if (SearchKey is null || SearchRegion is null || Search is null) return;
-        SearchKey.Visibility = SearchRegion.Width >= 288 && Search.Text.Length == 0
+        SearchKey.Visibility = SearchIsAuthorized && SearchRegion.Width >= 288 && Search.Text.Length == 0
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -220,7 +227,12 @@ public sealed partial class CinemaWindow : Window, IDisposable
         if (!_ready || _closed) return;
         _preferences = _preferences with { Green = _session.Permissions.Admin && Sources.SelectedIndex == 1 };
         if (_session.Permissions.Admin) _changedSource = _preferences.Green;
-        _scope = new(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
+        var nextScope = new CinemaScope(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
+        if (_scope != nextScope)
+        {
+            _scope = nextScope;
+            SetSearchAuthorization(false);
+        }
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
         UpdateSearchLabel(CinemaSearchCopy.Default);
         Search.Text = "";
@@ -252,10 +264,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
     }
     private void SubmitSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        if (!string.IsNullOrWhiteSpace(args.QueryText)) Go(new(Query: args.QueryText.Trim()));
+        if (SearchIsAuthorized && !string.IsNullOrWhiteSpace(args.QueryText)) Go(new(Query: args.QueryText.Trim()));
     }
     private void SearchClick(object sender, RoutedEventArgs args)
     {
+        if (!SearchIsAuthorized) return;
         if (string.IsNullOrWhiteSpace(Search.Text)) Search.Focus(FocusState.Keyboard);
         else Go(new(Query: Search.Text.Trim()));
     }
@@ -364,6 +377,13 @@ public sealed partial class CinemaWindow : Window, IDisposable
         AutomationProperties.SetName(button, text);
         ToolTipService.SetToolTip(button, text);
         return button;
+    }
+
+    private void SetSearchAuthorization(bool allowed)
+    {
+        _searchAuthorizedScope = allowed ? _scope : null;
+        Search.IsEnabled = CinemaSearchSubmit.IsEnabled = SearchIsAuthorized;
+        UpdateSearchHint();
     }
 
     private void UpdateSearchLabel(string label)
@@ -475,9 +495,26 @@ public sealed partial class CinemaWindow : Window, IDisposable
     {
         // Until this Home response is confirmed, don't advertise its previous discovery modes.
         UpdateSearchLabel(CinemaSearchCopy.Default);
-        var home = await _service.GetHomeAsync(_scope, token);
-        token.ThrowIfCancellationRequested();
-        Search.IsEnabled = CinemaSearchSubmit.IsEnabled = home.CanSearch;
+        var requested = _scope;
+        CinemaHome home;
+        try
+        {
+            home = await _service.GetHomeAsync(requested, token);
+        }
+        catch (FilewayException error) when (CinemaSearchCopy.WithdrawsSearch(error))
+        {
+            // A delayed failure from an old scope cannot revoke the current authorization.
+            if (CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
+                SetSearchAuthorization(false);
+            throw;
+        }
+        if (!CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)) return;
+        if (home.Scope != requested)
+        {
+            SetSearchAuthorization(false);
+            throw new FilewayException(new(ErrorCode.SourceChanged, "媒体来源已变化。"));
+        }
+        SetSearchAuthorization(home.CanSearch);
         ShowNavigation(home);
         if (_scope.Source == CinemaSource.UGreen)
         {

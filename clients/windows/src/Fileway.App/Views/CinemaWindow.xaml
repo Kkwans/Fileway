@@ -586,7 +586,7 @@
    </StackPanel>
    <Grid x:Name="SearchRegion" Grid.Column="2" Width="360" Margin="14,0,0,0" VerticalAlignment="Center">
     <AutoSuggestBox x:Name="Search" Height="34" MinHeight="34" VerticalAlignment="Center" PlaceholderText="搜索影视作品"
-      TextChanged="SearchTextChanged" QuerySubmitted="SubmitSearch" AutomationProperties.Name="搜索影视作品">
+      IsEnabled="False" TextChanged="SearchTextChanged" QuerySubmitted="SubmitSearch" AutomationProperties.Name="搜索影视作品">
      <AutoSuggestBox.Resources>
       <ResourceDictionary>
        <ResourceDictionary.ThemeDictionaries>
@@ -620,10 +620,10 @@
      </AutoSuggestBox.TextBoxStyle>
     </AutoSuggestBox>
     <Button x:Name="CinemaSearchSubmit" Style="{StaticResource CinemaTool}" Width="32" Height="32" Margin="1,0,0,0" HorizontalAlignment="Left"
-      Click="SearchClick" ToolTipService.ToolTip="搜索当前影视来源" AutomationProperties.Name="提交影视搜索">
+      IsEnabled="False" Click="SearchClick" ToolTipService.ToolTip="搜索当前影视来源" AutomationProperties.Name="提交影视搜索">
      <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16"/>
     </Button>
-    <Border x:Name="SearchKey" Padding="5,1" Background="#28DCE7F0" CornerRadius="4" Margin="0,0,8,0"
+    <Border x:Name="SearchKey" Visibility="Collapsed" Padding="5,1" Background="#28DCE7F0" CornerRadius="4" Margin="0,0,8,0"
        HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False">
      <TextBlock Text="Ctrl K" FontSize="11" AutomationProperties.AccessibilityView="Raw"/>
     </Border>

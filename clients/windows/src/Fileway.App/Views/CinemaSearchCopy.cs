@@ -6,6 +6,17 @@ internal static class CinemaSearchCopy
 {
     internal const string Default = "搜索影视作品";
 
+    internal static bool StateIsCurrent(CinemaScope requested, CinemaScope current, bool closed, bool canceled) =>
+        !closed && !canceled && requested == current;
+
+    internal static bool CanSearch(CinemaScope current, CinemaScope? authorized) => current == authorized;
+
+    internal static bool WithdrawsSearch(Exception error) => error is FilewayException
+    {
+        Error: { Code: ErrorCode.AuthenticationExpired or ErrorCode.PermissionDenied or ErrorCode.SourceChanged or
+            ErrorCode.CredentialsUnavailable or ErrorCode.CapabilityMissing } or { HttpStatus: 401 or 403 }
+    };
+
     internal static string Label(CinemaScope scope, CinemaHome home, CinemaDiscoveryCapabilities? capabilities)
     {
         // Fileway exposes People for a searchable local catalog. Collections alone can mean browsable, not searchable.
