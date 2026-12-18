@@ -16,37 +16,42 @@
  */
 package io.github.kkwans.fileway.tv
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Full-width seeker with a genuinely centered transport group and balanced side slots. */
+internal data class TvPlayerGeometry(val width: Dp, val edge: Dp, val large: Boolean) {
+    val start = (edge - 6.dp).coerceAtLeast(0.dp)
+    val transportWidth = minOf(180.dp, (width - start * 2) / 3)
+    val gap = if (large) 2.dp else 6.dp
+    val wing = minOf(290.dp, ((width - start * 2 - transportWidth) / 2 -
+        (if (large) 16.dp else 22.dp)).coerceAtLeast(0.dp))
+    val slot = ((wing - gap * 2) / 3).coerceAtLeast(0.dp)
+}
+
+/** Wings use equal constraints. None of their labels participate in measuring transport. */
 @Composable
 internal fun TvPlayerMainFrame(
+    geometry: TvPlayerGeometry,
     seeker: @Composable () -> Unit,
-    leftActions: @Composable () -> Unit,
-    transport: @Composable () -> Unit,
-    rightActions: @Composable () -> Unit,
+    leftActions: @Composable RowScope.() -> Unit,
+    transport: @Composable RowScope.() -> Unit,
+    rightActions: @Composable RowScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         seeker()
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { leftActions() }
-            Box(Modifier.width(184.dp), contentAlignment = Alignment.Center) { transport() }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { rightActions() }
+        Spacer(Modifier.height(6.dp))
+        Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = geometry.start)) {
+            val wing = Modifier.width(geometry.wing).fillMaxHeight()
+            Row(wing.align(Alignment.CenterStart), Arrangement.spacedBy(geometry.gap),
+                Alignment.CenterVertically, leftActions)
+            Row(Modifier.width(geometry.transportWidth).align(Alignment.Center), Arrangement.SpaceBetween,
+                Alignment.CenterVertically, transport)
+            Row(wing.align(Alignment.CenterEnd), Arrangement.spacedBy(geometry.gap),
+                Alignment.CenterVertically, rightActions)
         }
     }
 }

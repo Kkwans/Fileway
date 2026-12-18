@@ -35,6 +35,23 @@ import kotlinx.coroutines.flow.collect
 import kotlin.math.roundToInt
 import kotlin.math.max
 
+/** Apply only the remaining obstruction after the user's own positioning.
+ * Keep the top edge visible even for a tall, authored bitmap or ASS composition. */
+internal fun subtitleHudTranslation(manual: Float, minimum: Float, maximum: Float, inset: Int): Float {
+    if (inset <= 0) return manual
+    return minOf(manual, maxOf(minimum, maximum - inset))
+}
+
+/** Coordinates in viewport pixels for a transient panel that covers only part of a line. */
+data class SubtitleObstruction(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    internal fun avoid(
+        start: Int, end: Int, upper: Int, lower: Int, base: Float, minimum: Float,
+    ): Float {
+        if (start >= right || end <= left || upper + base >= bottom || lower + base <= top) return base
+        return minOf(base, maxOf(minimum, (top - lower).toFloat()))
+    }
+}
+
 /** Stable native video Surface plus independent text/ASS layers; HUD changes cannot resize them. */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerViewport(context: Context, synchronizeComposeSurface: Boolean = false) : FrameLayout(context) {
@@ -122,20 +139,35 @@ class PlayerViewport(context: Context, synchronizeComposeSurface: Boolean = fals
         updateStageSafeArea(rootWindowInsets)
         updateTextSize()
     }
+    private var bottomInset = 0
+    private var floatingPanel: SubtitleObstruction? = null
+
+    /** In viewport pixels. A zero inset restores the exact authored and user positioning. */
+    fun subtitleBottomInset(pixels: Int, panel: SubtitleObstruction? = null) {
+        val next = pixels.coerceAtLeast(0)
+        if (bottomInset == next && floatingPanel == panel) return
+        floatingPanel = panel
+        bottomInset = next
+        updateSubtitleOffset()
+    }
+
     private fun updateSubtitleOffset() {
         clipBounds = Rect(0, 0, width, height)
         val pixels = content.height * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.scale
         val pictureBounds = subtitleCueBounds(pictureCues, text, pixels, appearance.fontKey)
         authoredBounds?.let { if (pictureBounds == null) Unit else pictureBounds.union(it) }
         val combined = pictureBounds ?: authoredBounds
-        fun offset(bounds: Rect?, origin: Int): Float {
+        fun offset(bounds: Rect?, origin: Int, originX: Int = 0): Float {
             if (bounds == null || height <= 0) return 0f
             val minimum = -(bounds.top + origin).toFloat()
             val maximum = (height - bounds.bottom - origin).toFloat()
-            return if (appearance.verticalOffset < 0f) -appearance.verticalOffset * minimum
+            val manual = if (appearance.verticalOffset < 0f) -appearance.verticalOffset * minimum
                 else appearance.verticalOffset * maximum
+            val base = subtitleHudTranslation(manual, minimum, maximum, bottomInset)
+            return floatingPanel?.avoid(bounds.left + originX, bounds.right + originX,
+                bounds.top + origin, bounds.bottom + origin, base, minimum) ?: base
         }
-        pictureSubtitles.translationY = offset(combined, content.top)
+        pictureSubtitles.translationY = offset(combined, content.top, content.left)
         stageText.translationY = offset(subtitleCueBounds(stageCues, stageText, pixels, appearance.fontKey), 0)
     }
     private fun updateStageSafeArea(insets: WindowInsets?) {

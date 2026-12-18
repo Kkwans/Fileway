@@ -45,7 +45,51 @@ data class TvMediaState(
     val imageReady:Boolean=false,
     val firstConfirmedPositionMs:Long?=null,
     val catalogSource: Boolean = false,
-)
+    val downloadSource: Boolean = false,
+    val ugreenSource: Boolean = false,
+    val mediaEpoch: Long = 0,
+) {
+    val fileSource: Boolean get() = file != null && !catalogSource && !downloadSource && !ugreenSource
+}
+
+internal fun MediaSessionScope.matchesTvSession(owner: SessionContext): Boolean =
+    this == MediaSessionScope(MediaAccountScope(owner.profile.id, owner.profile.sourceRevision,
+        owner.account.key, owner.account.userId), owner.owner, owner.generation) &&
+        owner.api.identity.id == account.userId &&
+        owner.api.sessionHealth.value?.code !in setOf(SessionHealthCode.EXPIRED, SessionHealthCode.ACCOUNT_CHANGED)
+
+internal class TvPlaybackRetry<T : Any>(
+    private val owner: T?, private val epoch: Long, private val reopen: () -> Unit,
+) {
+    fun matches(current: T?, generation: Long) = current === owner && generation == epoch
+    fun retry(current: T?, generation: Long) {
+        if (matches(current, generation)) reopen()
+    }
+}
+
+/** One per open. Never promote a pending seek or reuse a segment-local timestamp as source time. */
+internal class TvRetryCheckpoint {
+    private var positionMs: Long? = null
+    private var audioId: Int? = null
+    private var audio: DecoderTrackIdentity? = null
+
+    fun observe(state: PlayerState, sourceMs: Long, decoder: () -> DecoderRestore?) {
+        if (!state.canSavePosition || state.error != null) return
+        positionMs = sourceMs
+        // Media3 may clear the track groups before the user can retry.
+        if (state.pendingAudio == null && state.selectedAudio >= 0 && state.selectedAudio != audioId) {
+            audio = decoder()?.audio ?: return
+            audioId = state.selectedAudio
+        }
+    }
+
+    fun resume(current: DecoderRestore): DecoderRestore? = positionMs?.let {
+        current.copy(positionMs = it, audio = if (current.audioOff) null else current.audio ?: audio)
+    }
+}
+
+internal fun tvCatalogFrameConfirmed(snapshot: PlayerState, generation: Long): Boolean =
+    snapshot.mediaGeneration == generation && snapshot.firstFrameRendered && snapshot.error == null
 
 internal data class TvLocalSubtitleFence(val account: String, val mediaEpoch: Long, val decoder: Long, val selection: Long)
 internal class TvLocalSubtitleOperation(val result: Deferred<Boolean>, val cancel: () -> Unit)
@@ -96,11 +140,22 @@ class TvMediaController(
     private data class Binding(val owner: SessionContext, val file: ResourceRef, val identity: String, var durationMs: Long, val writer: PlaybackWriter, val epoch: Long,
         val subtitleAssets: SourceSubtitleAssets = SourceSubtitleAssets())
     private var binding: Binding? = null
-    private data class CatalogSelection(
-        val repository: MediaLibraryRepository, val variant: MediaCatalogVariant,
-        val fromStart: Boolean, val checkpoint: MediaCatalogContinue?,
-    )
+    private data class CatalogSelection(val repository: MediaLibraryRepository, val variant: MediaCatalogVariant)
     private var catalogSelection: CatalogSelection? = null
+    private var retryRequest: TvPlaybackRetry<SessionContext>? = null
+    private var episodeRequest = 0L
+    private var lastCatalogItem: MediaCatalogRef? = null
+    internal fun catalogVariant(): MediaCatalogVariant? = catalogSelection?.variant
+    internal fun playbackRepository(): MediaLibraryRepository? = catalogSelection?.repository
+    internal fun lastPlayedCatalogItem() = lastCatalogItem?.takeIf { ref ->
+        current()?.let { ref.scope.matchesTvSession(it) } == true
+    }
+    internal fun selectCatalogSource(variant: MediaCatalogVariant, expected: Long) {
+        val selection = catalogSelection ?: return
+        if (expected != epoch || variant.ref != selection.variant.ref || !variant.available) return
+        // A different copy or edition must obtain its own server-verified checkpoint.
+        openCatalog(selection.repository, variant)
+    }
     internal fun currentCatalogSourceId(): String? = catalogSelection?.variant?.let {
         "${it.editionId}/${it.variantId}/${it.bindingId}"
     }
@@ -110,8 +165,10 @@ class TvMediaController(
         val selection = catalogSelection ?: error("TV 当前未播放影视库剧集")
         val owner = current() ?: error("TV 登录已变化")
         val expected = epoch
+        val request = ++episodeRequest
         suspend fun checkCurrent() {
-            check(authorized() && current() === owner && epoch == expected && catalogSelection === selection) {
+            check(authorized() && request == episodeRequest && accepts(owner, expected) &&
+                selection.repository.scope.matchesTvSession(owner) && catalogSelection === selection) {
                 "TV 播放来源或授权已变化，请重新选集"
             }
         }
@@ -128,6 +185,7 @@ class TvMediaController(
         if (target == item) return
 
         var cursor: MediaCatalogCursor? = null
+        var remainingPages = 50
         do {
             val result = repository.playbackVariants(target, cursor = cursor)
             checkCurrent()
@@ -137,9 +195,10 @@ class TvMediaController(
                 openCatalog(repository, variant)
                 return
             }
+            check(page.nextCursor == null || page.nextCursor != cursor) { "片源列表已变化，请刷新后重试" }
             cursor = page.nextCursor
-        } while (cursor != null)
-        error("所选分集暂无 TV 可播放的片源")
+        } while (cursor != null && --remainingPages > 0)
+        error(if (cursor != null) "片源列表过长，请从详情中选择片源" else "所选分集暂无 TV 可播放的片源")
     }
 
     private var catalogLease: CatalogPlaybackLease? = null
@@ -190,7 +249,7 @@ class TvMediaController(
         pendingDownloadSync = scope.launch {
             try {
                 val records = TvDatabase.get(application).downloads().observe().first()
-                    .filter { it.mediaDownload }.associateBy { it.mediaProgressKey }
+                    .filter { it.mediaDownload && it.accountKey == owner.account.key }.associateBy { it.mediaProgressKey }
                 for (snapshot in history.pending(owner.account)) {
                     val record = records[snapshot.resourceKey] ?: continue
                     runCatching { MediaDownloadProgress.synchronize(owner.api, history, record, snapshot) }
@@ -201,10 +260,21 @@ class TvMediaController(
     fun openLocal(record: DownloadRecord) {
         val owner = current()
         val expected = ++epoch
-        operation?.cancel(); watcher?.cancel(); prefetch?.cancel()
+        ++presentationRevision
+        ++subtitleRevision
+        operation?.cancel(); watcher?.cancel(); prefetch?.cancel(); subtitleJob?.cancel()
+        pendingLocal = null
+        pendingNativeAudio = null
+        switchInProgress = false
+        requestedPresentation = null
+        subtitleIntent = SubtitleIntent.Auto
+        subtitleFallbackIntent = SubtitleIntent.Auto
+        subtitleFallbackSource = -1
         catalogSelection = null
+        lastCatalogItem = null
+        retryRequest = TvPlaybackRetry(owner, expected) { openLocal(record) }
         val file = ResourceRef("", "", record.name, false, record.type, record.expectedSize, record.modified, record.id)
-        mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true)
+        mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true, downloadSource = true, mediaEpoch = expected)
         operation = scope.launch {
             try {
                 saveProgress()
@@ -222,13 +292,16 @@ class TvMediaController(
                     val effective = listOfNotNull(local, legacy).maxByOrNull { it.updatedAt }
                     val start = DownloadPlaybackProgress.resume(effective, remote, record.positionMs, record.progressUpdatedAt, record.progressIdentity)
                     val uri = tvDownloadPlaybackUri(record.localUri)
+                    if (epoch != expected || current() !== owner) return@withLock
                     player.open(uri, start, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                     localDownload = record
                     lastSaved = null
                     mutable.update { it.copy(busy = false, notice = if (remote == null) "离线续播已保存，联网后自动同步" else "续播已同步") }
                     watcher = scope.launch {
                         player.state.collect { snapshot ->
-                            if (epoch == expected && snapshot.canSavePosition) saveLocalDownload(record, snapshot.positionMs, snapshot.durationMs, bound)
+                            if (epoch != expected || current() !== owner) return@collect
+                            updateNativeDuration(snapshot)
+                            if (snapshot.canSavePosition) saveLocalDownload(record, snapshot.positionMs, snapshot.durationMs, bound)
                         }
                     }
                 }
@@ -242,7 +315,7 @@ class TvMediaController(
         checkpoint: MediaCatalogContinue? = null, restore: DecoderRestore? = null,
         externalSubtitle: ResourceRef? = null) {
         val owner = current() ?: return
-        if (repo.scope != item.ref.scope || repo.scope.account.userId != owner.account.userId) return
+        if (repo.scope != item.ref.scope || !repo.scope.matchesTvSession(owner)) return
         val expected = ++epoch
         ++presentationRevision
         operation?.cancel()
@@ -264,8 +337,12 @@ class TvMediaController(
         subtitleFallbackSource = -1
         val file = ResourceRef("", "/@catalog/${item.ref.libraryId}/${item.variantId}",
             item.displayName, false, "video", item.size)
-        mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true, catalogSource = true)
-        catalogSelection = CatalogSelection(repo, item, fromStart, checkpoint)
+        catalogSelection = CatalogSelection(repo, item)
+        if (mutable.value.file == null || lastCatalogItem?.scope != repo.scope) lastCatalogItem = null
+        retryRequest = TvPlaybackRetry(owner, expected) {
+            openCatalog(repo, item, fromStart, checkpoint, restore, externalSubtitle)
+        }
+        mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true, catalogSource = true, mediaEpoch = expected)
         operation = scope.launch {
             try {
                 lock.withLock {
@@ -282,15 +359,18 @@ class TvMediaController(
                             return@withLock
                         }
                     }
+                    if (!accepts(owner, expected)) return@withLock
+                    check(repo.scope.matchesTvSession(owner))
                     val lease = repo.openPlaybackLease(resolved)
                     if (!accepts(owner, expected)) { lease.release(); return@withLock }
+                    if (!repo.scope.matchesTvSession(owner)) { lease.release(); error("影视账号已变化") }
                     catalogLease = lease
                     if (restore == null) player.open(lease.url, lease.startPositionMs,
                         videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                     else player.openRestoring(lease.url, subtitleRestore(restore, subtitleIntent),
                         autoplay = restore.wantsPlay, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
-                    catalogSelection = CatalogSelection(repo, item, fromStart = false, checkpoint = null)
-                    val progress = CatalogWatchReporter(lease, player.state.value.mediaGeneration)
+                    val generation = player.state.value.mediaGeneration
+                    val progress = CatalogWatchReporter(lease, generation)
                     catalogProgress = progress
                     mutable.update { it.copy(busy = false) }
                     watcher = scope.launch {
@@ -302,15 +382,17 @@ class TvMediaController(
                                 }
                             }
                         }
+                        var confirmed = false
                         player.state.collect { snapshot ->
-                            if (!accepts(owner, expected)) return@collect
-                            progress.capture(snapshot)
-                            val state = mutable.value
-                            val duration = snapshot.durationMs.takeIf { it > 0 } ?: state.sourceDurationMs
-                            val firstPosition = state.firstConfirmedPositionMs ?: snapshot.positionMs.takeIf { snapshot.canSavePosition }
-                            if (duration != state.sourceDurationMs || firstPosition != state.firstConfirmedPositionMs) {
-                                mutable.update { it.copy(sourceDurationMs = duration, firstConfirmedPositionMs = firstPosition) }
+                            if (!accepts(owner, expected) || player.state.value.mediaGeneration != generation ||
+                                snapshot.mediaGeneration != generation) return@collect
+                            if (!confirmed && tvCatalogFrameConfirmed(snapshot, generation) && repo.scope.matchesTvSession(owner)) {
+                                confirmed = true
+                                lastCatalogItem = item.ref
+                                retryRequest = TvPlaybackRetry(owner, expected) { openCatalog(repo, item) }
                             }
+                            progress.capture(snapshot)
+                            updateNativeDuration(snapshot)
                         }
                     }
                     if (subtitleIntent != SubtitleIntent.Auto) selectSubtitleIntent(subtitleIntent)
@@ -325,9 +407,13 @@ class TvMediaController(
             }
         }
     }
-    internal fun openUGreen(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long) {
+    internal fun openUGreen(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long) =
+        openUGreenPlayback(repo, video, file, resumeMs, null)
+
+    private fun openUGreenPlayback(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile,
+        resumeMs: Long, restore: DecoderRestore?) {
         val owner = current() ?: return
-        if (repo.scope.account.userId != owner.account.userId) return
+        if (!repo.scope.matchesTvSession(owner)) return
         val expected = ++epoch
         ++presentationRevision
         operation?.cancel()
@@ -344,7 +430,10 @@ class TvMediaController(
         subtitleFallbackSource = -1
         catalogSelection = null
         val display = ResourceRef("", "/@ugreen/${video.libraryId}/${video.id}", video.name, false, "video", file.size)
-        mutable.value = TvMediaState(file = display, mode = mutable.value.mode, busy = true, catalogSource = true)
+        lastCatalogItem = null
+        retryRequest = TvPlaybackRetry(owner, expected) { openUGreenPlayback(repo, video, file, resumeMs, restore) }
+        mutable.value = TvMediaState(file = display, mode = mutable.value.mode, busy = true, catalogSource = true,
+            ugreenSource = true, mediaEpoch = expected)
         operation = scope.launch {
             try {
                 lock.withLock {
@@ -357,11 +446,34 @@ class TvMediaController(
                             return@withLock
                         }
                     }
+                    if (!accepts(owner, expected)) return@withLock
+                    check(repo.scope.matchesTvSession(owner))
                     val lease = owner.api.assetLease(playback.url)
                     if (!accepts(owner, expected)) { lease.release(); return@withLock }
+                    if (!repo.scope.matchesTvSession(owner)) { lease.release(); error("影视账号已变化") }
                     playbackLease = lease
-                    player.open(lease.url, resumeMs.coerceAtLeast(0), videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                    val policy = playbackPreferences.videoDecodePolicy.value
+                    if (restore == null) player.open(lease.url, resumeMs.coerceAtLeast(0), videoDecodePolicy = policy)
+                    else {
+                        player.openRestoring(lease.url, restore, restore.wantsPlay, policy)
+                        player.finishDecoderRestore(player.state.value.mediaGeneration, emptyList())
+                    }
                     mutable.update { it.copy(busy = false) }
+                    watcher = scope.launch {
+                        val checkpoint = TvRetryCheckpoint()
+                        player.state.collect { snapshot ->
+                            if (!accepts(owner, expected) || snapshot.mediaGeneration != player.state.value.mediaGeneration) return@collect
+                            checkpoint.observe(snapshot, snapshot.positionMs, player::decoderRestoreSnapshot)
+                            if (snapshot.canSavePosition && mutable.value.firstConfirmedPositionMs == null) {
+                                retryRequest = TvPlaybackRetry(owner, expected) {
+                                    player.decoderRestoreSnapshot()?.let(checkpoint::resume)?.let { live ->
+                                        openUGreenPlayback(repo, video, file, live.positionMs, live)
+                                    }
+                                }
+                            }
+                            updateNativeDuration(snapshot)
+                        }
+                    }
                 }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -371,7 +483,11 @@ class TvMediaController(
     }
 
     internal fun openHandoff(file:ResourceRef,start:TvMediaStart)=openMedia(file,listOf(file),start)
-    private fun openMedia(file: ResourceRef, candidates: List<ResourceRef>, requested:TvMediaStart?) {
+    private data class FileRestart(val identity: String, val decoder: DecoderRestore, val subtitle: SubtitleIntent,
+        val compatible: Boolean, val sourceAudio: Int?)
+
+    private fun openMedia(file: ResourceRef, candidates: List<ResourceRef>, requested: TvMediaStart?,
+        restart: FileRestart? = null) {
         val owner = current() ?: return
         catalogSelection = null
         val queue = MediaQueue.snapshot(++sequence, owner.owner, file, candidates, MediaQueueSource.DIRECTORY)
@@ -379,7 +495,8 @@ class TvMediaController(
         val expected = ++epoch
         pendingLocal = null
         pendingNativeAudio=null;switchInProgress=false;requestedPresentation=null
-        subtitleIntent = when(requested?.restore?.subtitleMode) {
+        val restore = restart?.decoder ?: requested?.restore
+        subtitleIntent = restart?.subtitle ?: when(requested?.restore?.subtitleMode) {
             DecoderSubtitleMode.OFF -> SubtitleIntent.Off
             DecoderSubtitleMode.INTERNAL -> SubtitleIntent.Native(requireNotNull(requested.restore.subtitle))
             DecoderSubtitleMode.EXTERNAL -> requireNotNull(requested.external).let { asset ->
@@ -390,7 +507,11 @@ class TvMediaController(
         }
         subtitleFallbackIntent = subtitleIntent; subtitleFallbackSource = -1
         operation?.cancel(); ++subtitleRevision; subtitleJob?.cancel(); subtitleJob = null; watcher?.cancel(); prefetch?.cancel()
-        mutable.value = TvMediaState(file = file, queue = queue, mode = mode, busy = true)
+        lastCatalogItem = null
+        retryRequest = TvPlaybackRetry(owner, expected) {
+            openMedia(file, mutable.value.queue?.items ?: candidates, requested, restart)
+        }
+        mutable.value = TvMediaState(file = file, queue = queue, mode = mode, busy = true, mediaEpoch = expected)
         operation = scope.launch {
             lock.withLock {
                 var openingStage = "准备媒体"
@@ -410,8 +531,9 @@ class TvMediaController(
                     openingStage = "读取续播进度"
                     val remote = history.remote(owner.api, file.path, file.wirePath)
                     check(requested==null||requested.identity==remote.identity) { "接力文件版本已变化，请在手机重新打开" }
-                    val local = if(requested==null)history.local(owner.account, file.mediaKey, remote.identity)else null
-                    val start = requested?.restore?.positionMs?:PlaybackHistory.resume(local, remote)
+                    check(restart == null || restart.identity == remote.identity) { "文件版本已变化，请重新打开" }
+                    val local = if (restore == null) history.local(owner.account, file.mediaKey, remote.identity) else null
+                    val start = restore?.positionMs ?: PlaybackHistory.resume(local, remote)
                     openingStage = "读取服务端能力"
                     val capabilities = try { owner.api.request("GET", "/api/client-capabilities") }
                         catch (error: ServiceException) { if (error.status == 404) JSONObject() else throw error }
@@ -439,21 +561,28 @@ class TvMediaController(
                     val sdrAvailable = capabilities.optBoolean("sdrCompatibility")
                     val video=file.mediaKind()==MediaKind.VIDEO
                     check(!video || mode != TvHdrMode.SDR || sdrAvailable) { "当前服务端不支持 SDR 兼容，请选择原生播放" }
-                    val wantsAutoSdr = video && mode == TvHdrMode.AUTO && definitelyUnsupportedHdr(info)
+                    val wantsAutoSdr = video && mode == TvHdrMode.AUTO &&
+                        (restart?.compatible == true || definitelyUnsupportedHdr(info))
                     val useSdr = video && (mode == TvHdrMode.SDR || wantsAutoSdr && sdrAvailable)
-                    if(useSdr&&requested!=null) {
-                        if(requested.restore.audioOff)mutable.update{it.copy(sourceAudioOff=true,selectedSourceAudio=null)}
-                        else requested.restore.audio?.let { wanted ->
+                    if (useSdr && restore != null) {
+                        if (restore.audioOff) mutable.update { it.copy(sourceAudioOff = true, selectedSourceAudio = null) }
+                        else if (restart?.compatible == true) {
+                            val index = restart.sourceAudio
+                            check(index == null || audio.any { it.index == index }) { "原音轨已变化，请重新选择" }
+                            mutable.update { it.copy(selectedSourceAudio = index) }
+                        } else restore.audio?.let { wanted ->
                             val key=audioHandoffKey(wanted.mime.orEmpty(),wanted.language,wanted.label,wanted.selectionFlags and C.SELECTION_FLAG_DEFAULT!=0)
                             val selected=audio.singleOrNull{audioHandoffKey(it.codec,it.language,it.label,it.preferred)==key}
-                                ?:error("接力音轨无法唯一匹配，请先在手机选择可识别的音轨")
+                                ?: error(if (restart == null) "接力音轨无法唯一匹配，请先在手机选择可识别的音轨"
+                                    else "原音轨无法唯一匹配，请重新选择")
                             mutable.update{it.copy(selectedSourceAudio=selected.index)}
                         }
                         val textChoice=subtitleIntent as? SubtitleIntent.Native
                         if(textChoice!=null) {
                             val key=nativeSubtitleKey(textChoice.identity)
                             val source=sourceSubtitleKeys().entries.singleOrNull{it.value==key}
-                                ?:error("接力字幕无法唯一匹配，请先在手机重新选择字幕")
+                                ?: error(if (restart == null) "接力字幕无法唯一匹配，请先在手机重新选择字幕"
+                                    else "原字幕无法唯一匹配，请重新选择")
                             check(sourceTextAvailable){"服务端不支持兼容流源字幕，请升级服务端"}
                             subtitleIntent=SubtitleIntent.Source(source.key)
                         }
@@ -470,12 +599,17 @@ class TvMediaController(
                     val dataSource=videoDataSource(lease,window)
                     if(!accepts(owner,expected)){lease.release();return@withLock}
                     val localStart=if(window==null)start else(start-requireNotNull(window).startMs).coerceAtLeast(0)
-                    if(requested==null)player.open(lease.url,localStart,videoDecodePolicy=playbackPreferences.videoDecodePolicy.value,dataSourceFactory=dataSource)
+                    if (restore == null) player.open(lease.url, localStart,
+                        videoDecodePolicy = playbackPreferences.videoDecodePolicy.value, dataSourceFactory = dataSource)
                     else {
-                        val carry=subtitleRestore(requested.restore.copy(positionMs=localStart),subtitleIntent)
-                        player.openRestoring(lease.url,if(window==null)carry else carry.copy(audio=null,audioOff=mutable.value.sourceAudioOff),
-                            autoplay=requested.restore.wantsPlay,videoDecodePolicy=playbackPreferences.videoDecodePolicy.value,dataSourceFactory=dataSource)
-                        if(window!=null&&mutable.value.sourceAudioOff)player.audio(-1)
+                        val carry = subtitleRestore(restore.copy(positionMs = localStart), subtitleIntent)
+                        val decoder = if (window != null || restart?.compatible == true) carry.copy(audio = null) else carry
+                        player.openRestoring(lease.url, decoder, restore.wantsPlay,
+                            playbackPreferences.videoDecodePolicy.value, dataSource)
+                        if (window != null && mutable.value.sourceAudioOff) player.audio(-1)
+                        if (window == null && restart?.compatible == true && !restore.audioOff)
+                            pendingNativeAudio = restart.sourceAudio
+                        if (subtitleIntent == SubtitleIntent.Auto) player.finishDecoderRestore(player.state.value.mediaGeneration, emptyList())
                     }
                     player.subtitleSourceOffset(window?.startMs ?: 0)
                     player.textSubtitleAppearance(playbackPreferences.textSubtitleAppearance.value)
@@ -625,17 +759,36 @@ class TvMediaController(
         return Window(lease, (response.optDouble("startSeconds", startMs / 1000.0) * 1000).toLong(), (response.getDouble("durationSeconds") * 1000).toLong(),id)
     }
 
+    private fun retryFilePlayback(owner: SessionContext, expected: Long, checkpoint: TvRetryCheckpoint) {
+        val source = binding?.takeIf { it.epoch == expected && it.owner === owner } ?: return
+        val live = player.decoderRestoreSnapshot()?.let(checkpoint::resume) ?: return
+        val state = mutable.value
+        val intent = if (subtitleJob?.isActive == true) subtitleFallbackIntent else subtitleIntent
+        val restart = FileRestart(source.identity, live, intent, state.compatible, state.selectedSourceAudio)
+        openMedia(source.file, state.queue?.items ?: listOf(source.file), requested = null, restart = restart)
+    }
+
     private fun startWatcher(owner: SessionContext, expected: Long) {
         watcher?.cancel()
         watcher = scope.launch {
+            val checkpoint = TvRetryCheckpoint()
             player.state.collect { value ->
                 if (!accepts(owner, expected) || value.mediaGeneration != player.state.value.mediaGeneration) return@collect
                 binding?.takeIf { it.durationMs <= 0 && window == null && value.durationMs > 0 }?.let { source ->
                     source.durationMs = value.durationMs
                     mutable.update { it.copy(sourceDurationMs = value.durationMs) }
                 }
-                if(value.canSavePosition&&mutable.value.firstConfirmedPositionMs==null)
-                    mutable.update{it.copy(firstConfirmedPositionMs=sourcePosition())}
+                if (value.canSavePosition) {
+                    val position = sourcePosition()
+                    checkpoint.observe(value, position, player::decoderRestoreSnapshot)
+                    if (mutable.value.firstConfirmedPositionMs == null) {
+                        mutable.update { it.copy(firstConfirmedPositionMs = position) }
+                        // The initial handoff no longer owns playback or queue selection.
+                        retryRequest = TvPlaybackRetry(owner, expected) {
+                            retryFilePlayback(owner, expected, checkpoint)
+                        }
+                    }
+                }
                 if (value.canSavePosition && SystemClock.elapsedRealtime() - lastSaveAt >= 10_000) saveProgress()
                 if (window == null && !switchInProgress && value.nativeSubtitleNeedsSource && subtitleJob?.isActive != true && mutable.value.sourceSubtitles) {
                     val key = value.mediaGeneration to value.selectedSubtitle
@@ -723,7 +876,7 @@ class TvMediaController(
     }
 
     fun switchMode(mode: TvHdrMode, forceSdr: Boolean = false, targetMs: Long? = null) {
-        if (catalogSelection != null) return
+        if (!mutable.value.fileSource) return
         val source = binding
         if (source == null) {
             val previous = mutable.value
@@ -822,9 +975,29 @@ class TvMediaController(
         val active = window
         return SourceTimeline(duration, active?.startMs ?: 0, active?.durationMs ?: duration).toSource(player.state.value.positionMs)
     }
-    val canSeek: Boolean get() = (catalogLease != null && catalogSelection != null ||
-        binding?.let { it.epoch == epoch && it.owner === current() } == true) &&
-        mutable.value.sourceDurationMs > 0 && player.state.value.seekable && player.state.value.durationMs > 0
+    private fun updateNativeDuration(snapshot: PlayerState) {
+        val state = mutable.value
+        val duration = snapshot.durationMs.takeIf { it > 0 } ?: state.sourceDurationMs
+        val position = state.firstConfirmedPositionMs ?: snapshot.positionMs.takeIf { snapshot.canSavePosition }
+        if (duration != state.sourceDurationMs || position != state.firstConfirmedPositionMs)
+            mutable.update { it.copy(sourceDurationMs = duration, firstConfirmedPositionMs = position) }
+    }
+
+    private fun ownsActivePlayback(): Boolean {
+        val state = mutable.value
+        val owner = current()
+        if (state.mediaEpoch != epoch || retryRequest?.matches(owner, epoch) != true) return false
+        return when {
+            state.downloadSource -> localDownload != null
+            state.ugreenSource -> playbackLease != null && owner != null
+            state.catalogSource -> catalogLease != null && owner != null &&
+                catalogSelection?.repository?.scope?.matchesTvSession(owner) == true
+            else -> binding?.let { it.epoch == epoch && it.owner === owner } == true
+        }
+    }
+
+    val canSeek: Boolean get() = ownsActivePlayback() && mutable.value.sourceDurationMs > 0 &&
+        player.state.value.seekable && player.state.value.durationMs > 0
 
     fun seek(positionMs: Long) {
         if (!canSeek) { mutable.update { it.copy(notice = "视频尚未准备好，请稍后调整进度") }; return }
@@ -857,7 +1030,7 @@ class TvMediaController(
     fun subtitlesOff() = selectSubtitleIntent(SubtitleIntent.Off)
     fun selectPlayerSubtitle(id: Int) {
         if (id == -1) { subtitlesOff(); return }
-        if (catalogSelection == null && (binding?.epoch != epoch || binding?.owner !== current())) {
+        if (!ownsActivePlayback() || mutable.value.busy) {
             mutable.update { it.copy(subtitleError = "字幕尚未准备好，请稍后重试") }; return
         }
         val native = player.nativeSubtitleIdentity(id)
@@ -880,9 +1053,11 @@ class TvMediaController(
 
     private suspend fun selectSubtitleAndWait(id: Int, expected: Long, selection: Long, generation: Long) {
         val previous = player.state.value.selectedSubtitle
-        val owner = binding?.owner
-        fun selectionCurrent() = owner != null && current() === owner && binding?.owner === owner &&
-            expected == epoch && selection == subtitleRevision && generation == player.state.value.mediaGeneration
+        // Native tracks also exist on non-file playback. Validate the media owner,
+        // not a directory binding which those sources must never acquire.
+        fun selectionCurrent() = ownsActivePlayback() && expected == epoch &&
+            selection == subtitleRevision && generation == player.state.value.mediaGeneration
+        if (!selectionCurrent()) throw CancellationException("Subtitle selection changed")
         player.subtitle(id)
         try {
             val actual = withTimeout(6_000) {
@@ -1552,10 +1727,7 @@ class TvMediaController(
     fun imageReady(resourceKey:String,expected:Long) { if(epoch==expected&&mutable.value.file?.mediaKey==resourceKey)mutable.update{it.copy(imageReady=true)} }
     fun navigateQueue(delta: Int) { val queue = state.value.queue ?: return; queue.select(queue.index + delta)?.let { open(it.current, it.items) } }
     fun retry() {
-        localDownload?.let { openLocal(it); return }
-        catalogSelection?.let { openCatalog(it.repository, it.variant, it.fromStart, it.checkpoint); return }
-        val value = state.value
-        value.file?.let { open(it, value.queue?.items ?: listOf(it)) }
+        retryRequest?.retry(current(), epoch)
     }
     private fun saveProgress() {
         localDownload?.let { record ->
@@ -1623,12 +1795,13 @@ class TvMediaController(
     suspend fun closeAndSave() {
         val expected = ++epoch
         catalogSelection = null
+        retryRequest = null
         ++presentationRevision
         val oldOperation = operation; val oldSubtitle = subtitleJob; val oldWatcher = watcher; val oldPrefetch = prefetch
         oldOperation?.cancelAndJoin(); oldSubtitle?.cancelAndJoin(); oldWatcher?.cancelAndJoin(); oldPrefetch?.cancel()
         lock.withLock { if (epoch == expected) disposeBinding(closeUi=true) }
         localDownloadJob?.join()
-        localDownload = null
+        if (epoch == expected) localDownload = null
         if (epoch == expected) mutable.update { TvMediaState(mode = it.mode) }
     }
 
@@ -1637,6 +1810,7 @@ class TvMediaController(
         catalogProgress?.capture(player.state.value, immediate = true)
         catalogProgress = null
         saveProgress(); localDownload = null; binding?.subtitleAssets?.close(); binding?.writer?.close(); binding = null; player.stop()
+        player.subtitleSourceOffset(0)
         // Restore browsing before waiting for lease/cache IO. The old surface
         // must not stay visible while its retired cache files are removed.
         if(closeUi)mutable.update{TvMediaState(mode=it.mode)}
@@ -1649,6 +1823,8 @@ class TvMediaController(
     }
     fun release() {
         ++epoch
+        retryRequest = null
+        lastCatalogItem = null
         operation?.cancel(); subtitleJob?.cancel(); watcher?.cancel(); prefetch?.cancel()
         catalogProgress?.capture(player.state.value, immediate = true)
         catalogProgress = null

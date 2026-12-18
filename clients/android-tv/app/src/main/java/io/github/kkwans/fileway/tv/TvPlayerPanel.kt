@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -48,6 +49,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import io.github.kkwans.nasfilebrowser.player.SubtitleObstruction
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -70,7 +73,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPalette
 import io.github.kkwans.nasfilebrowser.ui.designsystem.drawMediaProgressTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -79,6 +81,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 internal enum class TvPlayerPage(val title: String) {
+    STORY("作品详情"), SOURCES("片源"),
     SETTINGS("播放设置"), AUDIO("音轨"), SUBTITLE("字幕"), SUBTITLE_ADJUST("字幕调整"),
     APPEARANCE("字幕外观"), SYNC("字幕同步"), FONT("字幕字体"), SUBTITLE_SOURCE("添加字幕"),
     EXTERNAL("服务器字幕"), LOCAL_SUBTITLE("本机字幕"), SPEED("播放速度"), HDR("动态范围"), RATIO("画面比例"),
@@ -197,17 +200,20 @@ private const val PanelBackKey = "header/back"
 private const val PanelCloseKey = "header/close"
 // Static neutral translucency: readable against bright footage without a live blur.
 internal val PanelSurface = TvPlayerDesign.surface
-internal val PanelFocus = TvPlayerDesign.raised
+internal val PanelFocus = Color(0xFFEEFAF5)
+internal val PanelInk = Color(0xFF101D20)
+internal val PanelShape = RoundedCornerShape(20.dp)
 internal val PanelOutline = TvPlayerDesign.focus
-private val PanelTabShape = TvShape
+private val PanelTabShape = RoundedCornerShape(50)
 
 private val PanelTabs = listOf(
+    TvPlayerPage.STORY to "作品详情",
     TvPlayerPage.QUEUE to "队列",
-    TvPlayerPage.SETTINGS to "设置",
-    TvPlayerPage.SPEED to "倍速",
-    TvPlayerPage.SUBTITLE to "字幕",
+    TvPlayerPage.SOURCES to "片源",
     TvPlayerPage.AUDIO to "音轨",
-    TvPlayerPage.INFO to "信息",
+    TvPlayerPage.SUBTITLE to "字幕",
+    TvPlayerPage.SETTINGS to "播放设置",
+    TvPlayerPage.INFO to "播放信息",
 )
 private val SubtitleSections = listOf(
     TvPlayerPage.SUBTITLE to "选择字幕",
@@ -220,6 +226,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
 @Composable internal fun TvPlayerPanel(
     page: TvPlayerPage, safePercent: Int, child: Boolean, depth: Int, audio: Boolean,
     quick: Boolean, hudHeight: androidx.compose.ui.unit.Dp, quickAnchor: Rect?, quickLabels: List<String>,
+    onQuickBounds: (SubtitleObstruction) -> Unit,
     parentPage: TvPlayerPage,
     initialKey: String?, stayOnTab: Boolean, onFocused: (String) -> Unit, onTab: (TvPlayerPage, Boolean) -> Unit,
     onSubtitleSection: (TvPlayerPage) -> Unit, onBack: (String) -> Unit, onClose: () -> Unit,
@@ -251,16 +258,22 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
             }
             val saveable = rememberSaveableStateHolder()
             val tabFocus = remember { PanelTabs.associate { it.first to FocusRequester() } }
-            val availableTabs = remember(audio) { PanelTabs.filterNot { audio && it.first == TvPlayerPage.SUBTITLE } }
+            val catalog = LocalTvPlayerCatalog.current
+            val showSheet = LocalTvCatalogSheet.current
+            val closeFocus = remember { FocusRequester() }
+            val availableTabs = PanelTabs.filterNot { (tab, _) ->
+                (audio && tab == TvPlayerPage.SUBTITLE) ||
+                    (catalog == null && (tab == TvPlayerPage.STORY || tab == TvPlayerPage.SOURCES))
+            }
             var requestedTab by remember { mutableStateOf<TvPlayerPage?>(null) }
             BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
-                val horizontal = tvPlayerSafeInset(maxWidth, safePercent, 16.dp)
-                val bottom = tvPlayerSafeInset(maxHeight, safePercent, 12.dp)
+                val horizontal = tvPlayerSafeInset(maxWidth, safePercent, 35.dp)
+                val bottom = tvPlayerSafeInset(maxHeight, safePercent, 28.dp)
                 if (quick) {
                     val availableWidth = (maxWidth - horizontal * 2).coerceAtLeast(0.dp)
                     val density = LocalDensity.current
                     val measure = rememberTextMeasurer()
-                    val minWidth = minOf(availableWidth, 208.dp)
+                    val minWidth = minOf(availableWidth, 247.dp)
                     val maxPopupWidth = minOf(availableWidth, (availableWidth * .40f).coerceAtLeast(minWidth))
                     val width = remember(quickLabels, page, minWidth, maxPopupWidth, density, measure) {
                         val style = tvTextStyle(17, 23, FontWeight.Medium)
@@ -278,7 +291,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                     val anchorTop = quickAnchor?.let { with(density) { it.top.toDp() } }
                     val popupBottom = (anchorTop?.let { maxHeight - it + 8.dp } ?: maxOf(bottom + 84.dp, hudHeight - 48.dp))
                         .coerceIn(bottom, (maxHeight - 144.dp).coerceAtLeast(bottom))
-                    val bodyHeight = (maxHeight * .40f).coerceIn(96.dp, 250.dp)
+                    val bodyHeight = (maxHeight * .46f).coerceIn(124.dp, 274.dp)
                         .coerceAtMost((maxHeight - popupBottom - bottom - 44.dp).coerceAtLeast(0.dp))
                     val dismiss by rememberUpdatedState { onBack("quick-outside") }
                     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
@@ -288,8 +301,14 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                         }
                         Column(
                             Modifier.align(Alignment.BottomStart).padding(start = left, bottom = popupBottom)
-                                .width(width).clip(TvShape).background(PanelSurface, TvShape)
-                                .border(1.dp, Color.White.copy(alpha = .09f), TvShape)
+                                .width(width).onGloballyPositioned { coordinates ->
+                                    val bounds = coordinates.boundsInRoot()
+                                    val padding = with(density) { 6.dp.roundToPx() }
+                                    onQuickBounds(SubtitleObstruction(bounds.left.toInt() - padding,
+                                        bounds.top.toInt() - padding, bounds.right.toInt() + padding,
+                                        bounds.bottom.toInt() + padding))
+                                }.clip(PanelShape).background(PanelSurface)
+                                .border(1.dp, Color.White.copy(alpha = .15f), PanelShape)
                                 .panelUserInput(focus)
                                 .semantics { contentDescription = "${page.title}快捷菜单" }
                                 .pointerInput(Unit) { detectTapGestures { } },
@@ -306,12 +325,17 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                 } else {
                     val subtitleSection = SubtitleSections.any { it.first == page }
                     val tabPage = PanelTabs.firstOrNull { it.first == page }?.first
-                    val category = if (subtitleSection) TvPlayerPage.SUBTITLE else tabPage ?: parentPage
+                    val category = when {
+                        subtitleSection -> TvPlayerPage.SUBTITLE
+                        page == TvPlayerPage.SPEED -> TvPlayerPage.SETTINGS
+                        else -> tabPage ?: parentPage
+                    }
                     val hasTabs = PanelTabs.any { it.first == category }
                     val panelWidth = (maxWidth - horizontal * 2).coerceAtLeast(0.dp)
                     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                     // One group geometry for every tab and child. Only viewport/font changes resize it.
-                    val panelHeight = minOf(272.dp * fontScale, (maxHeight - bottom * 2).coerceAtLeast(0.dp))
+                    val panelHeight = minOf(if (fontScale >= 1.1f) 305.dp else 287.dp,
+                        (maxHeight - bottom * 2).coerceAtLeast(0.dp))
                     val dismiss by rememberUpdatedState(if (child) ({ onBack("dialog-outside") }) else onClose)
                     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(panelHeight + bottom + 80.dp)
@@ -324,11 +348,12 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                             startInBody = !stayOnTab)
                             .apply { hasSection = subtitleSection } }
                         Column(Modifier.align(Alignment.BottomStart).padding(start = horizontal, bottom = bottom)
-                            .width(panelWidth).height(panelHeight).clip(TvShape).background(PanelSurface)
-                            .border(1.dp, Color.White.copy(alpha = .08f), TvShape)
+                            .width(panelWidth).height(panelHeight).clip(PanelShape).background(PanelSurface)
+                            .background(Brush.linearGradient(listOf(Color(0x154D9085), Color.Transparent)))
+                            .border(1.dp, Color.White.copy(alpha = .15f), PanelShape)
                             .panelUserInput(focus)
                             .pointerInput(Unit) { detectTapGestures { } }) {
-                            Row(Modifier.fillMaxWidth().height(48.dp * fontScale).padding(horizontal = 24.dp),
+                            Row(Modifier.fillMaxWidth().height(62.dp).padding(start = 14.dp, end = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (child && !subtitleSection && !hasTabs) TvPlaybackAction(
                                     "返回上一页", Art.drawable.fileway_ic_arrow_back, { onBack("dialog-touch") },
@@ -337,15 +362,16 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                             .focusProperties { down = focus.body }))
                                 if (hasTabs) {
                                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup(),
-                                        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         for ((index, item) in availableTabs.withIndex()) {
                                             val (tab, label) = item
                                             val current = category == tab
-                                            TvPlayerPanelButton(label, current,
+                                            TvPlayerPanelButton(if (tab == TvPlayerPage.QUEUE && catalog?.series == true) "选集" else label, current,
                                                 onClick = {
-                                                    if (page != tab || child) onTab(tab, false) else focus.enterBody()
+                                                    if (tab == TvPlayerPage.STORY) showSheet(TvCatalogSheet.STORY)
+                                                    else if (page != tab || child) onTab(tab, false) else focus.enterBody()
                                                 },
-                                                description = tab.title.takeIf { tab == TvPlayerPage.QUEUE || tab == TvPlayerPage.SETTINGS },
+                                                description = tab.title.takeIf { tab == TvPlayerPage.QUEUE && catalog?.series != true },
                                                 pill = true,
                                                 modifier = Modifier.focusRequester(tabFocus.getValue(tab))
                                                     .onFocusChanged { state ->
@@ -356,18 +382,22 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                                                 "page=$page depth=$depth tab=$tab source=${if (movedByRemote) "remote-horizontal" else "focus-system"} pending=${focus.pending}")
                                                             if (movedByRemote) {
                                                                 focus.claimFocus()
-                                                                if (!current) onTab(tab, true)
+                                                                if (!current && tab != TvPlayerPage.STORY) onTab(tab, true)
                                                             } else if (current && !focus.pending) focus.claimFocus()
                                                         }
                                                     }
                                                     .tvRemoteKeys { event ->
                                                         when (event.nativeKeyEvent.keyCode) {
                                                             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                                                if (event.nativeKeyEvent.repeatCount == 0) focus.enterBody()
+                                                                if (event.nativeKeyEvent.repeatCount == 0) {
+                                                                    if (tab == TvPlayerPage.STORY) focus.header.requestFocus()
+                                                                    else focus.enterBody()
+                                                                }
                                                                 true
                                                             }
                                                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                                                 val delta = if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                                                                if (index + delta == availableTabs.size) closeFocus.requestFocus()
                                                                 availableTabs.getOrNull(index + delta)?.first?.let { next ->
                                                                     if (BuildConfig.DEBUG) android.util.Log.d("FilewayTvPanelFocus",
                                                                         "page=$page depth=$depth source=remote-key key=${event.nativeKeyEvent.keyCode} from=$tab to=$next")
@@ -387,11 +417,18 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                 TvPlaybackAction("关闭面板", Art.drawable.fileway_ic_close, onClose,
                                     focus.target(PanelCloseKey, focus.initialKey == PanelCloseKey,
                                         (if (!hasTabs && !child) Modifier.focusRequester(focus.header) else Modifier)
-                                            .focusProperties { down = focus.body }))
+                                            .focusRequester(closeFocus)
+                                            .tvRemoteKeys { event ->
+                                                if (hasTabs && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                                    requestedTab = availableTabs.last().first
+                                                    tabFocus.getValue(availableTabs.last().first).requestFocus()
+                                                    true
+                                                } else false
+                                            }.focusProperties { down = focus.body }))
                             }
-                            Box(Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
-                            Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp, vertical = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+                            Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
+                            Row(Modifier.fillMaxWidth().weight(1f).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                                 if (subtitleSection) Column(
                                     Modifier.width(minOf(168.dp * fontScale, panelWidth * .28f)).fillMaxHeight()
                                         .verticalScroll(rememberScrollState()).focusGroup(),
@@ -437,28 +474,29 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
     }
 }
 
-private data class TvPanelTabMetrics(val width: Dp, val labelWidth: Dp)
-
-@Composable private fun tvPanelTabMetrics(label: String): TvPanelTabMetrics {
+@Composable private fun tvPanelTabWidth(label: String): Dp {
     val density = LocalDensity.current
     val measure = rememberTextMeasurer()
     return remember(label, density, measure) {
-        val width = with(density) { measure.measure(AnnotatedString(label), tvTextStyle(18, 24, FontWeight.Medium), maxLines = 1).size.width.toDp() }
-        TvPanelTabMetrics(maxOf(64.dp, width + 24.dp), width)
+        val width = with(density) { measure.measure(AnnotatedString(label), tvTextStyle(16, 23, FontWeight.Medium), maxLines = 1).size.width.toDp() }
+        maxOf(58.dp, width + 28.dp)
     }
 }
 
 @Composable private fun TvPlayerTabVisual(
-    label: String, selected: Boolean, focused: Boolean, hovered: Boolean, metrics: TvPanelTabMetrics,
+    label: String, selected: Boolean, focused: Boolean, hovered: Boolean,
 ) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(PanelTabShape)
-        .background(if (hovered && !focused) TvPlayerDesign.raised else Color.Transparent)
-        .then(if (focused) Modifier.border(2.dp, playerFocusColor(focused), PanelTabShape) else Modifier),
+    Box(Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(PanelTabShape)
+        .background(when {
+            focused -> PanelFocus
+            selected -> TvPlayerDesign.selected
+            hovered -> TvPlayerDesign.raised
+            else -> Color.Transparent
+        }),
         contentAlignment = Alignment.Center) {
-        Text(label, style = tvTextStyle(18, 24, FontWeight.Medium),
-            color = if (selected || focused) TvPlayerDesign.text else TvPlayerDesign.secondary, maxLines = 1)
-        if (selected) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp)
-            .width(metrics.labelWidth).height(2.dp).background(TvPlayerDesign.accent, PanelTabShape))
+        Text(label, style = tvTextStyle(16, 23, FontWeight.Medium),
+            color = if (focused) PanelInk else if (selected) TvPlayerDesign.accent else TvPlayerDesign.secondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -470,11 +508,11 @@ private data class TvPanelTabMetrics(val width: Dp, val labelWidth: Dp)
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val shape = if (pill) PanelTabShape else TvShape
-    val metrics = if (pill) tvPanelTabMetrics(label) else null
+    val width = if (pill) tvPanelTabWidth(label) else null
     Button(
         onClick = onClick, interactionSource = interaction,
-        modifier = modifier.then(if (metrics != null) Modifier.width(metrics.width) else Modifier)
-            .heightIn(min = if (pill) 48.dp else 56.dp)
+        modifier = modifier.then(if (width != null) Modifier.width(width) else Modifier)
+            .heightIn(min = 48.dp)
             .then(if (!pill) Modifier.border(2.dp, playerFocusColor(focused), TvShape) else Modifier)
             .hoverable(interaction).tvTouch(onClick, interaction = interaction, requestFocusOnTouch = !pill).semantics {
             this.selected = selected
@@ -486,17 +524,19 @@ private data class TvPanelTabMetrics(val width: Dp, val labelWidth: Dp)
         colors = ButtonDefaults.colors(
             containerColor = if (selected && !pill) TvPlayerDesign.raised else if (!pill && hovered) TvPlayerDesign.raised else Color.Transparent,
             contentColor = if (selected) Color.White else Color.White.copy(alpha = .82f),
-            focusedContainerColor = if (pill) Color.Transparent else PanelFocus, focusedContentColor = Color.White,
+            focusedContainerColor = if (pill) Color.Transparent else PanelFocus, focusedContentColor = PanelInk,
+            pressedContentColor = PanelInk,
             pressedContainerColor = if (pill) Color.Transparent else PanelFocus,
         ),
     ) {
-        if (metrics != null) TvPlayerTabVisual(label, selected, focused, hovered, metrics)
+        if (pill) TvPlayerTabVisual(label, selected, focused, hovered)
         else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, Modifier.weight(1f), style = tvTextStyle(18, 28, FontWeight.Medium),
                 maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                if (selected) Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(20.dp), tint = TvPlayerDesign.accent)
+                if (selected) Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(20.dp),
+                    tint = if (focused) PanelInk else TvPlayerDesign.accent)
             }
         }
     }
@@ -507,6 +547,7 @@ private data class TvPanelTabMetrics(val width: Dp, val labelWidth: Dp)
     rows: List<TvPlayerRow>, focus: TvPlayerPanelFocus, modifier: Modifier = Modifier,
     afterLast: FocusRequester? = null,
     alignSelectedRow: Boolean = false,
+    preferList: Boolean = true,
 ) {
     val choices = remember(rows) { rows.filterIsInstance<TvPlayerRow.Choice>() }
     val first = choices.firstOrNull { it.enabled }?.key
@@ -515,7 +556,7 @@ private data class TvPanelTabMetrics(val width: Dp, val labelWidth: Dp)
         ?: choices.firstOrNull { it.enabled && it.selected }?.key ?: first
     val index = rows.indexOfFirst { it.key == preferred }
     val scroll = rememberLazyListState(initialFirstVisibleItemIndex = if (alignSelectedRow) index.coerceAtLeast(0) else 0)
-    val prefersChrome = focus.initialKey?.let { it.startsWith("header/") || it.startsWith("group/") } == true
+    val prefersChrome = !preferList || focus.initialKey?.let { it.startsWith("header/") || it.startsWith("group/") } == true
     LaunchedEffect(index, focus.pending, prefersChrome) {
         if (index >= 0 && focus.pending && !prefersChrome) {
             snapshotFlow { scroll.layoutInfo.viewportSize.height }.first { it > 0 }
@@ -566,27 +607,27 @@ internal object FullRowVisibility : BringIntoViewSpec {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
-    val titleStyle = tvTextStyle(18, 28, FontWeight.Medium)
-    val detailStyle = tvTextStyle(16, 24).copy(fontFamily = row.fontFamily)
-    val detailColor = TvPlayerDesign.secondary
+    val titleStyle = tvTextStyle(16, 23, FontWeight.Medium)
+    val detailStyle = tvTextStyle(14, 20).copy(fontFamily = row.fontFamily)
+    val detailColor = if (focused) Color(0xFF344D49) else TvPlayerDesign.secondary
     Button(onClick = row.action, enabled = row.enabled, interactionSource = interaction,
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .border(2.dp, playerFocusColor(focused), TvShape)
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .focusProperties { canFocus = row.enabled }
             .hoverable(interaction, enabled = row.enabled).tvTouch(row.action, row.enabled, interaction)
             .semantics {
                 if (row.selectable) selected = row.selected
                 if (row.accessibilityDetail != null) contentDescription = "${row.title}，${row.accessibilityDetail}"
             },
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (trackWidth != null) 4.dp else 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
         shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
         border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
-            containerColor = when { row.selected -> TvPlayerDesign.selected; hovered -> TvPlayerDesign.raised; else -> Color.Transparent },
-            contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text,
-            focusedContainerColor = if (row.selected) TvPlayerDesign.selected else PanelFocus,
-            pressedContainerColor = TvPlayerDesign.raised,
+            containerColor = when { row.selected -> TvPlayerDesign.selected; hovered -> TvPlayerDesign.raised; else -> Color.White.copy(alpha = .075f) },
+            contentColor = TvPlayerDesign.text, focusedContentColor = PanelInk,
+            focusedContainerColor = PanelFocus, pressedContentColor = PanelInk,
+            pressedContainerColor = TvPlayerDesign.accent,
             disabledContainerColor = Color.Transparent, disabledContentColor = TvPlayerDesign.muted)) {
-        Row(Modifier.fillMaxWidth().then(if (trackWidth != null) Modifier.heightIn(min = 48.dp) else Modifier),
+        Row(Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (row.icon != null) Icon(painterResource(row.icon), null, Modifier.size(24.dp))
@@ -605,10 +646,11 @@ internal object FullRowVisibility : BringIntoViewSpec {
                             Text(detail, Modifier.alignByBaseline(), style = detailStyle, color = detailColor, maxLines = 1)
                         }
                     } else {
-                        Text(row.title, style = titleStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(row.title, if (focused) Modifier.basicMarquee() else Modifier,
+                            style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         listOfNotNull(row.supporting, detail).takeIf { it.isNotEmpty() }?.let {
-                            Text(it.joinToString(" · "), style = detailStyle, color = detailColor,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(it.joinToString(" · "), if (focused) Modifier.basicMarquee() else Modifier,
+                                style = detailStyle, color = detailColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -623,7 +665,8 @@ internal object FullRowVisibility : BringIntoViewSpec {
                 }
             } else {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(row.title, style = titleStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(row.title, if (focused) Modifier.basicMarquee() else Modifier,
+                        style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     row.supporting?.takeIf { it.isNotBlank() }?.let {
                         Text(it, style = detailStyle, color = detailColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -635,8 +678,9 @@ internal object FullRowVisibility : BringIntoViewSpec {
             }
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                 when {
-                    row.selectable && row.selected -> Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(24.dp), tint = TvPlayerDesign.accent)
-                    row.destination -> Icon(painterResource(Art.drawable.fileway_ic_expand_more), null, Modifier.size(24.dp).rotate(-90f), tint = TvPlayerDesign.secondary)
+                    row.selectable && row.selected -> Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(20.dp),
+                        tint = if (focused) PanelInk else TvPlayerDesign.accent)
+                    row.destination -> Icon(painterResource(Art.drawable.fileway_ic_expand_more), null, Modifier.size(20.dp).rotate(-90f), tint = detailColor)
                 }
             }
         }
@@ -698,8 +742,7 @@ internal object FullRowVisibility : BringIntoViewSpec {
         Canvas(
             modifier.then(trackWidth).height(48.dp)
                 .onFocusChanged { focused = it.isFocused; if (!focused) stopRepeat() }
-                .background(if (focused) Color.White.copy(alpha = .08f) else Color.Transparent, trackShape)
-                .border(2.dp, playerFocusColor(focused), trackShape)
+                .background(if (focused) PanelFocus else Color.Transparent, trackShape)
                 .pointerInput(range) {
                     detectTapGestures { point ->
                         val inset = trackInset.toPx()
@@ -768,7 +811,9 @@ internal object FullRowVisibility : BringIntoViewSpec {
                 }
                 .focusable().padding(horizontal = trackInset),
         ) {
-            drawMediaProgressTrack((shown - range.start) / span, Color.White.copy(alpha = .22f), FilewayPalette.darkAccent,
+            drawMediaProgressTrack((shown - range.start) / span,
+                if (focused) PanelInk.copy(alpha = .25f) else Color.White.copy(alpha = .22f),
+                if (focused) PanelInk else TvPlayerDesign.accent,
                 thickness = if (focused) 4.dp else 3.dp, thumbRadius = if (focused || dragging) 6.dp else 4.dp)
         }
     }
@@ -781,14 +826,14 @@ internal object FullRowVisibility : BringIntoViewSpec {
             }
         }
     } else {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = tvTextStyle(18, 26))
-                Text(format(shown), style = tvTextStyle(16, 22), color = Color.White.copy(alpha = .82f))
-            }
-            Track(Modifier.weight(.65f, fill = false).width(176.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .background(if (focused) PanelFocus else Color.White.copy(alpha = .075f), TvShape).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, style = tvTextStyle(16, 23, FontWeight.Medium), maxLines = 1,
+                color = if (focused) PanelInk else TvPlayerDesign.text)
+            Track(Modifier.weight(1f))
+            Text(format(shown), style = tvTextStyle(15, 22).copy(fontFeatureSettings = "tnum"), maxLines = 1,
+                color = if (focused) PanelInk else TvPlayerDesign.text)
         }
     }
 }

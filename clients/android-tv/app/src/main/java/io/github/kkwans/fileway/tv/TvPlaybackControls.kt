@@ -3,32 +3,32 @@ package io.github.kkwans.fileway.tv
 import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.*
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -40,189 +40,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPalette
 import io.github.kkwans.nasfilebrowser.ui.designsystem.drawMediaProgressTrack
 
-private val PlaybackScrim = Color.Black
 private val PlaybackFocus = TvPlayerDesign.raised
-
-/** The phone player's seeker and action groups, adapted to TV focus. */
-@Composable internal fun TvPlaybackControls(
-    playing: Boolean, enabled: Boolean, seekable: Boolean, audio: Boolean,
-    rate: Float, previous: Boolean, next: Boolean, position: Long, duration: Long,
-    buffered: Long, cachedRanges: List<TvCachedRange>, playFocus: FocusRequester, timeline: FocusRequester,
-    actions: Map<TvPlayerPage, FocusRequester>, onToggle: () -> Unit, onSeek: (Long) -> Unit,
-    onSeekTo: (Long) -> Unit, onPrevious: () -> Unit, onNext: () -> Unit,
-    onQuick: (TvPlayerPage) -> Unit, onQuickAnchor: (TvPlayerPage, Rect) -> Unit,
-    onMenu: (FocusRequester) -> Unit, onSettings: () -> Unit, activeQuick: TvPlayerPage?, interactive: Boolean,
-    seekStepSeconds: Int, safePercent: Int, modifier: Modifier = Modifier,
-) {
-    val previousFocus = remember { FocusRequester() }
-    val nextFocus = remember { FocusRequester() }
-    val settingsFocus = actions.getValue(TvPlayerPage.SETTINGS)
-    val queueFocus = actions.getValue(TvPlayerPage.QUEUE)
-    val speedFocus = actions.getValue(TvPlayerPage.SPEED)
-    val subtitleFocus = actions.getValue(TvPlayerPage.SUBTITLE)
-    val audioFocus = actions.getValue(TvPlayerPage.AUDIO)
-    val hasPrevious = previous && enabled
-    val hasNext = next && enabled
-    var returnFromTimeline by remember { mutableStateOf<FocusRequester?>(null) }
-    fun actionFocus(requester: FocusRequester, leftTarget: FocusRequester, rightTarget: FocusRequester): Modifier = Modifier
-        .focusRequester(requester)
-        .focusProperties {
-            if (seekable) up = timeline
-            left = leftTarget
-            right = rightTarget
-        }
-        .onPreviewKeyEvent { event ->
-            when {
-                seekable && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP -> {
-                    returnFromTimeline = requester
-                    val success = timeline.requestFocus()
-                    if (BuildConfig.DEBUG) android.util.Log.d("FilewayTvFocus", "hud-up play=${requester === playFocus} requested=$success")
-                    success
-                }
-                event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (event.nativeKeyEvent.repeatCount == 0) onMenu(requester)
-                    true
-                }
-                else -> false
-            }
-        }
-    BoxWithConstraints(modifier.fillMaxWidth().then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
-        val inset = tvPlayerSafeInset(maxWidth, safePercent, 16.dp)
-        val bottom = tvPlayerSafeInset(maxHeight, safePercent, 12.dp)
-        val controlsWidth = maxOf(maxWidth - inset * 2, 432.dp)
-        Column(
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(
-                    0f to Color.Transparent, .40f to PlaybackScrim.copy(alpha = .80f),
-                    1f to PlaybackScrim.copy(alpha = .92f),
-                ))
-                .padding(start = inset, end = inset, top = 22.dp, bottom = bottom),
-        ) {
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = interactive)) {
-                Box(Modifier.width(controlsWidth)) {
-                    TvPlayerMainFrame(
-                        seeker = {
-                            Box(Modifier.fillMaxWidth().then(if (activeQuick != null)
-                                Modifier.alpha(0f).clearAndSetSemantics { } else Modifier)) {
-                                TvTimeline(position, duration, buffered, onSeek, Modifier.fillMaxWidth(), cachedRanges,
-                                    onSeekTo, seekStepSeconds, seekable && interactive, Modifier.focusRequester(timeline)
-                                        .focusProperties { down = returnFromTimeline ?: playFocus }
-                                        .onPreviewKeyEvent { event ->
-                                            if (event.type == KeyEventType.KeyDown &&
-                                                event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                                                val target = returnFromTimeline ?: playFocus
-                                                val success = target.requestFocus()
-                                                if (BuildConfig.DEBUG) android.util.Log.d("FilewayTvFocus", "timeline-down play=${target === playFocus} requested=$success")
-                                                success
-                                            } else false
-                                        })
-                            }
-                        },
-                        leftActions = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
-                                TvHudAction("设置", Art.drawable.fileway_ic_settings, onSettings,
-                                    actionFocus(settingsFocus, FocusRequester.Cancel, queueFocus), interactive)
-                                TvHudAction("列表", Art.drawable.fileway_ic_playlist_play, { onQuick(TvPlayerPage.QUEUE) },
-                                    actionFocus(queueFocus, settingsFocus, if (hasPrevious) previousFocus else if (enabled) playFocus else speedFocus)
-                                        .onGloballyPositioned { onQuickAnchor(TvPlayerPage.QUEUE, it.boundsInWindow()) },
-                                    interactive, active = activeQuick == TvPlayerPage.QUEUE)
-                            }
-                        },
-                        transport = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
-                                TvHudAction("上一项", Art.drawable.fileway_ic_skip_previous, onPrevious,
-                                    actionFocus(previousFocus, queueFocus, playFocus), interactive, enabled = hasPrevious)
-                                TvHudAction(if (playing) "暂停" else "播放",
-                                    if (playing) Art.drawable.fileway_ic_pause else Art.drawable.fileway_ic_play_arrow,
-                                    onToggle, actionFocus(playFocus, if (hasPrevious) previousFocus else queueFocus,
-                                        if (hasNext) nextFocus else speedFocus), interactive, enabled = enabled, primary = true)
-                                TvHudAction("下一项", Art.drawable.fileway_ic_skip_next, onNext,
-                                    actionFocus(nextFocus, playFocus, speedFocus), interactive, enabled = hasNext)
-                            }
-                        },
-                        rightActions = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.focusGroup()) {
-                                val pages = buildList {
-                                    add(Triple(TvPlayerPage.SPEED, "倍速 ${rate}×", Art.drawable.fileway_ic_speed))
-                                    if (!audio) add(Triple(TvPlayerPage.SUBTITLE, "字幕", Art.drawable.fileway_ic_subtitles))
-                                    add(Triple(TvPlayerPage.AUDIO, "音轨", Art.drawable.fileway_ic_audio_track))
-                                }
-                                for ((page, label, icon) in pages) {
-                                    val left = when (page) {
-                                        TvPlayerPage.SPEED -> if (hasNext) nextFocus else if (enabled) playFocus else queueFocus
-                                        TvPlayerPage.SUBTITLE -> speedFocus
-                                        else -> if (audio) speedFocus else subtitleFocus
-                                    }
-                                    val right = when (page) {
-                                        TvPlayerPage.SPEED -> if (audio) audioFocus else subtitleFocus
-                                        TvPlayerPage.SUBTITLE -> audioFocus
-                                        else -> FocusRequester.Cancel
-                                    }
-                                    TvHudAction(label, icon, { onQuick(page) }, actionFocus(actions.getValue(page), left, right)
-                                        .onGloballyPositioned { onQuickAnchor(page, it.boundsInWindow()) },
-                                        interactive, active = activeQuick == page)
-                                }
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable private fun TvHudAction(
-    label: String, icon: Int, onClick: () -> Unit, modifier: Modifier, interactive: Boolean,
-    enabled: Boolean = true, primary: Boolean = false, active: Boolean = false,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    var focused by remember { mutableStateOf(false) }
-    val shape = if (primary) CircleShape else RoundedCornerShape(12.dp)
-    val size = if (primary) 56.dp else 48.dp
-    Column(modifier.width(56.dp).onFocusChanged {
-        if (BuildConfig.DEBUG && it.hasFocus && !focused) android.util.Log.d("FilewayTvFocus", "hud-focus $label")
-        focused = it.hasFocus
-    },
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-            Button(
-                onClick = onClick, enabled = enabled && interactive, interactionSource = interaction,
-                modifier = Modifier.size(size).focusProperties { canFocus = interactive && enabled }
-                    .tvTouch(onClick, enabled && interactive, interaction)
-                    .semantics { contentDescription = label },
-                contentPadding = PaddingValues(0.dp),
-                shape = ButtonDefaults.shape(shape),
-                scale = ButtonDefaults.scale(focusedScale = 1f),
-                border = ButtonDefaults.border(focusedBorder = if (interactive) Border(BorderStroke(2.dp, TvPlayerDesign.focus), shape = shape) else Border.None),
-                colors = ButtonDefaults.colors(
-                    containerColor = if (primary || active) Color.White.copy(alpha = .10f) else Color.Transparent, contentColor = Color.White,
-                    focusedContainerColor = TvPlayerDesign.raised,
-                    focusedContentColor = Color.White,
-                    disabledContainerColor = if (active) TvPlayerDesign.raised else Color.Transparent,
-                    disabledContentColor = if (enabled) TvPlayerDesign.secondary else TvPlayerDesign.muted,
-                ),
-            ) {
-                Box(Modifier.fillMaxWidth().heightIn(min = size), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(icon), null, Modifier.size(if (primary) 28.dp else 24.dp))
-                }
-            }
-        }
-        Box(Modifier.height(24.dp).requiredWidth(120.dp), contentAlignment = Alignment.Center) {
-            if (focused && interactive) Text(label, style = tvTextStyle(16, 24), color = TvPlayerDesign.text, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
 internal fun tvPlayerSafeInset(dimension: Dp, safePercent: Int, minimum: Dp) =
-    ((dimension.value * safePercent.coerceIn(0, 8) / 400).roundToInt() * 4).dp.coerceAtLeast(minimum)
+    (dimension * (safePercent.coerceIn(0, 8) / 100f)).coerceAtLeast(minimum)
 
 @Composable internal fun TvPlaybackAction(
     label: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -258,146 +86,284 @@ internal fun tvPlayerSafeInset(dimension: Dp, safePercent: Int, minimum: Dp) =
     }
 }
 
-/** Keep the existing compact image toolbar and its focused-label slot. */
-@Composable internal fun TvImageAction(
-    label: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+internal fun tvSpeed(bytes:Long):String=if(bytes>=1_048_576)"%.1f MB/s".format(bytes/1_048_576.0)else"${bytes.coerceAtLeast(0)/1024} KB/s"
+
+internal class TvHudFocus {
+    val back = FocusRequester()
+    val story = FocusRequester()
+    val timeline = FocusRequester()
+    val play = FocusRequester()
+    val previous = FocusRequester()
+    val next = FocusRequester()
+    val pages = TvPlayerPage.entries.associateWith { FocusRequester() }
+    var lastAction by mutableStateOf<FocusRequester?>(null)
+}
+
+@Composable
+internal fun TvHudAction(
+    description: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier,
+    enabled: Boolean = true, label: String? = null, selected: Boolean = false,
+    primary: Boolean = false, size: Dp = 21.dp, fontSize: Float = 15.5f,
+    circle: Boolean = false, glass: Boolean = false, header: Boolean = false,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Column(
-        modifier.width(if (LocalTvCompact.current) 48.dp else 56.dp).onFocusChanged { focused = it.hasFocus },
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val motion = LocalTvMotion.current
+    val scale by animateFloatAsState(when {
+        pressed && motion.focusScale > 1f -> .97f
+        primary && focused -> motion.focusScale.coerceAtMost(1.045f)
+        else -> 1f
+    }, tween(motion.duration(if (pressed) 80 else 125)), label = "player-button")
+    val foreground = when {
+        !enabled -> Color.White.copy(alpha = .32f)
+        focused || pressed -> Color(0xFF0D1917)
+        selected -> TvPlayerDesign.accent
+        else -> TvPlayerDesign.text
+    }
+    val fill = when {
+        pressed -> TvPlayerDesign.accent
+        focused -> Color(0xFFEEFAF5)
+        hovered && enabled -> Color(0x45E2FFF2)
+        primary -> Color(0x24E2FFF2)
+        glass -> Color(0x990E1C1F)
+        else -> Color.Transparent
+    }
+    Surface(onClick = onClick, enabled = enabled, interactionSource = interaction,
+        modifier = modifier.height(48.dp).drawBehind {
+            if (primary && focused) {
+                val radius = this.size.minDimension * scale / 2
+                drawCircle(Color(0xED09221C), radius + 2.5.dp.toPx())
+                drawCircle(Color(0xFFD1FFEB), radius + 3.5.dp.toPx(), style = Stroke(2.dp.toPx()))
+            }
+        }.tvTouch(onClick, enabled, interaction)
+            .hoverable(interaction, enabled = enabled).focusProperties { canFocus = enabled }
+            .semantics { contentDescription = description; role = Role.Button },
+        shape = ClickableSurfaceDefaults.shape(RectangleShape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent,
+            pressedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
     ) {
-        TvPlaybackAction(label, icon, onClick, enabled = enabled, showLabel = false)
-        Text(
-            if (focused) label else "", Modifier.requiredWidth(104.dp), style = tvTextStyle(14, 20),
-            maxLines = 1, color = Color.White, textAlign = TextAlign.Center,
-        )
+        val shell = if (circle) Modifier.size(if (primary) 48.dp else if (glass) 40.dp else 44.dp)
+            else Modifier.fillMaxWidth().height(44.dp)
+        Row(shell.align(Alignment.Center).graphicsLayer { scaleX = scale; scaleY = scale }
+            .background(fill, CircleShape)
+            .then(if (primary || glass) Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape) else Modifier),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, Modifier.size(size), tint = foreground)
+            if (label != null) {
+                Spacer(Modifier.width(if (LocalDensity.current.fontScale >= 1.1f) 5.dp else 6.5.dp))
+                Text(label, style = tvTextStyle(fontSize, 20f, FontWeight.Medium), color = foreground,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val explain = enabled && (hovered || (focused && !circle && (label == null || description.contains('，'))))
+        var showHint by remember { mutableStateOf(false) }
+        LaunchedEffect(explain) {
+            showHint = false
+            if (explain) { delay(280); showHint = true }
+        }
+        if (showHint && explain) {
+            val offset = with(LocalDensity.current) { (if (header) 44.dp else (-43).dp).roundToPx() }
+            Popup(alignment = Alignment.Center, offset = IntOffset(0, offset)) {
+                Text(description, style = tvTextStyle(13, 19, FontWeight.Medium), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = TvPlayerDesign.text,
+                    modifier = Modifier.widthIn(max = 340.dp).background(TvPlayerDesign.feedback, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 5.dp).clearAndSetSemantics { })
+            }
+        }
+        if (selected) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
+            .size(8.5.dp, 2.dp).background(foreground, CircleShape))
     }
 }
 
-@Composable private fun TvTimeline(
+@Composable
+internal fun TvPlaybackControls(
+    focus: TvHudFocus, playing: Boolean, ended: Boolean, enabled: Boolean, seekable: Boolean,
+    audio: Boolean, rate: Float, series: Boolean, sequence: Boolean, previous: Boolean, next: Boolean,
+    catalog: Boolean, quality: String?, audioLabel: String?, subtitleLabel: String?,
+    position: Long, duration: Long, buffered: Long, cachedRanges: List<TvCachedRange>,
+    onToggle: () -> Unit, onSeek: (Long) -> Unit, onSeekTo: (Long) -> Unit,
+    onPrevious: () -> Unit, onNext: () -> Unit, onSources: () -> Unit,
+    onPanel: (TvPlayerPage, Boolean, FocusRequester) -> Unit,
+    onQuickAnchor: (TvPlayerPage, Rect) -> Unit, activeQuick: TvPlayerPage?, interactive: Boolean,
+    seekStepSeconds: Int, modifier: Modifier = Modifier,
+) {
+    val layout = LocalTvLayout.current
+    val density = LocalDensity.current
+    val geo = TvPlayerGeometry(layout.width, layout.playerHorizontal, density.fontScale >= 1.1f)
+    val pages = focus.pages
+    val queue = pages.getValue(TvPlayerPage.QUEUE)
+    val picture = pages.getValue(when {
+        audio -> TvPlayerPage.VOLUME
+        catalog -> TvPlayerPage.SOURCES
+        else -> TvPlayerPage.RATIO
+    })
+    val settings = pages.getValue(TvPlayerPage.SETTINGS)
+    val speed = pages.getValue(TvPlayerPage.SPEED)
+    val tracks = pages.getValue(TvPlayerPage.AUDIO)
+    val subtitles = pages.getValue(TvPlayerPage.SUBTITLE)
+    val top = if (catalog) focus.story else pages.getValue(TvPlayerPage.INFO)
+    val order = listOfNotNull(queue, picture, settings, focus.previous.takeIf { previous },
+        focus.play.takeIf { enabled }, focus.next.takeIf { next }, speed, tracks, subtitles.takeUnless { audio })
+    val resume = focus.lastAction?.takeIf { it in order } ?: if (enabled) focus.play else settings
+    fun action(requester: FocusRequester, page: TvPlayerPage): Modifier {
+        val index = order.indexOf(requester)
+        return Modifier.focusRequester(requester)
+            .onFocusChanged { if (it.hasFocus) focus.lastAction = requester }
+            .focusProperties {
+                up = if (seekable) focus.timeline else top
+                left = order.getOrNull(index - 1) ?: FocusRequester.Cancel
+                right = order.getOrNull(index + 1) ?: FocusRequester.Cancel
+            }
+            .tvRemoteKeys {
+                if (it.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) false else {
+                    if (it.nativeKeyEvent.repeatCount == 0) onPanel(page, false, requester)
+                    true
+                }
+            }
+    }
+    @Composable fun RowScope.wing(
+        name: String, icon: Int, requester: FocusRequester, page: TvPlayerPage,
+        text: String = name, quick: Boolean = false, detail: String? = null, active: Boolean = false,
+        font: Float = 15.5f, size: Dp = 21.dp, click: (() -> Unit)? = null,
+    ) {
+        val task = if (page == TvPlayerPage.SPEED || page == TvPlayerPage.RATIO) TvPlayerPage.SETTINGS else page
+        val full = listOfNotNull(name, detail ?: text.takeIf { it != name }).joinToString("，")
+        val short = if (geo.slot.value < size.value + 6 + font * density.fontScale * 2) null
+            else if (text.length > 4 && geo.slot.value < 87 * density.fontScale) name else text
+        TvHudAction(full, icon, click ?: { onPanel(page, quick, requester) },
+            action(requester, task).weight(1f).then(if (quick) Modifier.onGloballyPositioned {
+                onQuickAnchor(page, it.boundsInWindow())
+            } else Modifier), interactive, short, active || activeQuick == page, size = size, fontSize = font)
+    }
+    Column(modifier.fillMaxWidth().padding(bottom = layout.playerVertical)
+        .then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
+        TvPlayerMainFrame(geo, seeker = {
+            TvTimeline(position, duration, buffered, onSeek,
+                Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal)
+                    .focusRequester(focus.timeline).focusProperties { up = top; down = resume },
+                cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle)
+        }, leftActions = {
+            wing(if (series) "选集" else "队列", Art.drawable.fileway_ic_playlist_play,
+                queue, TvPlayerPage.QUEUE, size = 23.dp)
+            when {
+                audio -> wing("音量", Art.drawable.fileway_ic_audio, picture, TvPlayerPage.VOLUME)
+                catalog -> wing("片源", Art.drawable.fileway_ic_high_quality, picture, TvPlayerPage.SOURCES,
+                    text = quality ?: "片源", size = 23.dp, font = 14.5f, click = onSources)
+                else -> wing("画面", Art.drawable.fileway_ic_fit_screen, picture, TvPlayerPage.RATIO)
+            }
+            wing("设置", Art.drawable.fileway_ic_settings, settings, TvPlayerPage.SETTINGS)
+        }, transport = {
+            val unit = if (series) "集" else "项"
+            TvHudAction(if (sequence) "上一$unit" else "后退 $seekStepSeconds 秒",
+                if (sequence) Art.drawable.fileway_ic_skip_previous else Art.drawable.fileway_ic_skip_back,
+                onPrevious, action(focus.previous, TvPlayerPage.QUEUE).width(48.dp),
+                previous && interactive, circle = true, size = 27.dp)
+            TvHudAction(if (ended) "重播" else if (playing) "暂停播放" else "继续播放",
+                when { ended -> Art.drawable.fileway_ic_refresh; playing -> Art.drawable.fileway_ic_pause_filled
+                    else -> Art.drawable.fileway_ic_play_filled },
+                onToggle, action(focus.play, TvPlayerPage.QUEUE).width(48.dp),
+                enabled && interactive, primary = true, circle = true, size = 27.dp)
+            TvHudAction(if (sequence) "下一$unit" else "快进 $seekStepSeconds 秒",
+                if (sequence) Art.drawable.fileway_ic_skip_next else Art.drawable.fileway_ic_skip_forward,
+                onNext, action(focus.next, TvPlayerPage.QUEUE).width(48.dp),
+                next && interactive, circle = true, size = 27.dp)
+        }, rightActions = {
+            wing("倍速", Art.drawable.fileway_ic_speed, speed, TvPlayerPage.SPEED,
+                if (rate == 1f) "1.0×" else tvPlaybackRate(rate), quick = true, font = 16.5f)
+            wing("音轨", Art.drawable.fileway_ic_audio_track, tracks, TvPlayerPage.AUDIO, quick = true, detail = audioLabel)
+            if (!audio) wing("字幕", Art.drawable.fileway_ic_subtitles, subtitles, TvPlayerPage.SUBTITLE,
+                quick = true, detail = subtitleLabel ?: "关闭", active = subtitleLabel != null)
+        })
+    }
+}
+
+internal fun tvHudTime(milliseconds: Long): String {
+    val seconds = milliseconds.coerceAtLeast(0L) / 1000
+    val mm = (seconds / 60 % 60).toString().padStart(2, '0')
+    val ss = (seconds % 60).toString().padStart(2, '0')
+    return if (seconds >= 3600) "${seconds / 3600}:$mm:$ss" else "$mm:$ss"
+}
+
+@Composable
+internal fun TvTimeline(
     position: Long, duration: Long, buffered: Long, onSeekBy: (Long) -> Unit, modifier: Modifier,
     cachedRanges: List<TvCachedRange>, onSeekTo: (Long) -> Unit, seekStepSeconds: Int, enabled: Boolean,
-    trackModifier: Modifier,
+    onToggle: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    var preview by remember(duration) { mutableStateOf<Long?>(null) }
+    var preview by remember(duration, enabled) { mutableStateOf<Long?>(null) }
     val seek by rememberUpdatedState(onSeekTo)
-    val seekBy by rememberUpdatedState(onSeekBy)
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     val shown = preview ?: position
-    val timeStyle = tvTextStyle(18, 24).copy(fontFeatureSettings = "tnum", color = TvPlayerDesign.text)
+    val style = tvTextStyle(15.5f, 22f, FontWeight.Medium).copy(color = TvPlayerDesign.text)
     val measure = rememberTextMeasurer()
-    val elapsed = tvTime(shown)
-    val total = if (duration > 0) tvTime(duration) else "--:--"
-    val widest = if (duration >= 3_600_000) "00:00:00" else "00:00"
-    val timeWidth = with(LocalDensity.current) {
-        maxOf(measure.measure(widest, timeStyle, maxLines = 1).size.width,
-            measure.measure(total, timeStyle, maxLines = 1).size.width).toDp() + 2.dp
+    val elapsed = remember(shown / 1000) { tvHudTime(shown) }
+    val total = remember(duration) { if (duration > 0) tvHudTime(duration) else "--:--" }
+    val hours = maxOf(duration, shown) >= 3_600_000L
+    val widest = if (hours) "0".repeat((maxOf(duration, shown) / 3_600_000L).toString().length) + ":00:00" else "00:00"
+    val density = LocalDensity.current
+    val width = remember(widest, style, density, measure) {
+        with(density) {
+            maxOf(measure.measure(widest, style, maxLines = 1).size.width.toDp() + 1.dp,
+                (if (hours) 70.5.dp else 47.dp) * fontScale)
+        }
     }
+    val side = with(density) { (width.roundToPx() + 14.dp.roundToPx()).toFloat() }
     val ranges = remember(duration, cachedRanges) {
         if (duration > 0) cachedRanges.map { it.startMs.toFloat() / duration to it.endMs.toFloat() / duration }
         else emptyList()
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(elapsed, Modifier.widthIn(min = timeWidth), style = timeStyle, textAlign = TextAlign.Start, maxLines = 1)
-        Canvas(trackModifier.weight(1f).height(48.dp).onFocusChanged { focused = it.isFocused }
-            .pointerInput(duration, enabled) {
-                if (duration > 0 && enabled) detectTapGestures { point ->
-                    seek((duration * (point.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong())
+    fun target(x: Float, w: Int) = (duration * ((x - side) / (w - side * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)).toLong()
+    Row(modifier.height(48.dp).onFocusChanged { focused = it.isFocused }.hoverable(hover, enabled)
+        .pointerInput(duration, enabled, side) {
+            if (duration > 0 && enabled) detectTapGestures { seek(target(it.x, size.width)) }
+        }.pointerInput(duration, enabled, side) {
+            if (duration > 0 && enabled) detectHorizontalDragGestures(
+                onDragStart = { preview = target(it.x, size.width) },
+                onHorizontalDrag = { change, _ -> change.consume(); preview = target(change.position.x, size.width) },
+                onDragEnd = { preview?.let(seek); preview = null }, onDragCancel = { preview = null })
+        }.tvRemoteKeys { event ->
+            when (event.nativeKeyEvent.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val direction = if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                    if (enabled) onSeekBy(direction * tvSeekDelta(event.nativeKeyEvent, seekStepSeconds))
+                    true
                 }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (enabled && event.nativeKeyEvent.repeatCount == 0) onToggle()
+                    true
+                }
+                else -> false
             }
-            .pointerInput(duration, enabled) {
-                if (duration > 0 && enabled) detectHorizontalDragGestures(
-                    onDragStart = { point -> preview = (duration * (point.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong() },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        preview = (duration * (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong()
-                    },
-                    onDragEnd = { preview?.let(seek); preview = null },
-                    onDragCancel = { preview = null },
-                )
+        }.semantics(mergeDescendants = true) {
+            contentDescription = "播放进度"
+            stateDescription = "$elapsed / $total"
+            if (!enabled) disabled()
+            if (duration > 0) progressBarRangeInfo = ProgressBarRangeInfo((shown.toFloat() / duration).coerceIn(0f, 1f), 0f..1f)
+            if (enabled) setProgress { value ->
+                if (duration > 0 && value.isFinite()) { seek((duration * value.coerceIn(0f, 1f)).toLong()); true } else false
             }
-            .tvRemoteKeys { event ->
-                val direction = when (event.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> -1
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> 1
-                    else -> 0
-                }
-                if (direction != 0 && duration > 0 && enabled) seekBy(direction * tvSeekDelta(event.nativeKeyEvent, seekStepSeconds))
-                direction != 0
-            }.semantics {
-                contentDescription = "播放进度"
-                stateDescription = "$elapsed / $total"
-                if (!enabled) disabled()
-                progressBarRangeInfo = ProgressBarRangeInfo(
-                    if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f, 0f..1f,
-                )
-                setProgress { value ->
-                    if (duration > 0 && enabled && value.isFinite()) {
-                        seek((duration * value.coerceIn(0f, 1f)).toLong())
-                        true
-                    } else false
-                }
-            }.focusProperties { canFocus = enabled }.focusable()) {
-                val progress = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                val thickness = if (focused) 4.dp else 3.dp
-                // A narrow static underlay keeps the track legible over bright frames.
-                drawLine(Color.Black.copy(alpha = .4f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
-                    strokeWidth = (thickness + 2.dp).toPx(), cap = StrokeCap.Round)
-                if (duration > 0) {
-                    drawCircle(Color.Black.copy(alpha = .4f), (if (focused || preview != null) 8.dp else 6.dp).toPx(),
-                        Offset(size.width * progress, size.height / 2))
-                }
-                drawMediaProgressTrack(progress,
-                    Color.White.copy(alpha = .36f), FilewayPalette.darkAccent,
-                    buffered = if (duration > 0) buffered.toFloat() / duration else null,
-                    bufferedFrom = if (duration > 0) position.toFloat() / duration else 0f,
-                    bufferedColor = Color.White.copy(alpha = .68f),
-                    cachedRanges = ranges, downloadedColor = FilewayPalette.darkAccent.copy(alpha = .5f),
-                    thickness = thickness,
-                    thumbRadius = if (duration <= 0) 0.dp else if (focused || preview != null) 6.dp else 4.dp)
-            }
-        Text(total, Modifier.widthIn(min = timeWidth), style = timeStyle, textAlign = TextAlign.End, maxLines = 1)
+        }.focusable(enabled), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(elapsed, Modifier.width(width), style = style, textAlign = TextAlign.Start, maxLines = 1)
+        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            val progress = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            val active = focused || hovered || preview != null
+            val thickness = if (active) 4.dp else 3.dp
+            drawLine(Color.Black.copy(alpha = .4f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
+                strokeWidth = (thickness + 1.dp).toPx(), cap = StrokeCap.Round)
+            if (active && duration > 0) drawCircle(Color(0x4FBAFFDF), 10.dp.toPx(), Offset(size.width * progress, size.height / 2))
+            drawMediaProgressTrack(progress, Color.White.copy(alpha = .26f), TvPlayerDesign.accent,
+                buffered = if (duration > 0) buffered.toFloat() / duration else null,
+                bufferedFrom = if (duration > 0) position.toFloat() / duration else 0f,
+                bufferedColor = Color.White.copy(alpha = .21f),
+                cachedRanges = ranges, downloadedColor = TvPlayerDesign.accent.copy(alpha = .35f),
+                thickness = thickness, thumbRadius = if (duration <= 0) 0.dp else if (active) 6.dp else 4.5.dp)
+        }
+        Text(total, Modifier.width(width), style = style, textAlign = TextAlign.End, maxLines = 1)
     }
 }
-
-/** Title, Beijing time and actual transfer speed share the reference's top line. */
-@Composable internal fun BoxScope.TvPlaybackHeader(
-    title: String?, showTime: Boolean, showSpeed: Boolean, bytesPerSecond: Long, safePercent: Int,
-) {
-    var time by remember { mutableStateOf("") }
-    LaunchedEffect(showTime) {
-        if (showTime) while (true) {
-            time = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))
-                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-            kotlinx.coroutines.delay(60_000 - System.currentTimeMillis() % 60_000)
-        }
-    }
-    if (title == null && !showTime && !showSpeed) return
-    val telemetry = tvTextStyle(18, 24).copy(fontFeatureSettings = "tnum")
-    val backdrop = Modifier.background(Brush.verticalGradient(
-        0f to PlaybackScrim.copy(alpha = .80f), .60f to PlaybackScrim.copy(alpha = .70f), 1f to Color.Transparent,
-    ))
-    BoxWithConstraints(Modifier.align(Alignment.TopCenter).fillMaxWidth().then(backdrop)) {
-        val horizontal = tvPlayerSafeInset(maxWidth, safePercent, 16.dp)
-        val top = tvPlayerSafeInset(maxHeight, safePercent, 12.dp)
-        Row(
-            Modifier.fillMaxWidth().padding(start = horizontal, end = horizontal, top = top, bottom = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showTime) {
-                Text(time, Modifier.widthIn(min = 64.dp), style = tvTextStyle(20, 28, FontWeight.Medium).copy(fontFeatureSettings = "tnum"), color = TvPlayerDesign.text, maxLines = 1)
-                if (title != null) Spacer(Modifier.width(16.dp))
-            }
-            if (title != null) Text(
-                title, Modifier.weight(1f), style = tvTextStyle(20, 28, FontWeight.Medium),
-                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            ) else Spacer(Modifier.weight(1f))
-            if (showSpeed) {
-                if (title != null) Spacer(Modifier.width(16.dp))
-                Text(tvSpeed(bytesPerSecond), style = telemetry, color = Color.White.copy(alpha = .9f), maxLines = 1)
-            }
-        }
-    }
-}
-internal fun tvSpeed(bytes:Long):String=if(bytes>=1_048_576)"%.1f MB/s".format(bytes/1_048_576.0)else"${bytes.coerceAtLeast(0)/1024} KB/s"

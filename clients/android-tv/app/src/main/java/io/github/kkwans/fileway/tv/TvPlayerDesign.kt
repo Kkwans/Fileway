@@ -2,7 +2,11 @@ package io.github.kkwans.fileway.tv
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,21 +33,21 @@ import kotlinx.coroutines.delay
 
 /** Media surfaces are independent of the ordinary page theme and the video pixels. */
 internal object TvPlayerDesign {
-    val surface = Color(0xEB17191D)
-    val raised = Color(0xFF25282C)
-    val selected = Color(0xFF23354C)
-    val text = Color(0xFFF3F4F6)
-    val secondary = Color(0xFFBBC1CA)
-    val muted = Color(0xFFA2AAB5)
-    val accent = Color(0xFF8FB8FF)
-    val feedback = Color(0xD617191D)
-    val divider = Color(0xFF353A42)
-    val outline = Color(0xFF7B8490)
-    val focus = Color(0xFFF3F4F6)
+    val surface = Color(0xF00B171A)
+    val raised = Color(0xFF26383B)
+    val selected = Color(0xFF304844)
+    val text = Color(0xFFF7F9F8)
+    val secondary = Color(0xFFBCC9C9)
+    val muted = Color(0xFFA3B6B5)
+    val accent = Color(0xFFCBF2DF)
+    val feedback = Color(0xE8071516)
+    val divider = Color(0xFF33474A)
+    val outline = Color(0xFF9CB4B2)
+    val focus = Color(0xFFF7F9F8)
 }
 
 @Composable internal fun playerFocusColor(focused: Boolean): Color = animateColorAsState(
-    if (focused) TvPlayerDesign.focus else Color.Transparent, tween(100), label = "player-focus",
+    if (focused) TvPlayerDesign.focus else Color.Transparent, tween(LocalTvMotion.current.duration(100)), label = "player-focus",
 ).value
 
 /** A new media/seek operation and lifecycle stop both invalidate the pending delay. */
@@ -64,6 +68,37 @@ internal object TvPlayerDesign {
         if (busy && started) { delay(400); visible = true }
     }
     return busy && started && visible
+}
+
+/** Animate only while a confirmed wait is visible and the activity is started. */
+@Composable internal fun TvPlaybackWaiting(title: String, modifier: Modifier = Modifier) {
+    val motion = LocalTvMotion.current
+    Row(modifier.background(TvPlayerDesign.feedback, CircleShape)
+        .padding(horizontal = 16.dp, vertical = 10.5.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!motion.lite) {
+            val phase = remember { mutableIntStateOf(0) }
+            LaunchedEffect(motion) {
+                while (true) {
+                    delay(motion.duration(120).toLong())
+                    phase.intValue = (phase.intValue + 1) % 6
+                }
+            }
+            Canvas(Modifier.size(23.dp, 8.dp)) {
+                repeat(3) { index ->
+                    val alpha = when ((phase.intValue - index + 6) % 6) {
+                        0 -> 1f
+                        1 -> .72f
+                        else -> .42f
+                    }
+                    drawCircle(TvPlayerDesign.accent.copy(alpha = alpha), 2.25.dp.toPx(),
+                        Offset((2.5f + 9 * index).dp.toPx(), size.height / 2))
+                }
+            }
+        }
+        Text(title, color = TvPlayerDesign.text, style = tvTextStyle(14.5f, 21f, FontWeight.Medium))
+    }
 }
 
 @Composable internal fun TvPlaybackFeedback(title: String, modifier: Modifier = Modifier, icon: Int? = null, detail: String? = null) {
