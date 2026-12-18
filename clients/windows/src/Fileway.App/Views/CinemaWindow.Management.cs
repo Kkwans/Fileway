@@ -511,6 +511,7 @@ public sealed partial class CinemaWindow
         {
             if (!currentPage() || _managementOperationActive || refreshingAccess) return;
             _managementOperationActive = working = true;
+            _playbackNotice = null;
             Notice.IsOpen = false;
             libraryList.IsEnabled = picker.IsEnabled = create.IsEnabled = false;
             try { await action(); }
@@ -625,6 +626,7 @@ public sealed partial class CinemaWindow
 
     private void ManagementFeedback(string message)
     {
+        _playbackNotice = null;
         Notice.Severity = InfoBarSeverity.Informational;
         Notice.Title = message;
         FloatingNotice.Show(Notice);

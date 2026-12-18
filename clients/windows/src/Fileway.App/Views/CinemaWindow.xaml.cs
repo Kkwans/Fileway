@@ -185,6 +185,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _unlistedManagementReceipts.Clear();
         _retireDetailSeason?.Invoke();
         _retireDetailSeason = _refreshDetailEpisodeMode = null;
+        _playbackNotice = null;
         FloatingNotice.Detach(Notice);
         AppWindow.Changed -= OnWindowChanged;
         AppWindow.Closing -= HandleClosing;
@@ -312,6 +313,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _measure.Clear();
         Sections.Children.Clear();
         Scene.Opacity = 1;
+        _playbackNotice = null;
         Notice.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
         Busy.IsActive = true;
@@ -404,6 +406,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
     private void Warn(string message)
     {
+        _playbackNotice = null;
         Notice.Severity = InfoBarSeverity.Warning;
         Notice.Title = message;
         FloatingNotice.Show(Notice);
