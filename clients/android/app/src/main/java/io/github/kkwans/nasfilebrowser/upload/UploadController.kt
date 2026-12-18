@@ -216,16 +216,21 @@ class UploadController(private val context: Context, private val scope: Coroutin
             }
         }
     }
-    fun pause(row: UploadRecord) = change { UploadScheduler.pause(context, row.id); "上传已暂停，本机原文件保留" }
-    fun resume(row: UploadRecord) = change { resumeOne(row) }
-    private suspend fun resumeOne(row: UploadRecord): String {
+    fun pause(row: UploadRecord) = change {
+        UploadScheduler.pause(context, row.id)
+        null
+    }
+    fun resume(row: UploadRecord) = change {
+        resumeOne(row)
+        null
+    }
+    private suspend fun resumeOne(row: UploadRecord) {
         val item = dao.get(row.id) ?: error("上传记录不存在")
         check(item.canResume && !item.active) { "上传正在进行、已经结束或正在清理" }
-        withTimeout(30_000) { UploadRuntime.get(context).awaitStopped(item.id) }
+        awaitTransferStop { UploadRuntime.get(context).awaitStopped(item.id) }
         check(dao.command(item.id, "queued", System.currentTimeMillis()) == 1)
         try { UploadScheduler.start(context, dao.get(item.id)!!) }
         catch (failure: Exception) { dao.command(item.id, "failed", System.currentTimeMillis()); throw failure }
-        return "正在核对服务器进度并继续上传"
     }
     fun remove(row: UploadRecord) = change { removeOne(row) }
     private suspend fun removeOne(row: UploadRecord): String {
@@ -260,7 +265,7 @@ class UploadController(private val context: Context, private val scope: Coroutin
     fun reselectSource(id: String, generation: Long, uri: Uri) = change {
         val item = dao.get(id) ?: error("上传记录不存在")
         check(item.canReselectSource && item.generation == generation) { "上传任务状态已变化，请重新选择原文件" }
-        withTimeout(30_000) { UploadRuntime.get(context).awaitStopped(item.id) }
+        awaitTransferStop { UploadRuntime.get(context).awaitStopped(item.id) }
         val source = withContext(Dispatchers.IO) { UploadSources(context).reauthorize(item, uri) }
         check(dao.reauthorize(item.id, generation, source.uri, System.currentTimeMillis()) == 1) { "上传任务已变化，原进度保留，请重试" }
         if (item.status == "expired") "原文件读取授权已恢复；服务器片段已过期，请重新开始上传"
@@ -286,7 +291,7 @@ class UploadController(private val context: Context, private val scope: Coroutin
     private suspend fun restartTask(draft: UploadRestartDraft): String {
         val item = dao.get(draft.record.id) ?: error("原上传记录不存在")
         check(item.canRestart && item.generation == draft.record.generation) { "原任务已变化，请重新选择原文件" }
-        withTimeout(30_000) { UploadRuntime.get(context).awaitStopped(item.id) }
+        awaitTransferStop { UploadRuntime.get(context).awaitStopped(item.id) }
         val source = withContext(Dispatchers.IO) { UploadSources(context).restartSource(item, Uri.parse(draft.source.uri)) }
         check(source == draft.source) { "本机来源在确认期间已变化，请重新选择；旧片段保留" }
         if (item.status != "canceled") UploadRuntime.get(context).cancelTask(item.id, forRestart = true, expectedGeneration = item.generation)
@@ -310,12 +315,13 @@ class UploadController(private val context: Context, private val scope: Coroutin
         catch (failure: Exception) { dao.command(next.id, "failed", System.currentTimeMillis()); error("新任务已建立但未能启动，可从列表继续；原记录保留") }
         return "已从零建立新上传任务，原目标和账号保持不变"
     }
-    private fun change(block: suspend () -> String) {
+    private fun change(block: suspend () -> String?) {
         if (mutable.value.busy) return
         mutable.value = mutable.value.copy(busy = true, error = null, notice = null)
         scope.launch {
             try { val notice = block(); mutable.value = mutable.value.copy(busy = false, notice = notice) }
-            catch (failure: Exception) { if (failure !is CancellationException) mutable.value = mutable.value.copy(busy = false, error = failure.message ?: "上传操作失败") }
+            catch (failure: CancellationException) { throw failure }
+            catch (failure: Exception) { mutable.value = mutable.value.copy(busy = false, error = failure.message ?: "上传操作失败") }
         }
     }
     fun reportError(message: String) { mutable.value = mutable.value.copy(error = message) }

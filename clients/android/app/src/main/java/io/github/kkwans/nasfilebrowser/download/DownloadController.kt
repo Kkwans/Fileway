@@ -287,17 +287,20 @@ class DownloadController(private val context: Context, private val scope: Corout
         else "已添加 $created 项影视下载${if (existing > 0) "，跳过 $existing 项已有任务" else ""}"
     }
     fun resume(record: DownloadRecord) = perform { resumeOne(record) }
-    private suspend fun resumeOne(record: DownloadRecord): String {
+    private suspend fun resumeOne(record: DownloadRecord): String? {
         val current = dao.get(record.id) ?: error("下载记录不存在")
         check(!current.complete && !current.active) { "下载已经开始或完成" }
         check(withContext(Dispatchers.IO) { target.hasAccess(current.treeUri) }) { "原下载目录授权已失效，请先在更多菜单中重新授权目录" }
-        withTimeout(30_000) { DownloadRuntime.get(context).awaitStopped(record.id) }
+        awaitTransferStop { DownloadRuntime.get(context).awaitStopped(record.id) }
         check(dao.command(record.id, "queued", System.currentTimeMillis()) == 1)
         try { DownloadScheduler.start(context, dao.get(record.id) ?: error("下载记录不存在")) }
         catch (failure: Exception) { dao.command(record.id, "failed", System.currentTimeMillis()); throw failure }
-        return if (current.zipExport) "ZIP正在从零重新打包；不完整的本机输出将被截断" else "正在继续下载"
+        return if (current.zipExport) "ZIP 恢复时会从头打包并替换未完成的输出" else null
     }
-    fun pause(record: DownloadRecord) = perform { DownloadScheduler.pause(context, record.id); if (record.zipExport) "ZIP已暂停，恢复时会从零重新打包" else "下载已暂停，已保存的部分保留" }
+    fun pause(record: DownloadRecord) = perform {
+        DownloadScheduler.pause(context, record.id)
+        if (record.zipExport) "ZIP 恢复时会从头打包并替换未完成的输出" else null
+    }
     fun remove(record: DownloadRecord, file: Boolean) = perform { removeOne(record, file) }
     private suspend fun removeOne(record: DownloadRecord, file: Boolean): String {
         var current = dao.get(record.id) ?: error("下载记录不存在")
@@ -305,7 +308,7 @@ class DownloadController(private val context: Context, private val scope: Corout
             check(file) { "运行中的任务请使用删除文件与记录" }
             DownloadScheduler.pause(context, current.id)
         }
-        withTimeout(30_000) { DownloadRuntime.get(context).awaitStopped(record.id) }
+        awaitTransferStop { DownloadRuntime.get(context).awaitStopped(record.id) }
         current = dao.get(record.id) ?: error("下载记录不存在")
         check(!current.active) { "下载仍在运行，请稍后重试" }
         check(file || current.complete) { "未完成文件请使用删除文件与记录，避免留下无法恢复的片段" }
@@ -336,7 +339,7 @@ class DownloadController(private val context: Context, private val scope: Corout
         check(failures.isEmpty()) { "$summary；${failures.take(3).joinToString("；")}。请核对列表后再处理。" }
         summary
     }
-    private fun perform(action: suspend () -> String) {
+    private fun perform(action: suspend () -> String?) {
         if (mutable.value.busy) return
         mutable.value = mutable.value.copy(busy = true, error = null, notice = null)
         actionJob = scope.launch {
