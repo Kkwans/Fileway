@@ -38,9 +38,8 @@ public sealed partial class CinemaWindow
                 if (!showingHero && !RowHidden("hero") && items.Items.Any(c => c.Backdrop != null))
                 {
                     showingHero = true;
-                    foreach (var entry in slots) Sections.Children.Remove(entry.slot);
+                    // Already-visible shelves keep their membership (and their ScrollViewer).
                     ShowFeatured(items.Items.Where(c => c.Backdrop != null).Take(5).ToArray(), token);
-                    foreach (var entry in slots) Sections.Children.Add(entry.slot);
                 }
                 slot.Content = items.Items.Count == 0
                     ? Label(library.Name + " · 暂无作品", muted: true)

@@ -450,7 +450,7 @@ public sealed partial class CinemaWindow
         };
         Resize(ContentWidth);
         _measure.Add(Resize);
-        Sections.Children.Add(box);
+        Sections.Children.Insert(0, box);
         if (count > 1 && _preferences.Rotate)
         {
             _advance = (_, _) =>
