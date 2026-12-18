@@ -98,7 +98,16 @@ These media-bound pages return `items`, `total`, `mediaEpoch` and an optional
 and selected IDs remain authoritative. The Android payload leaves room under the
 48 KiB snapshot limit for the native connection envelope. Legacy file listing
 retains its existing response. Font IDs are opaque catalog identities, never
-system paths; `subtitle.setAppearance` accepts `fontId`, `area` or `reset: true`.
+system paths. `subtitle.setAppearance` accepts `fontId`, `area` or `reset: true`.
+The optional `playback.subtitleAppearance.verticalOffset` enables the same
+field on that command. The finite range is −1 (top) through 0 (original) to
+1 (bottom), relative to available travel in the entire player including black
+bars. Position changes preserve the styling of text, ASS and bitmap subtitles.
+Omission preserves position even on text-style reset. Send zero to restore the
+original position.
+Optional `playback.hdrModeAvailable` describes whether this video source accepts
+`playback.setHdrMode`. SDR additionally requires `sdrAvailable`. When the field
+is absent, older TVs identify catalog playback through `content.catalog`.
 Optional `content.image` reports the actual viewport scale and normalized pan,
 including TV-side changes. Media panels must be discarded when connection,
 session or media generation changes. The phone checks this scope atomically

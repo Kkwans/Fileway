@@ -30,6 +30,7 @@ import io.github.kkwans.fileway.remote.RemoteSnapshot
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TvControlModel
 import io.github.kkwans.nasfilebrowser.app.TvSubtitleSource
+import io.github.kkwans.nasfilebrowser.app.subtitlePosition
 import io.github.kkwans.nasfilebrowser.data.TextSubtitleAppearance
 import io.github.kkwans.nasfilebrowser.data.TextSubtitleArea
 import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.collectLatest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubtitleSource? = null) {
     AUDIO("音轨"), SUBTITLE("字幕"), SERVER_SUBTITLES("TV 当前服务器", TvSubtitleSource.SERVER),
@@ -385,6 +387,13 @@ else "${bytes.coerceAtLeast(0) / 1024} KB/s"
     }
 }
 
+internal fun RemoteSnapshot.canSwitchHdrMode(): Boolean {
+    if (scene != "VIDEO") return false
+    val player = content.optJSONObject("playback") ?: return false
+    // Earlier TVs identify catalog playback in the content envelope.
+    return player.optBoolean("hdrModeAvailable", !content.has("catalog") && player.has("hdrMode"))
+}
+
 @Composable private fun RemoteMediaSheet(model:TvControlModel,snapshot:RemoteSnapshot,panel:RemoteMediaPanel,onClose:()->Unit) {
     val player=snapshot.content.optJSONObject("playback")?:JSONObject()
     val queue=snapshot.content.optJSONObject("queue")?:JSONObject()
@@ -433,8 +442,14 @@ else "${bytes.coerceAtLeast(0) / 1024} KB/s"
                                     onClick = { send("playback.setRatio", JSONObject().put("index", index)) })
                             }
                         }
-                        item{Text("动态范围",Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleSmall)}
-                        items(listOf("AUTO" to "自动","NATIVE" to "原生 HDR","SDR" to "SDR 兼容")){(mode,title)->FilewaySelectionRow(title,selected=player.optString("hdrMode")==mode,enabled=mode!="SDR"||player.optBoolean("sdrAvailable"),onClick={send("playback.setHdrMode",JSONObject().put("mode",mode));onClose()})}
+                        if (snapshot.canSwitchHdrMode()) {
+                            item { Text("动态范围", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall) }
+                            items(listOf("AUTO" to "自动", "NATIVE" to "原生 HDR", "SDR" to "SDR 兼容")) { (mode, title) ->
+                                FilewaySelectionRow(title, selected = player.optString("hdrMode") == mode,
+                                    enabled = mode != "SDR" || player.optBoolean("sdrAvailable"),
+                                    onClick = { send("playback.setHdrMode", JSONObject().put("mode", mode)); onClose() })
+                            }
+                        }
                     }
                 }
                 else -> Unit // Subtitle pages use the shared player layout.
@@ -468,7 +483,8 @@ private fun RemoteSubtitleSheet(
         ?: tracks.firstOrNull { !it.source && it.id == selectedNative }
     val off = player.has("selectedSubtitle") && selectedSource < 0 && selectedNative < 0
     val appearanceJson = player.optJSONObject("subtitleAppearance")
-    val appearance = remember(appearanceJson?.toString()) { remoteSubtitleAppearance(appearanceJson) }
+    val position = snapshot.subtitlePosition()
+    val appearance = remember(appearanceJson?.toString()) { remoteSubtitleAppearance(appearanceJson, position) }
     val back = when (panel) {
         RemoteMediaPanel.APPEARANCE, RemoteMediaPanel.SIDECARS -> RemoteMediaPanel.SUBTITLE
         RemoteMediaPanel.FONT -> RemoteMediaPanel.APPEARANCE
@@ -562,9 +578,13 @@ private fun RemoteSubtitleSheet(
                 }
             }
             RemoteMediaPanel.APPEARANCE -> {
-                val formatNote = remoteSubtitleFormatNote(subtitleLoading, off, selectedTrack?.codec, appearance)
+                val pending by model.subtitlePosition.preview.collectAsStateWithLifecycle()
+                val formatNote = remoteSubtitleFormatNote(subtitleLoading, off, selectedTrack?.codec, appearance, position != null)
                 RemoteSubtitleAdjustments(
                     player.optLong("subtitleDelayMs"), appearance.takeIf { formatNote == null }, formatNote,
+                    verticalOffset = position?.let { pending?.shownOn(snapshot) ?: it },
+                    onVerticalOffset = { model.subtitlePosition.change(snapshot, (it * 100).roundToInt() / 100f) },
+                    onVerticalOffsetFinished = { model.subtitlePosition.finish(snapshot) },
                     fontLabel = appearanceJson?.label("fontLabel")?.takeIf { panelLists },
                     onFont = { onPanel(RemoteMediaPanel.FONT) }, status = status,
                     onDelay = { send("subtitle.setDelay", JSONObject().put("delayMs", it)) },
@@ -579,7 +599,7 @@ private fun RemoteSubtitleSheet(
                         row.label("id")?.let { id -> row.label("title")?.let { title -> PlayerTrackChoice("font:$id", title) } }
                     }.distinctBy { it.key }
                 }
-                val supported = remoteSubtitleFormatNote(subtitleLoading, off, selectedTrack?.codec, appearance) == null
+                val supported = remoteSubtitleFormatNote(subtitleLoading, off, selectedTrack?.codec, appearance, position != null) == null
                 val fontScroll = remember { LazyListState() }
                 LaunchedEffect(rows) {
                     val selected = rows.indexOfFirst { it.key == "font:${appearance?.fontKey}" }
@@ -689,7 +709,7 @@ private fun legacyMediaRows(snapshot:RemoteSnapshot,kind:String):List<JSONObject
     }
 }
 
-private fun remoteSubtitleAppearance(value: JSONObject?): TextSubtitleAppearance? {
+private fun remoteSubtitleAppearance(value: JSONObject?, position: Float?): TextSubtitleAppearance? {
     if (value == null) return null
     val area = TextSubtitleArea.entries.firstOrNull { it.name == value.optString("area") } ?: return null
     val font = value.label("fontId") ?: return null
@@ -697,7 +717,7 @@ private fun remoteSubtitleAppearance(value: JSONObject?): TextSubtitleAppearance
     val margin = value.optDouble("bottomPadding").toFloat()
     val opacity = value.optDouble("backgroundOpacity").toFloat()
     if (scale !in .5f..2f || margin !in 0f.. .4f || opacity !in 0f..1f) return null
-    return TextSubtitleAppearance(scale, margin, area, opacity, font)
+    return TextSubtitleAppearance(scale, margin, area, opacity, font, verticalOffset = position ?: 0f)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -712,18 +732,22 @@ private fun remoteSubtitleFormatLabel(codec: String): String = when (codec.trim(
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun remoteSubtitleFormatNote(loading: Boolean, off: Boolean, codec: String?, appearance: TextSubtitleAppearance?): String? {
+private fun remoteSubtitleFormatNote(
+    loading: Boolean, off: Boolean, codec: String?, appearance: TextSubtitleAppearance?, canMove: Boolean,
+): String? {
     if (loading) return "字幕准备完成后会显示适用的外观设置。"
     if (off) return "选择一条字幕后可查看适用的外观设置。"
     return when (codec?.trim()?.lowercase(Locale.ROOT)) {
-        "ass", "ssa", "application/ass", "application/x-ass", MimeTypes.TEXT_SSA -> SubtitleAuthorStyleNote
+        "ass", "ssa", "application/ass", "application/x-ass", MimeTypes.TEXT_SSA ->
+            if (canMove) SubtitleAuthorStyleNote else "ASS / SSA 保留片源样式。更新电视端后可调整字幕位置。"
         "pgs", "hdmv_pgs_subtitle", "dvbsub", "dvb_subtitle", "vobsub", "dvd_subtitle",
-        MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_DVBSUBS, MimeTypes.APPLICATION_VOBSUB -> SubtitleBitmapStyleNote
+        MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_DVBSUBS, MimeTypes.APPLICATION_VOBSUB ->
+            if (canMove) SubtitleBitmapStyleNote else "位图字幕使用片源图像。更新电视端后可调整字幕位置。"
         "srt", "subrip", "vtt", "webvtt", "mov_text", "tx3g", "ttml", "sami", "application/x-sami",
         MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_VTT, MimeTypes.APPLICATION_MP4VTT,
         MimeTypes.APPLICATION_TX3G, MimeTypes.APPLICATION_TTML ->
             if (appearance == null) "电视未报告普通文字字幕的外观设置。" else null
-        else -> "电视未确认当前轨道支持文字外观，仍可调整字幕时间。"
+        else -> "电视未确认当前轨道支持文字外观。"
     }
 }
 
@@ -731,6 +755,9 @@ private fun remoteSubtitleFormatNote(loading: Boolean, off: Boolean, codec: Stri
     delayMs: Long,
     appearance: TextSubtitleAppearance?,
     formatNote: String?,
+    verticalOffset: Float?,
+    onVerticalOffset: (Float) -> Unit,
+    onVerticalOffsetFinished: () -> Unit,
     fontLabel: String?,
     onFont: () -> Unit,
     status: @Composable () -> Unit,
@@ -753,6 +780,9 @@ private fun remoteSubtitleFormatNote(loading: Boolean, off: Boolean, codec: Stri
         },
         appearance = appearance,
         formatNote = formatNote,
+        verticalOffset = verticalOffset,
+        onVerticalOffset = onVerticalOffset,
+        onVerticalOffsetFinished = onVerticalOffsetFinished,
         onAppearance = { next ->
             if (appearance != null) {
                 val patch = JSONObject()
@@ -772,7 +802,10 @@ private fun remoteSubtitleFormatNote(loading: Boolean, off: Boolean, codec: Stri
         fontHint = "外观更改会保存到电视，实际字形以电视显示为准。",
         status = status,
         reset = {
-            SubtitleAppearanceActions(onReset = { onAppearance(JSONObject().put("reset", true)) }, canReset = true)
+            FilewayOutlinedButton(
+                onClick = { onAppearance(JSONObject().put("reset", true)) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("恢复默认外观") }
         },
     )
 }

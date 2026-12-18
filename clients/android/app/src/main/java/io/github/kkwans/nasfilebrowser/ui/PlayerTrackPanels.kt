@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
@@ -337,6 +338,7 @@ internal fun SubtitleAdjustmentContent(
     reset: (@Composable () -> Unit)? = null,
     verticalOffset: Float? = null,
     onVerticalOffset: ((Float) -> Unit)? = null,
+    onVerticalOffsetFinished: () -> Unit = {},
     footer: (@Composable () -> Unit)? = null,
 ) {
     val content = if (mediaSurface) FilewayTheme.status.mediaContent else MaterialTheme.colorScheme.onSurface
@@ -353,6 +355,10 @@ internal fun SubtitleAdjustmentContent(
             .fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = if (mediaSurface) 16.dp else 0.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!mediaSurface && verticalOffset != null && onVerticalOffset != null) {
+                RemoteSubtitlePosition(verticalOffset, onVerticalOffset, onVerticalOffsetFinished)
+                HorizontalDivider(color = secondary.copy(alpha = .16f))
+            }
             status?.invoke()
             heading("字幕时间", "每步 0.5 秒")
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -392,7 +398,7 @@ internal fun SubtitleAdjustmentContent(
             }
             offsetError?.let { Text(it, style = FilewayTheme.text.metadata, color = MaterialTheme.colorScheme.error) }
             HorizontalDivider(color = secondary.copy(alpha = .16f))
-            if (verticalOffset != null && onVerticalOffset != null) {
+            if (mediaSurface && verticalOffset != null && onVerticalOffset != null) {
                 SubtitleAppearanceSlider("播放器垂直位置", "${(verticalOffset * 100).roundToInt()}%", verticalOffset,
                     -1f, 1f, mediaSurface = mediaSurface, finish = {}) { onVerticalOffset(it) }
                 Text("整体上移或下移，可放入播放器黑边；始终限制在播放器内。", style = FilewayTheme.text.metadata, color = secondary)
@@ -439,7 +445,7 @@ internal fun SubtitleAdjustmentContent(
                 slider("底边距", shown.bottomPadding, 0f.. .4f) { current, value ->
                     current.copy(bottomPadding = value)
                 }
-                heading("显示区域")
+                heading(if (!mediaSurface && verticalOffset != null) "底边距基准" else "显示区域")
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextSubtitleArea.entries.forEach { area ->
                         val chosen = appearance.area == area
@@ -468,6 +474,48 @@ internal fun SubtitleAdjustmentContent(
             HorizontalDivider(color = secondary.copy(alpha = .16f))
             footer()
         }
+    }
+}
+
+@Composable private fun RemoteSubtitlePosition(value: Float, change: (Float) -> Unit, finish: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val percent = (value * 100).roundToInt()
+    val label = when {
+        percent < 0 -> "上移 ${-percent}%"
+        percent > 0 -> "下移 $percent%"
+        else -> "原位"
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("字幕位置", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                Text(label, style = FilewayTheme.text.numeric, color = colors.primary)
+            }
+            // Illustrate the same two independent travel ranges as PlayerViewport.
+            // No captured frame or claim about the TV's actual glyphs is needed.
+            val bias = if (value < 0f) .3f + 1.3f * value else .3f + .7f * value
+            Box(Modifier.width(100.dp).heightIn(min = 72.dp)
+                .clip(RoundedCornerShape(12.dp)).background(Color.Black)
+                .clearAndSetSemantics { }, contentAlignment = BiasAlignment(0f, bias)) {
+                Box(Modifier.matchParentSize().padding(vertical = 16.dp).background(FilewayTheme.status.mediaSurface))
+                Text("字幕示意", Modifier.padding(vertical = 2.dp), maxLines = 1,
+                    style = FilewayTheme.text.metadata, color = Color.White)
+            }
+            FilewayTextButton(onClick = { change(0f); finish() }, enabled = value != 0f,
+                modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("恢复原位")
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("上移", style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant)
+            PlayerSlider(value, 1f, "字幕位置", true, change, finish, label,
+                modifier = Modifier.weight(1f), minimum = -1f, mediaSurface = false)
+            Text("下移", style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant)
+        }
+        Text("可移入画面上下的黑边，位置会保存在电视上。", style = FilewayTheme.text.metadata,
+            color = colors.onSurfaceVariant)
     }
 }
 

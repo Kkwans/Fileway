@@ -66,6 +66,13 @@ class TvControlModel(application:Application):AndroidViewModel(application){
     private var backgroundStop:Job?=null
     internal val selectionVersion:Long get()=revision
     internal val handoff=TvHandoffFlow(viewModelScope,this)
+    internal val subtitlePosition = TvSubtitlePosition(
+        current = { connection.value.snapshot },
+        start = ::work,
+        write = { snapshot, value ->
+            send("subtitle.setAppearance", JSONObject().put("verticalOffset", value), expected = snapshot)
+        },
+    )
     fun startView(owner:Any){backgroundStop?.cancel();backgroundStop=null;if(views.add(owner)&&views.size==1)search()}
     fun stopView(owner:Any){views-=owner;if(views.isEmpty())scheduleBackgroundStop()}
     fun setBackgroundGraceMinutes(minutes:Int){
@@ -84,6 +91,7 @@ class TvControlModel(application:Application):AndroidViewModel(application){
         }
     }
     init{viewModelScope.launch{connection.collect{state->
+        subtitlePosition.onSnapshot(state.snapshot)
         val current=state.snapshot?.let{snapshot->
             val prefix=snapshot.content.optJSONArray("files")
             val ids=prefix?.let{rows->(0 until rows.length()).joinToString(","){rows.optJSONObject(it)?.optString("id").orEmpty()}}.orEmpty()

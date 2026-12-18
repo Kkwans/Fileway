@@ -5,6 +5,8 @@ import io.github.kkwans.fileway.remote.HandoffMediaRef
 import io.github.kkwans.nasfilebrowser.app.MediaQueue
 import io.github.kkwans.nasfilebrowser.app.MediaQueueSource
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
+import io.github.kkwans.nasfilebrowser.data.TextSubtitleAppearance
+import io.github.kkwans.nasfilebrowser.data.TextSubtitleArea
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -62,5 +64,33 @@ class TvRemoteContinuityTest {
         assertTrue(remoteNativeSubtitleVisible(true, "external:local:item"))
         assertTrue(remoteNativeSubtitleVisible(false, null))
         assertTrue(remoteNativeSubtitleVisible(false, "source:video:1"))
+    }
+
+    @Test fun positionAndTextStyleAreIndependentAcrossRemoteVersions() {
+        val style = TextSubtitleAppearance(1.4f, .22f, TextSubtitleArea.STAGE, .5f, "font", -.7f)
+        fun patch(key: String, value: Any) =
+            style.remotePatch(JSONObject().put(key, value)) { error("untouched font") }
+        for (position in listOf(-1f, 0f, .3f, 1f)) {
+            assertEquals(style.copy(verticalOffset = position), patch("verticalOffset", position))
+        }
+        assertEquals(style.copy(scale = 1.2f), patch("scale", 1.2))
+        assertEquals(TextSubtitleAppearance(verticalOffset = -.7f), patch("reset", true))
+        for (invalid in listOf(1.00000001, -1.1, "0.5", JSONObject.NULL)) {
+            assertThrows(IllegalArgumentException::class.java) { patch("verticalOffset", invalid) }
+        }
+    }
+
+    @Test fun hdrVisibilityAndCommandsShareTheSameSourceGate() {
+        val file = TvMediaState(file = a, sdrAvailable = true)
+        assertTrue(file.remoteHdrModeAvailable)
+        for (mode in TvHdrMode.entries) file.requireRemoteHdrMode(mode)
+        for (blocked in listOf(file.copy(catalogSource = true), file.copy(ugreenSource = true),
+            file.copy(downloadSource = true), file.copy(file = null), file.copy(file = a.copy(name = "a.mp3", type = "audio")))) {
+            assertFalse(blocked.remoteHdrModeAvailable)
+            assertThrows(IllegalStateException::class.java) { blocked.requireRemoteHdrMode(TvHdrMode.NATIVE) }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            file.copy(sdrAvailable = false).requireRemoteHdrMode(TvHdrMode.SDR)
+        }
     }
 }

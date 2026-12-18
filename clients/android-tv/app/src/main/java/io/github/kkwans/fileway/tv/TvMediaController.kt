@@ -119,6 +119,12 @@ class TvMediaController(
     val player = NativePlayer(application, MediaResourcePolicy.LowMemoryTv, enableTvVolumeBoost = true,
         initialTrackPreferences = TvTrackPreferences)
     val playbackPreferences = PlaybackPreferences(application)
+    // The TV and the phone edit the same live value. A late disk commit never
+    // becomes the starting point of a newer slider gesture.
+    private val liveAppearance = MutableStateFlow(playbackPreferences.textSubtitleAppearance.value)
+    val subtitleAppearance = liveAppearance.asStateFlow()
+    private var appearanceRevision = 0L
+    private var pendingAppearance: Job? = null
     internal val localSubtitles = TvLocalSubtitleStorage(application)
     private val prefs = application.getSharedPreferences("tv-playback", 0)
     private val mutable = MutableStateFlow(TvMediaState(mode = TvHdrMode.entries.firstOrNull { it.name == prefs.getString("hdr_mode", "AUTO") } ?: TvHdrMode.AUTO))
@@ -608,7 +614,7 @@ class TvMediaController(
                         if (subtitleIntent == SubtitleIntent.Auto) player.finishDecoderRestore(player.state.value.mediaGeneration, emptyList())
                     }
                     player.subtitleSourceOffset(window?.startMs ?: 0)
-                    player.textSubtitleAppearance(playbackPreferences.textSubtitleAppearance.value)
+                    player.textSubtitleAppearance(subtitleAppearance.value)
                     if (sourceTextAvailable && window != null) player.subtitle(-1)
                     mutable.update { it.copy(busy = false, compatible = window != null, sourceOffsetMs = window?.startMs ?: 0) }
                     startWatcher(owner, expected)
@@ -866,7 +872,7 @@ class TvMediaController(
                 if (subtitleIntent is SubtitleIntent.Local) player.subtitle(-1)
                 player.volume(volume)
                 player.subtitleSourceOffset(next.startMs); player.rate(rate); player.subtitleDelay(delay)
-                player.textSubtitleAppearance(playbackPreferences.textSubtitleAppearance.value)
+                player.textSubtitleAppearance(subtitleAppearance.value)
                 if (mutable.value.sourceAudioOff) player.audio(-1)
                 window = next; playbackLease = next.lease; prefetch = null
                 mutable.update { it.copy(sourceOffsetMs = next.startMs, busy = false, selectedSourceSubtitle = -1) }
@@ -937,7 +943,7 @@ class TvMediaController(
                 if (nextSubtitle is SubtitleIntent.Local) player.subtitle(-1)
                 player.subtitleSourceOffset(prepared?.startMs ?: 0)
                 if (carry != null) { player.rate(carry.baseRate); player.volume(carry.volume); player.subtitleDelay(carry.subtitleDelayMs) }
-                player.textSubtitleAppearance(playbackPreferences.textSubtitleAppearance.value)
+                player.textSubtitleAppearance(subtitleAppearance.value)
                 if (previous.sourceAudioOff) player.audio(-1)
                 window = prepared; playbackLease = candidate; candidate = null
                 subtitleIntent = nextSubtitle
@@ -1785,15 +1791,33 @@ class TvMediaController(
             }
         }
     }
+    @MainThread
     fun updateSubtitleAppearance(value: TextSubtitleAppearance) {
-        scope.launch {
-            try {
-                playbackPreferences.saveTextSubtitleAppearance(value)
-                player.textSubtitleAppearance(value)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                mutable.update { it.copy(notice = "字幕设置未能保存，请重试") }
+        if (value == liveAppearance.value) return
+        pendingAppearance?.cancel()
+        liveAppearance.value = value
+        val revision = ++appearanceRevision
+        pendingAppearance = scope.launch {
+            delay(120)
+            saveAppearance(value, revision, reportToPhone = false)
+        }
+    }
+
+    suspend fun updateSubtitleAppearanceConfirmed(value: TextSubtitleAppearance) = withContext(Dispatchers.Main.immediate) {
+        pendingAppearance?.cancel()
+        liveAppearance.value = value
+        saveAppearance(value, ++appearanceRevision, reportToPhone = true)
+    }
+
+    private suspend fun saveAppearance(value: TextSubtitleAppearance, revision: Long, reportToPhone: Boolean) {
+        try {
+            playbackPreferences.saveTextSubtitleAppearance(value)
+        } catch (failure: Exception) {
+            if (revision == appearanceRevision) {
+                liveAppearance.value = playbackPreferences.textSubtitleAppearance.value
+                if (failure !is CancellationException) mutable.update { it.copy(notice = "字幕设置未能保存，请重试") }
             }
+            if (failure is CancellationException || reportToPhone) throw failure
         }
     }
     fun pause() { saveProgress(); player.pause() }

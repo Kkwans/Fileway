@@ -32,6 +32,35 @@ internal inline fun remoteVisibleFiles(
 internal fun remoteNativeSubtitleVisible(hasSourceTracks: Boolean, importedKey: String?): Boolean =
     !hasSourceTracks || (importedKey != null && !importedKey.startsWith("source:"))
 
+internal val TvMediaState.remoteHdrModeAvailable: Boolean
+    get() = fileSource && file?.mediaKind() == MediaKind.VIDEO
+
+internal fun TvMediaState.requireRemoteHdrMode(mode: TvHdrMode) {
+    check(remoteHdrModeAvailable) { "当前片源不支持切换动态范围" }
+    check(mode != TvHdrMode.SDR || sdrAvailable) { "当前服务端不支持 SDR 兼容" }
+}
+
+internal fun TextSubtitleAppearance.remotePatch(
+    patch: JSONObject, resolveFont: (String) -> String,
+): TextSubtitleAppearance {
+    // Older remotes only reset text style. Never move an authored subtitle
+    // unless the sender explicitly supplied a position (zero restores it).
+    val base = if (patch.optBoolean("reset")) TextSubtitleAppearance() else this
+    val position = if (patch.has("verticalOffset")) {
+        val number = (patch.opt("verticalOffset") as? Number)?.toDouble()
+        require(number != null && number in -1.0..1.0) { "字幕位置超出范围" }
+        number.toFloat()
+    } else verticalOffset
+    return base.copy(
+        scale = patch.optDouble("scale", base.scale.toDouble()).toFloat(),
+        bottomPadding = patch.optDouble("bottomPadding", base.bottomPadding.toDouble()).toFloat(),
+        backgroundOpacity = patch.optDouble("backgroundOpacity", base.backgroundOpacity.toDouble()).toFloat(),
+        fontKey = if (patch.has("fontId")) resolveFont(patch.getString("fontId")) else base.fontKey,
+        area = TextSubtitleArea.valueOf(patch.optString("area", base.area.name)),
+        verticalOffset = position,
+    )
+}
+
 internal data class TvGrantScope(val controller: String, val connection: String, val session: Long) {
     companion object {
         fun from(command: JSONObject) = TvGrantScope(command.getString("controllerId"),
@@ -170,7 +199,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             content.put("catalog", JSONObject().put("libraryId", item.libraryId).put("itemId", item.itemId))
         }
         if(scene=="IMAGE")content.put("image",JSONObject(imageView.toString()))
-        val appearance=model.media.playbackPreferences.textSubtitleAppearance.value
+        val appearance = model.media.subtitleAppearance.value
         val subtitleChoices = subtitleRows()
         val cache=model.media.cache.state.value
         content.put("cache",JSONObject().put("limitBytes",cache.limitBytes).put("usedBytes",cache.usedBytes)
@@ -195,9 +224,13 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             .put("firstFrameRendered",player.firstFrameRendered).put("audioDecoder",player.audioDecoder.take(120)).put("subtitleLoading",player.subtitleLoading||media.subtitleLoading).put("waitingForBuffer",player.waitingForBuffer)
             .put("subtitleLoadDetail", media.subtitleLoadDetail.takeIf { media.subtitleLoading })
             .put("audioRenderedBuffers",player.audioRenderedBuffers).put("audioSkippedBuffers",player.audioSkippedBuffers)
-            .put("hdrMode",media.mode.name).put("sdrAvailable",media.sdrAvailable).put("subtitleDelayMs",player.subtitleDelayMs)
+            .put("hdrMode",media.mode.name).put("hdrModeAvailable", scene == "VIDEO" && media.remoteHdrModeAvailable)
+            .put("sdrAvailable",media.sdrAvailable).put("subtitleDelayMs",player.subtitleDelayMs)
             .put("audioCount",audioRows().size).put("subtitleCount",subtitleChoices.size).put("sidecarCount",media.sidecars.size)
-            .put("subtitleAppearance",JSONObject().put("scale",appearance.scale).put("bottomPadding",appearance.bottomPadding).put("backgroundOpacity",appearance.backgroundOpacity).put("area",appearance.area.name).put("fontId",fontId(appearance.fontKey)).put("fontLabel",SubtitleFontCatalog.state.value.resolve(appearance.fontKey).label.take(120)))
+            .put("subtitleAppearance", JSONObject().put("scale", appearance.scale).put("bottomPadding", appearance.bottomPadding)
+                .put("backgroundOpacity", appearance.backgroundOpacity).put("area", appearance.area.name)
+                .put("verticalOffset", appearance.verticalOffset).put("fontId", fontId(appearance.fontKey))
+                .put("fontLabel", SubtitleFontCatalog.state.value.resolve(appearance.fontKey).label.take(120)))
             .put("audio",JSONArray(if(media.compatible)media.sourceAudio.take(16).map{JSONObject().put("id",it.index).put("title",it.title.take(120)).put("codec",it.codec.take(40)).put("language",it.language.take(40)).put("source",true)} else player.audio.take(16).map{JSONObject().put("id",it.id).put("title",it.title.take(120)).put("codec",it.codec.take(40)).put("language",it.language.take(40)).put("source",false)}))
             .put("subtitles",JSONArray(subtitleChoices.filterNot { it.getBoolean("source") }.take(16).map {
                 JSONObject().put("id", it.getInt("id")).put("title", it.getString("title").take(120))
@@ -300,7 +333,11 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 } else p.getInt("volume").also { require(it in 0..player.maximumVolume) }
                 player.volume(volume)
             }
-            "playback.setHdrMode"->model.media.switchMode(TvHdrMode.valueOf(p.getString("mode")))
+            "playback.setHdrMode" -> {
+                val mode = TvHdrMode.valueOf(p.getString("mode"))
+                model.media.state.value.requireRemoteHdrMode(mode)
+                model.media.switchMode(mode)
+            }
             "playback.setRatio"->model.media.setRatio(p.getInt("index"))
             "playback.selectCatalogEpisode" -> model.media.selectCatalogEpisode(p.getString("episodeId")) {
                 val authorized = model.remote.authorized(command)
@@ -337,11 +374,12 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             }
             "subtitle.selectNasFile"->{val file=model.media.state.value.sidecars.firstOrNull{remoteFileId(it)==p.getString("id")}?:error("字幕列表已变化");model.media.selectExternalSubtitle(file)}
             "subtitle.setDelay"->{val delay=p.getLong("delayMs");require(delay in -600000..600000);player.subtitleDelay(delay)}
-            "subtitle.setAppearance"->{
-                val old=if(p.optBoolean("reset"))TextSubtitleAppearance()else model.media.playbackPreferences.textSubtitleAppearance.value
-                val font=if(p.has("fontId"))SubtitleFontCatalog.state.value.options.singleOrNull{fontId(it.key)==p.getString("fontId")}?.key?:error("字体列表已变化，请重新选择")else old.fontKey
-                model.media.updateSubtitleAppearance(old.copy(scale=p.optDouble("scale",old.scale.toDouble()).toFloat(),bottomPadding=p.optDouble("bottomPadding",old.bottomPadding.toDouble()).toFloat(),backgroundOpacity=p.optDouble("backgroundOpacity",old.backgroundOpacity.toDouble()).toFloat(),
-                    fontKey=font,area=TextSubtitleArea.valueOf(p.optString("area",old.area.name))))
+            "subtitle.setAppearance" -> {
+                val next = model.media.subtitleAppearance.value.remotePatch(p) { id ->
+                    SubtitleFontCatalog.state.value.options.singleOrNull { fontId(it.key) == id }?.key
+                        ?: error("字体列表已变化，请重新选择")
+                }
+                model.media.updateSubtitleAppearanceConfirmed(next)
             }
             "queue.next","image.next"->model.media.navigateQueue(1)
             "queue.previous","image.previous"->model.media.navigateQueue(-1)
