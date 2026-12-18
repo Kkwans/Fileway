@@ -1,9 +1,7 @@
 package io.github.kkwans.fileway.tv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,6 +12,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,31 +102,46 @@ internal fun TvPlayerReadout(
 ) {
     if (!showTime && !showSpeed) return
     val density = LocalDensity.current
-    val shadow = with(density) { Shadow(Color(0xF5000000), Offset(0f, 1.dp.toPx()), 3.dp.toPx()) }
-    // Keep the title and actions stationary as the counter changes digits or units.
+    val shadow = remember(density) {
+        with(density) { Shadow(Color(0xED000000), Offset(0f, 1.dp.toPx()), 2.5.dp.toPx()) }
+    }
+    // The time stays on the safe edge. Only the rate's right-aligned text changes as data arrives.
     val backing = if (!overVideo) Modifier else Modifier.drawWithCache {
-        val radius = maxOf(size.width * 1.12f, size.height * 1.75f)
-        val center = Offset(size.width * .66f, size.height * .44f)
-        val shade = Brush.radialGradient(0f to Color(0x73050B0C), .34f to Color(0x55050B0C),
+        val center = Offset(size.width * .68f, size.height * .35f)
+        val radius = maxOf(size.width * 1.35f, 108.dp.toPx())
+        val shade = Brush.radialGradient(0f to Color(0xA3030A0C), .45f to Color(0x73030A0C),
             1f to Color.Transparent, center = center, radius = radius)
         onDrawBehind { drawCircle(shade, radius, center) }
     }
-    Column(backing.widthIn(min = (if (showSpeed) 88.dp else 56.dp) * density.fontScale),
-        horizontalAlignment = Alignment.End) {
-        if (showTime) Text(tvBeijingTime(), color = TvPlayerDesign.text,
-            style = tvTextStyle(20, 25, FontWeight.Medium).copy(shadow = shadow), maxLines = 1)
+    Row(backing, verticalAlignment = Alignment.CenterVertically) {
         if (showSpeed) {
             val rate = directSpeed?.collectAsStateWithLifecycle()?.value ?: bytesPerSecond
-            Text(tvSpeed(rate), color = Color(0xFFE3EFEC),
-                style = tvTextStyle(14, 20, FontWeight.Medium).copy(shadow = shadow), maxLines = 1)
+            val unitStyle = tvTextStyle(14, 22, FontWeight.Medium)
+            val formatted = remember(rate, unitStyle.fontSize) {
+                val text = tvSpeed(rate)
+                buildAnnotatedString {
+                    append(text.substringBefore(' '))
+                    withStyle(SpanStyle(color = Color(0xFFD1E1DF), fontSize = unitStyle.fontSize)) {
+                        append(" " + text.substringAfter(' '))
+                    }
+                }
+            }
+            Text(formatted, Modifier.width(105.dp * density.fontScale), textAlign = TextAlign.End,
+                color = Color(0xFFECF5F2), maxLines = 1, softWrap = false,
+                style = tvTextStyle(16, 24, FontWeight.Medium).copy(shadow = shadow))
         }
+        if (showTime && showSpeed) {
+            Box(Modifier.padding(horizontal = 14.dp).size(1.dp, 13.dp).background(Color.White.copy(alpha = .38f)))
+        }
+        if (showTime) Text(tvBeijingTime(), color = TvPlayerDesign.text, maxLines = 1,
+            style = tvTextStyle(18, 24, FontWeight.Medium).copy(shadow = shadow))
     }
 }
 
 @Composable
 internal fun BoxScope.TvPlaybackHeader(
     title: String, details: Boolean, focus: TvHudFocus,
-    visible: Boolean, interactive: Boolean, side: Boolean, canSeek: Boolean,
+    visible: Boolean, interactive: Boolean, holdActions: Boolean, side: Boolean, canSeek: Boolean,
     showTime: Boolean, showSpeed: Boolean, bytesPerSecond: Long, directSpeed: StateFlow<Long>?,
     onExit: () -> Unit, onDetails: () -> Unit, onInfo: () -> Unit,
 ) {
@@ -140,36 +157,28 @@ internal fun BoxScope.TvPlaybackHeader(
             right = after ?: FocusRequester.Cancel
         }
     val area = if (side) layout.stageWidth() else layout.width - layout.playerHorizontal * 2
-    val scale = LocalDensity.current.fontScale
-    val small = area < (if (details) 610.dp else 480.dp) * scale
     Row(Modifier.align(Alignment.TopStart).padding(start = layout.playerHorizontal, top = layout.playerVertical)
-        .width(area).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (visible && interactive) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
-            nav(focus.back, null, if (details) focus.story else info).width(48.dp), circle = true, glass = true, header = true)
+        .width(area).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        val showActions = visible && (interactive || holdActions)
+        if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
+            nav(focus.back, null, if (details) focus.story else info).width(48.dp),
+            enabled = interactive, circle = true, header = true, size = 23.dp)
         if (visible) {
-            Text(title, Modifier.weight(1f), style = tvTextStyle(if (side) 20 else 22, 30, FontWeight.Medium),
-                color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.weight(1f).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showActions && details) {
+                    TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
+                        nav(focus.story, focus.back, info).weight(1f, fill = false),
+                        enabled = interactive, label = title, fontSize = 21f, size = 20.dp, header = true, titleAction = true)
+                } else {
+                    Text(title, Modifier.weight(1f, fill = false).padding(start = if (showActions) 8.dp else 0.dp),
+                        style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
+                        color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (showActions) TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
+                    nav(info, if (details) focus.story else focus.back, null).width(48.dp),
+                    enabled = interactive, circle = true, size = 21.dp, header = true)
+            }
         } else Spacer(Modifier.weight(1f))
         TvPlayerReadout(showTime, showSpeed, bytesPerSecond, directSpeed, overVideo = !visible)
-        if (visible && interactive) {
-            val button = if (small) 48.dp else 52.dp + 64.dp * scale
-            Box(contentAlignment = Alignment.Center) {
-                Box(Modifier.matchParentSize().padding(vertical = 3.dp)
-                    .background(Color(0xB20C1A1D), CircleShape)
-                    .border(.75.dp, Color.White.copy(alpha = .16f), CircleShape))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (details) {
-                        TvHudAction("作品详情", Art.drawable.fileway_ic_movie, onDetails,
-                            nav(focus.story, focus.back, info).width(button), label = if (small) null else "作品详情",
-                            fontSize = 15f, size = 20.dp, header = true)
-                        Box(Modifier.size(1.dp, 16.dp).background(Color.White.copy(alpha = .2f)))
-                    }
-                    TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
-                        nav(info, if (details) focus.story else focus.back, null).width(button),
-                        label = if (small) null else "播放信息", fontSize = 15f, size = 20.dp, header = true)
-                }
-            }
-        }
     }
 }

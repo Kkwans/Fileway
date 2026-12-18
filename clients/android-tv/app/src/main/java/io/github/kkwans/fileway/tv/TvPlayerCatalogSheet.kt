@@ -5,6 +5,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,8 +20,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -36,9 +39,13 @@ import io.github.kkwans.fileway.tv.medialibrary.tvMediaEpisodeTitle
 import io.github.kkwans.fileway.tv.medialibrary.tvVariantKey
 import io.github.kkwans.nasfilebrowser.data.*
 
+private val StoryPadding = 16.dp
+private val StoryValueStyle = tvTextStyle(15, 20, FontWeight.Medium)
+
 @Composable
 internal fun TvPlayerCatalogSheet(
     model: TvModel, catalog: TvPlayerCatalog, article: ScrollState, origin: TvPlayerPage,
+    audioLabel: String?, subtitleLabel: String?, quality: String?,
     onBack: () -> Unit, onMenu: (TvPlayerPage) -> Unit,
 ) {
     val layout = LocalTvLayout.current
@@ -62,7 +69,8 @@ internal fun TvPlayerCatalogSheet(
             val dismiss by rememberUpdatedState(onBack)
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
-                val scale = LocalDensity.current.fontScale
+                val density = LocalDensity.current
+                val scale = density.fontScale
                 val narrow = layout.storyWidth() < 264.dp * scale
                 val episodes = catalog.series && catalog.activeEpisodes.isNotEmpty() &&
                     layout.height - layout.playerVertical * 2 >= 408.dp * scale && catalog.storyError == null
@@ -70,7 +78,7 @@ internal fun TvPlayerCatalogSheet(
                     .padding(end = layout.playerHorizontal, top = layout.playerVertical, bottom = layout.playerVertical)
                     .width(layout.storyWidth())
                     .clip(PanelShape).background(PanelSurface).border(1.dp, TvPlayerDesign.divider, PanelShape)
-                    .pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    .pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = StoryPadding, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("作品详情", Modifier.weight(1f), style = tvTextStyle(17, 24, FontWeight.Medium),
                             color = TvPlayerDesign.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -92,20 +100,42 @@ internal fun TvPlayerCatalogSheet(
                                     Modifier.restore(TvPlayerPage.QUEUE), pill = true)
                             }
                             EpisodeStrip(model, catalog, catalog.activeEpisodes, null, false, onBack)
-                            Spacer(Modifier.height(8.dp))
                         }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            val showEpisodes = catalog.series && !episodes
-                            val slot = (layout.storyWidth() - 32.dp) / (if (showEpisodes) 4 else 3)
-                            @Composable fun shortcut(label: String, icon: Int, page: TvPlayerPage) {
-                                TvHudAction(label, icon, { onMenu(page) }, Modifier.weight(1f).restore(page),
-                                    label = label.takeIf { slot >= 32.dp + 32.dp * scale }, fontSize = 15f)
+                        Spacer(Modifier.height(8.dp))
+                        val showEpisodes = catalog.series && !episodes
+                        val episode = if (showEpisodes) catalog.activeEpisode?.episodeNumber else null
+                        val width = layout.storyWidth() - StoryPadding * 2
+                        val gap = 6.dp
+                        val count = if (showEpisodes) 4 else 3
+                        val minimum = maxOf(48.dp, 8.dp + 56.dp * scale)
+                        val columns = if (width < minimum * count + gap * (count - 1)) 2 else count
+                        val slot = (width - gap * (columns - 1)) / columns
+                        // Drop the leading glyphs as a group before truncating the source specification.
+                        val measurer = rememberTextMeasurer()
+                        val qualityWidth = remember(quality, measurer, density) {
+                            with(density) { measurer.measure(quality ?: "未识别", StoryValueStyle, maxLines = 1).size.width.toDp() }
+                        }
+                        val showIcons = slot >= 40.dp + maxOf(64.dp * scale, qualityWidth)
+                        val shortcuts = remember(showEpisodes, episode, audioLabel, subtitleLabel, quality, columns) {
+                            buildList {
+                                if (showEpisodes) add(StoryShortcut(TvPlayerPage.QUEUE, Art.drawable.fileway_ic_playlist_play,
+                                    episode?.let { "第 $it 集" } ?: "全部剧集", "选集"))
+                                add(StoryShortcut(TvPlayerPage.AUDIO, Art.drawable.fileway_ic_audio_track, audioLabel ?: "未识别"))
+                                add(StoryShortcut(TvPlayerPage.SUBTITLE, Art.drawable.fileway_ic_subtitles, subtitleLabel ?: "关闭"))
+                                add(StoryShortcut(TvPlayerPage.SOURCES, Art.drawable.fileway_ic_high_quality, quality ?: "未识别"))
+                            }.chunked(columns)
+                        }
+                        shortcuts.forEachIndexed { index, row ->
+                            if (index > 0) Spacer(Modifier.height(gap))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                row.forEach { item ->
+                                    key(item.page) {
+                                        StoryShortcutButton(item, showIcons, Modifier.weight(1f).restore(item.page)) {
+                                            onMenu(item.page)
+                                        }
+                                    }
+                                }
                             }
-                            if (showEpisodes) shortcut("选集", Art.drawable.fileway_ic_playlist_play, TvPlayerPage.QUEUE)
-                            shortcut("音轨", Art.drawable.fileway_ic_audio_track, TvPlayerPage.AUDIO)
-                            shortcut("字幕", Art.drawable.fileway_ic_subtitles, TvPlayerPage.SUBTITLE)
-                            shortcut("片源", Art.drawable.fileway_ic_high_quality, TvPlayerPage.SOURCES)
                         }
                     }
                 }
@@ -114,6 +144,42 @@ internal fun TvPlayerCatalogSheet(
                 if (origin == TvPlayerPage.INFO || !runCatching { trigger.requestFocus() }.getOrDefault(false)) {
                     first.requestFocus()
                 }
+            }
+        }
+    }
+}
+
+private data class StoryShortcut(val page: TvPlayerPage, val icon: Int, val value: String, val label: String = page.title)
+
+@Composable
+private fun StoryShortcutButton(item: StoryShortcut, showIcon: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val reveal = (focused || hovered) && !LocalTvMotion.current.reduced
+    Button(onClick = onClick, interactionSource = interaction,
+        modifier = modifier.heightIn(min = 48.dp).hoverable(interaction).tvTouch(onClick, interaction = interaction)
+            .semantics {
+                role = Role.Button
+                contentDescription = item.label
+                stateDescription = item.value
+            },
+        contentPadding = PaddingValues(horizontal = if (showIcon) 8.dp else 4.dp, vertical = 5.dp),
+        shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
+        border = ButtonDefaults.border(focusedBorder = Border.None),
+        colors = ButtonDefaults.colors(
+            containerColor = if (hovered) TvPlayerDesign.selected else TvPlayerDesign.raised,
+            contentColor = TvPlayerDesign.text, focusedContentColor = PanelInk, focusedContainerColor = PanelFocus,
+            pressedContentColor = PanelInk, pressedContainerColor = TvPlayerDesign.accent,
+        )) {
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (showIcon) Icon(painterResource(item.icon), null, Modifier.size(18.dp))
+            Column(Modifier.weight(1f), horizontalAlignment = if (showIcon) Alignment.Start else Alignment.CenterHorizontally) {
+                Text(item.label, style = tvTextStyle(13, 18), color = LocalContentColor.current.copy(alpha = .76f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.value, if (reveal) Modifier.basicMarquee() else Modifier,
+                    style = StoryValueStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

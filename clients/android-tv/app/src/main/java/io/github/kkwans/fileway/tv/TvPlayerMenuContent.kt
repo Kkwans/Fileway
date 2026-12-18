@@ -99,35 +99,15 @@ internal fun tvPlayerSettingsRows(
     }
 }
 
-@Composable internal fun ColumnScope.TvPlayerMenuContent(
-    model: TvModel, page: TvPlayerPage, state: TvMediaState, player: PlayerState, cache: TvCacheState, resize: Int,
-    quick: Boolean,
-    focus: TvPlayerPanelFocus, onResize: (Int) -> Unit, onNavigate: (TvPlayerPage) -> Unit, onBack: () -> Unit,
-    onClose: () -> Unit, onExit: () -> Unit, onBrowserBack: ((() -> Unit)?) -> Unit,
-    operationErrors: List<String>, subtitleLoading: Boolean, onTrackOperation: (TvPlayerPage) -> Unit,
-) {
-    val appearance by model.media.playbackPreferences.textSubtitleAppearance.collectAsStateWithLifecycle()
-    val fonts by SubtitleFontCatalog.state.collectAsStateWithLifecycle()
-    val closeLatest by rememberUpdatedState(onClose)
-    val catalog = LocalTvPlayerCatalog.current
-    val presets = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map { rate ->
-        TvPlayerRow.Choice("rate/$rate", tvPlaybackRate(rate), kotlin.math.abs(player.rate - rate) < .001f,
-            action = {
-                model.media.player.rate(rate)
-                if (quick) onBack()
-            })
-    }
+/** Quick-menu sizing and rendering use the same filtered rows, including imported file origins. */
+internal fun tvPlayerTrackRows(
+    model: TvModel, page: TvPlayerPage, state: TvMediaState, player: PlayerState,
+    select: (() -> Unit) -> Unit,
+): List<TvPlayerRow.Choice> {
     fun choice(
-        key: String, title: String, selected: Boolean = false, supporting: String? = null,
-        icon: Int? = null, value: String? = null, destination: Boolean = false, enabled: Boolean = true,
-        selectable: Boolean = true, action: () -> Unit,
-    ) = TvPlayerRow.Choice(key, title, selected, enabled, supporting, value, icon, destination, selectable, {
-        if (page == TvPlayerPage.AUDIO || page == TvPlayerPage.SUBTITLE) onTrackOperation(page)
-        action()
-        if (quick && page in listOf(TvPlayerPage.SUBTITLE, TvPlayerPage.AUDIO)) onBack()
-    })
-    fun destination(target: TvPlayerPage, value: String? = null, icon: Int? = null, title: String = target.title) =
-        choice(target.name, title, value = value, icon = icon, destination = true, selectable = false) { onNavigate(target) }
+        key: String, title: String, selected: Boolean, supporting: String? = null,
+        value: String? = null, enabled: Boolean = true, action: () -> Unit,
+    ) = TvPlayerRow.Choice(key, title, selected, enabled, supporting, value, action = { select(action) })
     fun track(key: String, title: String, selected: Boolean, language: String, codec: String,
         origin: String? = null, fileName: String? = null, enabled: Boolean = true, action: () -> Unit,
     ): TvPlayerRow.Choice {
@@ -138,8 +118,7 @@ internal fun tvPlayerSettingsRows(
         return choice(key, label, selected, supporting = fileName, enabled = enabled, action = action)
             .copy(value = detail, accessibilityDetail = listOfNotNull(fileName, detail).joinToString("，").ifBlank { null })
     }
-    val rows: List<TvPlayerRow> = when (page) {
-        TvPlayerPage.SETTINGS -> tvPlayerSettingsRows(state, player, resize, onExit, onNavigate)
+    return when (page) {
         TvPlayerPage.AUDIO -> buildList {
             if (state.compatible) {
                 add(choice("audio/off", "关闭音轨", state.sourceAudioOff, enabled = !state.busy) { model.media.selectSourceAudio(-1) })
@@ -199,6 +178,38 @@ internal fun tvPlayerSettingsRows(
                 }
             }
         }
+        else -> emptyList()
+    }
+}
+
+@Composable internal fun ColumnScope.TvPlayerMenuContent(
+    model: TvModel, page: TvPlayerPage, state: TvMediaState, player: PlayerState, cache: TvCacheState, resize: Int,
+    quick: Boolean, trackRows: List<TvPlayerRow.Choice>,
+    focus: TvPlayerPanelFocus, onResize: (Int) -> Unit, onNavigate: (TvPlayerPage) -> Unit, onBack: () -> Unit,
+    onClose: () -> Unit, onExit: () -> Unit, onBrowserBack: ((() -> Unit)?) -> Unit,
+    operationErrors: List<String>, subtitleLoading: Boolean, onTrackOperation: (TvPlayerPage) -> Unit,
+) {
+    val appearance by model.media.playbackPreferences.textSubtitleAppearance.collectAsStateWithLifecycle()
+    val fonts by SubtitleFontCatalog.state.collectAsStateWithLifecycle()
+    val closeLatest by rememberUpdatedState(onClose)
+    val catalog = LocalTvPlayerCatalog.current
+    val presets = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map { rate ->
+        TvPlayerRow.Choice("rate/$rate", tvPlaybackRate(rate), kotlin.math.abs(player.rate - rate) < .001f,
+            action = {
+                model.media.player.rate(rate)
+                if (quick) onBack()
+            })
+    }
+    fun choice(
+        key: String, title: String, selected: Boolean = false, supporting: String? = null,
+        icon: Int? = null, value: String? = null, destination: Boolean = false, enabled: Boolean = true,
+        selectable: Boolean = true, action: () -> Unit,
+    ) = TvPlayerRow.Choice(key, title, selected, enabled, supporting, value, icon, destination, selectable, action)
+    fun destination(target: TvPlayerPage, value: String? = null, icon: Int? = null, title: String = target.title) =
+        choice(target.name, title, value = value, icon = icon, destination = true, selectable = false) { onNavigate(target) }
+    val rows: List<TvPlayerRow> = when (page) {
+        TvPlayerPage.SETTINGS -> tvPlayerSettingsRows(state, player, resize, onExit, onNavigate)
+        TvPlayerPage.AUDIO, TvPlayerPage.SUBTITLE -> trackRows
         TvPlayerPage.SUBTITLE_ADJUST -> listOf(
             destination(TvPlayerPage.APPEARANCE, "${(appearance.scale * 100).toInt()}%", Art.drawable.fileway_ic_text),
             destination(TvPlayerPage.SYNC, "${player.subtitleDelayMs} ms", Art.drawable.fileway_ic_history),
@@ -325,7 +336,8 @@ internal fun tvPlayerSettingsRows(
         TvPlayerPage.LOCAL_SUBTITLE -> TvLocalSubtitleBrowser(model.media, focus, onBack, onBrowserBack)
         else -> {
             if (page == TvPlayerPage.SUBTITLE && subtitleLoading && operationErrors.isEmpty()) {
-                TvSubtitleStatus(state.subtitleLoadDetail)
+                TvSubtitleStatus(state.subtitleLoadDetail, model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading },
+                    Modifier.padding(bottom = 8.dp), compact = true)
             }
             if (page == TvPlayerPage.AUDIO) {
                 if (state.busy) TvPlayerNote("正在读取音轨…")
@@ -346,10 +358,8 @@ internal fun tvPlayerSettingsRows(
                     val settingsFocus = remember { FocusRequester() }
                     val openSettings = tracks.none { it.enabled } || focus.initialKey == more.key
                     if (tracks.isNotEmpty()) {
-                        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                            TvPlayerChoiceList(tracks, focus, afterLast = settingsFocus,
-                                preferList = !openSettings, trackWidth = maxWidth)
-                        }
+                        TvPlayerChoiceList(tracks, focus, Modifier.weight(1f, fill = false),
+                            afterLast = settingsFocus, preferList = !openSettings, quickTrack = true)
                         Spacer(Modifier.height(6.dp))
                     }
                     TvPlayerChoiceRow(more, focus.target(more.key, openSettings, Modifier.focusRequester(settingsFocus)))
@@ -796,11 +806,6 @@ private fun TvSpeedEditor(
     }
 }
 
-@Composable private fun TvSubtitleStatus(detail: String?) {
-    TvPlaybackFeedback("正在加载字幕", Modifier.padding(bottom = 8.dp), Art.drawable.fileway_ic_subtitles,
-        detail?.takeUnless { it == "正在加载字幕" })
-}
-
 @Composable private fun ColumnScope.TvSubtitleFiles(
     model: TvModel, state: TvMediaState, player: PlayerState, focus: TvPlayerPanelFocus,
     onBrowserBack: ((() -> Unit)?) -> Unit, subtitleLoading: Boolean, onSelectSubtitle: () -> Unit,
@@ -955,7 +960,8 @@ private fun TvSpeedEditor(
         onDispose { onBrowserBack(null) }
     }
     TvPlayerNote(location.path)
-    if (subtitleLoading) TvSubtitleStatus(state.subtitleLoadDetail)
+    if (subtitleLoading) TvSubtitleStatus(state.subtitleLoadDetail,
+        model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading }, Modifier.padding(bottom = 8.dp), compact = true)
     if (delayedBusy(busy)) TvPlayerNote("正在读取目录…")
     error?.let {
         if (!state.scopedSubtitlePages) TvPlayerMessage(it, focus) else TvPlayerNote(it, error = true)

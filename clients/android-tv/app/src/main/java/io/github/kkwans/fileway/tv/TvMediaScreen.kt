@@ -28,7 +28,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.*
-import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.app.MediaKind
 import io.github.kkwans.nasfilebrowser.app.mediaKind
 import io.github.kkwans.nasfilebrowser.data.*
@@ -379,8 +378,8 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 if (switching) "正在切换分集" else if (state.busy) "正在准备播放" else if (player.seeking) "正在跳转" else "正在缓冲",
                 Modifier.align(Alignment.Center))
             otherPanelIssue != null -> TvPlaybackFeedback(otherPanelIssue.message, Modifier.align(Alignment.Center))
-            standaloneSubtitleLoading -> TvPlaybackFeedback("正在加载字幕", Modifier.align(Alignment.Center),
-                Art.drawable.fileway_ic_subtitles, state.subtitleLoadDetail?.takeUnless { it == "正在加载字幕" })
+            standaloneSubtitleLoading -> TvSubtitleStatus(state.subtitleLoadDetail,
+                model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading }, Modifier.align(Alignment.Center))
             noticeVisible -> TvPlaybackNotice(transientNotice.orEmpty(), { transientNotice = null },
                 Modifier.align(Alignment.Center))
         }
@@ -447,11 +446,38 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
     val bottomInset = with(LocalDensity.current) {
         when {
             side || audio -> 0
-            hudVisible -> (controlsHeight + (if (visibleSeek != null || draggingTimeline) 48.dp else 6.dp).toPx()).roundToInt()
+            hudVisible -> (controlsHeight + (if (visibleSeek != null || draggingTimeline) 48.dp else 14.dp).toPx()).roundToInt()
             panel != null -> (layout.playerVertical + if (fontScale >= 1.1f) 311.dp else 293.dp).roundToPx()
             else -> 0
         }
     }
+    // The HUD and story share confirmed selections. Position and buffer ticks do not change their labels.
+    val showSelections = hudVisible || side
+    val currentAudio = when {
+        !showSelections -> null
+        state.compatible && state.sourceAudioOff -> "关闭"
+        state.compatible -> remember(state.sourceAudio, state.selectedSourceAudio) {
+            state.sourceAudio.firstOrNull { it.index == state.selectedSourceAudio }
+                ?.let { tvTrackTitle(it.title, it.language) }
+        }
+        player.selectedAudio == -1 && player.audio.isNotEmpty() -> "关闭"
+        else -> remember(player.audio, player.selectedAudio) {
+            player.audio.firstOrNull { it.id == player.selectedAudio }?.let { tvTrackTitle(it.title, it.language) }
+        }
+    }
+    val currentSubtitle = if (showSelections) {
+        remember(state.sourceText, state.selectedSourceSubtitle, player.subtitles, player.selectedSubtitle) {
+            state.sourceText.firstOrNull { it.index == state.selectedSourceSubtitle }
+                ?.let { tvTrackTitle(it.title, it.language) }
+                ?: player.subtitles.firstOrNull { it.id >= 0 && it.id == player.selectedSubtitle }
+                    ?.let { tvTrackTitle(it.title, it.language) }
+        }
+    } else null
+    val quality = if (showSelections && catalog?.accessible == true && !state.busy) {
+        remember(player.width, player.height, player.sourceDynamicRange, catalog.quality) {
+            tvSourceQuality(player.width, player.height, catalog.quality, player.sourceDynamicRange)
+        }
+    } else null
     Box(Modifier.fillMaxSize().background(if (side) TvRibbonColors.background else Color.Black).focusRequester(stage)
         .focusProperties { canFocus = sheet == null && panel == null && recovery == null && !hudVisible }
         // Back has one owner: Activity's dispatcher (also used by the phone remote).
@@ -531,29 +557,14 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         val showHeader = hudVisible || panel != null || side
         val showSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail != null
         if (showHeader && !side) TvPlayerScrim(hudVisible, showSummary)
-        if (showSummary && catalog != null) TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode)
+        if (showSummary) TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode)
         if (hudVisible) {
-            val currentAudio = when {
-                state.compatible && state.sourceAudioOff -> "关闭"
-                state.compatible -> state.sourceAudio.firstOrNull { it.index == state.selectedSourceAudio }
-                    ?.let { tvTrackTitle(it.title, it.language) }
-                player.selectedAudio == -1 && player.audio.isNotEmpty() -> "关闭"
-                else -> player.audio.firstOrNull { it.id == player.selectedAudio }?.let { tvTrackTitle(it.title, it.language) }
-            }
-            val currentSubtitle = state.sourceText.firstOrNull { it.index == state.selectedSourceSubtitle }
-                ?.let { tvTrackTitle(it.title, it.language) }
-                ?: player.subtitles.firstOrNull { it.id >= 0 && it.id == player.selectedSubtitle }
-                    ?.let { tvTrackTitle(it.title, it.language) }
-            val quality = if (catalog?.accessible == true && !state.busy) {
-                remember(player.width, player.height, player.sourceDynamicRange, catalog.quality) {
-                    tvSourceQuality(player.width, player.height, catalog.quality, player.sourceDynamicRange)
-                }
-            } else null
             TvPlaybackControls(
                 focus = hud, playing = !player.ended && (player.playing || model.media.player.playWhenReady),
                 ended = player.ended, enabled = playEnabled, seekable = model.media.canSeek, audio = audio, rate = player.rate,
                 series = series, sequence = sequence, previous = available(-1), next = available(1),
                 catalog = catalog != null, quality = quality, audioLabel = currentAudio, subtitleLabel = currentSubtitle,
+                readingSubtitle = state.subtitleLoading || player.subtitleLoading,
                 position = model.media.sourcePosition(), duration = state.sourceDurationMs,
                 cue = visibleSeek.takeIf { panel == null }, onDragging = { draggingTimeline = it },
                 buffered = player.bufferedPositionMs + state.sourceOffsetMs, cachedRanges = cache.ranges,
@@ -569,7 +580,8 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         }
         TvPlaybackHeader(
             catalog?.title?.takeIf(String::isNotBlank) ?: file.name, catalog != null, hud, visible = showHeader,
-            interactive = hudVisible && panel == null && recovery == null, side = side, canSeek = model.media.canSeek,
+            interactive = hudVisible && panel == null && recovery == null, holdActions = hudVisible && quickPanel,
+            side = side, canSeek = model.media.canSeek,
             showTime = interfaceState.clockAlways || showHeader, showSpeed = !audio && (interfaceState.speedAlways || showHeader),
             bytesPerSecond = cache.bytesPerSecond, directSpeed = model.media.directSpeed.takeUnless { state.fileSource },
             onExit = model.media::close,
@@ -640,7 +652,8 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             // A child menu temporarily removes the dialog. Retain only this visit's position and trigger.
             val article = rememberScrollState()
             var storyOrigin by remember(catalog) { mutableStateOf(TvPlayerPage.INFO) }
-            if (sheet != null) TvPlayerCatalogSheet(model, catalog, article, storyOrigin, ::closeSheet) { target ->
+            if (sheet != null) TvPlayerCatalogSheet(model, catalog, article, storyOrigin,
+                audioLabel = currentAudio, subtitleLabel = currentSubtitle, quality = quality, onBack = ::closeSheet) { target ->
                 storyOrigin = target
                 when (target) {
                     TvPlayerPage.SOURCES -> showSheet(TvCatalogSheet.SOURCES)
@@ -650,18 +663,16 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             }
         }
         panel?.let { page ->
-            val quickLabels = remember(page, state.queue, state.sourceAudio, state.sourceText, state.sidecars,
-                player.audio, player.subtitles, state.compatible) {
-                when (page) {
-                    TvPlayerPage.QUEUE -> state.queue?.items.orEmpty().map { it.name }
-                    TvPlayerPage.SPEED -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map(::tvPlaybackRate)
-                    TvPlayerPage.AUDIO -> listOf("关闭音轨") + if (state.compatible) {
-                        state.sourceAudio.map { tvTrackTitle(it.title, it.language) }
-                    } else player.audio.map { tvTrackTitle(it.title, it.language) }
-                    TvPlayerPage.SUBTITLE -> listOf("关闭字幕") + state.sourceText.map { tvTrackTitle(it.title, it.language) } +
-                        player.subtitles.map { tvTrackTitle(it.title, it.language) } + state.sidecars.map { it.name }
-                    else -> emptyList()
-                }
+            val trackRows = tvPlayerTrackRows(model, page, state, player) { select ->
+                lastTrackOperation = page
+                select()
+                if (quickPanel) backPanel("dialog-choice")
+            }
+            val quickLabels = if (!quickPanel) emptyList() else when (page) {
+                TvPlayerPage.QUEUE -> state.queue?.items.orEmpty().map { TvQuickLine(it.name) }
+                TvPlayerPage.AUDIO, TvPlayerPage.SUBTITLE -> trackRows.map { it.quickLine() }
+                TvPlayerPage.SPEED -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map { TvQuickLine(tvPlaybackRate(it)) }
+                else -> emptyList()
             }
             TvPlayerPanel(
                 page = page, safePercent = interfaceState.safePercent,
@@ -675,7 +686,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 onBack = ::backPanel, onClose = ::closePanel, feedback = sharedFeedback,
             ) { focus ->
                 TvPlayerMenuContent(
-                    model, page, state, player, cache, resize, quickPanel, focus,
+                    model, page, state, player, cache, resize, quickPanel, trackRows, focus,
                     onResize = model.media::setRatio,
                     onNavigate = ::navigatePanel, onBack = { backPanel("dialog-choice") }, onClose = ::closePanel,
                     onExit = { traceBack("settings-exit", "exit-player"); model.media.close() },

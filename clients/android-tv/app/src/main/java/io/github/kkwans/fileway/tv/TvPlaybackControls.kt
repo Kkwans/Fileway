@@ -139,7 +139,7 @@ internal fun TvHudAction(
     enabled: Boolean = true, label: String? = null, selected: Boolean = false,
     primary: Boolean = false, size: Dp = 21.dp, fontSize: Float = 15.5f,
     circle: Boolean = false, glass: Boolean = false, header: Boolean = false,
-    valueDescription: String? = null,
+    valueDescription: String? = null, titleAction: Boolean = false, allowHint: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -185,29 +185,46 @@ internal fun TvHudAction(
         colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent,
             pressedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
     ) {
-        val shell = if (circle) Modifier.size(if (primary) 48.dp else if (glass) 40.dp else 44.dp)
+        val shell = if (titleAction) Modifier.height(44.dp)
+            else if (circle) Modifier.size(if (primary) 48.dp else if (glass) 40.dp else 44.dp)
             else Modifier.fillMaxWidth().height(if (header) 42.dp else 44.dp)
         Row(shell.align(Alignment.Center).graphicsLayer { scaleX = scale; scaleY = scale }
             .background(fill, CircleShape)
             .then(if (primary || glass) Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape) else Modifier)
-            .then(if (header && label != null) Modifier.padding(end = 2.dp) else Modifier),
+            .then(if (titleAction) Modifier.padding(horizontal = 8.dp)
+                else if (header && label != null) Modifier.padding(end = 2.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) Icon(painterResource(icon), null, Modifier.size(size), tint = foreground)
-            if (label != null) {
-                if (icon != null) Spacer(Modifier.width(if (LocalDensity.current.fontScale >= 1.1f) 5.dp else 6.5.dp))
-                Text(label, style = tvTextStyle(fontSize, 20f, FontWeight.Medium), color = foreground,
-                    maxLines = if ('\n' in label) 2 else 1, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+            if (titleAction && label != null && icon != null) {
+                Text(label, Modifier.weight(1f, fill = false), style = tvTextStyle(fontSize, 29f, FontWeight.Medium),
+                    color = if (enabled) foreground else TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(4.dp))
+                Icon(painterResource(icon), null, Modifier.size(size), tint = foreground.copy(alpha = .84f))
+            } else {
+                if (icon != null) Icon(painterResource(icon), null, Modifier.size(size), tint = foreground)
+                if (label != null) {
+                    if (icon != null) Spacer(Modifier.width(if (LocalDensity.current.fontScale >= 1.1f) 5.dp else 6.5.dp))
+                    Text(label, style = tvTextStyle(fontSize, 20f, FontWeight.Medium), color = foreground,
+                        maxLines = if ('\n' in label) 2 else 1, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         val hint = if (valueDescription == null) description else "$description，$valueDescription"
-        val explain = enabled && (hovered || (focused && !circle && (label == null || hint.contains('，'))))
+        val explain = enabled && allowHint && label != hint && (hovered ||
+            focused && (titleAction || ((header || !circle) && (label == null || hint.contains('，')))))
         var showHint by remember { mutableStateOf(false) }
-        LaunchedEffect(explain) {
+        LaunchedEffect(explain, hovered, hint) {
             showHint = false
-            if (explain) { delay(280); showHint = true }
+            if (explain) {
+                delay(280)
+                showHint = true
+                if (!hovered) {
+                    delay(2_000)
+                    showHint = false
+                }
+            }
         }
         if (showHint && explain) {
-            val offset = with(LocalDensity.current) { (if (header) 44.dp else (-43).dp).roundToPx() }
+            val offset = with(LocalDensity.current) { (if (header) 44.dp else (-91).dp).roundToPx() }
             Popup(alignment = Alignment.Center, offset = IntOffset(0, offset)) {
                 Text(hint, style = tvTextStyle(13, 19, FontWeight.Medium), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = TvPlayerDesign.text,
@@ -224,7 +241,7 @@ internal fun TvHudAction(
 internal fun TvPlaybackControls(
     focus: TvHudFocus, playing: Boolean, ended: Boolean, enabled: Boolean, seekable: Boolean,
     audio: Boolean, rate: Float, series: Boolean, sequence: Boolean, previous: Boolean, next: Boolean,
-    catalog: Boolean, quality: String?, audioLabel: String?, subtitleLabel: String?,
+    catalog: Boolean, quality: String?, audioLabel: String?, subtitleLabel: String?, readingSubtitle: Boolean,
     position: Long, duration: Long, buffered: Long, cachedRanges: List<TvCachedRange>,
     onToggle: () -> Unit, onSeek: (Long) -> Unit, onSeekTo: (Long) -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onSources: () -> Unit,
@@ -278,7 +295,8 @@ internal fun TvPlaybackControls(
         TvHudAction(full, icon, { onPanel(page, quick, requester) },
             action(requester, task).weight(1f).then(if (quick) Modifier.onGloballyPositioned {
                 onQuickAnchor(page, it.boundsInWindow())
-            } else Modifier), interactive, short, active || activeQuick == page, size = size, fontSize = font)
+            } else Modifier), interactive, short, active || activeQuick == page, size = size, fontSize = font,
+            allowHint = page != TvPlayerPage.SUBTITLE || !readingSubtitle)
     }
     Column(modifier.fillMaxWidth().padding(bottom = layout.playerVertical)
         .then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
@@ -332,7 +350,7 @@ internal fun TvPlaybackControls(
                 if (rate == 1f) "1.0×" else tvPlaybackRate(rate), quick = true, font = 16.5f)
             wing("音轨", Art.drawable.fileway_ic_audio_track, tracks, TvPlayerPage.AUDIO, quick = true, detail = audioLabel)
             if (!audio) wing("字幕", Art.drawable.fileway_ic_subtitles, subtitles, TvPlayerPage.SUBTITLE,
-                quick = true, detail = subtitleLabel ?: "关闭", active = subtitleLabel != null)
+                quick = true, detail = if (readingSubtitle) "正在加载" else subtitleLabel ?: "关闭", active = subtitleLabel != null)
         })
     }
 }

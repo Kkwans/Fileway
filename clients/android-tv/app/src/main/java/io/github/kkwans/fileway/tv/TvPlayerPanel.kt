@@ -58,6 +58,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,6 +102,23 @@ internal sealed interface TvPlayerRow {
         val icon: Int? = null, val destination: Boolean = false, val selectable: Boolean = true,
         val action: () -> Unit, val fontFamily: FontFamily? = null, val accessibilityDetail: String? = null,
     ) : TvPlayerRow
+}
+
+internal data class TvQuickLine(val title: String, val detail: String? = null) {
+    fun text(detailSize: TextUnit, color: Color = Color.Unspecified) = buildAnnotatedString {
+        append(title)
+        if (!detail.isNullOrBlank()) withStyle(SpanStyle(fontSize = detailSize, color = color)) {
+            append("\u2002\u2002")
+            append(detail)
+        }
+    }
+}
+
+internal fun TvPlayerRow.Choice.quickLine(): TvQuickLine {
+    val suffix = listOfNotNull(supporting, value).filter { it.isNotBlank() && it != title }
+        .joinToString(" · ").ifBlank { null }
+    fun singleLine(text: String) = text.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
+    return TvQuickLine(singleLine(title), suffix?.let(::singleLine))
 }
 
 internal class TvPlayerPanelFocus(initialKey: String?, val onFocused: (String) -> Unit,
@@ -225,7 +246,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
 /** The dialog keeps the same native focus window while its bottom panel changes pages. */
 @Composable internal fun TvPlayerPanel(
     page: TvPlayerPage, safePercent: Int, child: Boolean, depth: Int, audio: Boolean,
-    quick: Boolean, hudHeight: androidx.compose.ui.unit.Dp, quickAnchor: Rect?, quickLabels: List<String>,
+    quick: Boolean, hudHeight: androidx.compose.ui.unit.Dp, quickAnchor: Rect?, quickLabels: List<TvQuickLine>,
     onQuickBounds: (SubtitleObstruction) -> Unit,
     parentPage: TvPlayerPage,
     initialKey: String?, stayOnTab: Boolean, onFocused: (String) -> Unit, onTab: (TvPlayerPage, Boolean) -> Unit,
@@ -274,22 +295,32 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                     val density = LocalDensity.current
                     val measure = rememberTextMeasurer()
                     val tracks = page == TvPlayerPage.AUDIO || page == TvPlayerPage.SUBTITLE
-                    val minWidth = minOf(availableWidth, if (tracks) 314.dp else 247.dp)
-                    val maxPopupWidth = minOf(availableWidth,
-                        (availableWidth * if (tracks) .52f else .40f).coerceAtLeast(minWidth))
+                    val maxPopupWidth = minOf(availableWidth, if (tracks) maxWidth * .5f
+                        else (availableWidth * .40f).coerceAtLeast(247.dp))
+                    val minWidth = minOf(maxPopupWidth, if (tracks) 188.dp else 247.dp)
                     val width = remember(quickLabels, page, minWidth, maxPopupWidth, density, measure) {
-                        val style = tvTextStyle(17, 23, FontWeight.Medium)
-                        val inset = if (tracks) 96.dp else 72.dp
+                        val style = tvTextStyle(if (tracks) 16 else 17, 23, FontWeight.Medium)
+                        val detailSize = tvTextStyle(14, 20).fontSize
+                        // Both menu gutters, row padding, check slot and the gap before it.
+                        val inset = if (tracks) 8.dp * 2 + 12.dp * 2 + 24.dp + 12.dp + 2.dp else 72.dp
                         val maxTextPx = with(density) { (maxPopupWidth - inset).coerceAtLeast(0.dp).toPx() }
                         var longest = 0f
-                        for (label in quickLabels.asSequence() + sequenceOf(page.title)) {
-                            longest = maxOf(longest, measure.measure(AnnotatedString(label.take(256)), style, maxLines = 1).size.width.toFloat())
+                        val footer = TvQuickLine(if (tracks) page.title + "设置" else page.title)
+                        for (label in sequenceOf(footer) + quickLabels.asSequence()) {
+                            if (label.title.length + label.detail.orEmpty().length > 256) {
+                                longest = maxTextPx
+                                break
+                            }
+                            longest = maxOf(longest, measure.measure(label.text(detailSize), style,
+                                softWrap = false, maxLines = 1).size.width.toFloat())
                             if (longest >= maxTextPx) break
                         }
                         (with(density) { longest.toDp() } + inset).coerceIn(minWidth, maxPopupWidth)
                     }
                     val anchorX = quickAnchor?.let { with(density) { it.center.x.toDp() } }
-                    val left = (anchorX?.minus(width / 2) ?: if (page == TvPlayerPage.QUEUE) horizontal else maxWidth - horizontal - width)
+                    // Audio and subtitles share the same trailing edge as the total time and clock.
+                    val left = (if (tracks) maxWidth - horizontal - width else anchorX?.minus(width / 2)
+                        ?: if (page == TvPlayerPage.QUEUE) horizontal else maxWidth - horizontal - width)
                         .coerceIn(horizontal, (maxWidth - horizontal - width).coerceAtLeast(horizontal))
                     // Clear the entire timeline, including the elapsed and total time slots.
                     val popupBottom = (hudHeight.takeIf { it > 0.dp } ?: (bottom + 102.dp))
@@ -304,6 +335,11 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                         (footer + 56.dp * lines - 8.dp).coerceAtMost(availableBody)
                     } else (maxHeight * .46f).coerceIn(124.dp, 274.dp).coerceAtMost(availableBody)
                     val dismiss by rememberUpdatedState { onBack("quick-outside") }
+                    val translucent = LocalTvDisplay.current.transparency
+                    val quickSurface = remember(translucent) {
+                        if (translucent) Brush.verticalGradient(listOf(Color(0xE118262A), Color(0xD90A1519)))
+                        else Brush.verticalGradient(listOf(Color(0xFF18262A), Color(0xFF0A1519)))
+                    }
                     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
                     saveable.SaveableStateProvider("quick/${page.name}") {
                         val focus = remember(page) {
@@ -317,8 +353,8 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                     onQuickBounds(SubtitleObstruction(bounds.left.toInt() - padding,
                                         bounds.top.toInt() - padding, bounds.right.toInt() + padding,
                                         bounds.bottom.toInt() + padding))
-                                }.clip(PanelShape).background(PanelSurface)
-                                .border(1.dp, Color.White.copy(alpha = .15f), PanelShape)
+                                }.clip(PanelShape).background(quickSurface)
+                                .border(.75.dp, Color.White.copy(alpha = .14f), PanelShape)
                                 .panelUserInput(focus)
                                 .semantics { contentDescription = "${page.title}快捷菜单" }
                                 .pointerInput(Unit) { detectTapGestures { } },
@@ -558,7 +594,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
     afterLast: FocusRequester? = null,
     alignSelectedRow: Boolean = false,
     preferList: Boolean = true,
-    trackWidth: Dp? = null,
+    quickTrack: Boolean = false,
 ) {
     val choices = remember(rows) { rows.filterIsInstance<TvPlayerRow.Choice>() }
     val first = choices.firstOrNull { it.enabled }?.key
@@ -590,12 +626,12 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                             left = if (focus.hasSection) focus.section else FocusRequester.Cancel
                             right = FocusRequester.Cancel
                         }),
-                    trackWidth = trackWidth,
+                    quickTrack = quickTrack,
                 )
             }
         }
     }
-    val visibility = if (alignSelectedRow || trackWidth != null) FullRowVisibility else LocalBringIntoViewSpec.current
+    val visibility = if (alignSelectedRow || quickTrack) FullRowVisibility else LocalBringIntoViewSpec.current
     val fling = if (alignSelectedRow) rememberSnapFlingBehavior(scroll, SnapPosition.Start) else ScrollableDefaults.flingBehavior()
     CompositionLocalProvider(LocalBringIntoViewSpec provides visibility) {
         LazyColumn(modifier.fillMaxWidth(), state = scroll, contentPadding = PaddingValues(0.dp),
@@ -615,6 +651,7 @@ internal object FullRowVisibility : BringIntoViewSpec {
 
 @Composable internal fun TvPlayerChoiceRow(
     row: TvPlayerRow.Choice, modifier: Modifier = Modifier, trackWidth: Dp? = null, settingsRow: Boolean = false,
+    quickTrack: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -634,7 +671,12 @@ internal object FullRowVisibility : BringIntoViewSpec {
         shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
         border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
-            containerColor = when { row.selected -> TvPlayerDesign.selected; hovered -> TvPlayerDesign.raised; else -> Color.White.copy(alpha = .075f) },
+            containerColor = when {
+                row.selected -> TvPlayerDesign.selected
+                hovered -> TvPlayerDesign.raised
+                quickTrack -> Color.Transparent
+                else -> Color.White.copy(alpha = .075f)
+            },
             contentColor = TvPlayerDesign.text, focusedContentColor = PanelInk,
             focusedContainerColor = PanelFocus, pressedContentColor = PanelInk,
             pressedContainerColor = TvPlayerDesign.accent,
@@ -643,7 +685,13 @@ internal object FullRowVisibility : BringIntoViewSpec {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (row.icon != null) Icon(painterResource(row.icon), null, Modifier.size(24.dp))
-            if (trackWidth != null) {
+            if (quickTrack) {
+                val line = remember(row.title, row.supporting, row.value) { row.quickLine() }
+                val text = remember(line, detailStyle.fontSize, detailColor) { line.text(detailStyle.fontSize, detailColor) }
+                val marquee = (focused || hovered) && !LocalTvMotion.current.reduced
+                Text(text, Modifier.weight(1f).then(if (marquee) Modifier.basicMarquee() else Modifier),
+                    style = titleStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            } else if (trackWidth != null) {
                 val measure = rememberTextMeasurer()
                 val contentWidth = with(LocalDensity.current) { (trackWidth - 60.dp).toPx() }
                 val detail = row.value

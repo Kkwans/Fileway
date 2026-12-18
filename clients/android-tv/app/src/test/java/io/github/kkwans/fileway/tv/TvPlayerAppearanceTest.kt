@@ -1,11 +1,29 @@
 package io.github.kkwans.fileway.tv
 
 import io.github.kkwans.nasfilebrowser.data.MediaCredit
+import io.github.kkwans.nasfilebrowser.player.SubtitleReadProgress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TvPlayerAppearanceTest {
+    @Test fun subtitleReadProgressOnlyDescribesAFileOfKnownLength() {
+        assertEquals(0, SubtitleReadProgress(0, 100).readPercent())
+        assertEquals(65, SubtitleReadProgress(131, 200).readPercent())
+        assertNull(SubtitleReadProgress(500).readPercent())
+        assertNull(SubtitleReadProgress(0, 0).readPercent())
+        assertNull(SubtitleReadProgress(100, 100, "正在建立 SUP 字幕索引").readPercent())
+    }
+
+    @Test fun quickMenuMeasuresTheRenderedTrackAndKeepsItsFileAndOriginOnOneLine() {
+        val row = TvPlayerRow.Choice("sup", "中英双语", supporting = "Film.2025.\r\nzh-en.sup",
+            value = "同目录 · PGS", action = {})
+        assertEquals(TvQuickLine("中英双语", "Film.2025. zh-en.sup · 同目录 · PGS"), row.quickLine())
+        assertEquals(TvQuickLine("关闭字幕"), TvPlayerRow.Choice("off", "关闭字幕", action = {}).quickLine())
+        val longName = "导演剪辑版".repeat(60)
+        assertEquals(longName, row.copy(title = longName).quickLine().title)
+    }
+
     @Test fun selectedTrackTakesPrecedenceOverCachedCatalogDimensions() {
         assertEquals("1080P", tvSourceQuality(1920, 1080, "4K", "SDR"))
         assertEquals("4K HDR", tvSourceQuality(3840, 1608, "1080P", "HDR（PQ）"))
