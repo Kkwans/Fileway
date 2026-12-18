@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,7 +42,7 @@ private data class TvPairingImage(val invitationId: String? = null, val bitmap: 
             TvRemoteDialogKeys { if(!request.busy)reject() }
             val deny=remember(request.id){FocusRequester()}
             LaunchedEffect(request.id,request.allowed){withFrameNanos{};deny.requestFocus()}
-            Column(Modifier.widthIn(max=480.dp).background(MaterialTheme.colorScheme.surface,TvShape).padding(28.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.widthIn(max=480.dp).background(MaterialTheme.colorScheme.surface,TvShape).verticalScroll(rememberScrollState()).padding(28.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                 Text(if(request.allowed)"已允许连接"else"允许手机连接？",style=MaterialTheme.typography.titleLarge)
                 Text(request.controller.name,style=MaterialTheme.typography.titleMedium)
                 if (request.code.isNotEmpty()) Text(request.code.chunked(3).joinToString(" "), style = MaterialTheme.typography.displayMedium)
@@ -76,24 +77,30 @@ private data class TvPairingImage(val invitationId: String? = null, val bitmap: 
         TvRemoteDialogKeys(model.remote::dismissPairing)
         val close=remember { FocusRequester() }
         LaunchedEffect(Unit) { withFrameNanos {};close.requestFocus() }
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center) {
-            Row(Modifier.padding(32.dp).widthIn(max=800.dp),horizontalArrangement=Arrangement.spacedBy(28.dp),verticalAlignment=Alignment.CenterVertically) {
-                val bitmap = image.bitmap.takeIf { !host.pairingBusy && invitation != null && image.invitationId == invitation.id }
-                Box(Modifier.size(264.dp).background(if(bitmap!=null)Color.White else MaterialTheme.colorScheme.surface,TvShape),contentAlignment=Alignment.Center) {
-                    if(bitmap!=null)Image(bitmap.asImageBitmap(),"手机配对二维码",Modifier.fillMaxSize())
-                    else if(host.pairingBusy)Text("正在准备连接…",style=MaterialTheme.typography.bodyLarge)
-                    else Icon(painterResource(Art.drawable.fileway_ic_phone),null,Modifier.size(56.dp),tint=LocalTvSurfaces.current.secondaryText)
-                }
-                Column(Modifier.widthIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(16.dp)) {
-                    Text("连接手机",style=MaterialTheme.typography.titleLarge)
-                    Text("在手机栖卷中打开「连接 TV」，扫描二维码。",style=MaterialTheme.typography.bodyLarge)
+        val layout = LocalTvLayout.current
+        Box(Modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current)
+            .padding(layout.horizontal, layout.vertical), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.TopStart).height(43.dp), contentAlignment = Alignment.CenterStart) { TvUtilityBrand() }
+            TvToolbarAction("返回", Art.drawable.fileway_ic_arrow_back, model.remote::dismissPairing,
+                Modifier.align(Alignment.TopEnd))
+            Row(Modifier.padding(top = 48.dp).widthIn(max=800.dp).fillMaxWidth(),
+                horizontalArrangement=Arrangement.spacedBy(44.dp),verticalAlignment=Alignment.CenterVertically) {
+                val bitmap = image.bitmap.takeIf { !host.pairingBusy && host.pairingError == null && invitation != null && image.invitationId == invitation.id }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                    Text("手机遥控",style=MaterialTheme.typography.displaySmall.copy(fontSize = 37.sp, lineHeight = 48.sp))
+                    Text(if (bitmap != null) "在手机栖卷中打开「连接 TV」，扫描二维码。" else "配对后，用手机为电视输入文字或控制播放。",style=MaterialTheme.typography.bodyLarge)
                     host.device?.name?.takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.bodyMedium,color=LocalTvSurfaces.current.secondaryText) }
                     (host.pairingError?:image.error.takeIf { invitation != null && image.invitationId == invitation.id }?:host.error?.takeIf { host.phase==TvHostPhase.FAILED })?.let { Text(it,style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.error) }
                     if(host.invitation!=null && host.pairingError==null)host.error?.let { Text(it,style=MaterialTheme.typography.bodySmall,color=LocalTvSurfaces.current.secondaryText) }
-                    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                         TvButton(if(host.pairingBusy)"正在准备…" else if(invitation!=null)"刷新二维码" else "重试",model.remote::requestPairing,enabled=!host.pairingBusy)
                         TvButton("关闭",model.remote::dismissPairing,Modifier.focusRequester(close))
                     }
+                }
+                Box(Modifier.weight(.85f).aspectRatio(1f).sizeIn(maxWidth = 320.dp, maxHeight = 320.dp).background(if(bitmap!=null)Color.White else MaterialTheme.colorScheme.surface,TvShape),contentAlignment=Alignment.Center) {
+                    if(bitmap!=null)Image(bitmap.asImageBitmap(),"手机配对二维码",Modifier.fillMaxSize())
+                    else if(host.pairingBusy)Text("正在准备连接…",style=MaterialTheme.typography.bodyLarge)
+                    else Icon(painterResource(Art.drawable.fileway_ic_phone),null,Modifier.size(56.dp),tint=LocalTvSurfaces.current.secondaryText)
                 }
             }
         }

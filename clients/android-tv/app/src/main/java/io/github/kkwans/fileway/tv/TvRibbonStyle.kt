@@ -161,13 +161,6 @@ internal fun TvRibbonAction(
                 }
             }
             .background(fill, CircleShape)
-            .drawBehind {
-                if (selected && enabled) {
-                    val width = 12.dp.toPx()
-                    drawRoundRect(foreground, Offset((size.width - width) / 2, size.height - 5.dp.toPx()),
-                        Size(width, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
-                }
-            }
             .border(if (focused) 2.dp else .75.dp, edge, CircleShape)
             .then(if (iconLabel == null) Modifier.padding(horizontal = if (quiet) 12.dp else 17.dp, vertical = 6.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,

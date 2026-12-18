@@ -78,8 +78,9 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
         }
     }
 
+    val layout = LocalTvLayout.current
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 28.dp),
+        Modifier.fillMaxSize().padding(layout.horizontal, layout.vertical),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -130,7 +131,7 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
                     else -> "下载此版本"
                 }
                 Column(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, TvShape).padding(20.dp),
+                    Modifier.fillMaxWidth().preferencePanel().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -271,7 +272,7 @@ private fun TvUpdateStatus(state: TvUpdateState) {
         Text("当前版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
     }
     if (title != null || message != null) {
-        Column(Modifier.fillMaxWidth().background(LocalTvSurfaces.current.chrome, TvShape).padding(16.dp),
+        Column(Modifier.fillMaxWidth().preferencePanel().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             title?.let {
                 Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge)

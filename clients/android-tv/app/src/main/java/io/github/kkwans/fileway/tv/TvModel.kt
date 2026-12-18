@@ -19,6 +19,16 @@ import io.github.kkwans.fileway.remote.*
 
 enum class TvRoute(val title: String) { HOME("首页"), FILES("文件"), VIDEO("视频"), MUSIC("音乐"), IMAGES("图片"), FAVORITES("收藏"), RECENT("最近播放"), RECENT_ACCESS("最近访问"), DOWNLOADS("下载"), SETTINGS("设置") }
 
+internal fun tvSearchParent(file: ResourceRef): Pair<String, String>? {
+    if (file.directory || file.downloadId.isNotEmpty()) return null
+    fun parent(value: String): String? {
+        if (!value.startsWith('/') || value.endsWith('/') || value.startsWith("//")) return null
+        return value.substringBeforeLast('/').ifEmpty { "/" }
+    }
+    if (file.wirePath.any { it == '?' || it == '#' }) return null
+    return (parent(file.path) ?: return null) to (parent(file.wirePath) ?: return null)
+}
+
 internal fun tvRecentAccessResources(entries: List<RecentAccessEntry>): List<ResourceRef> = entries.asSequence()
     .filter { it.openable && (it.isDir || mediaKind(it.name, false, "") != MediaKind.VIDEO) }
     .map { it.resource() }
@@ -35,6 +45,7 @@ data class TvState(
     val seekStepSeconds:Int=10, val controlsTimeoutSeconds:Int=5, val detailsHoldMillis:Int=1000,
     val display: TvDisplayPreferences = TvDisplayPreferences(),
     val openingRoute: TvRoute? = null,
+    val directoryOrder: TvDirectoryOrder = TvDirectoryOrder.DEFAULT,
 )
 
 class TvModel(application: Application) : AndroidViewModel(application) {
@@ -79,7 +90,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     private var openRequest = 0L
     private var visibleSource: List<ResourceRef>? = null
     private var visibleRoute: TvRoute? = null
-    private var visibleAscending = true
+    private var visibleOrder = TvDirectoryOrder.DEFAULT
     private var visibleCache = emptyList<ResourceRef>()
     private var navigationJob: Job? = null
     private var navigationRevision = 0L
@@ -114,6 +125,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         val path: String, val wire: String, val route: TvRoute, val transition: DirectoryTransition,
         val previous: Pair<String, String>? = null, val origin: DirectoryOrigin? = null,
         val parents: List<Pair<String, String>> = emptyList(),
+        val revealWire: String? = null,
         val mediaOrigin: TvDestination? = null,
     )
     private var loadingDirectory: DirectoryRequest? = null
@@ -467,6 +479,12 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             // The directory is already visible. Ancillary history failures cannot
             // turn that successful read into a failed navigation or a retry.
             if (request.transition == DirectoryTransition.FROM_SOURCE) shell.showFiles(request.route)
+            request.revealWire?.let { target ->
+                val sorted = visibleFiles()
+                val index = sorted.indexOfFirst { it.wirePath == target }
+                if (index >= 0) rememberAnchor(sorted[index].mediaKey, index, 0)
+                else mutable.update { it.copy(notice = "文件已移动或当前目录中不可见") }
+            }
             if (request.path != "/") recentAccess.record(ResourceRef(request.path, request.wire, name, true, "", 0))
             try { store.saveDirectory(bound.account, request.path, request.wire) }
             catch (error: Exception) {
@@ -648,13 +666,32 @@ class TvModel(application: Application) : AndroidViewModel(application) {
 
     fun visibleFiles(): List<ResourceRef> {
         val value = state.value
-        if (visibleSource === value.files && visibleRoute == value.route && visibleAscending == value.sortAscending) return visibleCache
+        val order = if (value.route in setOf(TvRoute.IMAGES, TvRoute.MUSIC) && !value.search) {
+            if (value.sortAscending) TvDirectoryOrder.DEFAULT else TvDirectoryOrder.DESC
+        } else value.directoryOrder
+        if (visibleSource === value.files && visibleRoute == value.route && visibleOrder == order) return visibleCache
         val kind = when (value.route) { TvRoute.VIDEO -> MediaKind.VIDEO; TvRoute.MUSIC -> MediaKind.AUDIO; TvRoute.IMAGES -> MediaKind.IMAGE; else -> null }
         val filtered = value.files.filter { it.directory || kind == null || it.mediaKind() == kind }
-        visibleCache = filtered.sortedWith(if (value.sortAscending) compareBy<ResourceRef> { !it.directory }.thenBy { it.name.lowercase(java.util.Locale.ROOT) }
-            else compareBy<ResourceRef> { !it.directory }.thenByDescending { it.name.lowercase(java.util.Locale.ROOT) })
-        visibleSource = value.files; visibleRoute = value.route; visibleAscending = value.sortAscending
+        visibleCache = orderedTvDirectory(filtered, order)
+        visibleSource = value.files; visibleRoute = value.route; visibleOrder = order
         return visibleCache
+    }
+
+    /** Resolve only the currently authorized search result, without re-encoding its opaque parent. */
+    internal fun locateSearchResult(file: ResourceRef) {
+        val page = state.value
+        val owner = context ?: return
+        if (!page.search || file.directory || file.downloadId.isNotEmpty()) return
+        val target = page.files.firstOrNull { it == file } ?: return
+        val (parent, wire) = tvSearchParent(target) ?: return
+        val reload = mustReloadSearch(page)
+        val index = visibleFiles().indexOfFirst { it.mediaKey == target.mediaKey }.coerceAtLeast(0)
+        val original = DirectoryOrigin(owner, page.copy(files = if (reload) emptyList() else page.files),
+            stack.toList(), directoryOrigin, anchorKey(), anchor().copy(key = target.mediaKey, index = index),
+            reload, failedSearchRestore)
+        ++openRequest
+        loadDirectory(DirectoryRequest(parent, wire, TvRoute.FILES, DirectoryTransition.FROM_SOURCE,
+            origin = original, revealWire = target.wirePath))
     }
 
     fun open(file: ResourceRef, candidates: List<ResourceRef> = visibleFiles()) {
@@ -739,7 +776,12 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     fun setSeekStep(value:Int) {val valid=value.coerceIn(3,30);preferences.edit().putInt("seek_step_seconds",valid).apply();mutable.update{it.copy(seekStepSeconds=valid)} }
     fun setControlsTimeout(value:Int) {val valid=value.coerceIn(2,30);preferences.edit().putInt("controls_timeout_seconds",valid).apply();mutable.update{it.copy(controlsTimeoutSeconds=valid)} }
     fun setDetailsHold(value:Int) {val valid=value.coerceIn(500,2000);preferences.edit().putInt("details_hold_millis",valid).apply();mutable.update{it.copy(detailsHoldMillis=valid)} }
-    fun toggleOrder() { mutable.update { it.copy(sortAscending = !it.sortAscending) } }
+    fun toggleOrder() {
+        setDirectoryOrder(if (state.value.sortAscending) TvDirectoryOrder.DESC else TvDirectoryOrder.ASC)
+    }
+    internal fun setDirectoryOrder(order: TvDirectoryOrder) {
+        mutable.update { it.copy(directoryOrder = order, sortAscending = order != TvDirectoryOrder.DESC) }
+    }
     fun dismissNotice(expected: String) {
         mutable.update { if (it.notice == expected) it.copy(notice = null) else it }
     }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
@@ -14,7 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -76,7 +78,8 @@ private val tileGap = 12.dp
 private val tileFocusInset = 5.dp
 
 @Composable
-fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, onCatalog: (() -> Unit)? = null) {
+fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, onCatalog: (() -> Unit)? = null,
+    onMediaPersonal: (() -> Unit)? = null) {
     val state by model.state.collectAsStateWithLifecycle()
     val favorites by model.favorites.state.collectAsStateWithLifecycle()
     val recent by model.recentAccess.state.collectAsStateWithLifecycle()
@@ -90,12 +93,16 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val searchFocus = remember { FocusRequester() }
     val locationFocus = remember { FocusRequester() }
     val optionsFocus = remember { FocusRequester() }
-    val detailsFocus = remember { FocusRequester() }
+    val previewDetails = remember { FocusRequester() }
+    var restoringPreview by remember(model.anchorKey()) { mutableStateOf(false) }
+    val sortFocus = remember { FocusRequester() }
+    var sortOpen by remember { mutableStateOf(false) }
+    val order = state.directoryOrder
     var searchOpen by remember { mutableStateOf(false) }
     var details by remember(model.anchorKey(), state.search) { mutableStateOf<ResourceRef?>(null) }
     var detailCandidates by remember(model.anchorKey(), state.search) { mutableStateOf<List<ResourceRef>>(emptyList()) }
-    var focusedBrowseFile by remember(model.anchorKey(), state.search) { mutableStateOf<ResourceRef?>(null) }
-    var detailsFromToolbar by remember { mutableStateOf(false) }
+    val personal = !state.search && state.route in setOf(TvRoute.IMAGES, TvRoute.MUSIC, TvRoute.FAVORITES, TvRoute.RECENT, TvRoute.RECENT_ACCESS)
+    val fullPage = personal || (!state.search && state.route in setOf(TvRoute.SETTINGS, TvRoute.DOWNLOADS))
     var locationOpen by remember { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
     var restoreRequest by remember { mutableIntStateOf(0) }
@@ -104,10 +111,10 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     var homeEngaged by remember(model.anchorKey(), state.search) { mutableStateOf(false) }
     val canBrowse = state.route in browseRoutes
     val globalSearch = !canBrowse
-    val panelOpen = searchOpen || locationOpen || optionsOpen || details != null
-    val canRestore by rememberUpdatedState(active && !panelOpen)
+    val panelOpen = sortOpen || searchOpen || locationOpen || optionsOpen || details != null
+    val canRestore by rememberUpdatedState(active && interactive && !panelOpen)
     val hasParent = !state.search && canBrowse && state.path != "/"
-    val ready = !state.busy || state.search
+    val ready = !state.busy || state.search || state.files.isNotEmpty()
     val files = when {
         state.search || canBrowse -> model.visibleFiles()
         state.route == TvRoute.FAVORITES -> remember(favorites.items) {
@@ -125,7 +132,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     fun returnFocus(target: FocusRequester = bodyFocus) {
         scope.launch {
             withFrameNanos {}
-            if (canRestore && !target.requestFocus()) ribbon.requestTop()
+            if (canRestore && !runCatching { target.requestFocus() }.getOrDefault(false)) ribbon.requestTop()
         }
     }
 
@@ -150,8 +157,13 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val closeLocation: () -> Unit = { locationOpen = false; returnFocus(locationFocus) }
     val closeDetails: () -> Unit = {
         details = null
-        if (detailsFromToolbar) returnFocus(detailsFocus) else restoreRequest++
-        detailsFromToolbar = false
+        if (restoringPreview) {
+            restoringPreview = false
+            scope.launch {
+                withFrameNanos { }
+                if (canRestore && !runCatching { previewDetails.requestFocus() }.getOrDefault(false)) restoreRequest++
+            }
+        } else restoreRequest++
     }
     val closeOptions: () -> Unit = { optionsOpen = false; returnFocus(optionsFocus) }
 
@@ -161,11 +173,12 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
             details = null
             locationOpen = false
             optionsOpen = false
+            sortOpen = false
         } else if (active && !panelOpen && state.openingRoute == null) {
-            if (inSettings || state.route == TvRoute.DOWNLOADS) {
+            if (!inSettings && state.route == TvRoute.DOWNLOADS) {
                 withFrameNanos {}
                 if (canRestore && !bodyFocus.requestFocus()) ribbon.requestTop()
-            } else {
+            } else if (!inSettings) {
                 restoreRequest++
             }
         }
@@ -178,6 +191,8 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     state.openingRoute?.let { target ->
         TvLoadingSkeleton(when (target) {
             TvRoute.IMAGES -> TvSkeleton.PHOTOS
+            TvRoute.FAVORITES -> TvSkeleton.FAVORITES
+            TvRoute.RECENT, TvRoute.RECENT_ACCESS -> TvSkeleton.HISTORY
             else -> TvSkeleton.FILES
         })
         return
@@ -204,29 +219,28 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
             val compact = maxHeight - vertical * 2 < 430.dp
             val colors = MaterialTheme.colorScheme
             CompositionLocalProvider(LocalTvCompact provides compact) {
-                Column(Modifier.fillMaxSize()
-                    .padding(start = horizontal, end = horizontal, top = layout.contentTop, bottom = vertical)) {
-                    val pageTools: @Composable RowScope.() -> Unit = {
-                        val selected = focusedBrowseFile?.let { focused -> files.firstOrNull { it.mediaKey == focused.mediaKey } }
-                        if (selected != null) TvButton("详情", {
-                            detailsFromToolbar = true; details = selected; detailCandidates = files
-                        }, modifier = Modifier.focusRequester(detailsFocus).focusProperties { down = bodyFocus },
-                            icon = Art.drawable.fileway_ic_info)
-                        TvToolbarAction("在文件中搜索", Art.drawable.fileway_ic_search, { searchOpen = true },
-                            Modifier.focusRequester(searchFocus))
-                        TvToolbarAction("浏览选项", Art.drawable.fileway_ic_more_actions, { optionsOpen = true },
-                            Modifier.focusRequester(optionsFocus))
-                    }
-                    if (!atHome && !inSettings) {
-                        TvBrowseHeader(
-                            state, files.size, hasParent, locationFocus, destinationFocus,
-                            onBack = { backFromPage() },
-                            onLocation = { locationOpen = true },
-                            pageTools = pageTools,
-                        )
+                Column(Modifier.fillMaxSize().then(if (fullPage) Modifier else Modifier
+                    .padding(start = horizontal, end = horizontal, top = layout.contentTop, bottom = vertical))) {
+                    if (!atHome && !fullPage) {
+                        TvDirectoryHeader(state, hasParent, locationFocus, destinationFocus,
+                            onBack = { backFromPage() }, onLocation = { locationOpen = true },
+                            onDown = { restoreRequest++ }) {
+                            TvToolbarAction("在文件中搜索", Art.drawable.fileway_ic_search, { searchOpen = true },
+                                Modifier.size(41.dp).focusRequester(searchFocus))
+                            TvRibbonAction({ sortOpen = true }, Modifier.height(41.dp).focusRequester(sortFocus)) {
+                                Icon(painterResource(Art.drawable.fileway_ic_sort), null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(order.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            }
+                            TvToolbarAction(if (state.grid) "切换列表" else "切换网格",
+                                if (state.grid) Art.drawable.fileway_ic_layout_list else Art.drawable.fileway_ic_layout_cover,
+                                model::toggleLayout, Modifier.size(41.dp))
+                            TvToolbarAction("浏览选项", Art.drawable.fileway_ic_more_vert, { optionsOpen = true },
+                                Modifier.size(41.dp).focusRequester(optionsFocus))
+                        }
                     }
                     val health = state.health
-                    if (health != null) {
+                    if (health != null && !fullPage) {
                         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,7 +254,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                     }
                     val failure = state.error ?: favorites.error.takeIf { !state.search && state.route == TvRoute.FAVORITES }
                         ?: recent.error.takeIf { !state.search && state.route in setOf(TvRoute.HOME, TvRoute.RECENT_ACCESS) }
-                    if (failure != null && (files.isNotEmpty() || state.route == TvRoute.HOME || state.route == TvRoute.SETTINGS)) {
+                    if (!fullPage && failure != null && (files.isNotEmpty() || state.route == TvRoute.HOME || state.route == TvRoute.SETTINGS)) {
                         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -256,12 +270,15 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                         when {
                             atHome -> TvHome(
                                 model, state, recent.items, homeEntryFocus, restoreRequest,
-                                onDetails = { file, candidates -> detailsFromToolbar = false; details = file; detailCandidates = candidates },
+                                onDetails = { file, candidates -> details = file; detailCandidates = candidates },
                                 selectRoute = selectRoute, userEngaged = homeEngaged,
                             )
                             inSettings -> TvSettingsScreen(model, onBack = { if (!backFromPage()) onExit() })
                             state.route == TvRoute.DOWNLOADS && !state.search -> TvDownloadsScreen(model)
-                            else -> key(model.anchorKey(), state.search, state.grid, state.gridColumns, state.sortAscending) {
+                            personal -> TvPersonalScreen(model, state, files, loading, failure, restoreRequest,
+                                { if (failure != null) retry() else refresh() },
+                                { file, candidates -> details = file; detailCandidates = candidates }, onMediaPersonal)
+                            else -> key(model.anchorKey(), state.search, state.grid, state.gridColumns, order) {
                                 TvFiles(model, state, files,
                                     busy = loading,
                                     enabled = ready,
@@ -272,8 +289,10 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                                     onSearch = { searchOpen = true },
                                     onBack = { backFromPage() },
                                     onFiles = { selectRoute(TvRoute.FILES) },
-                                    onDetails = { file, candidates -> detailsFromToolbar = false; details = file; detailCandidates = candidates },
-                                    onFocusedFile = { focusedBrowseFile = it })
+                                    onDetails = { file, candidates -> details = file; detailCandidates = candidates },
+                                    previewDetails = previewDetails,
+                                    rememberPreview = { restoringPreview = true },
+                                    locationFocus = locationFocus)
                             }
                         }
                     }
@@ -283,8 +302,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                         .padding(end = horizontal + 8.dp, start = horizontal + 8.dp, bottom = vertical + 8.dp)) { focused ->
                         model.dismissNotice(notice)
                         if (focused) {
-                            if (state.route == TvRoute.SETTINGS && !state.search) returnFocus()
-                            else restoreRequest++
+                            if (!inSettings) restoreRequest++
                         }
                     }
                 }
@@ -306,6 +324,17 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
             if (state.search) state.searchBasePath else state.path,
             closeLocation,
         )
+        if (active && sortOpen) TvPanel("排序方式", { sortOpen = false; returnFocus(sortFocus) }) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(TvDirectoryOrder.entries) { value ->
+                    TvOptionRow(value.label, {
+                        sortOpen = false
+                        model.setDirectoryOrder(value)
+                        restoreRequest++
+                    }, selected = value == order)
+                }
+            }
+        }
         if (active && optionsOpen) TvPanel("浏览选项", closeOptions) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!state.search) {
@@ -316,25 +345,6 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                     }
                     if (onCatalog != null) item(key = "media", contentType = "destination") {
                         TvOptionRow("影视", { optionsOpen = false; onCatalog() }, showSelection = false)
-                    }
-                }
-                if (canBrowse || state.search) {
-                    item {
-                        TvOptionRow(
-                            if (state.grid) "切换列表" else "切换网格",
-                            { optionsOpen = false; model.toggleLayout() },
-                            icon = if (state.grid) Art.drawable.fileway_ic_layout_list else Art.drawable.fileway_ic_layout_cover,
-                            value = if (state.grid) "${state.gridColumns} 列网格" else "列表",
-                            showSelection = false,
-                        )
-                    }
-                    item {
-                        TvOptionRow(
-                            if (state.sortAscending) "名称正序" else "名称倒序",
-                            { optionsOpen = false; model.toggleOrder() },
-                            icon = Art.drawable.fileway_ic_sort,
-                            showSelection = false,
-                        )
                     }
                 }
                 item {
@@ -362,9 +372,16 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                             }
                         }
                         item {
-                            TvOptionRow("打开", { details = null; model.open(file, detailCandidates.ifEmpty { listOf(file) }) },
+                            TvOptionRow("打开", { details = null; restoringPreview = false; model.open(file, detailCandidates.ifEmpty { listOf(file) }) },
                                 icon = if (file.directory) Art.drawable.fileway_ic_folder else Art.drawable.fileway_ic_play_arrow,
                                 destination = true)
+                        }
+                        if (state.search && !file.directory) item {
+                            TvOptionRow("定位到目录", {
+                                details = null
+                                restoringPreview = false
+                                model.locateSearchResult(file)
+                            }, icon = Art.drawable.fileway_ic_folder, destination = true)
                         }
                         favorites.error?.let { failure ->
                             item { Text(failure, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
@@ -399,87 +416,6 @@ private fun TvBrowseNotice(message: String, modifier: Modifier, onDismiss: (Bool
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         TvToolbarAction("关闭提示", Art.drawable.fileway_ic_close, { dismiss(focused) },
             Modifier.onFocusChanged { focused = it.isFocused })
-    }
-}
-
-@Composable
-private fun TvBrowseHeader(
-    state: TvState,
-    count: Int,
-    hasParent: Boolean,
-    locationFocus: FocusRequester,
-    destinationFocus: FocusRequester,
-    onBack: () -> Unit,
-    onLocation: () -> Unit,
-    pageTools: @Composable RowScope.() -> Unit,
-) {
-    val directory = state.route in browseRoutes
-    val surfaces = LocalTvSurfaces.current
-    val title = when {
-        state.search -> "搜索结果"
-        hasParent -> state.path.substringAfterLast('/')
-        state.route == TvRoute.FILES -> "根目录"
-        state.route == TvRoute.VIDEO -> "视频文件"
-        state.route == TvRoute.MUSIC -> "音乐文件"
-        state.route == TvRoute.IMAGES -> "图片文件"
-        state.route == TvRoute.FAVORITES -> "已收藏的文件"
-        state.route == TvRoute.RECENT -> "最近播放记录"
-        state.route == TvRoute.RECENT_ACCESS -> "最近访问记录"
-        else -> state.route.title
-    }
-    val hasLocation = hasParent || state.search && state.searchBasePath != "/"
-    val parent = if (state.search) state.searchBasePath else state.path.substringBeforeLast('/').ifBlank { "/" }
-    val records = state.route == TvRoute.RECENT || state.route == TvRoute.RECENT_ACCESS
-    val hasCount = state.search || directory || state.route == TvRoute.FAVORITES || records
-    @Composable fun location(modifier: Modifier = Modifier) {
-        TvBrowseAction(
-            onLocation, modifier.focusRequester(locationFocus).semantics { contentDescription = "当前位置" },
-            contentColor = surfaces.secondaryText,
-        ) {
-            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(painterResource(Art.drawable.fileway_ic_folder), null, Modifier.size(20.dp))
-                Text(parent, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.StartEllipsis)
-            }
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = tileFocusInset, end = tileFocusInset, bottom = 6.dp).tvRemoteKeys {
-        it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP && destinationFocus != FocusRequester.Default && destinationFocus.requestFocus()
-    }) {
-        val wide = maxWidth >= 620.dp
-        Column {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (wide && hasLocation) location(Modifier.widthIn(max = 180.dp))
-                if (wide && state.search) Text("${state.searchQuery} · ${state.searchScope.label}",
-                    Modifier.widthIn(max = 150.dp), style = MaterialTheme.typography.bodySmall,
-                    color = surfaces.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (wide && (state.search || hasParent || records)) {
-                    TvToolbarAction(if (state.search) "返回目录" else if (records) "返回首页" else "上一级", Art.drawable.fileway_ic_arrow_back, onBack)
-                }
-                if (wide && hasCount && (!state.busy || state.search)) {
-                    Text("$count 项", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodySmall,
-                        color = surfaces.secondaryText)
-                }
-                pageTools()
-            }
-            if (!wide && hasCount) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (hasLocation) location(Modifier.weight(1f))
-                else if (!state.search) Spacer(Modifier.weight(1f))
-                if (state.search) Text("${state.searchQuery} · ${state.searchScope.label}", Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall, color = surfaces.secondaryText,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.search || hasParent || records) {
-                    TvToolbarAction(if (state.search) "返回目录" else if (records) "返回首页" else "上一级", Art.drawable.fileway_ic_arrow_back, onBack)
-                }
-                if (!state.busy || state.search) Text("$count 项", style = MaterialTheme.typography.bodySmall,
-                    color = surfaces.secondaryText)
-            }
-        }
     }
 }
 
@@ -676,9 +612,9 @@ private fun BoxScope.TvPlaybackIndicator(item: PlaybackSnapshot) {
     }
 }
 
-private enum class BrowseFocusRestore { DEFERRED, FOCUSED, EXHAUSTED }
+internal enum class BrowseFocusRestore { DEFERRED, FOCUSED, EXHAUSTED }
 
-private suspend fun restoreBrowseFocus(
+internal suspend fun restoreBrowseFocus(
     requester: FocusRequester,
     isTargetFocused: () -> Boolean,
     canRestore: () -> Boolean,
@@ -687,14 +623,14 @@ private suspend fun restoreBrowseFocus(
     withFrameNanos {}
     if (!canRestore()) return BrowseFocusRestore.DEFERRED
     if (isTargetFocused()) return BrowseFocusRestore.FOCUSED
-    if (!requester.requestFocus()) scrollToTarget()
+    if (!runCatching { requester.requestFocus() }.getOrDefault(false)) scrollToTarget()
     // Entering a group can redirect a successful request to its saved child.
     // The home shelf can also redirect at its nested row.
     repeat(2) {
         if (isTargetFocused()) return BrowseFocusRestore.FOCUSED
         withFrameNanos {}
         if (!canRestore()) return BrowseFocusRestore.DEFERRED
-        requester.requestFocus()
+        runCatching { requester.requestFocus() }
     }
     if (isTargetFocused()) return BrowseFocusRestore.FOCUSED
     if (BuildConfig.DEBUG) {
@@ -720,7 +656,9 @@ private fun TvFiles(
     onBack: () -> Unit,
     onFiles: () -> Unit,
     onDetails: (ResourceRef, List<ResourceRef>) -> Unit,
-    onFocusedFile: (ResourceRef) -> Unit,
+    previewDetails: FocusRequester,
+    rememberPreview: () -> Unit,
+    locationFocus: FocusRequester,
 ) {
     val interactive = LocalTvInteractive.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -737,7 +675,7 @@ private fun TvFiles(
                 if (canRestore() && requester.requestFocus()) restorePending = false
             }
         }
-        if (showBusy) TvBrowseLoading(state)
+        if (showBusy) TvDirectorySkeleton(state.grid, state.gridColumns)
         if (!busy) TvBrowsePlaceholder(state, failure, requester, onRetry, onSearch, onBack, onFiles)
         return
     }
@@ -747,18 +685,19 @@ private fun TvFiles(
     val target = remember(files, anchor) { files.indexOfFirst { it.mediaKey == anchor.key } }
         .takeIf { it >= 0 } ?: restoredIndex
     val targetKey = files[target].mediaKey
-    var targetFocused by remember(targetKey) { mutableStateOf(false) }
+    var selectedKey by remember(anchor) { mutableStateOf(targetKey) }
+    var focusedKey by remember { mutableStateOf<String?>(null) }
     val initialIndex = if (anchor.ascending != state.sortAscending || anchor.grid != state.grid) target else restoredIndex
     fun canUsePage() = canAct && model.media.state.value.file == null && model.anchorKey() == pageKey
     fun recordAnchor(file: ResourceRef, index: Int, offset: Int) {
         model.rememberAnchor(file.mediaKey, index, offset)
     }
     fun focusFile(file: ResourceRef, focused: Boolean, index: Int, offset: Int) {
-        val isTarget = file.mediaKey == targetKey
-        if (isTarget) targetFocused = focused
+        val isTarget = file.mediaKey == selectedKey
+        if (focused) focusedKey = file.mediaKey else if (file.mediaKey == focusedKey) focusedKey = null
         if (focused && canUsePage() && (!restorePending || isTarget)) {
             recordAnchor(file, index, offset)
-            onFocusedFile(file)
+            selectedKey = file.mediaKey
         }
     }
     fun openFile(file: ResourceRef, index: Int, offset: Int) {
@@ -773,92 +712,88 @@ private fun TvFiles(
             onDetails(file, files)
         }
     }
-    val playbackByKey = remember(state.route, state.search, state.recentPlayback) {
-        if (state.route == TvRoute.RECENT && !state.search)
-            state.recentPlayback.associateBy { it.resource().mediaKey }
-        else emptyMap()
+    val preview = remember { FocusRequester() }
+    val current = remember(files, selectedKey) { files.indexOfFirst { it.mediaKey == selectedKey } }
+        .takeIf { it >= 0 } ?: target
+    val selected = files[current]
+    LaunchedEffect(selected.mediaKey) {
+        if (selectedKey != selected.mediaKey) {
+            selectedKey = selected.mediaKey
+            if (canRestore() && canUsePage()) restorePending = true
+        }
     }
-
+    val grid = rememberLazyGridState(initialIndex, anchor.offset)
+    fun restoreItem() {
+        if (canRestore() && canUsePage()) restorePending = true
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (state.grid) {
-            val grid = rememberLazyGridState(initialIndex, anchor.offset)
-            val columns = gridColumnsAtWidth(maxWidth, state.gridColumns)
-            val tileWidth = (maxWidth - tileFocusInset * 2 - tileGap * (columns - 1)) / columns
-            val artworkHeight = tileHeight(tileWidth, LocalTvCompact.current)
-            LaunchedEffect(windowFocused, restorePending, targetKey) {
-                if (windowFocused && restorePending) {
-                    val result = restoreBrowseFocus(requester, { targetFocused }, { canUsePage() && canRestore() }) {
-                        grid.scrollToItem(target)
+        val split = maxWidth >= 600.dp && maxHeight >= 206.dp
+        val previewWidth = maxWidth * .34f
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(19.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight().tvDirectoryPane().padding(horizontal = 7.dp, vertical = 4.dp)) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val columns = if (state.grid) gridColumnsAtWidth(maxWidth, state.gridColumns) else 1
+                    val tileWidth = (maxWidth - tileFocusInset * 2 - 6.dp * (columns - 1)) / columns
+                    val showDate = !state.grid && maxWidth >= 430.dp
+                    val showSize = !state.grid && maxWidth >= 312.dp
+                    val requestIndex = current
+                    val requestKey = files[requestIndex].mediaKey
+                    LaunchedEffect(windowFocused, restorePending, requestKey) {
+                        if (windowFocused && restorePending) {
+                            if (grid.layoutInfo.visibleItemsInfo.none { it.index == requestIndex }) grid.scrollToItem(requestIndex)
+                            val result = restoreBrowseFocus(requester, { focusedKey == requestKey }, { canUsePage() && canRestore() }) {
+                                grid.scrollToItem(requestIndex)
+                            }
+                            restorePending = result == BrowseFocusRestore.DEFERRED
+                        }
                     }
-                    restorePending = result == BrowseFocusRestore.DEFERRED
-                }
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns), state = grid,
-                horizontalArrangement = Arrangement.spacedBy(tileGap), verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = tileFocusInset, vertical = tileFocusInset),
-                modifier = Modifier.fillMaxSize().focusGroup(),
-            ) {
-                gridItems(files, key = { it.mediaKey }) { file ->
-                    val focus = if (file.mediaKey == targetKey) Modifier.focusRequester(requester) else Modifier
-                    val playback = playbackByKey[file.mediaKey]
-                    TvFileCard(model, file, { openFile(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }, focus.fillMaxWidth().onFocusChanged {
-                        focusFile(file, it.isFocused, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
-                    }, artworkHeight, enabled,
-                        sourceIdentity = playback?.identity ?: file.modified, playback = playback,
-                        onDetails = { showDetails(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
-                        detailHoldMillis = state.detailsHoldMillis,
-                        focusedScale = minOf(1.035f, 1f + (tileFocusInset * 2 / tileWidth)))
-                }
-            }
-        } else {
-            val list = rememberLazyListState(initialIndex, anchor.offset)
-            LaunchedEffect(windowFocused, restorePending, targetKey) {
-                if (windowFocused && restorePending) {
-                    val result = restoreBrowseFocus(requester, { targetFocused }, { canUsePage() && canRestore() }) {
-                        list.scrollToItem(target)
-                    }
-                    restorePending = result == BrowseFocusRestore.DEFERRED
-                }
-            }
-            LazyColumn(
-                state = list, verticalArrangement = Arrangement.spacedBy(2.dp),
-                contentPadding = PaddingValues(horizontal = tileFocusInset, vertical = 4.dp), modifier = Modifier.fillMaxSize().focusGroup(),
-            ) {
-                items(files, key = { it.mediaKey }) { file ->
-                    val focus = if (file.mediaKey == targetKey) Modifier.focusRequester(requester) else Modifier
-                    TvBrowseAction(
-                        { openFile(file, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) },
-                        focus.fillMaxWidth().onFocusChanged {
-                            focusFile(file, it.isFocused, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
-                        }, enabled, onHold = { showDetails(file, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) },
-                        longPressMillis = state.detailsHoldMillis,
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Column {
+                        TvDirectoryLabels(files.size, showSize, showDate, split) {
+                            showDetails(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns), state = grid,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (state.grid) 9.dp else 2.dp),
+                            contentPadding = PaddingValues(horizontal = if (state.grid) tileFocusInset else 0.dp, vertical = 2.dp),
+                            modifier = Modifier.fillMaxSize().focusGroup(),
                         ) {
-                            TvThumbnail(model, file, Modifier.size(76.dp, 44.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (state.search) {
-                                    Text(file.path.substringBeforeLast('/').ifBlank { "/" }, style = MaterialTheme.typography.bodySmall,
-                                        color = LocalTvSurfaces.current.secondaryText, maxLines = 1, overflow = TextOverflow.StartEllipsis)
-                                } else playbackByKey[file.mediaKey]?.let { progress ->
-                                    Text(if (progress.durationMs > 0) "${tvTime(progress.positionMs)} / ${tvTime(progress.durationMs)}" else tvTime(progress.positionMs),
-                                        style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            gridIndexed(files, key = { _, file -> file.mediaKey }) { index, file ->
+                                val focus = if (file.mediaKey == requestKey) Modifier.focusRequester(requester) else Modifier
+                                val action = focus.fillMaxWidth().onFocusChanged {
+                                    focusFile(file, it.isFocused, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                                }.tvRemoteKeys {
+                                    when (it.nativeKeyEvent.keyCode) {
+                                        KeyEvent.KEYCODE_DPAD_UP -> index < columns && locationFocus.requestFocus()
+                                        KeyEvent.KEYCODE_DPAD_LEFT -> if (index % columns == 0 && (state.search || state.path != "/")) {
+                                            onBack()
+                                            true
+                                        } else false
+                                        KeyEvent.KEYCODE_DPAD_RIGHT -> split && (index % columns == columns - 1 || index == files.lastIndex) &&
+                                            preview.requestFocus()
+                                        else -> false
+                                    }
+                                }
+                                val open = { openFile(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
+                                val details = { showDetails(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
+                                if (state.grid) {
+                                    TvFileCard(model, file, open, action, (tileWidth * .625f).coerceAtMost(164.dp), enabled,
+                                        onDetails = details, detailHoldMillis = state.detailsHoldMillis,
+                                        directoryCard = true, selected = file == selected, showPath = state.search,
+                                        focusedScale = minOf(1.035f, 1f + (tileFocusInset * 2 / tileWidth)))
+                                } else {
+                                    TvDirectoryRow(file, action, enabled, selected == file, state.search,
+                                        showSize, showDate, state.detailsHoldMillis, open, details)
                                 }
                             }
-                            Text(if (file.directory) "文件夹" else tvSize(file.size),
-                                style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
-                            if (file.directory) Icon(painterResource(Art.drawable.fileway_ic_expand_more), null, Modifier.size(20.dp).rotate(-90f))
-                            else Spacer(Modifier.width(20.dp))
                         }
                     }
                 }
             }
+            if (split) TvDirectoryPreview(model, selected, Modifier.width(previewWidth), preview, enabled, previewDetails,
+                onOpen = { openFile(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
+                onDetails = { rememberPreview(); showDetails(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
+                onLeft = ::restoreItem)
         }
         if (showBusy) {
             Text(if (state.search) "正在搜索…" else "正在刷新…",
@@ -874,14 +809,6 @@ private fun gridColumnsAtWidth(width: Dp, preferred: Int): Int {
     val fontSize = MaterialTheme.typography.bodyMedium.fontSize
     val minimum = with(LocalDensity.current) { fontSize.toDp() * 4 + 16.dp }.coerceAtLeast(84.dp)
     return ((width + tileGap) / (minimum + tileGap)).toInt().coerceIn(1, preferred)
-}
-
-@Composable
-private fun TvBrowseLoading(state: TvState) {
-    val label = if (state.search) "正在搜索…" else "正在读取内容…"
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
-    }
 }
 
 @Composable
@@ -946,12 +873,16 @@ private fun TvFileCard(
     onDetails: (() -> Unit)? = null,
     detailHoldMillis: Int = 1000,
     focusedScale: Float = 1.035f,
+    directoryCard: Boolean = false,
+    selected: Boolean = false,
+    showPath: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     TvBrowseAction(
         onClick, modifier.onFocusChanged { focused = it.isFocused }, enabled,
         showFocusFill = false, focusedScale = focusedScale, onHold = onDetails, longPressMillis = detailHoldMillis,
+        containerColor = if (selected) LocalTvSurfaces.current.raised else Color.Transparent,
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().height(artworkHeight).clip(TvShape)) {
@@ -963,14 +894,24 @@ private fun TvFileCard(
                 }
             }
             Text(file.name, Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
-                color = if (focused) colors.onSurface else LocalTvSurfaces.current.secondaryText)
+                minLines = if (directoryCard) 1 else 2, maxLines = if (directoryCard) 1 else 2,
+                overflow = if (directoryCard) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+                style = if (directoryCard) tvTextStyle(13, 18) else MaterialTheme.typography.bodyMedium,
+                color = if (focused || directoryCard) colors.onSurface else LocalTvSurfaces.current.secondaryText)
+            if (directoryCard) {
+                Text(when {
+                    showPath -> file.path.substringBeforeLast('/').ifBlank { "/" }
+                    file.directory -> "文件夹"
+                    else -> tvSize(file.size)
+                }, Modifier.fillMaxWidth().padding(horizontal = 2.dp), maxLines = 1, style = tvTextStyle(12, 16),
+                    color = LocalTvSurfaces.current.secondaryText, overflow = TextOverflow.StartEllipsis)
+            }
         }
     }
 }
 
 @Composable
-private fun TvBrowseAction(
+internal fun TvBrowseAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -986,6 +927,7 @@ private fun TvBrowseAction(
     val colors = MaterialTheme.colorScheme
     val surfaces = LocalTvSurfaces.current
     val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     val focusBorder = if (showFocusFill) Border(BorderStroke(2.dp, colors.primary), shape = TvShape) else Border.None
     val scope = rememberCoroutineScope()
     val confirmGuard = LocalTvConfirmKeyGuard.current
@@ -1019,7 +961,7 @@ private fun TvBrowseAction(
             val native = event.nativeKeyEvent
             val key = native.keyCode
             if (!interactive) false
-            else if (key == KeyEvent.KEYCODE_INFO) {
+            else if (key == KeyEvent.KEYCODE_INFO || key == KeyEvent.KEYCODE_MENU) {
                 if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
                     cancelHold(retainUntilUp = true)
                     hold?.invoke()
@@ -1066,6 +1008,7 @@ private fun TvBrowseAction(
     Surface(
         onClick = onClick, enabled = interactive, interactionSource = interaction,
         modifier = modifier.then(detailKeys).tvTouch(onClick, interactive, interaction, onHold)
+            .hoverable(interaction, enabled = interactive)
             .focusProperties { canFocus = interactive }
             .then(if (onHold != null) Modifier.semantics { onLongClick(label = "查看详情") {
                 if (!interactive) false else { hold?.invoke(); true }
@@ -1074,7 +1017,7 @@ private fun TvBrowseAction(
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusedScale),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusBorder),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = containerColor, contentColor = contentColor,
+            containerColor = if (hovered) surfaces.raised else containerColor, contentColor = contentColor,
             focusedContainerColor = if (showFocusFill) surfaces.raised else containerColor,
             focusedContentColor = colors.onSurface,
             pressedContainerColor = colors.primary.copy(alpha = .18f),
@@ -1086,21 +1029,67 @@ private fun TvBrowseAction(
     )
 }
 
-@Composable fun TvThumbnail(model:TvModel,file:ResourceRef,modifier:Modifier=Modifier,sourceIdentity:String=file.modified,
-    shape: Shape = TvShape) {
-    val owner=model.context
-    var lease by remember(owner?.owner,file.mediaKey){mutableStateOf<PreviewLease?>(null)}
-    var thumbnailFailed by remember(owner?.owner,file.mediaKey,sourceIdentity){mutableStateOf(false)}
-    var thumbnailReady by remember(owner?.owner,file.mediaKey,sourceIdentity){mutableStateOf(false)}
-    val scope=rememberCoroutineScope()
-    LaunchedEffect(owner?.owner,file.mediaKey) {
-        if(owner!=null&&!file.directory&&file.mediaKind()!=null)try{lease=owner.api.preview(file.path,file.wirePath,true)}catch(error:Exception){if(error is CancellationException)throw error}
-    }
-    DisposableEffect(owner?.owner,file.mediaKey){onDispose{val resource=lease;scope.launch(NonCancellable){resource?.release()}}}
-    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surface),contentAlignment=Alignment.Center) {
-        val resource=lease
-        if(!thumbnailReady) Icon(painterResource(if(file.directory)Art.drawable.fileway_ic_folder else when(file.mediaKind()){MediaKind.VIDEO->Art.drawable.fileway_ic_video;MediaKind.AUDIO->Art.drawable.fileway_ic_audio;MediaKind.IMAGE->Art.drawable.fileway_ic_image;else->Art.drawable.fileway_ic_file}),null,Modifier.size(40.dp),tint=LocalTvSurfaces.current.secondaryText)
-        if(resource!=null&&!thumbnailFailed)AsyncImage(model=ImageRequest.Builder(LocalContext.current).data(resource.url).memoryCacheKey("${owner?.owner}/${file.mediaKey}/$sourceIdentity").size(512,if(file.mediaKind()==MediaKind.AUDIO)512 else 288).build(),imageLoader=model.imageLoader,onSuccess={thumbnailReady=true},onError={thumbnailFailed=true;thumbnailReady=false},contentDescription=null,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())
+@Composable
+fun TvThumbnail(
+    model: TvModel, file: ResourceRef, modifier: Modifier = Modifier, sourceIdentity: String = file.modified,
+    shape: Shape = TvShape, large: Boolean = false,
+) {
+    val owner = model.context
+    val kind = file.mediaKind()
+    val context = LocalContext.current
+    key(owner?.owner, file.mediaKey, sourceIdentity, large) {
+        var useBigImage by remember { mutableStateOf(large && kind == MediaKind.IMAGE) }
+        var failed by remember { mutableStateOf(false) }
+        var ready by remember { mutableStateOf(false) }
+        var lease by remember { mutableStateOf<PreviewLease?>(null) }
+        LaunchedEffect(useBigImage) {
+            if (owner == null || file.directory || kind == null) return@LaunchedEffect
+            var acquired: PreviewLease? = null
+            try {
+                // The big-preview endpoint accepts photos only. Video uses the contained cover.
+                acquired = if (useBigImage) owner.api.image(file.path, file.wirePath, ImageQuality.MEDIUM)
+                    else owner.api.preview(file.path, file.wirePath, true)
+                ensureActive()
+                lease = acquired
+                awaitCancellation()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (useBigImage) useBigImage = false else failed = true
+            } finally {
+                if (lease === acquired) lease = null
+                acquired?.release()
+            }
+        }
+        Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+            val resource = lease
+            if (!ready) {
+                val icon = if (file.directory) Art.drawable.fileway_ic_folder else when (kind) {
+                    MediaKind.VIDEO -> Art.drawable.fileway_ic_video
+                    MediaKind.AUDIO -> Art.drawable.fileway_ic_audio
+                    MediaKind.IMAGE -> Art.drawable.fileway_ic_image
+                    null -> Art.drawable.fileway_ic_file
+                }
+                Icon(painterResource(icon), null, Modifier.size(if (large) 56.dp else 40.dp),
+                    tint = LocalTvSurfaces.current.secondaryText)
+            }
+            if (resource != null && !failed) {
+                val request = remember(resource, context) {
+                    ImageRequest.Builder(context).data(resource.url)
+                        .memoryCacheKey("${owner?.owner}/${file.mediaKey}/$sourceIdentity/$large/$useBigImage")
+                        .size(if (large) 1024 else 512, if (large) 640 else if (kind == MediaKind.AUDIO) 512 else 288)
+                        .build()
+                }
+                AsyncImage(model = request, imageLoader = model.imageLoader, contentDescription = null,
+                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                    onSuccess = { if (lease === resource) ready = true },
+                    onError = {
+                        if (lease === resource) {
+                            ready = false
+                            if (useBigImage) useBigImage = false else failed = true
+                        }
+                    })
+            }
+        }
     }
 }
 

@@ -4,9 +4,16 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,32 +40,89 @@ import io.github.kkwans.nasfilebrowser.data.*
     val discovery=remember{LanServiceDiscovery(context)}
     var results by remember{mutableStateOf(LanDiscoveryState())}
     var scan by remember{mutableIntStateOf(0)}
-    var page by remember{mutableStateOf("servers")}
+    var page by remember{mutableStateOf("welcome")}
     var address by remember{mutableStateOf("")};var name by remember{mutableStateOf("Fileway")}
     var username by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
     var showPassword by remember{mutableStateOf(false)};var selected by remember{mutableStateOf<ServerProfile?>(null)}
     var permitted by remember{mutableStateOf(Build.VERSION.SDK_INT<37 || context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)==PackageManager.PERMISSION_GRANTED)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){permitted=it;if(it){scan++;model.remote.start();model.restoreLogin()}}
     LaunchedEffect(Unit){if(!permitted)permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)}
-    LaunchedEffect(scan,permitted,page,state.restoring) {
-        if(permitted && page=="servers" && !state.restoring) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    val discover = page == "welcome" || page == "servers"
+    LaunchedEffect(scan,permitted,discover,state.restoring) {
+        if(permitted && discover && !state.restoring) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             discovery.scan().collect{results=it}
         }
     }
     fun choose(serverName:String,url:String,profile:ServerProfile?=null) { name=serverName;address=url;selected=profile;page="credentials" }
-    BackHandler(page!="servers"){page="servers"}
-    Box(Modifier.fillMaxSize().imePadding().padding(horizontal=48.dp,vertical=28.dp),contentAlignment=Alignment.Center) {
-        Column(Modifier.widthIn(max=520.dp).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(20.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text("栖卷",style=MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.width(10.dp));Text("TV",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.weight(1f))
-                TvButton("手机登录",model.remote::requestPairing)
-                if(page!="servers")TvButton("更换服务器",{page="servers"})
+    val layout = LocalTvLayout.current
+    val activity = LocalActivity.current
+    val connect = remember { FocusRequester() }
+    val form = remember { FocusRequester() }
+    LaunchedEffect(page, state.restoring) {
+        if (!state.restoring) {
+            withFrameNanos {}
+            if (page == "welcome") connect.requestFocus() else form.requestFocus()
+        }
+    }
+    fun back() { page = if (page == "servers") "welcome" else "servers" }
+    BackHandler(page != "welcome") { back() }
+    Column(Modifier.fillMaxSize().tvRibbonBackdrop(state.dark).imePadding()
+        .padding(layout.horizontal, layout.vertical)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 43.dp), verticalAlignment = Alignment.CenterVertically) {
+            TvUtilityBrand()
+            Spacer(Modifier.weight(1f))
+            if (page == "welcome") {
+                TvToolbarAction("返回", Art.drawable.fileway_ic_arrow_back, { activity?.finish() })
+            } else {
+                TvButton("手机登录", model.remote::requestPairing, icon = Art.drawable.fileway_ic_phone)
+                TvToolbarAction(if (page == "servers") "返回" else "更换服务器", Art.drawable.fileway_ic_arrow_back, ::back)
             }
+        }
+        if (page == "welcome") {
+            Row(Modifier.fillMaxWidth().weight(1f).padding(bottom = 30.dp),
+                horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Text("欢迎回来", style = MaterialTheme.typography.displaySmall.copy(fontSize = 37.sp, lineHeight = 48.sp))
+                    Text("在客厅电视上打开家里的影音、相册和音乐。", style = MaterialTheme.typography.bodyLarge,
+                        color = LocalTvSurfaces.current.secondaryText)
+                    if (state.restoring) Text("正在连接…", style = MaterialTheme.typography.bodyLarge)
+                    else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TvButton("连接家庭存储", { page = "servers" }, Modifier.focusRequester(connect),
+                                icon = Art.drawable.fileway_ic_server)
+                            TvButton("手机登录", model.remote::requestPairing, icon = Art.drawable.fileway_ic_phone)
+                        }
+                        state.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+                Column(Modifier.weight(1f).aspectRatio(1.35f).preferencePanel().padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(Art.drawable.fileway_ic_server), null, Modifier.size(86.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, TvShape).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("家庭存储", style = MaterialTheme.typography.titleMedium)
+                        val status = when {
+                            state.restoring -> "正在连接…"
+                            !permitted -> "需要局域网访问权限"
+                            results.servers.isNotEmpty() -> "已发现 ${results.servers.size} 台服务器"
+                            results.searching -> "正在搜索局域网…"
+                            else -> "可手动添加服务器"
+                        }
+                        Text(status, style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
+                    }
+                }
+            }
+            return@Column
+        }
+        Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 580.dp).weight(1f)
+            .padding(top = 12.dp).preferencePanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if(state.restoring) {
                 Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("正在连接…",style=MaterialTheme.typography.bodyLarge)}
-            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(top=8.dp,bottom=12.dp)) {
+            } else LazyColumn(Modifier.weight(1f).fillMaxWidth().focusRequester(form),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(top=8.dp,bottom=12.dp)) {
                 when(page) {
                     "servers" -> {
                         item { Text("选择服务器",style=MaterialTheme.typography.titleMedium) }
@@ -104,5 +168,16 @@ import io.github.kkwans.nasfilebrowser.data.*
             Text(name,style=MaterialTheme.typography.bodyLarge)
             Text(address,style=MaterialTheme.typography.bodySmall,color=LocalContentColor.current.copy(alpha=.6f))
         }
+    }
+}
+
+@Composable
+internal fun TvUtilityBrand() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(25.5.dp), contentAlignment = Alignment.Center) {
+            Image(painterResource(Art.drawable.fileway_ic_launcher_foreground), null,
+                Modifier.requiredSize(25.5.dp * (108f / 56f)))
+        }
+        Text("栖卷", style = MaterialTheme.typography.titleMedium)
     }
 }
