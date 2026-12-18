@@ -48,7 +48,7 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
     private val streamedAss = mutableMapOf<String, StreamedAss>()
     private var streamedAssBytes = 0L
     private val headers = mutableMapOf<String, List<ByteArray>>()
-    private val cues = mutableMapOf<String, MutableList<CuesWithTiming>>()
+    private val cues = mutableMapOf<String, SubtitleCueLookup>()
     private class PgsPacket(val timeUs: Long, val bytes: ByteArray = byteArrayOf(), val external: ExternalPgs.DisplaySet? = null)
     private val pgs = mutableMapOf<String, java.util.TreeMap<Long, PgsPacket>>()
     private class IndexedPgs(val timeline: ExternalPgs.Timeline, val isCancelled: () -> Boolean) {
@@ -151,8 +151,8 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
     }
     private fun bytes(value: CuesWithTiming) = value.cues.sumOf { (it.text?.length?.toLong() ?: 0) * 2 + (it.bitmap?.byteCount?.toLong() ?: 0) }
     override fun textCues(trackId: String, value: CuesWithTiming) = submit {
-        val list = cues.getOrPut(trackId) { mutableListOf() }
-        if (list.none { it.startTimeUs == value.startTimeUs && it.durationUs == value.durationUs && it.cues == value.cues }) {
+        val list = cues.getOrPut(trackId) { SubtitleCueLookup() }
+        if (list.events.none { it.startTimeUs == value.startTimeUs && it.durationUs == value.durationUs && it.cues == value.cues }) {
             list.add(value); cueBytes += bytes(value)
             trimCues()
         }
@@ -170,14 +170,15 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
         }
         requestFrame(timeMs.get())
     }
-    private fun cueCount() = cues.values.sumOf { it.size } + pgs.values.sumOf { it.size }
+    private fun cueCount() = cues.values.sumOf { it.events.size } + pgs.values.sumOf { it.size }
     private class Eviction(val id: String, val timeUs: Long, val current: Boolean, val text: CuesWithTiming? = null)
     private fun trimCues() {
         val atUs = (timeMs.get() - delayMs) * 1000
         while (cueBytes + indexedBytes > retainedBytesLimit || cueCount() > 20_000) {
             val candidates = sequence {
-                for ((id, values) in cues) {
+                for ((id, track) in cues) {
                     if (id.startsWith("external:")) continue
+                    val values = track.events
                     val indefinite = values.filter { it.durationUs == C.TIME_UNSET && it.startTimeUs <= atUs }.maxByOrNull { it.startTimeUs }
                     for (value in values) yield(Eviction(id, value.startTimeUs,
                         value.startTimeUs <= atUs && (if (value.durationUs == C.TIME_UNSET) value === indefinite else atUs < value.endTimeUs), value))
@@ -308,7 +309,7 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
     internal fun discardImportedSubtitles(ids: List<String>) = submit {
         ids.forEach { id ->
             reducedAssTracks -= id
-            cues.remove(id)?.let { cueBytes -= it.sumOf(::bytes) }
+            cues.remove(id)?.let { cueBytes -= it.events.sumOf(::bytes) }
             indexedPgs[id]?.let { removeIndexed(id, it) }
             val track = tracks.remove(id)
             if (track != null) {
@@ -349,7 +350,7 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
         check(cueBytes + indexedBytes + size <= retainedBytesLimit && cueCount() + count <= 20_000)
         // Attach only a fully parsed file. A partial/failed read never becomes
         // a selected track, and whole-file seek does not silently lose old cues.
-        values.forEach { (id, items) -> cues[id] = items.toMutableList() }; cueBytes += size
+        values.forEach { (id, items) -> cues[id] = SubtitleCueLookup(items) }; cueBytes += size
         post { if (!closed.get()) ready() }
     }
     fun select(assTrack: String?, textTrack: String?, positionMs: Long) {
@@ -366,11 +367,7 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
             val at = timeMs.get() - delayMs
             try {
                 val selectedText = textId
-                val available = cues[selectedText].orEmpty()
-                val lastIndefinite = available.filter { it.durationUs == C.TIME_UNSET && it.startTimeUs <= at * 1000 }.maxByOrNull { it.startTimeUs }
-                val ordinary = if (at < 0) emptyList() else available.filter {
-                    it.startTimeUs <= at * 1000 && (if (it.durationUs == C.TIME_UNSET) it === lastIndefinite else at * 1000 < it.endTimeUs)
-                }.flatMap { it.cues }
+                val ordinary = cues[selectedText]?.at(at * 1000).orEmpty()
                 // PGS replaces the previous display set, including an explicit
                 // empty clear event. Only the selected display set is decoded.
                 val indexed = indexedPgs[selectedText]
