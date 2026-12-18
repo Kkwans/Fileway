@@ -225,13 +225,13 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _ = RenderAsync();
     }
 
-    private void Go(Destination page)
+    private void Go(Destination page, Button? catalogFocusAnchor = null)
     {
         if (_closed) return;
         _back.Push(_page with { Offset = Scroll.VerticalOffset });
         _next.Clear();
         _page = page;
-        _ = RenderAsync();
+        _ = RenderAsync(catalogFocusAnchor);
     }
     private void Traverse(Stack<Destination> source, Stack<Destination> destination)
     {
@@ -253,7 +253,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         else Go(new(Query: Search.Text.Trim()));
     }
 
-    private async Task RenderAsync()
+    private async Task RenderAsync(Button? catalogFocusAnchor = null)
     {
         if (_closed) return;
         _retireDetailSeason?.Invoke();
@@ -283,7 +283,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             else if (page.Card is not null) await DetailAsync(page.Card, token);
             else if (page.Library != null || page.Query != null || page.Row != null || page.Filter != null || page.Person != null || page.Collection != null)
             {
-                await ShowCatalogAsync(page, token);
+                await ShowCatalogAsync(page, catalogFocusAnchor, token);
             }
             else await HomeAsync(token);
             if (token.IsCancellationRequested) return;

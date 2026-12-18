@@ -582,7 +582,7 @@
    <StackPanel x:Name="HistoryBar" Grid.Column="1" Orientation="Horizontal" Spacing="4">
     <Button x:Name="Back" Style="{StaticResource CinemaTool}" Click="Back_Click" ToolTipService.ToolTip="返回" AutomationProperties.Name="返回"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
     <Button x:Name="Forward" Style="{StaticResource CinemaTool}" Click="Forward_Click" ToolTipService.ToolTip="前进" AutomationProperties.Name="前进"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon></Button>
-    <Button Style="{StaticResource CinemaTool}" Click="Refresh_Click" ToolTipService.ToolTip="刷新本页" AutomationProperties.Name="刷新本页"><ui:LucideIcon IconName="arrows-clockwise" Width="17" Height="17"/></Button>
+    <Button x:Name="CatalogRefresh" Style="{StaticResource CinemaTool}" Click="Refresh_Click" ToolTipService.ToolTip="刷新本页" AutomationProperties.Name="刷新本页"><ui:LucideIcon IconName="arrows-clockwise" Width="17" Height="17"/></Button>
    </StackPanel>
    <Grid x:Name="SearchRegion" Grid.Column="2" Width="360" Margin="14,0,0,0" VerticalAlignment="Center">
     <AutoSuggestBox x:Name="Search" Height="34" MinHeight="34" VerticalAlignment="Center" PlaceholderText="搜索影视作品"

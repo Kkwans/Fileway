@@ -665,7 +665,7 @@ public sealed partial class CinemaWindow
         return section;
     }
 
-    private async Task ShowCatalogAsync(Destination route, CancellationToken token)
+    private async Task ShowCatalogAsync(Destination route, Button? focusAnchor, CancellationToken token)
     {
         var header = BuildCatalogHeader(route, token);
         if (route.Kind != SearchKind.Works)
@@ -802,6 +802,20 @@ public sealed partial class CinemaWindow
 
         Arrange(ContentWidth);
         _measure.Add(Arrange);
-        await LoadPageAsync(null);
+        bool stillOwnsFocus = focusAnchor != null;
+        void CancelFocus(object sender, LosingFocusEventArgs args) => stillOwnsFocus = false;
+        if (focusAnchor != null) focusAnchor.LosingFocus += CancelFocus;
+        try
+        {
+            await LoadPageAsync(null);
+            if (stillOwnsFocus && !token.IsCancellationRequested && !_closed && ReferenceEquals(route, _page) &&
+                route.Filter?.Scope == _scope && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), focusAnchor) &&
+                header.FilterButton is { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible } filter)
+                filter.Focus(FocusState.Keyboard);
+        }
+        finally
+        {
+            if (focusAnchor != null) focusAnchor.LosingFocus -= CancelFocus;
+        }
     }
 }

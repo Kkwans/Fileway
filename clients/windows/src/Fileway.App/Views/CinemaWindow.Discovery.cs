@@ -109,11 +109,15 @@ public sealed partial class CinemaWindow
             if (caps.Collections) Tab(SearchKind.Collections, "合集");
             header.Children.Add(tabs);
         }
-        if (route.Kind != SearchKind.Works || !(caps.Year || caps.Facets)) return new(count, null, HasSearchModes: searchModes);
-        var facetButton = CatalogAction("筛选");
-        facetButton.Click += (_, _) => _ = EditFiltersAsync(discovery, caps, route, facetButton, token);
-        Grid.SetColumn(facetButton, 2);
-        line.Children.Add(facetButton);
+        if (route.Kind != SearchKind.Works) return new(count, null, HasSearchModes: searchModes);
+        Button? facetButton = null;
+        if (caps.Year || caps.Facets)
+        {
+            facetButton = CatalogAction("筛选");
+            facetButton.Click += (_, _) => _ = EditFiltersAsync(discovery, route, facetButton, token);
+            Grid.SetColumn(facetButton, 2);
+            line.Children.Add(facetButton);
+        }
         if (filter != null && (filter.Genre != null || filter.Country != null || filter.YearFrom.HasValue || filter.YearTo.HasValue))
         {
             var year = filter.YearFrom == filter.YearTo ? filter.YearFrom?.ToString(CultureInfo.CurrentCulture) :
@@ -124,14 +128,18 @@ public sealed partial class CinemaWindow
                 CatalogFacetLabel(filter.Country, route.FacetLabels?.Country, "已保留的地区"),
                 year,
             }.Where(t => !string.IsNullOrWhiteSpace(t)));
-            void Clear() => Go(route with { Offset = 0, Filter = WithoutFacets(filter), FacetLabels = null });
+            var remove = CatalogAction("清除筛选");
+            remove.Click += (_, _) =>
+            {
+                var next = route with { Offset = 0, Filter = WithoutFacets(filter), FacetLabels = null };
+                GoCatalogFilter(next, remove, remove.FocusState == FocusState.Keyboard, token);
+            };
             var status = new Grid { ColumnSpacing = 8 };
             status.ColumnDefinitions.Add(new ColumnDefinition());
             status.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var summary = Label("已筛选 · " + active, 13, muted: true, lines: 2);
             ToolTipService.SetToolTip(summary, summary.Text);
             status.Children.Add(summary);
-            var remove = CatalogAction("清除筛选", Clear);
             Hint(remove, "清除筛选");
             Grid.SetColumn(remove, 1);
             status.Children.Add(remove);
@@ -153,8 +161,7 @@ public sealed partial class CinemaWindow
     }
 
     private bool _filterOpen;
-    private async Task EditFiltersAsync(ICinemaDiscoveryService discovery, CinemaDiscoveryCapabilities caps,
-        Destination route, Button opener, CancellationToken token)
+    private async Task EditFiltersAsync(ICinemaDiscoveryService discovery, Destination route, Button opener, CancellationToken token)
     {
         if (_filterOpen || token.IsCancellationRequested) return;
         _filterOpen = true;
@@ -163,6 +170,7 @@ public sealed partial class CinemaWindow
         try
         {
             var original = route.Filter ?? new CinemaQuery(_scope, route.Library?.Id, route.Query);
+            var caps = discovery.GetDiscoveryCapabilities(original.Scope);
             var fields = new StackPanel { Spacing = 12 };
             var description = Label("仅筛选当前浏览范围。", 13, muted: true, lines: 2);
             description.Margin = new Thickness(0, 0, 0, 5);
@@ -222,8 +230,15 @@ public sealed partial class CinemaWindow
                 return choice;
             }
 
-            var genre = Facet("类型", caps.Genre ? genres : [], original.Genre, route.FacetLabels?.Genre);
-            var country = Facet("地区", caps.Country ? countries : [], original.Country, route.FacetLabels?.Country);
+            var unsupported = new List<string>(3);
+            if (!caps.Genre && original.Genre != null) unsupported.Add("类型");
+            if (!caps.Country && original.Country != null) unsupported.Add("地区");
+            if (!caps.Year && (original.YearFrom.HasValue || original.YearTo.HasValue)) unsupported.Add("年份");
+            if (unsupported.Count > 0)
+                fields.Children.Add(Label($"当前来源不再支持{string.Join("、", unsupported)}筛选。应用后会移除这些条件。",
+                    13, muted: true, lines: 3));
+            var genre = caps.Genre ? Facet("类型", genres, original.Genre, route.FacetLabels?.Genre) : null;
+            var country = caps.Country ? Facet("地区", countries, original.Country, route.FacetLabels?.Country) : null;
             var year = (TextBox)((DataTemplate)Root.Resources["CinemaCatalogYearInput"]).LoadContent();
             string initialYear = (original.YearFrom ?? original.YearTo)?.ToString(CultureInfo.InvariantCulture) ?? "";
             year.Text = initialYear;
@@ -242,7 +257,11 @@ public sealed partial class CinemaWindow
                 Grid.SetRow(validation, 1);
                 row.Children.Add(validation);
             }
-            if (genre == null && country == null && !caps.Year) { Warn("当前目录没有可用的筛选条件。"); return; }
+            if (genre == null && country == null && !caps.Year && unsupported.Count == 0)
+            {
+                Warn("当前目录没有可用的筛选条件。");
+                return;
+            }
 
             var dialog = (ContentDialog)((DataTemplate)Root.Resources["CinemaDetailSourceDialog"]).LoadContent();
             dialog.XamlRoot = Root.XamlRoot;
@@ -296,18 +315,18 @@ public sealed partial class CinemaWindow
             var selectedGenre = Selected(genre);
             var selectedCountry = Selected(country);
             int? selectedYear = caps.Year && int.TryParse(year.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int y) ? y : null;
-            bool preserveYear = !reset && (!caps.Year || year.Text == initialYear);
+            bool preserveYear = !reset && caps.Year && year.Text == initialYear;
             var query = original with
             {
-                Genre = genre == null && !reset ? original.Genre : selectedGenre?.Id,
-                Country = country == null && !reset ? original.Country : selectedCountry?.Id,
+                Genre = caps.Genre ? selectedGenre?.Id : null,
+                Country = caps.Country ? selectedCountry?.Id : null,
                 YearFrom = preserveYear ? original.YearFrom : selectedYear,
                 YearTo = preserveYear ? original.YearTo : selectedYear,
             };
-            var labels = new CatalogFacetLabels(genre == null && !reset ? route.FacetLabels?.Genre : selectedGenre,
-                country == null && !reset ? route.FacetLabels?.Country : selectedCountry);
+            var labels = new CatalogFacetLabels(selectedGenre, selectedCountry);
             applied = true;
-            Go(route with { Filter = query, FacetLabels = labels, Offset = 0 });
+            GoCatalogFilter(route with { Filter = query, FacetLabels = labels, Offset = 0 },
+                opener, focus == FocusState.Keyboard, token);
         }
         catch (Exception error) { if (!token.IsCancellationRequested) Warn(Explain(error)); }
         finally
@@ -316,6 +335,19 @@ public sealed partial class CinemaWindow
             if (!applied && !token.IsCancellationRequested && !_closed && opener.IsLoaded)
                 opener.Focus(focus);
         }
+    }
+
+    private void GoCatalogFilter(Destination next, Button origin, bool keyboard, CancellationToken token)
+    {
+        if (_closed || token.IsCancellationRequested || next.Filter?.Scope != _scope) return;
+        Button? anchor = null;
+        // Detaching the current header would discard its focus. Park on the existing
+        // title-bar refresh temporarily, only when this command still owns focus.
+        var currentFocus = FocusManager.GetFocusedElement(Root.XamlRoot);
+        if (keyboard && (ReferenceEquals(currentFocus, origin) || currentFocus == null) &&
+            CatalogRefresh.Focus(FocusState.Keyboard))
+            anchor = CatalogRefresh;
+        Go(next, anchor);
     }
 
     private Task<CinemaPage<CinemaCard>> CatalogPageAsync(Destination route, string? cursor, CancellationToken token)
