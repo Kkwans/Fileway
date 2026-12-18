@@ -838,10 +838,14 @@ public sealed partial class CinemaWindow
         var cast = new StackPanel { Spacing = 10 };
         cast.Children.Add(heading);
         var people = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-        foreach (var credit in credits.Take(32))
+        var visibleCredits = credits.Take(32).ToArray();
+        // Keep names on the same optical baseline for a mixed rail. The
+        // medallion itself is quiet; only a wholly text-only rail is shorter.
+        double portraitHeight = visibleCredits.Any(credit => credit.Portrait is not null) ? 98 : 64;
+        foreach (var credit in visibleCredits)
         {
             var person = new StackPanel { Spacing = 4, Width = 98 };
-            var portrait = new Grid { Height = credit.Portrait is null ? 76 : 98, CornerRadius = new CornerRadius(9), UseLayoutRounding = true };
+            var portrait = new Grid { Height = portraitHeight, CornerRadius = new CornerRadius(9), UseLayoutRounding = true };
             if (credit.Portrait is { } source)
             {
                 if (!_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
@@ -866,7 +870,9 @@ public sealed partial class CinemaWindow
                 portrait.Children.Add(medallion);
             }
             person.Children.Add(portrait);
-            person.Children.Add(Label(credit.Name, strong: true));
+            var name = Label(credit.Name, strong: true);
+            AutomationProperties.SetAutomationId(name, "CinemaCastName");
+            person.Children.Add(name);
             if (!string.IsNullOrWhiteSpace(credit.Role)) person.Children.Add(Label(credit.Role, 12, muted: true));
             if (_service is ICinemaDiscoveryService discovery && discovery.GetPerson(credit) is { } reference)
             {
