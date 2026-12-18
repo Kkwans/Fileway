@@ -24,8 +24,13 @@ public sealed partial class MainPage
     private sealed record PreviewSelection(FileRow Row, Guid SessionId, long Navigation, long Generation,
         IThumbnailContentService? Service, bool CanDownload, OpenWithCategory? Category);
 
-    private bool WorkspacePreviewFits =>
-        BrowserBody.ActualWidth >= 860 && BrowserBody.ActualHeight >= 360;
+    private const double WorkspacePreviewMinWidth = 860;
+    private const double WorkspacePreviewMinHeight = 360;
+
+    private static bool CanFitWorkspacePreview(double width, double height) =>
+        width >= WorkspacePreviewMinWidth && height >= WorkspacePreviewMinHeight;
+
+    private bool WorkspacePreviewFits => CanFitWorkspacePreview(BrowserBody.ActualWidth, BrowserBody.ActualHeight);
 
     private void StopWorkspacePreview()
     {
@@ -56,9 +61,9 @@ public sealed partial class MainPage
         // pass finish without clearing this selection's preview. Settled narrow
         // widths and changes to selection, permissions or session stay immediate.
         if (_sidebarOverlay && SidebarColumn.Width.Value == 0 &&
-            SidebarColumn.ActualWidth > 0 && BrowserBody.ActualWidth < 860 &&
-            BrowserBody.ActualWidth + SidebarColumn.ActualWidth >= 860 &&
-            BrowserBody.ActualHeight >= 360 && WorkspacePreviewPanel.Visibility == Visibility.Visible &&
+            SidebarColumn.ActualWidth > 0 && BrowserBody.ActualWidth < WorkspacePreviewMinWidth &&
+            CanFitWorkspacePreview(BrowserBody.ActualWidth + SidebarColumn.ActualWidth, BrowserBody.ActualHeight) &&
+            WorkspacePreviewPanel.Visibility == Visibility.Visible &&
             _workspacePreviewSelection is { } selection && selection == CurrentWorkspacePreviewSelection())
         {
             if (_workspacePreviewLayoutQueued) return;
@@ -79,6 +84,7 @@ public sealed partial class MainPage
         var ready = BrowserReady && _currentPane == MainPane.Browser;
         var fits = WorkspacePreviewFits;
         var visible = ready && fits && _workspacePreviewRequested;
+        var wasVisible = WorkspacePreviewPanel.Visibility == Visibility.Visible;
         // Read focus before collapsing the toolbar button; WinUI may move it
         // immediately when visibility changes.
         var focus = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
@@ -87,7 +93,7 @@ public sealed partial class MainPage
             RestoreWorkspaceFileFocus();
         // Narrow windows keep the original toolbar and full file list.
         WorkspaceViewDivider.Visibility = WorkspacePreviewToggle.Visibility =
-            BrowserBody.ActualWidth >= 860 ? Visibility.Visible : Visibility.Collapsed;
+            BrowserBody.ActualWidth >= WorkspacePreviewMinWidth ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewToggle.IsChecked = visible;
         WorkspacePreviewToggle.IsEnabled = ready && fits;
         var title = BrowserText("文件预览");
@@ -100,6 +106,10 @@ public sealed partial class MainPage
         {
             WorkspacePreviewPanel.Visibility = Visibility.Collapsed;
             StopWorkspacePreview();
+            // Once preview really closes, let a pending dock use the released
+            // space. An open modal keeps its focus until explicitly dismissed.
+            if (wasVisible && _sidebarOverlay && !IsSidebarModal && Shell.ActualWidth >= SidebarDockMinWidth)
+                UpdateSidebarLayout();
             return;
         }
         WorkspacePreviewPanel.Visibility = Visibility.Visible;

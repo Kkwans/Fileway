@@ -86,15 +86,8 @@ public sealed partial class MainPage
     private void Shell_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (Sidebar is null) return;
-        var overlay = args.NewSize.Width < 960;
-        if (_sidebarOverlay != overlay)
-        {
-            _sidebarOverlay = overlay;
-            _sidebarOpen = false;
-            _sidebarReturnFocus = null;
-        }
         BrowserSearchSurface.MaxWidth = Math.Max(0, args.NewSize.Width - 32);
-        UpdateSidebarLayout();
+        UpdateSidebarLayout(args.NewSize.Width);
     }
 
     private (Button Button, TextBlock Label, string Key)[] SidebarCommands() =>
@@ -125,9 +118,26 @@ public sealed partial class MainPage
         UpdateSidebarLayout();
     }
 
-    private void UpdateSidebarLayout()
+    private const double SidebarDockMinWidth = 960;
+
+    private double SidebarWidthFor(double width, bool compact) => compact ? 72 :
+        Math.Clamp(_sidebarWidth, 192, Math.Min(320, Math.Max(192, width - 480)));
+
+    private static bool ShouldOverlaySidebar(double shellWidth, bool wasOverlay, bool preservePreview,
+        bool modal, double projectedContentWidth)
     {
-        if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null) return;
+        if (shellWidth <= 0) return wasOverlay;
+        if (shellWidth < SidebarDockMinWidth) return true;
+        // A docked sidebar is not displaced by turning on preview. Only defer
+        // a new docking transition that would take away a visible preview.
+        // Dismiss an existing modal through its normal focus-return path.
+        return wasOverlay && (modal || preservePreview && projectedContentWidth < WorkspacePreviewMinWidth);
+    }
+
+    private void UpdateSidebarLayout(double? shellWidth = null)
+    {
+        if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null ||
+            Shell is null || Workspace is null || WorkspacePreviewPanel is null) return;
         if (_currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible })
         {
             ResetSidebarOverlayMode();
@@ -137,8 +147,21 @@ public sealed partial class MainPage
             SidebarDismiss.Visibility = Visibility.Collapsed;
             return;
         }
+        var widthAvailable = shellWidth ?? Shell.ActualWidth;
+        var projectedContentWidth = widthAvailable - Workspace.Padding.Left - Workspace.Padding.Right -
+            SidebarWidthFor(widthAvailable, _sidebarCollapsed);
+        var preservePreview = _currentPane == MainPane.Browser && _workspacePreviewRequested &&
+            WorkspacePreviewPanel.Visibility == Visibility.Visible;
+        var overlay = ShouldOverlaySidebar(widthAvailable, _sidebarOverlay, preservePreview,
+            IsSidebarModal, projectedContentWidth);
+        if (overlay != _sidebarOverlay)
+        {
+            _sidebarOverlay = overlay;
+            _sidebarOpen = false;
+            _sidebarReturnFocus = null;
+        }
         var rail = !_sidebarOverlay && _sidebarCollapsed;
-        var width = rail ? 72 : Math.Clamp(_sidebarWidth, 192, Math.Min(320, Math.Max(192, ActualWidth - 480)));
+        var width = SidebarWidthFor(widthAvailable, rail);
         SidebarColumn.Width = new GridLength(_sidebarOverlay ? 0 : width);
         Sidebar.Width = _sidebarOverlay ? width : double.NaN;
         Sidebar.HorizontalAlignment = _sidebarOverlay ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
