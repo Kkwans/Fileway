@@ -20,6 +20,8 @@ internal class TvMediaRouteState(
     private val repository: MediaLibraryRepository,
     private val scope: CoroutineScope,
 ) {
+    val watch = ContinueWatching(repository, scope)
+    var accessRevision by mutableStateOf(0L); private set
     var checking by mutableStateOf(true); private set
     var homeRefreshing by mutableStateOf(false); private set
     var supported by mutableStateOf(false); private set
@@ -28,6 +30,16 @@ internal class TvMediaRouteState(
     var homeError by mutableStateOf<String?>(null); private set
     var filter by mutableStateOf("all"); private set
     var facetFilter by mutableStateOf(MediaCatalogFacetFilter()); private set
+    var sort by mutableStateOf(MediaCatalogSort.NEWEST); private set
+    var privateShelf by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
+    var favoriteBusy by mutableStateOf<MediaCatalogRef?>(null); private set
+    var favoriteNotice by mutableStateOf<String?>(null); private set
+    private var favoriteJob: Job? = null
+    private val confirmedUserStates = androidx.compose.runtime.mutableStateMapOf<MediaCatalogRef, MediaCatalogUserState>()
+    fun confirmedCard(card: MediaCatalogCard): MediaCatalogCard {
+        val latest = confirmedUserStates[card.ref] ?: return card
+        return if ((card.userState?.revision ?: -1L) < latest.revision) card.copy(userState = latest) else card
+    }
     var catalog by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
     var catalogLoading by mutableStateOf(false); private set
     var catalogError by mutableStateOf<String?>(null); private set
@@ -124,12 +136,35 @@ internal class TvMediaRouteState(
         return this
     }
 
-    fun close() { (listOf(homeJob, catalogJob, searchJob, peopleJob, filesJob, collectionsJob, collectionWorksJob, personWorksJob, detailJob, technicalJob, creditsJob, seasonsJob, episodesJob, sourcesJob, sourceRecoveryJob, userStateJob) + homeRowJobs.values).forEach { it?.cancel() } }
+    fun close() { watch.clear(); (listOf(homeJob, favoriteJob, catalogJob, searchJob, peopleJob, filesJob, collectionsJob, collectionWorksJob, personWorksJob, detailJob, technicalJob, creditsJob, seasonsJob, episodesJob, sourcesJob, sourceRecoveryJob, userStateJob) + homeRowJobs.values).forEach { it?.cancel() } }
 
     fun start(savedFilter: String, savedFacets: MediaCatalogFacetFilter = MediaCatalogFacetFilter()) {
         filter = savedFilter.takeIf { it in setOf("all", "movie", "series", "video") } ?: "all"
         facetFilter = savedFacets
         refreshHome()
+    }
+
+    private fun invalidateVisibleContent() {
+        accessRevision++
+        watch.clear()
+        favoriteJob?.cancel()
+        favoriteBusy = null
+        favoriteNotice = null
+        confirmedUserStates.clear()
+        catalogJob?.cancel()
+        catalogLoading = false
+        catalogError = null
+        catalog = emptyList()
+        privateShelf = emptyList()
+        catalogCursor = null
+        homeRowJobs.values.forEach { it.cancel() }
+        homeRowJobs.clear()
+        homeRows = emptyList()
+        home = null
+        editSearch("")
+        closePerson()
+        closeCollection()
+        closeDetail()
     }
 
     fun refreshHome() {
@@ -143,21 +178,39 @@ internal class TvMediaRouteState(
                     checking = false; homeError = "服务器尚未启用影视中心，或当前无法读取。"; return@launch
                 }
                 capabilityKnown = true; supported = true
-                loadCatalog(true)
-                when (val result = repository.home().currentResult()) {
+                // The initial hero and continue row own the first request. Avoid competing with
+                // a full catalogue scan on a high-latency server until those rows are available.
+                val startedAt = android.os.SystemClock.elapsedRealtime()
+                val initial = repository.home().currentResult()
+                // A slow cold read may cross the transport header deadline on a spinning-disk NAS.
+                // Retry only once and only for a network failure, never auth or a write.
+                val retryCold = initial is MediaReadResult.Failure && initial.scope == repository.scope &&
+                    home == null && initial.error.kind == MediaFailureKind.NETWORK &&
+                    android.os.SystemClock.elapsedRealtime() - startedAt >= 10_000L
+                val homeRead = if (retryCold) repository.home().currentResult() else initial
+                when (val result = homeRead) {
                     is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                        home = result.value
-                        syncHomeRows(result.value.rows)
-                        checking = false; supported = true
+                        val snapshot = result.value
+                        val before = home?.libraries.orEmpty().filterNot { it.archived }.mapTo(mutableSetOf()) { it.id }
+                        val visible = snapshot.libraries.filterNot { it.archived }.mapTo(mutableSetOf()) { it.id }
+                        if (tvLibraryAccessChanged(before, visible, snapshot.state)) invalidateVisibleContent()
+                        val readable = tvHasCatalogContent(snapshot.state)
+                        home = if (readable) snapshot else snapshot.copy(hero = null, rows = emptyList())
+                        if (readable) {
+                            syncHomeRows(snapshot.rows)
+                            watch.seed(snapshot)
+                        }
+                        checking = false
+                        supported = true
+                        if (readable && !catalogLoading) loadCatalog(true)
                     }
                     is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                         if (result.error.invalidatesTvData()) {
-                            catalogJob?.cancel(); catalogLoading = false
-                            editSearch(""); closePerson(); closeCollection()
-                            supported = false; closeDetail()
-                            home = null; homeRows = emptyList(); catalog = emptyList(); catalogCursor = null
+                            invalidateVisibleContent()
+                            supported = false
                         }
                         checking = false; homeError = tvMediaFailure(result.error)
+                        if (supported && !catalogLoading && catalog.isEmpty()) loadCatalog(true)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -167,9 +220,18 @@ internal class TvMediaRouteState(
     }
 
     private fun syncHomeRows(rows: List<MediaCatalogHomeRow>) {
-        val synced = syncTvMediaHomeRows(homeRows, rows.mapNotNull(::tvMediaHomeRowState))
+        val synced = syncTvMediaHomeRows(homeRows, rows.mapNotNull(::rowState))
         homeRowJobs.keys.retainAll(synced.map { it.rowId }.toSet())
         homeRows = synced
+    }
+
+    fun loadFavorites(append: Boolean = false) {
+        if (!supported || !tvHasCatalogContent(home?.state)) return
+        if (homeRows.none { it.rowId == MediaCatalogRowId.FAVORITES }) {
+            if (append) return
+            homeRows = homeRows + TvMediaHomeRowState(MediaCatalogRowId.FAVORITES, emptyList())
+        }
+        loadHomeRow(MediaCatalogRowId.FAVORITES, append)
     }
 
     fun retryHomeRow(rowId: MediaCatalogRowId) {
@@ -186,7 +248,7 @@ internal class TvMediaRouteState(
         homeRowJobs[rowId] = scope.launch {
             when (val result = repository.homeRow(rowId, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                    val incoming = tvMediaHomeRowState(result.value) ?: return@launch
+                    val incoming = rowState(result.value) ?: return@launch
                     updateHomeRow(rowId) { latest ->
                         if (append && incoming.items.isEmpty() && incoming.error != null) {
                             latest.copy(loading = false, error = incoming.error, retryAppend = true)
@@ -215,8 +277,20 @@ internal class TvMediaRouteState(
         homeRows = homeRows.map { if (it.rowId == rowId) transform(it) else it }
     }
 
+    private fun rowState(row: MediaCatalogHomeRow): TvMediaHomeRowState<MediaCatalogCard>? {
+        if (row.id != MediaCatalogRowId.FAVORITES) return tvMediaHomeRowState(row)
+        return TvMediaHomeRowState(row.id, row.items, row.nextCursor, row.hasMore,
+            error = tvPageError(row.state, row.hasMore))
+    }
+
+    fun selectSort(value: String) {
+        if (value == sort.name || tvSortOptions(home?.queryCapabilities).none { it.id == value }) return
+        sort = MediaCatalogSort.valueOf(value)
+        loadCatalog(true, discardCurrent = true)
+    }
+
     fun selectFilter(value: String) {
-        if (value !in setOf("all", "movie", "series", "video") || value == filter) return
+        if (tvLibraryCategories.none { it.id == value } || value == filter) return
         filter = value; loadCatalog(true, discardCurrent = true)
         if (searchedQuery.isNotBlank()) when (searchMode) {
             TvMediaSearchMode.WORKS -> loadSearch(true, discardCurrent = true)
@@ -453,25 +527,25 @@ internal class TvMediaRouteState(
     fun retryCatalog() = loadCatalog(!retryCatalogPage)
 
     fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) {
-        if (!supported || (!reset && (catalogLoading || catalogCursor == null))) return
+        if (!supported || !tvHasCatalogContent(home?.state) || (!reset && (catalogLoading || catalogCursor == null))) return
         catalogJob?.cancel(); val cursor = if (reset) null else catalogCursor
         if (discardCurrent) { catalog = emptyList(); catalogCursor = null }
-        val query = facetFilter.apply(MediaCatalogQuery(structureKind = when (filter) {
-            "movie" -> MediaCatalogFilterKind.MOVIE; "series" -> MediaCatalogFilterKind.SERIES
-            "video" -> MediaCatalogFilterKind.VIDEO; else -> null
-        }, sort = MediaCatalogSort.NEWEST, limit = 24))
+        val query = tvLibraryQuery(filter, facetFilter, sort)
         catalogLoading = true; catalogError = null
         catalogJob = scope.launch {
             when (val result = repository.catalog(query, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     catalog = (if (reset) page.items else catalog + page.items).distinctBy { tvMediaKey(it.ref) }
+                    if (query == tvLibraryQuery("all", MediaCatalogFacetFilter(), MediaCatalogSort.NEWEST)) {
+                        privateShelf = catalog.take(24)
+                    }
                     catalogCursor = page.nextCursor; catalogError = tvPageError(page.state, page.nextCursor != null)
                     retryCatalogPage = false
                     if (page.items.isNotEmpty()) checking = false
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesTvData()) { catalog = emptyList(); catalogCursor = null }
+                    if (result.error.invalidatesTvData()) { catalog = emptyList(); privateShelf = emptyList(); catalogCursor = null }
                     retryCatalogPage = !reset && catalogCursor != null
                     catalogError = tvMediaFailure(result.error)
                 }
@@ -589,8 +663,18 @@ internal class TvMediaRouteState(
                             variants = emptyList(); variantsRef = null; sourcesCursor = null
                             seasonsJob?.cancel(); episodesJob?.cancel(); closeCredits()
                             seasons = emptyList(); episodes = emptyList()
+                            // The independent continue controller may still own a pending result.
+                            // Cancel it now. Only a newly authorised home read may seed it again.
+                            watch.clear()
+                            confirmedUserStates.remove(item)
+                            catalogJob?.cancel(); catalogLoading = false
+                            homeRowJobs.values.forEach { it.cancel() }
+                            homeRowJobs.clear()
                             catalog = catalog.filterNot { it.ref == item }
-                            homeRows = homeRows.map { row -> row.copy(items = row.items.filterNot { it.ref == item }) }
+                            privateShelf = privateShelf.filterNot { it.ref == item }
+                            homeRows = homeRows.map { row ->
+                                row.copy(items = row.items.filterNot { it.ref == item }, loading = false)
+                            }
                             searchResults = searchResults.filterNot { it.ref == item }
                             files = files.filterNot { it.card.ref == item }
                             collectionWorks = collectionWorks.filterNot { it.ref == item }
@@ -602,12 +686,89 @@ internal class TvMediaRouteState(
                                     continuing = row.continuing.filterNot { it.card.ref == item || it.variant.ref == item },
                                 ) },
                             ) }
+                            refreshHome()
                         }
                     }
                     detailError = tvMediaFailure(result.error)
                 }
             }
             coroutineContext.ensureActive(); detailLoading = false
+        }
+    }
+
+    private fun applyUserState(item: MediaCatalogRef, updated: MediaCatalogUserState) {
+        if ((confirmedUserStates[item]?.revision ?: -1L) > updated.revision) return
+        confirmedUserStates[item] = updated
+        fun revise(card: MediaCatalogCard) = if (card.ref == item) card.copy(userState = updated) else card
+        catalog = catalog.map(::revise)
+        privateShelf = privateShelf.map(::revise)
+        searchResults = searchResults.map(::revise)
+        personWorks = personWorks.map(::revise)
+        collectionWorks = collectionWorks.map(::revise)
+        val candidate = (catalog + privateShelf + homeRows.flatMap { it.items } + home?.hero?.items.orEmpty())
+            .firstOrNull { it.ref == item }?.let(::revise)
+        home = home?.let { current ->
+            current.copy(hero = current.hero?.let { row -> row.copy(items = row.items.map(::revise)) })
+        }
+        homeRows = homeRows.map { row ->
+            val values = if (row.rowId == MediaCatalogRowId.FAVORITES) {
+                val others = row.items.filterNot { it.ref == item }
+                if (updated.favorite && candidate != null) listOf(candidate) + others else others
+            } else row.items.map(::revise)
+            row.copy(items = values)
+        }
+        if (ref == item) detail = detail?.let { it.copy(card = it.card?.let(::revise)) }
+    }
+
+    fun clearFavoriteNotice() { favoriteNotice = null }
+
+    /** Do not replay a possibly committed toggle. Resolve the pending operation from details. */
+    fun setHomeFavorite(card: MediaCatalogCard, desired: Boolean) {
+        val item = card.ref
+        if (!supported || favoriteBusy != null || userStateBusy || !card.actions.can(MediaCatalogAction.FAVORITE)) return
+        favoriteBusy = item
+        favoriteNotice = null
+        favoriteJob = scope.launch {
+            try {
+                if (repository.pendingUserStateOperation(item).currentResult() != null) {
+                    favoriteNotice = "有待确认的收藏操作，请在详情中确认"
+                    return@launch
+                }
+                val current = repository.getUserState(item).currentResult()
+                if (current !is MediaReadResult.Success || current.scope != repository.scope) {
+                    favoriteNotice = "无法确认收藏状态，请稍后重试"
+                    return@launch
+                }
+                if (current.value.favorite == desired) {
+                    applyUserState(item, current.value)
+                    favoriteNotice = if (desired) "已加入收藏" else "已移出收藏"
+                    return@launch
+                }
+                val operation = repository.newOperation()
+                val result = repository.updateUserState(operation, item, current.value.revision, desired, null).currentResult()
+                if (result is MediaWriteResult.Failure) {
+                    favoriteNotice = if (result.error.mutationMayHaveCommitted) "收藏结果待确认，请打开详情" else tvMediaFailure(result.error)
+                    if (!result.error.mutationMayHaveCommitted) repository.forgetResolvedOperation(operation)
+                    if (result.error.invalidatesTvData()) {
+                        confirmedUserStates.remove(item)
+                        refreshHome()
+                    }
+                    return@launch
+                }
+                val fresh = repository.getUserState(item).currentResult()
+                if (fresh is MediaReadResult.Success && fresh.scope == repository.scope) {
+                    applyUserState(item, fresh.value)
+                    favoriteNotice = if (fresh.value.favorite) "已加入收藏" else "已移出收藏"
+                } else favoriteNotice = "收藏已保存，请刷新片库"
+                repository.forgetResolvedOperation(operation)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                coroutineContext.ensureActive()
+                favoriteNotice = "请在详情中确认收藏状态"
+            } finally {
+                if (isActive) favoriteBusy = null
+            }
         }
     }
 
@@ -621,7 +782,7 @@ internal class TvMediaRouteState(
     fun changeUserState(id: String, revision: Long?, favorite: Boolean? = null, watched: Boolean? = null) {
         val item = ref?.takeIf { tvMediaKey(it) == id } ?: return
         val card = detail?.card ?: return
-        if (userStateBusy || pendingUserState != null || revision == null || card.userState?.revision != revision) return
+        if (userStateBusy || favoriteBusy == item || pendingUserState != null || revision == null || card.userState?.revision != revision) return
         if (favorite != null && !card.actions.can(MediaCatalogAction.FAVORITE) ||
             watched != null && !card.actions.can(MediaCatalogAction.MARK_WATCHED)) return
         val operation = repository.newOperation()
@@ -647,9 +808,7 @@ internal class TvMediaRouteState(
                     is MediaWriteResult.Success -> {
                         pendingUserState = null
                         when (val fresh = repository.getUserState(item).currentResult()) {
-                            is MediaReadResult.Success -> detail?.let { loaded ->
-                                detail = loaded.copy(card = loaded.card?.copy(userState = fresh.value))
-                            }
+                            is MediaReadResult.Success -> if (fresh.scope == repository.scope) applyUserState(item, fresh.value)
                             is MediaReadResult.Failure -> {
                                 if (fresh.error.invalidatesTvData()) {
                                     detail = null
@@ -740,6 +899,71 @@ internal class TvMediaRouteState(
         }
     }
 
+    /** Resolve a different season under the same authenticated series. Do not publish a partial
+     * jump or move the user after they have started another action. */
+    suspend fun revealPlayedEpisode(played: MediaCatalogRef, stillCurrent: () -> Boolean): Boolean {
+        val series = ref ?: return false
+        if (played.libraryId != series.libraryId || detail?.card?.structureKind != MediaItemKind.SERIES) return false
+        val startSeason = selectedSeason
+        fun valid() = ref == series && selectedSeason == startSeason && stillCurrent()
+        if (!valid()) return false
+        if (episodes.any { it.ref == played }) return true
+        try {
+            val parents = when (val read = repository.episodeContext(played).currentResult()) {
+                is MediaReadResult.Success -> read.value?.takeIf { read.scope == repository.scope }
+                is MediaReadResult.Failure -> null
+            } ?: return false
+            if (parents.series != series || !valid()) return false
+            val availableSeasons = seasons.toMutableList()
+            var nextSeason = seasonsCursor
+            var season = availableSeasons.firstOrNull { it.ref == parents.season }
+            while (season == null && nextSeason != null && availableSeasons.size < 1000) {
+                val page = when (val read = repository.seasons(series, 20, nextSeason).currentResult()) {
+                    is MediaReadResult.Success -> read.value.takeIf { read.scope == repository.scope }
+                    is MediaReadResult.Failure -> null
+                } ?: return false
+                if (!valid() || page.items.isEmpty() || page.nextCursor == nextSeason) return false
+                availableSeasons += page.items
+                season = page.items.firstOrNull { it.ref == parents.season }
+                nextSeason = page.nextCursor
+            }
+            val destination = season ?: return false
+            val loaded = linkedMapOf<String, MediaCatalogEpisode>()
+            var next: MediaCatalogCursor? = null
+            repeat(50) {
+                val page = when (val read = repository.episodes(series, destination, 100, next).currentResult()) {
+                    is MediaReadResult.Success -> read.value.takeIf { read.scope == repository.scope }
+                    is MediaReadResult.Failure -> null
+                } ?: return false
+                if (!valid()) return false
+                page.items.forEach { episode -> loaded[tvMediaKey(episode.ref)] = episode }
+                if (page.items.any { it.ref == played && it.seasonId == destination.ref.itemId }) {
+                    episodesJob?.cancel()
+                    seasonsJob?.cancel()
+                    seasons = availableSeasons.distinctBy { it.ref }
+                    seasonsCursor = nextSeason
+                    seasonsLoading = false
+                    seasonsError = null
+                    desiredSeason = destination.ref.itemId
+                    selectedSeason = desiredSeason
+                    episodes = loaded.values.toList()
+                    episodesCursor = page.nextCursor
+                    episodesError = tvPageError(page.state, page.nextCursor != null)
+                    episodesLoading = false
+                    jumpedEpisodeId = null
+                    return true
+                }
+                if (next == page.nextCursor || page.nextCursor == null) return false
+                next = page.nextCursor
+            }
+            return false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        }
+    }
+
     fun jumpToEpisode(number: Int) {
         val season = seasons.firstOrNull { it.ref.itemId == selectedSeason } ?: return
         val item = ref ?: return
@@ -748,14 +972,16 @@ internal class TvMediaRouteState(
         episodesJob = scope.launch {
             var cursor: MediaCatalogCursor? = null
             var found: String? = null
+            val loaded = linkedMapOf<String, MediaCatalogEpisode>()
             for (pageIndex in 0 until 50) {
                 when (val result = repository.episodes(item, season, limit = 100, cursor = cursor).currentResult()) {
                     is MediaReadResult.Success -> {
                         if (result.scope != repository.scope) break
                         val page = result.value
-                        val match = page.items.firstOrNull { it.episodeNumber.toInt() == number }
+                        page.items.forEach { loaded[tvMediaKey(it.ref)] = it }
+                        val match = page.items.firstOrNull { it.episodeNumber == number.toLong() }
                         if (match != null) {
-                            episodes = page.items.distinctBy { tvMediaKey(it.ref) }
+                            episodes = loaded.values.toList()
                             episodesCursor = page.nextCursor
                             found = tvMediaKey(match.ref)
                             jumpedEpisodeId = found

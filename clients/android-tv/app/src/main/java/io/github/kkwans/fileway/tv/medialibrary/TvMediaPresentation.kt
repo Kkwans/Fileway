@@ -55,6 +55,11 @@ data class TvMediaCard(
     val ratings: List<TvMediaRating> = emptyList(),
     val availabilityLabel: String? = null,
     val canPlay: Boolean = false,
+    val countryLabel: String? = null,
+    val kindLabel: String? = null,
+    val favorite: Boolean = false,
+    val canFavorite: Boolean = false,
+    val progress: Float? = null,
 ) {
     val primaryRating: TvMediaRating?
         get() = ratings.filter { it.valueLabel.isNotBlank() && it.source != TvMediaRatingSource.TMDB }
@@ -221,6 +226,8 @@ data class TvMediaEpisode(
     val availabilityLabel: String? = null,
     val progress: Float? = null,
     val canPlay: Boolean = false,
+    val overview: String? = null,
+    val number: Int? = null,
 )
 
 private val tvEpisodeFilename = Regex("""(?i)(?:^|[._\s-])(?:S\d{1,2})?EP?(\d{1,3})(?=$|[._\s-])""")
@@ -252,6 +259,8 @@ data class TvMediaDetailState(
     val related: List<TvMediaCard> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
+    val progress: Float? = null,
+    val collectionItems: List<TvMediaCard> = emptyList(),
 )
 
 enum class TvMediaSourceKind { SERVER, CLOUD, NETWORK }

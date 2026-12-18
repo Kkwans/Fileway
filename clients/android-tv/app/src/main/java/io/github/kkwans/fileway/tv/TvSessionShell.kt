@@ -15,13 +15,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaRoute
+import io.github.kkwans.fileway.tv.medialibrary.TvMediaCard
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
 import kotlinx.coroutines.CancellationException
 
+internal val LocalTvPreviewCards = compositionLocalOf<List<TvMediaCard>> { emptyList() }
+
 @Composable
 internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Boolean, exit: () -> Unit) {
     val shell = model.shell
+    var previews by remember(session) { mutableStateOf(emptyList<TvMediaCard>()) }
     val host by model.remote.state.collectAsStateWithLifecycle()
     val pairedDialog = host.approval != null || host.pairingOpen || host.invitation != null
     val active = !playing && !pairedDialog
@@ -59,7 +63,9 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
             return
         }
         val route = destination.route
-        if (route == null) openMedia(destination) else model.openTab(route)
+        if (route == null || destination == TvDestination.HISTORY || destination == TvDestination.FAVORITES) {
+            openMedia(destination)
+        } else model.openTab(route)
         shell.focusRibbon()
     }
 
@@ -90,10 +96,12 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
             if (repository != null) {
                 TvMediaRoute(session, repository, model.imageLoader,
                     destination = media, playing = playing, onExit = ::backToHome,
+                    onPreview = { previews = it },
                     onHomeReady = shell::firstContentReady,
                     currentSourceId = model.media::currentCatalogSourceId,
-                    currentItem = model.media::currentCatalogItem,
+                    lastPlayed = model.media::lastPlayedCatalogItem,
                     onFiles = { model.openTab(TvRoute.FILES) },
+                    onPersonalFiles = { model.openTab(if (media == TvDestination.FAVORITES) TvRoute.FAVORITES else TvRoute.RECENT) },
                     onPlayback = { variant, fromStart, checkpoint ->
                         if (model.context === session) model.media.openCatalog(repository, variant, fromStart, checkpoint)
                     },
@@ -120,8 +128,13 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                 }
             }
             if (media == null) {
-                TvBrowseScreen(model, ::backToHome, active = bodyActive,
-                    onCatalog = { openMedia(TvDestination.HOME) })
+                CompositionLocalProvider(LocalTvPreviewCards provides previews) {
+                    TvBrowseScreen(model, ::backToHome, active = bodyActive,
+                        onCatalog = { openMedia(TvDestination.HOME) },
+                        onMediaPersonal = {
+                            openMedia(if (model.state.value.route == TvRoute.FAVORITES) TvDestination.FAVORITES else TvDestination.HISTORY)
+                        })
+                }
             }
         }
     }

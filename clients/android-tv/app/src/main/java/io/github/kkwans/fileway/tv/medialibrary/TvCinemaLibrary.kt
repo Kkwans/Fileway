@@ -1,0 +1,309 @@
+package io.github.kkwans.fileway.tv.medialibrary
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import coil3.ImageLoader
+import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.fileway.tv.*
+
+@Composable
+internal fun CinemaChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
+    TvRibbonAction(onClick, modifier, selected = selected, quiet = true) {
+        Text(label, style = tvTextStyle(15, 21, FontWeight.Medium), maxLines = 1)
+    }
+}
+
+internal fun cinemaGridNeighbor(index: Int, size: Int, columns: Int, step: Int): Int {
+    if (size == 0) return -1
+    val next = index + step
+    if (next in 0 until size) return next
+    return if (step == columns && index / columns < (size - 1) / columns) size - 1 else index
+}
+
+/** Remote intent is synchronous. Rendering, scrolling and physical focus may lag several key events. */
+internal class CinemaInput {
+    var pending by mutableStateOf<TvMediaFocusTarget?>(null)
+        private set
+    private var pressed: TvMediaFocusTarget? = null
+
+    fun move(target: TvMediaFocusTarget) {
+        pending = target
+        pressed = null
+    }
+
+    fun settle(target: TvMediaFocusTarget) {
+        if (pending == target) pending = null
+    }
+
+    fun cancel() {
+        pending = null
+        pressed = null
+    }
+
+    fun press(target: TvMediaFocusTarget) { pressed = pending ?: target }
+
+    fun release(target: TvMediaFocusTarget): TvMediaFocusTarget? {
+        val result = pressed
+        pressed = null
+        return result?.takeIf { it == (pending ?: target) }
+    }
+
+    fun index(focused: TvMediaFocusTarget, find: (String) -> Int): Int =
+        find((pending ?: focused).id)
+}
+
+/** Keep key dispatch alive while a LazyColumn removes the old row before mounting the next. */
+@Composable
+internal fun CinemaFocusBridge(input: CinemaInput, requester: FocusRequester) {
+    Box(Modifier.size(1.dp).focusRequester(requester)
+        .focusProperties { canFocus = input.pending != null }.focusTarget())
+}
+
+internal fun Modifier.cinemaKeys(
+    input: CinemaInput, focused: () -> TvMediaFocusTarget?,
+    onDirection: (Key, TvMediaFocusTarget) -> Boolean, onConfirm: (TvMediaFocusTarget) -> Unit,
+): Modifier = pointerInput(input) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.type == PointerEventType.Press) input.cancel()
+        }
+    }
+}.onPreviewKeyEvent { event ->
+    val target = input.pending ?: focused() ?: return@onPreviewKeyEvent false
+    when (event.nativeKeyEvent.keyCode) {
+        android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+        android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) input.press(target)
+            if (event.type == KeyEventType.KeyUp) {
+                val confirmed = input.release(target)
+                if (!event.nativeKeyEvent.isCanceled && confirmed != null) onConfirm(confirmed)
+            }
+            true
+        }
+        else -> event.type == KeyEventType.KeyDown && onDirection(event.key, target)
+    }
+}
+
+@Composable
+internal fun CinemaLibrary(
+    state: TvMediaHomeState, catalog: TvMediaShelf?, loader: ImageLoader,
+    onItem: (String) -> Unit, onCategory: ((String) -> Unit)?, scroll: LazyListState,
+    totalCount: Int?, sort: List<TvMediaCategory>, selectedSort: String?, onSort: ((String) -> Unit)?,
+    onMore: ((String) -> Unit)?, onRetry: ((String) -> Unit)?, navigation: @Composable () -> Unit,
+    empty: @Composable () -> Unit,
+) {
+    val layout = LocalTvLayout.current
+    val ribbon = LocalTvRibbon.current
+    val binding = LocalTvMediaFocusBinding.current
+    var sorting by remember { mutableStateOf(false) }
+    val active = LocalTvInteractive.current && ribbon.bodyActive && !sorting
+    val colors = LocalMediaColors.current
+    val scale = LocalDensity.current.fontScale
+    val category = state.selectedCategory ?: "all"
+    var dense by rememberSaveable { mutableStateOf(false) }
+    val savedIds = rememberSaveable { hashMapOf<String, String>() }
+    val savedPositions = rememberSaveable { hashMapOf<String, Int>() }
+    val works = catalog?.items.orEmpty()
+    val columns = ((layout.contentWidth + 16.dp) / (if (dense) 108.dp else 123.dp)).toInt()
+        .coerceIn(2, if (dense) 7 else 6)
+    val width = (layout.contentWidth - 16.dp * (columns - 1)) / columns
+    val previewHeight = (layout.height - layout.vertical * 2 - width * 1.5f - 48.dp * scale - 72.dp)
+        .coerceIn(76.dp, 123.dp)
+    val input = remember(category) { CinemaInput() }
+    val bridge = remember { FocusRequester() }
+    var focused by remember(category) { mutableStateOf<TvMediaFocusTarget?>(null) }
+    val pending = input.pending
+    val requested = binding?.targetId?.takeIf { binding.targetOrigin == "poster" }
+    var selected by remember(category) { mutableStateOf(savedIds[category]) }
+    val index = works.indexOfFirst { it.id == (pending?.id ?: requested ?: selected) }.takeIf { it >= 0 }
+        ?: (savedPositions[category] ?: 0).coerceIn(0, works.lastIndex.coerceAtLeast(0))
+    val card = works.getOrNull(index)
+    val current = remember { FocusRequester() }
+    val tab = remember { FocusRequester() }
+    val sortButton = remember { FocusRequester() }
+    val window = LocalWindowInfo.current
+    fun move(next: Int) {
+        if (next in works.indices) {
+            selected = works[next].id
+            input.move(TvMediaFocusTarget(works[next].id, "poster"))
+            if (scroll.firstVisibleItemIndex != next / columns) bridge.requestFocus()
+        }
+    }
+    LaunchedEffect(card?.id, category, columns, requested, pending, active, window.isWindowFocused) {
+        if (input.pending != pending) return@LaunchedEffect
+        if (card != null) {
+            val missing = selected != null && card.id != selected
+            selected = card.id
+            savedIds[category] = card.id
+            savedPositions[category] = index
+            if (pending != null || requested != null || missing || scroll.firstVisibleItemIndex != index / columns) {
+                scroll.scrollToItem(index / columns)
+            }
+            if (active && window.isWindowFocused && (pending != null || requested != null || missing)) {
+                withFrameNanos { }
+                if (input.pending != pending) return@LaunchedEffect
+                if (current.requestFocus()) {
+                    if (requested != null) binding?.onRestored?.invoke()
+                    binding?.onOpen?.invoke(card.id, "poster")
+                }
+            }
+        } else if (requested != null && catalog?.loading != true && active && state.categories.isNotEmpty()) {
+            if (tab.requestFocus()) binding?.onRestored?.invoke()
+        }
+        if (pending != null) input.settle(pending)
+    }
+    val more by rememberUpdatedState(onMore)
+    LaunchedEffect(category, works.size, columns, catalog?.hasMore, catalog?.loading, catalog?.error) {
+        if (catalog?.hasMore == true && !catalog.loading && catalog.error == null) {
+            snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect {
+                if (works.isEmpty() || it >= 0 && it >= works.lastIndex / columns - 1) more?.invoke(catalog.id)
+            }
+        }
+    }
+    fun direction(key: Key, target: TvMediaFocusTarget): Boolean {
+        val from = input.index(target) { id -> works.indexOfFirst { it.id == id } }
+        if (from < 0) return false
+        if (key == Key.DirectionUp && from < columns) {
+            input.cancel()
+            if (state.categories.isEmpty()) ribbon.requestTop() else tab.requestFocus()
+            return true
+        }
+        val step = when (key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            Key.DirectionUp -> -columns
+            Key.DirectionDown -> columns
+            else -> return false
+        }
+        val next = cinemaGridNeighbor(from, works.size, columns, step)
+        if (next == from && step == columns && catalog?.error != null) return false
+        if (next != from) move(next)
+        return true
+    }
+    Box(Modifier.fillMaxSize().cinemaKeys(input, { focused }, ::direction) { target ->
+        if (active && works.any { it.id == target.id }) {
+            binding?.onOpen?.invoke(target.id, "poster")
+            onItem(target.id)
+        }
+    }) {
+        CinemaFocusBridge(input, bridge)
+        val shown = card?.let { cinemaPreview(it, works, 75) }
+        if (shown != null) CinemaBackdrop(shown, loader, true)
+        Column(Modifier.fillMaxSize().padding(top = layout.vertical + 46.dp)) {
+            Box(Modifier.fillMaxWidth().height(previewHeight).padding(horizontal = layout.horizontal),
+                contentAlignment = Alignment.CenterStart) {
+                if (shown != null) CinemaSummary(shown, true, previewHeight < 119.dp * scale)
+                else Text("片库", style = MediaType.pageTitle, color = colors.text)
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = layout.horizontal).focusGroup()
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown && card != null) {
+                        move(index); true
+                    } else false
+                }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val up = Modifier.focusProperties { up = ribbon.up }
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    state.categories.forEach { choice ->
+                        val checked = category == choice.id
+                        CinemaChip(choice.label, {
+                            binding?.onOpen?.invoke(choice.id, "category")
+                            onCategory?.invoke(choice.id)
+                        }, up.then(if (checked) Modifier.focusRequester(tab) else Modifier)
+                            .tvMediaReturnFocus(choice.id, "category"), checked)
+                    }
+                    if (state.categories.isNotEmpty()) Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                    navigation()
+                }
+                if (totalCount != null && totalCount >= 0 && layout.contentWidth > 790.dp) {
+                    Text("$totalCount 部", style = MediaType.secondary, color = colors.secondary)
+                    Spacer(Modifier.padding(start = 10.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                }
+                if (sort.isNotEmpty() && onSort != null) TvRibbonAction({ sorting = true },
+                    up.focusRequester(sortButton).tvMediaReturnFocus("sort", "navigation"), quiet = true) {
+                    Icon(painterResource(Art.drawable.fileway_ic_sort), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(sort.firstOrNull { it.id == selectedSort }?.label ?: "排序", style = MediaType.itemTitle)
+                }
+                MediaIconAction(if (dense) "标准海报" else "紧凑海报", { dense = !dense },
+                    if (dense) Art.drawable.fileway_ic_layout_large else Art.drawable.fileway_ic_layout_cover,
+                    up.tvMediaReturnFocus("density", "navigation"))
+            }
+            if (card == null) {
+                if (catalog?.loading == true) MediaLoadingStatus("正在加载片库…") else empty()
+            } else LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(bottom = (layout.vertical - 9.dp).coerceAtLeast(0.dp)), state = scroll,
+                contentPadding = PaddingValues(start = layout.horizontal, end = layout.horizontal,
+                    top = 10.dp, bottom = 9.dp), verticalArrangement = Arrangement.spacedBy(19.dp)) {
+                items((works.size + columns - 1) / columns, key = { works[it * columns].id }, contentType = { "film-row" }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        for (i in row * columns until minOf(works.size, (row + 1) * columns)) key(works[i].id) {
+                            val work = works[i]
+                            CinemaTile(work, loader, width, null, true, index == i,
+                                Modifier.then(if (i == index) Modifier.focusRequester(current) else Modifier)
+                                    .onFocusChanged {
+                                        val target = TvMediaFocusTarget(work.id, "poster")
+                                        if (it.isFocused && (input.pending == null || input.pending == target)) {
+                                            focused = target
+                                            selected = work.id
+                                            binding?.onOpen?.invoke(work.id, "poster")
+                                        } else if (!it.isFocused && focused == target) focused = null
+                                    }) {
+                                input.cancel()
+                                binding?.onOpen?.invoke(work.id, "poster")
+                                onItem(work.id)
+                            }
+                        }
+                    }
+                }
+                catalog?.error?.let { error -> item { MediaStatus(error, onRetry?.let { { it(catalog.id) } }) } }
+                if (catalog?.loading == true) item { MediaLoadingStatus("正在加载更多…", compact = true) }
+            }
+        }
+    }
+    if (sorting && onSort != null) {
+        fun close() { sorting = false; sortButton.requestFocus() }
+        Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            TvRemoteDialogKeys(::close)
+            val first = remember { FocusRequester() }
+            LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocus() }
+            Box(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical),
+                contentAlignment = Alignment.CenterEnd) {
+                Column(Modifier.width(269.dp).background(colors.surface, RoundedCornerShape(19.dp)).padding(22.dp)
+                    .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("排序方式", Modifier.padding(bottom = 10.dp), style = MediaType.pageTitle, color = colors.text)
+                    val checked = sort.indexOfFirst { it.id == selectedSort }.coerceAtLeast(0)
+                    sort.forEachIndexed { i, option ->
+                        MediaAction(option.label, { close(); onSort(option.id) },
+                            Modifier.fillMaxWidth().then(if (i == checked) Modifier.focusRequester(first) else Modifier),
+                            icon = if (option.id == selectedSort) Art.drawable.fileway_ic_check else null,
+                            selected = option.id == selectedSort)
+                    }
+                }
+            }
+        }
+    }
+}

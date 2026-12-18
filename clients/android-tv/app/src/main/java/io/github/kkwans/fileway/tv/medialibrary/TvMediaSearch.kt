@@ -1,36 +1,57 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.ImageLoader
-import io.github.kkwans.nasfilebrowser.data.MediaCatalogPerson
-import io.github.kkwans.fileway.tv.LocalTvInteractive
-import io.github.kkwans.fileway.tv.LocalTvRibbon
-import io.github.kkwans.fileway.tv.TvField
 import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.fileway.tv.LocalTvInteractive
+import io.github.kkwans.fileway.tv.LocalTvLayout
+import io.github.kkwans.fileway.tv.LocalTvRemoteGateway
+import io.github.kkwans.fileway.tv.LocalTvRibbon
+import io.github.kkwans.fileway.tv.LocalTvRibbonDark
+import io.github.kkwans.fileway.tv.LocalTvSurfaces
+import io.github.kkwans.fileway.tv.TvLoadingSkeleton
+import io.github.kkwans.fileway.tv.TvSkeleton
+import io.github.kkwans.fileway.tv.tvRibbonBackdrop
+import io.github.kkwans.fileway.tv.tvTextStyle
+import io.github.kkwans.nasfilebrowser.data.MediaCatalogPerson
+import kotlinx.coroutines.delay
 
 internal enum class TvMediaSearchMode { WORKS, PEOPLE, FILES, COLLECTIONS }
 
@@ -43,14 +64,61 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
     canSearchFiles: Boolean, canSearchCollections: Boolean, imageLoader: ImageLoader,
     personPortrait: (MediaCatalogPerson) -> TvMediaArtwork?, onQuery: (String) -> Unit, onSubmit: () -> Unit,
     onMode: (TvMediaSearchMode) -> Unit, onBack: () -> Unit, onItem: (String) -> Unit,
-    onPerson: (String, String) -> Unit, onCollection: (String, String) -> Unit, onRetry: () -> Unit, onMore: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    val interactive = LocalTvInteractive.current && LocalTvRibbon.current.bodyActive
-    val routeFocus = LocalTvMediaFocusBinding.current
-    val entryTarget = remember {
-        resolveTvSearchEntryFocusTarget(routeFocus?.let {
-            it.targetId?.let { id -> it.targetOrigin?.let { origin -> TvMediaFocusTarget(id, origin) } }
-        })
+    onPerson: (String, String) -> Unit, onCollection: (String, String) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
+    suggestions: List<TvMediaCard> = emptyList(),
+) {
+    val layout = LocalTvLayout.current
+    val ribbon = LocalTvRibbon.current
+    val interactive = LocalTvInteractive.current && ribbon.bodyActive
+    val binding = LocalTvMediaFocusBinding.current
+    val colors = LocalMediaColors.current
+    val keyboard = remember { FocusRequester() }
+    var lastKey by rememberSaveable { mutableIntStateOf(0) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val local = rememberTvLocalMatches(suggestions, query)
+    val cards = remember(local, entries, error) {
+        if (error != null) entries else (entries + local).distinctBy { it.id }
+    }
+    val modes = buildList {
+        add(TvMediaSearchMode.WORKS to "影视")
+        if (canSearchFiles) add(TvMediaSearchMode.FILES to "文件")
+        add(TvMediaSearchMode.PEOPLE to "人物")
+        if (canSearchCollections) add(TvMediaSearchMode.COLLECTIONS to "合集")
+    }
+    val titles = when (mode) {
+        TvMediaSearchMode.WORKS -> cards.take(3).map { it.title }
+        TvMediaSearchMode.FILES -> files.take(3).map { it.fileName }
+        TvMediaSearchMode.PEOPLE -> people.take(3).map { it.name }
+        TvMediaSearchMode.COLLECTIONS -> collections.take(3).map { it.name }
+    }
+    fun edit(value: String) {
+        editing = true
+        onQuery(value)
+    }
+    fun submit() {
+        editing = false
+        if (query.isNotBlank()) onSubmit()
+    }
+    LaunchedEffect(query, editing, interactive, mode, searched) {
+        if (interactive && editing && query.isNotBlank() && !searched) {
+            delay(350)
+            submit()
+        }
+    }
+    var restoreKey by remember { mutableStateOf(false) }
+    fun showKeys() {
+        expanded = false
+        restoreKey = true
+    }
+    BackHandler(interactive && expanded) { showKeys() }
+    LaunchedEffect(interactive, restoreKey, expanded, binding?.targetOrigin) {
+        if (interactive && binding?.targetOrigin == "search") expanded = false
+        if (interactive && !expanded && (restoreKey || binding == null)) {
+            withFrameNanos { }
+            keyboard.requestFocus()
+            restoreKey = false
+        }
     }
     val busy = when (mode) {
         TvMediaSearchMode.WORKS -> loading
@@ -70,96 +138,183 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
         TvMediaSearchMode.FILES -> filesHasMore
         TvMediaSearchMode.COLLECTIONS -> collectionsHasMore
     }
-    val empty = when (mode) {
-        TvMediaSearchMode.WORKS -> entries.isEmpty()
-        TvMediaSearchMode.PEOPLE -> people.isEmpty()
-        TvMediaSearchMode.FILES -> files.isEmpty()
-        TvMediaSearchMode.COLLECTIONS -> collections.isEmpty()
+    val ids = when (mode) {
+        TvMediaSearchMode.WORKS -> cards.map { it.id }
+        TvMediaSearchMode.PEOPLE -> people.map { "person:${it.ref.libraryId}/${it.ref.personId}" }
+        TvMediaSearchMode.FILES -> files.map { "file:${it.id}" }
+        TvMediaSearchMode.COLLECTIONS -> collections.map { "collection:${it.id}" }
     }
-    LaunchedEffect(interactive, entryTarget) {
-        if (interactive && entryTarget.id == "search-field" && entryTarget.origin == "search") {
-            androidx.compose.runtime.withFrameNanos { }
-            runCatching { focus.requestFocus() }
+    val empty = ids.isEmpty()
+    val compact = layout.height - layout.contentTop - layout.vertical < 386.dp
+    val grid = key(mode, query) { rememberLazyGridState() }
+    val resultsFocus = remember { FocusRequester() }
+    var enterResults by remember { mutableStateOf(false) }
+    LaunchedEffect(enterResults, interactive, empty) {
+        if (enterResults && interactive && !empty) {
+            withFrameNanos { }
+            resultsFocus.requestFocus()
         }
+        enterResults = false
     }
-    Column(Modifier.fillMaxSize().background(LocalMediaColors.current.canvas), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = 28.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            MediaIconAction("返回", onBack, Art.drawable.fileway_ic_arrow_back)
-            TvField(when (mode) {
-                TvMediaSearchMode.WORKS -> "作品标题或原名"
+    val target = binding?.targetId
+    LaunchedEffect(target, interactive, ids, mode, query) {
+        if (!interactive) return@LaunchedEffect
+        val index = ids.indexOfFirst { it == target }
+        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+    }
+    val work = mode == TvMediaSearchMode.WORKS
+    val single = work && cards.size == 1 && !more && !busy
+    val columns = when {
+        single -> 1
+        !work -> if (layout.contentWidth >= 675.dp) 2 else 1
+        else -> (layout.contentWidth / 136.dp).toInt().coerceIn(2, 6)
+    }
+    Column(Modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current)
+        .padding(start = layout.horizontal, end = layout.horizontal, top = layout.contentTop, bottom = layout.vertical),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 11.dp)) {
+        Row(Modifier.fillMaxWidth().focusProperties { up = ribbon.up },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (mode == TvMediaSearchMode.COLLECTIONS) MediaIconAction("返回", onBack, Art.drawable.fileway_ic_arrow_back)
+            val prompt = when (mode) {
+                TvMediaSearchMode.WORKS -> "输入中文、拼音首字母或片名"
                 TvMediaSearchMode.PEOPLE -> "演员、导演或编剧姓名"
                 TvMediaSearchMode.FILES -> "媒体文件名"
                 TvMediaSearchMode.COLLECTIONS -> "合集名称"
-            }, query, onQuery, Modifier.weight(1f).focusGroup().focusRequester(focus).tvMediaReturnFocus("search-field", "search"),
-                showLabel = false, options = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmit() }))
-            if (query.isNotBlank()) MediaIconAction("清空搜索", {
-                onQuery("")
-                runCatching { focus.requestFocus() }
-            }, Art.drawable.fileway_ic_close)
-            MediaAction("搜索", onSubmit, enabled = query.isNotBlank() && !busy)
-        }
-        val colors = LocalMediaColors.current
-        Row(Modifier.padding(horizontal = MediaLayout.pageInset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val modes = buildList {
-                add(TvMediaSearchMode.WORKS to "作品")
-                add(TvMediaSearchMode.PEOPLE to "人物")
-                if (canSearchFiles) add(TvMediaSearchMode.FILES to "文件")
-                if (canSearchCollections) add(TvMediaSearchMode.COLLECTIONS to "合集")
             }
-            modes.forEach { (value, label) -> SearchModeTab(label, mode == value, { onMode(value) }, colors.accent, colors.secondary) }
+            TvSearchInput(prompt, query, ::edit, ::submit, Modifier.weight(1f))
+            if (expanded) MediaAction("继续输入", ::showKeys, Modifier.height(41.dp))
+            else {
+                MediaAction("退格", { edit(tvEraseCharacter(query)) }, Modifier.height(41.dp),
+                    icon = Art.drawable.fileway_ic_backspace)
+                MediaAction("清空", { edit("") }, Modifier.height(41.dp), icon = Art.drawable.fileway_ic_close)
+            }
         }
-        if (mode == TvMediaSearchMode.WORKS) {
-            TvMediaWorksGrid(
-                cards = entries,
-                imageLoader = imageLoader,
-                loading = busy,
-                error = issue,
-                emptyMessage = if (searched) "没有找到相关影视，试试缩短片名或使用原名。" else null,
-                hasMore = more,
-                onItem = onItem,
-                onRetry = onRetry,
-                onMore = onMore,
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("media-search-results"),
-            )
+        if (!expanded) TvSearchKeyboard(titles.distinct(), keyboard, lastKey, { lastKey = it },
+            { edit(query + it) }, { edit(it); showKeys() }, compact)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            modes.forEach { (value, label) ->
+                val selected = value == mode
+                val count = if (selected && !empty) " ${ids.size}" + if (more) "+" else "" else ""
+                MediaAction(label + count, { if (!selected) onMode(value) }, Modifier.height(40.dp), selected = selected)
+            }
+            if (!expanded && !empty) MediaAction("展开结果", { expanded = true; enterResults = true }, Modifier.height(40.dp))
+            if (query.isNotBlank()) MediaAction("搜索", ::submit, Modifier.height(40.dp), enabled = !busy)
+        }
+        if (busy && empty && issue == null) {
+            TvLoadingSkeleton(TvSkeleton.SEARCH, Modifier.weight(1f))
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("media-search-results"),
-                contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                when {
-                    issue != null && empty -> item(key = "issue") { MediaStatus(issue, onRetry) }
-                    tvMediaSearchShowsEmpty(searched, empty, busy, issue, more) -> item(key = "empty") {
-                        MediaStatus(when (mode) {
-                            TvMediaSearchMode.PEOPLE -> "没有找到相关人物，试试使用姓名中的一部分。"
-                            TvMediaSearchMode.FILES -> "没有找到相关文件，试试使用文件名中的一部分。"
-                            TvMediaSearchMode.COLLECTIONS -> "没有找到相关合集，试试使用合集名称中的一部分。"
-                        })
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns), state = grid,
+                modifier = Modifier.weight(1f).fillMaxWidth().focusRequester(resultsFocus).focusGroup().testTag("media-search-results"),
+                contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(13.dp),
+                verticalArrangement = Arrangement.spacedBy(15.dp),
+            ) {
+                if (empty && !searched && !busy && issue == null && query.isBlank()) {
+                    item(key = "prompt", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(when (mode) {
+                            TvMediaSearchMode.WORKS -> "按片名或原名查找影视"
+                            TvMediaSearchMode.FILES -> "按媒体文件名查找关联作品"
+                            TvMediaSearchMode.PEOPLE -> "按姓名查找演员、导演或编剧"
+                            TvMediaSearchMode.COLLECTIONS -> "按名称查找合集"
+                        }, color = colors.secondary, style = MediaType.secondary)
                     }
-                    mode == TvMediaSearchMode.PEOPLE -> item(key = "people") {
-                        TvMediaPeopleShelf(people, imageLoader, personPortrait, onPerson, peopleLoading, peopleError, peopleHasMore, onMore)
-                    }
-                    mode == TvMediaSearchMode.FILES -> item(key = "files") {
-                        TvMediaFileShelf(files, imageLoader, onItem, filesLoading, filesError, filesHasMore, onMore)
-                    }
-                    mode == TvMediaSearchMode.COLLECTIONS -> item(key = "collections") {
-                        TvMediaCollectionShelf(collections, imageLoader, onCollection, collectionsLoading, collectionsError, collectionsHasMore, onMore)
-                    }
-                    else -> Unit
                 }
-                if (issue != null && !empty) item(key = "issue-more") { MediaStatus(issue, onRetry, compact = true) }
-                if (busy && empty) item(key = "loading") {
-                    MediaInlineLoading(when (mode) {
-                        TvMediaSearchMode.PEOPLE -> "正在搜索人物"
-                        TvMediaSearchMode.FILES -> "正在搜索文件"
-                        TvMediaSearchMode.COLLECTIONS -> "正在搜索合集"
-                    })
+                if (tvMediaSearchShowsEmpty(searched, empty, busy, issue, more)) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                        MediaStatus("没有找到相关${modes.firstOrNull { it.first == mode }?.second.orEmpty()}，试试缩短关键词。")
+                    }
                 }
-                if (busy && !empty) item(key = "loading-more") { MediaInlineLoading("正在加载更多…") }
-                if (more && !busy) item(key = "more") {
-                    MediaAction("加载更多", onMore, modifier = Modifier.padding(horizontal = MediaLayout.pageInset))
+                items(ids.size, key = { "result:" + ids[it] }) { i ->
+                    when (mode) {
+                        TvMediaSearchMode.WORKS -> {
+                            val card = cards[i]
+                            if (single) TvSearchHit(card.id, "poster", card.title,
+                                listOfNotNull(card.metadataLabel, card.overview).filter { it.isNotBlank() }.joinToString(" · "),
+                                { MediaArtwork(card.backdrop ?: card.poster, imageLoader, Modifier.fillMaxSize()) },
+                                { onItem(card.id) })
+                            else if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                MediaPoster(card, imageLoader, { onItem(card.id) }, width = maxWidth)
+                            } else TvCompactSearchPoster(card, imageLoader, onItem)
+                        }
+                        TvMediaSearchMode.FILES -> TvMediaFileHit(files[i], imageLoader, onItem)
+                        TvMediaSearchMode.PEOPLE -> {
+                            val person = people[i]
+                            TvSearchHit(ids[i], "person-result", person.name, "",
+                                { MediaArtwork(personPortrait(person), imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person) },
+                                { onPerson(person.ref.libraryId, person.ref.personId) })
+                        }
+                        TvMediaSearchMode.COLLECTIONS -> {
+                            val collection = collections[i]
+                            TvSearchHit(ids[i], "collection-result", collection.name, collection.preview?.title.orEmpty(),
+                                { MediaArtwork(collection.preview?.backdrop, imageLoader, Modifier.fillMaxSize()) },
+                                { onCollection(collection.libraryId, collection.collectionId) })
+                        }
+                    }
+                }
+                if (issue != null) item(key = "issue", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(issue, onRetry) }
+                if (busy) item(key = "busy", span = { GridItemSpan(maxLineSpan) }) { MediaInlineLoading("正在搜索…") }
+                if (more && issue == null) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+                    MediaAction("加载更多", { if (!busy) onMore() })
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvSearchInput(
+    prompt: String, query: String, edit: (String) -> Unit, submit: () -> Unit, modifier: Modifier,
+) {
+    val colors = LocalMediaColors.current
+    val surfaces = LocalTvSurfaces.current
+    val gateway = LocalTvRemoteGateway.current
+    val interactive = LocalTvInteractive.current
+    var focused by remember { mutableStateOf(false) }
+    val latestEdit by rememberUpdatedState(edit)
+    val receive = remember { { text: String -> latestEdit(text) } }
+    DisposableEffect(gateway, focused, interactive) {
+        if (focused && interactive) gateway?.input = receive
+        onDispose { if (gateway?.input === receive) gateway.input = null }
+    }
+    val style = tvTextStyle(17.5f, 24f)
+    BasicTextField(
+        value = query, onValueChange = edit, singleLine = true, enabled = interactive,
+        textStyle = style.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { submit() }),
+        modifier = modifier.heightIn(min = 43.dp).onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = prompt }.background(surfaces.chrome, CircleShape)
+            .border(if (focused) 2.dp else .75.dp, if (focused) colors.focus else surfaces.outline, CircleShape),
+        decorationBox = { field ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 43.dp).padding(horizontal = 16.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(21.dp), tint = colors.accent)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text(prompt, style = style, color = colors.secondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun TvCompactSearchPoster(card: TvMediaCard, loader: ImageLoader, onItem: (String) -> Unit) {
+    val binding = LocalTvMediaFocusBinding.current
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        MediaSurface({
+            binding?.onOpen?.invoke(card.id, "poster")
+            onItem(card.id)
+        }, Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvMediaReturnFocus(card.id, "poster"),
+            artworkStyle = MediaArtworkStyle.Library) {
+            MediaArtwork(card.backdrop ?: card.poster, loader, Modifier.fillMaxSize())
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xDF020708)))))
+            Text(card.title, Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 7.dp),
+                fontSize = 15.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(listOfNotNull(card.yearLabel, card.kindLabel).joinToString("   "), maxLines = 1,
+            fontSize = 13.5.sp, color = LocalMediaColors.current.secondary, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -244,18 +399,5 @@ private fun MediaWorksSkeletonCard() {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(colors.raised, MediaLayout.shape))
         Box(Modifier.fillMaxWidth().height(56.dp).background(colors.raised, RoundedCornerShape(4.dp)))
         Box(Modifier.fillMaxWidth(.55f).height(24.dp).background(colors.raised, RoundedCornerShape(4.dp)))
-    }
-}
-
-@Composable
-private fun SearchModeTab(label: String, active: Boolean, onClick: () -> Unit, accent: Color, secondary: Color) {
-    Column {
-        MediaSurface(onClick, Modifier.heightIn(min = 48.dp), selected = active,
-            container = Color.Transparent, selectionContainer = false,
-            contentColor = if (active) accent else secondary) {
-            Text(label, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), style = MediaType.action)
-        }
-        Box(Modifier.align(Alignment.CenterHorizontally).width(if (active) 24.dp else 0.dp).height(2.dp)
-            .background(if (active) accent else Color.Transparent))
     }
 }

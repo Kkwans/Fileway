@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import io.github.kkwans.fileway.tv.LocalTvLayout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +32,12 @@ internal fun TvMediaPeopleShelf(people: List<MediaCatalogPerson>, imageLoader: I
     loading: Boolean, error: String?, hasMore: Boolean, onMore: (() -> Unit)?) {
     if (people.isEmpty() && !hasMore) return
     val listState = rememberLazyListState()
+    val focusBinding = LocalTvMediaFocusBinding.current
+    LaunchedEffect(focusBinding?.targetId, focusBinding?.targetOrigin, people.size) {
+        if (focusBinding?.targetOrigin != "person-result") return@LaunchedEffect
+        val index = people.indexOfFirst { "person:${it.ref.libraryId}/${it.ref.personId}" == focusBinding.targetId }
+        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+    }
     TvMediaRowLoadMore(listState, hasMore, loading, error, onMore, empty = people.isEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MediaSectionTitle("人物")
@@ -37,13 +45,12 @@ internal fun TvMediaPeopleShelf(people: List<MediaCatalogPerson>, imageLoader: I
             horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
             items(people, key = { "${it.ref.libraryId}/${it.ref.personId}" }) { person ->
                 val id = "person:${person.ref.libraryId}/${person.ref.personId}"
-                val focusBinding = LocalTvMediaFocusBinding.current
                 MediaSurface({
                     focusBinding?.onOpen?.invoke(id, "person-result")
                     onPerson(person.ref.libraryId, person.ref.personId)
                 },
-                    Modifier.width(320.dp).heightIn(min = 112.dp).tvMediaReturnFocus(id, "person-result")) {
-                    Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    Modifier.width(270.dp).heightIn(min = 96.dp).tvMediaReturnFocus(id, "person-result")) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         MediaArtwork(portrait(person), imageLoader, Modifier.size(56.dp).clip(CircleShape), Art.drawable.fileway_ic_person)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -64,14 +71,15 @@ internal fun TvMediaPeopleShelf(people: List<MediaCatalogPerson>, imageLoader: I
 
 @Composable
 internal fun TvMediaPersonWorksHeader(name: String, roles: List<String>, portrait: TvMediaArtwork?, imageLoader: ImageLoader, onBack: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = 28.dp),
+    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = LocalTvLayout.current.vertical),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        MediaIconAction("返回人物搜索", onBack, Art.drawable.fileway_ic_arrow_back,
+        MediaIconAction("返回上一页", onBack, Art.drawable.fileway_ic_arrow_back,
             modifier = Modifier.tvMediaReturnFocus("person-back", "search-person"))
         MediaArtwork(portrait, imageLoader, Modifier.size(72.dp).clip(CircleShape), Art.drawable.fileway_ic_person)
         Column {
             Text(name, style = MediaType.pageTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(roles.joinToString(" · ").ifBlank { "演职人员" }, style = MediaType.secondary)
+            Text((roles + "相关作品").filter(String::isNotBlank).joinToString(" · "), style = MediaType.secondary,
+                color = LocalMediaColors.current.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

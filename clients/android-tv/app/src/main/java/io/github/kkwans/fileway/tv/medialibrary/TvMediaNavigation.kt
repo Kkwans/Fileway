@@ -10,6 +10,7 @@ import io.github.kkwans.nasfilebrowser.data.MediaCatalogRef
 
 internal sealed interface TvMediaPage {
     data object Root : TvMediaPage
+    data object Discovery : TvMediaPage
     data object Collections : TvMediaPage
     data object UGreen : TvMediaPage
     data class Detail(val ref: MediaCatalogRef) : TvMediaPage
@@ -22,6 +23,7 @@ internal class TvMediaEntry(val id: Long, val page: TvMediaPage) {
     var focus: TvMediaFocusTarget? = null
     var season: String? = null
     var credits by mutableStateOf(false)
+    var episodes by mutableStateOf(false)
 }
 
 internal class TvMediaNavigation {

@@ -1,6 +1,8 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.kkwans.fileway.tv.LocalTvLayout
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,47 +61,51 @@ internal fun TvMediaFilterDialog(
         }
         add(Triple("更早", 1800, decade - 51))
     }
+    val layout = LocalTvLayout.current
     Dialog(onDismissRequest = { if (interactive) onDismiss() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         if (interactive) TvRemoteDialogKeys(onDismiss)
         LaunchedEffect(interactive) { if (interactive) withFrameNanos { firstFocus.requestFocus() } }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.widthIn(max = 760.dp).heightIn(max = 620.dp).padding(24.dp)
-                    .clip(MediaLayout.shape).background(colors.canvas).padding(24.dp)
-                    .verticalScroll(rememberScrollState()),
+                Modifier.widthIn(max = 760.dp).heightIn(max = 620.dp)
+                    .clip(RoundedCornerShape(19.dp)).background(colors.surface).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text("筛选影视", style = MediaType.sectionTitle, color = colors.text)
-                FilterGroup("类型") {
-                    MediaCatalogFilterPresets.genres.forEachIndexed { index, option ->
-                        MediaQuietAction(
-                            option.label,
-                            { draft = draft.copy(genre = option.value.takeUnless { it == draft.genre }) },
-                            if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                            selected = draft.genre == option.value,
-                        )
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilterGroup("类型") {
+                        MediaCatalogFilterPresets.genres.forEachIndexed { index, option ->
+                            CinemaChip(
+                                option.label,
+                                { draft = draft.copy(genre = option.value.takeUnless { it == draft.genre }) },
+                                if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                                selected = draft.genre == option.value,
+                            )
+                        }
                     }
-                }
-                FilterGroup("地区") {
-                    MediaCatalogFilterPresets.countries.forEach { option ->
-                        MediaQuietAction(
-                            option.label,
-                            { draft = draft.copy(country = option.value.takeUnless { it == draft.country }) },
-                            selected = draft.country == option.value,
-                        )
+                    FilterGroup("地区") {
+                        MediaCatalogFilterPresets.countries.forEach { option ->
+                            CinemaChip(
+                                option.label,
+                                { draft = draft.copy(country = option.value.takeUnless { it == draft.country }) },
+                                selected = draft.country == option.value,
+                            )
+                        }
                     }
-                }
-                FilterGroup("年份") {
-                    years.forEach { (label, from, to) ->
-                        MediaQuietAction(
-                            label,
-                            { draft = draft.copy(yearFrom = from, yearTo = to) },
-                            selected = draft.yearFrom == from && draft.yearTo == to,
-                        )
+                    FilterGroup("年份") {
+                        years.forEach { (label, from, to) ->
+                            CinemaChip(
+                                label,
+                                { draft = draft.copy(yearFrom = from, yearTo = to) },
+                                selected = draft.yearFrom == from && draft.yearTo == to,
+                            )
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MediaQuietAction("取消", onDismiss, Modifier.weight(1f))
                     MediaQuietAction("重置", { onApply(MediaCatalogFacetFilter()) }, Modifier.weight(1f))
                     MediaAction("应用", { onApply(draft) }, Modifier.weight(1f), primary = true)
                 }

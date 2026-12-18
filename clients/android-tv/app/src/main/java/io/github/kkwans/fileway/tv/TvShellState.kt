@@ -50,7 +50,7 @@ internal class TvShellState {
     fun showSearch() = show(TvDestination.SEARCH, media = false)
 
     fun showMedia(destination: TvDestination) {
-        require(destination.route == null)
+        require(destination.route == null || destination == TvDestination.HISTORY || destination == TvDestination.FAVORITES)
         show(destination, media = true)
     }
 
