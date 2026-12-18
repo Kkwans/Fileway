@@ -469,7 +469,7 @@ public sealed partial class CinemaWindow
     }
 
     private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
-        bool showResume = false)
+        bool showResume = false, bool catalog = false)
     {
         bool continuing = landscape && queue is null && card.ContinueVersion != null;
         var image = new Image { Stretch = Stretch.UniformToFill };
@@ -565,6 +565,7 @@ public sealed partial class CinemaWindow
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10) };
+        if (catalog) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
         Hint(button, (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle);
         if (queue != null) button.IsEnabled = card.CanPlay;
         if (queue != null) button.Click += (_, _) => _ = PlayCardAsync(card, token, queue: queue);
@@ -746,7 +747,7 @@ public sealed partial class CinemaWindow
             {
                 var page = await CatalogPageAsync(route, next, token);
                 token.ThrowIfCancellationRequested();
-                var cards = page.Items.Select(card => Tile(card, false, token)).ToArray();
+                var cards = page.Items.Select(card => Tile(card, false, token, catalog: true)).ToArray();
                 foreach (var card in cards) grid.Children.Add(card);
                 Arrange(ContentWidth);
                 loaded = grid.Children.Count;
