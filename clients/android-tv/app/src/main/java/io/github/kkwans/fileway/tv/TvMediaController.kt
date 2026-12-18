@@ -1504,7 +1504,8 @@ class TvMediaController(
             delay(100)
         }
         if (!current()) return TvRemoteSubtitleResult.STALE
-        return if (player.importSubtitle(uri.toString(), intent.node.label, intent.key, selectOnReady = false)) null
+        return if (player.importSubtitle(uri.toString(), intent.node.label, intent.key, selectOnReady = false,
+                sizeHint = intent.node.size)) null
         else TvRemoteSubtitleResult.LOAD_FAILED
     }
 
@@ -1519,7 +1520,8 @@ class TvMediaController(
                     delay(100)
                 }
                 if (!current()) return@readAsset TvRemoteSubtitleResult.STALE
-                if (player.importSubtitle(lease.url, intent.file.name, intent.key, selectOnReady = false)) null
+                if (player.importSubtitle(lease.url, intent.file.name, intent.key, selectOnReady = false,
+                        sizeHint = intent.file.size)) null
                 else TvRemoteSubtitleResult.LOAD_FAILED
             }
         } finally { lease.release() }
@@ -1644,7 +1646,8 @@ class TvMediaController(
                 }
                 val track = targetTrack() ?: run {
                     newImport = true
-                    check(player.importSubtitle(uri.toString(), intent.node.label, intent.key, selectOnReady = false, expectedVersion = intent.version)) {
+                    check(player.importSubtitle(uri.toString(), intent.node.label, intent.key, selectOnReady = false,
+                        expectedVersion = intent.version, sizeHint = intent.node.size)) {
                         player.state.value.operationError ?: "本机字幕未能载入"
                     }
                     checkCurrent()
@@ -1690,7 +1693,8 @@ class TvMediaController(
         try {
             readAsset(lease, retain = true) {
                 checkCurrent()
-                check(player.importSubtitle(lease.url, file.name, key, intent.trackKey == null, intent.version)) { "外挂字幕未能载入" }
+                check(player.importSubtitle(lease.url, file.name, key, intent.trackKey == null, intent.version,
+                    sizeHint = file.size)) { "外挂字幕未能载入" }
                 checkCurrent()
                 if (intent.trackKey != null) check(player.selectImportedSubtitle(key, intent.trackKey, intent.version)) { "原外挂字幕语言已变化，请重新选择" }
                 externalRefs[key] = ExternalRef(file, intent.resourceVersion)

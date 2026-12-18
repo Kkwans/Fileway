@@ -1241,9 +1241,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
 
     suspend fun importSubtitle(url: String, name: String, sourceKey: String, selectOnReady: Boolean,
-        expectedVersion: String? = null): Boolean {
+        expectedVersion: String? = null, sizeHint: Long? = null): Boolean {
         if (selectOnReady && canAddExternalSubtitle) manualSubtitleChoice()
-        val completion = startSubtitleImport(url, name, sourceKey, selectOnReady, expectedVersion) ?: return false
+        val completion = startSubtitleImport(url, name, sourceKey, selectOnReady, expectedVersion, sizeHint) ?: return false
         try { return completion.await() }
         catch (cancelled: CancellationException) {
             if (externalCompletion === completion) {
@@ -1461,7 +1461,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         }
     }
     private fun startSubtitleImport(url: String, name: String, sourceKey: String,
-        selectOnReady: Boolean, expectedVersion: String? = null): CompletableDeferred<Boolean>? {
+        selectOnReady: Boolean, expectedVersion: String? = null, sizeHint: Long? = null): CompletableDeferred<Boolean>? {
         if (!canAddExternalSubtitle) return null
         val currentLayer = layer ?: return null
         val epoch = session.generation; val request = ++externalRequest; val id = nextId++
@@ -1524,7 +1524,10 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                             try {
                                 val size = source.open(DataSpec(Uri.parse(url)))
                                 if (size > EXTERNAL_SUP_BYTES_LIMIT) throw ExternalSubtitleLimitException(EXTERNAL_SUP_BYTES_LIMIT)
-                                subtitleProgressMutable.value = SubtitleReadProgress(total = size.takeIf { it >= 0 })
+                                // Local streaming leases may omit Content-Length. Directory metadata
+                                // is a display hint only, never a byte limit or a version check.
+                                val total = size.takeIf { it >= 0 } ?: sizeHint?.takeIf { it in 1L..EXTERNAL_SUP_BYTES_LIMIT }
+                                subtitleProgressMutable.value = SubtitleReadProgress(total = total)
                                 var received = 0L
                                 var reported = 0L
                                 val reserve = 16L * 1024 * 1024
@@ -1538,7 +1541,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                                             digest.update(bytes, offset, count); received += count
                                             if (received - reported >= 1024 * 1024) {
                                                 reported = received
-                                                subtitleProgressMutable.value = SubtitleReadProgress(received, size.takeIf { it >= 0 })
+                                                subtitleProgressMutable.value = SubtitleReadProgress(received, total?.takeIf { received <= it })
                                             }
                                         } }
                                     }, output, EXTERNAL_SUP_BYTES_LIMIT) { ioContext.ensureActive() }
