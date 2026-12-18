@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
@@ -133,7 +134,7 @@ internal fun TvPreferencesPanel(
         if (!scrollPreview) preview()
         val scroll = rememberScrollState()
         val mark = LocalTvSurfaces.current.secondaryText
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
+        PreferenceList(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
             .drawWithContent {
                 drawContent()
                 val range = scroll.maxValue
@@ -143,14 +144,15 @@ internal fun TvPreferencesPanel(
                     val track = size.height - edge * 2
                     if (track <= 0f) return@drawWithContent
                     val x = size.width - 5.dp.toPx()
-                    val thumb = (track * size.height / (size.height + range))
+                    val viewport = scroll.viewportSize.toFloat()
+                    val thumb = (track * viewport / (viewport + range))
                         .coerceIn(minOf(track, 24.dp.toPx()), track)
                     val y = edge + (track - thumb) * scroll.value / range
                     drawLine(mark.copy(alpha = .19f), Offset(x, edge), Offset(x, edge + track), 1.dp.toPx())
                     drawLine(mark.copy(alpha = .86f), Offset(x, y), Offset(x, y + thumb), 2.5.dp.toPx(), StrokeCap.Round)
                 }
             }
-            .verticalScroll(scroll).padding(horizontal = 8.dp, vertical = 3.dp)
+            .padding(vertical = 3.dp).verticalScroll(scroll).padding(horizontal = 8.dp)
             .focusRequester(first).focusRestorer(fallback).focusGroup()) {
             if (scrollPreview) {
                 preview()
@@ -206,6 +208,15 @@ internal fun TvPreferencesPanel(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PreferenceList(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    // Keep visible rows stationary instead of moving every focused control to the TV pivot.
+    CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
+        Column(modifier, content = content)
     }
 }
 
