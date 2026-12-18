@@ -1,0 +1,130 @@
+package io.github.kkwans.fileway.tv
+
+import android.app.Application
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.w3c.dom.Element
+import java.io.File
+import java.util.UUID
+import javax.xml.parsers.DocumentBuilderFactory
+
+/** Starts at the gateway after TvRemoteHost's controller/connection authorization.
+ * Use an isolated TV installation. No activity, LAN listener or login is needed. */
+@RunWith(AndroidJUnit4::class)
+class TvRemotePreferenceTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val storeName = "remote-preferences-${UUID.randomUUID()}"
+    private val testPreferences = context.getSharedPreferences(storeName, 0)
+    private val app = object : Application() {
+        init { attachBaseContext(context) }
+        override fun getSharedPreferences(name: String, mode: Int) =
+            if (name == "tv-interface") testPreferences else super.getSharedPreferences(name, mode)
+    }
+
+    private suspend fun withModel(block: suspend TvModel.() -> Unit) = withContext(Dispatchers.Main) {
+        val store = ViewModelStore()
+        try {
+            val model = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[TvModel::class.java]
+            val initial = withTimeout(10_000) { model.state.first { !it.restoring } }
+            check(!initial.connected && !initial.savedLogin && initial.error == null)
+            model.block()
+        } finally {
+            store.clear()
+        }
+    }
+
+    private suspend fun TvModel.send(key: String, value: Any, epoch: Long = sessionEpoch): JSONObject {
+        val command = JSONObject().put("operation", "app.setPreference").put("sessionEpoch", epoch)
+            .put("payload", JSONObject().put("key", key).put("value", value))
+        return remoteGateway.execute(JSONObject(command.toString()))
+    }
+
+    private fun TvModel.readback() = remoteGateway.snapshot().getJSONObject("content").getJSONObject("preferences")
+
+    @Test fun phonePreferencesSurviveModelRestartAndRejectInvalidWrites(): Unit = runBlocking {
+        val profiles = TvDatabase.get(context).profiles()
+        withContext(Dispatchers.IO) {
+            check(profiles.profiles().first().isEmpty() && profiles.activeSession() == null) {
+                "Use an isolated TV installation without saved profiles or sessions"
+            }
+        }
+        try {
+            // A pre-upgrade TV may have only the clock override and local motion tuning.
+            check(testPreferences.edit().putBoolean("clock_always", false).putInt("ui_motion_speed", 140).commit())
+            withModel {
+                val defaults = readback()
+                assertEquals("FULL", defaults.get("pauseInfoMode"))
+                assertEquals(false, defaults.get("clockAlways"))
+                assertEquals(true, defaults.get("speedAlways"))
+                assertEquals(100, defaults.get("fontPercent"))
+                assertEquals("auto", defaults.get("motionMode"))
+
+                suspend fun change(key: String, value: Any, expected: Any = value) {
+                    assertEquals(true, send(key, value).get("applied"))
+                    assertEquals(key, expected, readback().get(key))
+                }
+                change("clockAlways", "true", true)
+                change("clockAlways", false)
+                change("clockAlways", true)
+                change("speedAlways", false)
+                for (mode in listOf("COMPACT", "FULL", "ICON_ONLY")) change("pauseInfoMode", mode)
+                change("fontPercent", "105", 105)
+                for (percent in 90..115 step 5) change("fontPercent", percent)
+                for (motion in listOf("full", "smooth", "auto", "reduced")) change("motionMode", motion)
+                assertSavedSettings()
+
+                val before = testPreferences.all
+                suspend fun reject(key: String, value: Any, epoch: Long = sessionEpoch) {
+                    val failure = runCatching { send(key, value, epoch) }.exceptionOrNull()
+                    assertTrue("Expected rejection of $key=$value", failure is IllegalArgumentException ||
+                        failure is IllegalStateException || failure is org.json.JSONException)
+                    assertEquals(before, testPreferences.all)
+                    assertSavedSettings()
+                }
+                reject("clockAlways", false, sessionEpoch - 1)
+                reject("speedAlways", 1)
+                reject("pauseInfoMode", "compact")
+                reject("motionMode", "FULL")
+                reject("ui_motion_speed", 60)
+                for (invalid in listOf(85, 91, 120, 110.9, 4_294_967_406L)) reject("fontPercent", invalid)
+            }
+            // Wait for apply() and check the file independently of Android's in-process preference cache.
+            check(testPreferences.edit().commit())
+            val xml = File(context.dataDir, "shared_prefs/$storeName.xml")
+            val entries = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml).documentElement.childNodes
+            val disk = (0 until entries.length).mapNotNull { entries.item(it) as? Element }
+                .associate { it.getAttribute("name") to it.getAttribute("value").ifEmpty { it.textContent } }
+            assertEquals("true", disk["clock_always"])
+            assertEquals("false", disk["speed_always"])
+            assertEquals("ICON_ONLY", disk["pause_info_mode"])
+            assertEquals("115", disk["ui_font_percent"])
+            assertEquals("reduced", disk["ui_motion_mode"])
+            assertEquals("140", disk["ui_motion_speed"])
+            withModel { assertSavedSettings() }
+        } finally {
+            context.deleteSharedPreferences(storeName)
+        }
+    }
+
+    private fun TvModel.assertSavedSettings() {
+        val snapshot = readback()
+        assertEquals(true, snapshot.get("clockAlways"))
+        assertEquals(false, snapshot.get("speedAlways"))
+        assertEquals("ICON_ONLY", snapshot.get("pauseInfoMode"))
+        assertEquals(115, snapshot.get("fontPercent"))
+        assertEquals("reduced", snapshot.get("motionMode"))
+        assertEquals(140, state.value.display.speedPercent)
+    }
+}

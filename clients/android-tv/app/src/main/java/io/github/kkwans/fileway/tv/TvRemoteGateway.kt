@@ -267,9 +267,10 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 "clockAlways"->model.setClockAlways(p.getBoolean("value"));"speedAlways"->model.setSpeedAlways(p.getBoolean("value"))
                 "pauseInfoMode" -> model.setPauseInfoMode(TvPauseInfoMode.valueOf(p.getString("value")))
                 "fontPercent" -> {
-                    val percent = p.getInt("value")
-                    require(percent in 90..115 && percent % 5 == 0) { "字号超出范围" }
-                    model.setDisplayPreferences(model.state.value.display.copy(fontPercent = percent))
+                    // JSONObject.getInt truncates fractions and can wrap a Long into a valid step.
+                    val percent = p.getDouble("value")
+                    require(percent in 90.0..115.0 && percent % 5.0 == 0.0) { "字号超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(fontPercent = percent.toInt()))
                 }
                 "motionMode" -> {
                     val mode = TvMotionMode.entries.firstOrNull { it.key == p.getString("value") } ?: error("不支持此动效")
