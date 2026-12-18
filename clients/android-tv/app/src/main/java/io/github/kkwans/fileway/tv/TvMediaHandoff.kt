@@ -14,9 +14,15 @@ internal data class TvMediaStart(
     val identity:String,val restore:DecoderRestore,val external:ResourceRef?=null,
 )
 
+internal fun HandoffMediaRef.matchesTvHandoff(instance: String, item: HandoffItem, count: Int): Boolean {
+    val display = "/@catalog/$libraryId/$variantId"
+    return instanceId == instance && count == 1 && item.kind == MediaKind.VIDEO &&
+        item.path == display && item.wirePath == display
+}
+
 /** The gateway actor owns this transaction; player/source state stays authoritative. */
 internal class TvMediaHandoff(private val model:TvModel) {
-    private class NeedsLogin(val reason:String):Exception()
+    private class NeedsLogin(val reason:String):Exception("TV 登录已失效，请重新授权")
     private data class Pending(
         val id:String,val owner:SessionContext,val fence:HandoffFence,val item:HandoffItem,
         val queue:HandoffQueueManifest,val receiver:HandoffQueueReceiver,val targetMs:Long,
@@ -30,6 +36,8 @@ internal class TvMediaHandoff(private val model:TvModel) {
         val authorized=model.remote.authorized(command)
         check(authorized && model.context===owner && command.getLong("sessionEpoch")==model.sessionEpoch &&
             command.getLong("mediaEpoch")==model.media.controlEpoch) { "TV 登录、播放或控制授权已变化" }
+        if (owner.api.sessionHealth.value?.code in setOf(SessionHealthCode.EXPIRED, SessionHealthCode.ACCOUNT_CHANGED))
+            throw NeedsLogin("ACCESS_DENIED")
     }
     suspend fun open(command:JSONObject,payload:JSONObject):JSONObject {
         val request=payload.getJSONObject("handoff")
@@ -57,13 +65,14 @@ internal class TvMediaHandoff(private val model:TvModel) {
         val restore=decodeStart(request.optJSONObject("playback")?:JSONObject(),model.media.player.state.value.volume)
         val mediaRef=request.optJSONObject("mediaRef")?.let(HandoffMediaRef::from)
         val catalog=if(mediaRef!=null) {
-            check(item.kind==MediaKind.VIDEO) { "影视接力类型无效" }
+            check(mediaRef.matchesTvHandoff(actual.getString("id"), item, manifest.count)) { "影视接力来源已变化，请重新选择" }
             openCatalogReference(command,owner,mediaRef,restore)
         } else null
         // Legacy resource lookup uses only this TV account. Never accept a phone
         // URL, base address, bearer token or a local download/content URI.
         val selected=if(catalog!=null) item.resource().copy(type=catalog.variant.contentType,size=catalog.variant.size)
         else {
+            require(item.resource().remoteServerFile()) { "接力需要真实文件或有效的影视引用" }
             val metadata=read(owner,command,"/api/resources${item.wirePath}?metadata=1")
             checkCommand(command,owner)
             check(!metadata.getBoolean("isDir") && metadata.getString("path")==item.path &&
@@ -86,13 +95,14 @@ internal class TvMediaHandoff(private val model:TvModel) {
         }
         val external=request.optJSONObject("externalSubtitle")?.let { asset ->
             val file=ResourceRef(asset.getString("path"),asset.getString("wirePath"),asset.getString("name"),false,"",asset.getLong("size"),asset.getString("modified"))
-            require(file.path.startsWith('/')&&file.path.length<=8192&&resourceWireBytes(file.wirePath).isNotEmpty()&&isExternalSubtitle(file.name)) { "外挂字幕来源无效" }
+            require(file.remoteServerFile()&&file.path.startsWith('/')&&file.path.length<=8192&&resourceWireBytes(file.wirePath).isNotEmpty()&&isExternalSubtitle(file.name)) { "外挂字幕来源无效" }
             val info=read(owner,command,"/api/resources${file.wirePath}?metadata=1")
             checkCommand(command,owner)
             check(!info.getBoolean("isDir")&&info.getString("path")==file.path&&info.getLong("size")==file.size&&info.getString("modified")==file.modified) { "外挂字幕版本已变化" }
             file
         }
         require((restore.subtitleMode==DecoderSubtitleMode.EXTERNAL)==(external!=null)) { "外挂字幕不能由 TV 直接访问，请选择可访问的字幕或关闭字幕后重试" }
+        if (catalog != null) check(catalog.repository.scope.matchesTvSession(owner)) { "影视账号已变化" }
         pending?.receiver?.cancel()
         if(catalog!=null) model.media.openCatalog(catalog.repository,catalog.variant,restore=restore,externalSubtitle=external)
         else model.openHandoff(selected,TvMediaStart(identity,restore,external))
@@ -171,6 +181,7 @@ internal class TvMediaHandoff(private val model:TvModel) {
         checkCommand(command,value.owner)
         check(pending===value && current==value.fence && value.terminal==null) { "接力内容已变化" }
         result.second?.let { rows ->
+            require(value.requiresReady || rows.all { it.remoteServerFile() }) { "接力列表包含不可访问的文件" }
             model.media.replaceHandoffQueue(rows,value.queue.index,value.fence.mediaEpoch)
             value.queueCommitted=true
         }
@@ -191,7 +202,13 @@ internal class TvMediaHandoff(private val model:TvModel) {
     fun snapshot():JSONObject? {
         val value=pending?:return null
         val media=model.media.state.value;val player=model.media.player.state.value
-        val current=model.context===value.owner&&model.media.controlEpoch==value.fence.mediaEpoch&&model.sessionEpoch==value.fence.sessionEpoch
+        if (model.context !== value.owner || model.sessionEpoch != value.fence.sessionEpoch ||
+            value.owner.api.sessionHealth.value?.code in setOf(SessionHealthCode.EXPIRED, SessionHealthCode.ACCOUNT_CHANGED)) {
+            value.receiver.cancel()
+            pending = null
+            return null
+        }
+        val current=model.media.controlEpoch==value.fence.mediaEpoch
         if(!current&&value.terminal==null) { value.terminal="CANCELLED";value.message="TV 播放来源已切换";value.receiver.cancel() }
         if(current&&value.terminal==null) {
             val error=media.error?:player.error?:player.seekError?:media.subtitleError?:player.operationError

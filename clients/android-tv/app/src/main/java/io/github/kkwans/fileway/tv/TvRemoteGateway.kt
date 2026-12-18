@@ -14,6 +14,31 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+internal inline fun remoteVisibleFiles(
+    ui: TvState,
+    visible: () -> List<ResourceRef>,
+    favorites: () -> List<ResourceRef>,
+    recentAccess: () -> List<ResourceRef>,
+): List<ResourceRef> = when {
+    ui.search -> visible()
+    ui.route == TvRoute.HOME -> ui.rootEntries
+    ui.route == TvRoute.RECENT -> ui.recentPlayback.distinctBy { it.resourceKey }
+        .map { ResourceRef(it.path, it.wirePath, it.name, false, "", 0) }
+    ui.route == TvRoute.RECENT_ACCESS -> recentAccess()
+    ui.route == TvRoute.FAVORITES -> favorites()
+    else -> visible()
+}
+
+internal fun remoteNativeSubtitleVisible(hasSourceTracks: Boolean, importedKey: String?): Boolean =
+    !hasSourceTracks || (importedKey != null && !importedKey.startsWith("source:"))
+
+internal data class TvGrantScope(val controller: String, val connection: String, val session: Long) {
+    companion object {
+        fun from(command: JSONObject) = TvGrantScope(command.getString("controllerId"),
+            command.getString("connectionId"), command.getLong("sessionEpoch"))
+    }
+}
+
 /** Runs on Main and shares the model/player's public actions with touch and
  * D-pad UI. LAN clients never get to choose a URL, token, lease or filesystem. */
 class TvRemoteGateway(private val model:TvModel,context:Context){
@@ -64,7 +89,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             model.media.player.state.value.mediaGeneration, file, model.media.localSubtitleFence()?.selection, local,
             scoped = if (model.media.state.value.scopedSubtitlePages) ({ ScopedSubtitleResources(owner.api) }) else null)
     }
-    private var pending:DeviceGrantRequest?=null
+    private class Grant(val scope: TvGrantScope, val request: DeviceGrantRequest)
+    private var pending: Grant? = null
     var key:((Int)->Unit)?=null
     var back:(()->Unit)?=null
     var input:((String)->Unit)?=null
@@ -73,14 +99,16 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
     private var imageView=JSONObject().put("scale",1).put("x",0).put("y",0)
     private var imageRevision=0L
     private fun fileJson(file:ResourceRef)=remoteFileJson(file, file.name.take(120))
-    private fun files():List<ResourceRef> = when(model.state.value.route){
-        TvRoute.HOME->model.state.value.rootEntries
-        TvRoute.RECENT->model.state.value.recentPlayback.map{ResourceRef(it.path,it.wirePath,it.name,false,"",0)}
-        TvRoute.RECENT_ACCESS->tvRecentAccessResources(model.recentAccess.state.value.items)
-        TvRoute.FAVORITES->model.favorites.state.value.items.filter{it.openable}.map{ResourceRef(it.path,it.wirePath,it.name,false,"",0)}
-        else->model.visibleFiles()
+    private fun files(): List<ResourceRef> {
+        val owner = model.context ?: return emptyList()
+        if (owner.api.sessionHealth.value?.code in setOf(SessionHealthCode.EXPIRED, SessionHealthCode.ACCOUNT_CHANGED))
+            return emptyList()
+        return remoteVisibleFiles(model.state.value, model::visibleFiles,
+            favorites = { model.favorites.state.value.items.filter { it.openable }.map { ResourceRef(it.path,it.wirePath,it.name,false,"",0) } },
+            recentAccess = { tvRecentAccessResources(model.recentAccess.state.value.items) })
     }
-    private fun find(id:String)=files().firstOrNull{remoteFileId(it)==id}?:error("文件列表已变化，请刷新")
+    private fun find(rows: List<ResourceRef>, id:String) = rows.firstOrNull { remoteFileId(it)==id }
+        ?: error("文件列表已变化，请刷新")
     private fun fontId(key:String)=MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)).take(16).joinToString(""){"%02x".format(it)}
     private fun audioRows():List<JSONObject> {
         val media=model.media.state.value
@@ -90,7 +118,10 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
     private fun subtitleRows():List<JSONObject> {
         val media=model.media.state.value;val player=model.media.player
         val source=media.sourceText.takeIf{media.sourceSubtitles}.orEmpty()
-        val native=player.state.value.subtitles.filter{it.id>=0&&model.media.subtitleTrackPublished(it.id)&&(source.isEmpty()||player.importedSubtitleIdentity(it.id)!=null)}
+        val native=player.state.value.subtitles.filter { track ->
+            track.id >= 0 && model.media.subtitleTrackPublished(track.id) &&
+                remoteNativeSubtitleVisible(source.isNotEmpty(), player.importedSubtitleIdentity(track.id)?.sourceKey)
+        }
         return source.map{JSONObject().put("id",it.index).put("title",it.title.take(240)).put("codec",it.codec.take(40)).put("language",it.language.take(40)).put("source",true)}+
             native.map{JSONObject().put("id",it.id).put("title",it.title.take(240)).put("codec",it.codec.take(40)).put("language",it.language.take(40)).put("source",false)}
     }
@@ -134,6 +165,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
         }
         if(scene=="IMAGE")content.put("image",JSONObject(imageView.toString()))
         val appearance=model.media.playbackPreferences.textSubtitleAppearance.value
+        val subtitleChoices = subtitleRows()
         val cache=model.media.cache.state.value
         content.put("cache",JSONObject().put("limitBytes",cache.limitBytes).put("usedBytes",cache.usedBytes)
             .put("bytesPerSecond",cache.bytesPerSecond).put("error",cache.error?:JSONObject.NULL)
@@ -158,10 +190,12 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             .put("subtitleLoadDetail", media.subtitleLoadDetail.takeIf { media.subtitleLoading })
             .put("audioRenderedBuffers",player.audioRenderedBuffers).put("audioSkippedBuffers",player.audioSkippedBuffers)
             .put("hdrMode",media.mode.name).put("sdrAvailable",media.sdrAvailable).put("subtitleDelayMs",player.subtitleDelayMs)
-            .put("audioCount",audioRows().size).put("subtitleCount",subtitleRows().size).put("sidecarCount",media.sidecars.size)
+            .put("audioCount",audioRows().size).put("subtitleCount",subtitleChoices.size).put("sidecarCount",media.sidecars.size)
             .put("subtitleAppearance",JSONObject().put("scale",appearance.scale).put("bottomPadding",appearance.bottomPadding).put("backgroundOpacity",appearance.backgroundOpacity).put("area",appearance.area.name).put("fontId",fontId(appearance.fontKey)).put("fontLabel",SubtitleFontCatalog.state.value.resolve(appearance.fontKey).label.take(120)))
             .put("audio",JSONArray(if(media.compatible)media.sourceAudio.take(16).map{JSONObject().put("id",it.index).put("title",it.title.take(120)).put("codec",it.codec.take(40)).put("language",it.language.take(40)).put("source",true)} else player.audio.take(16).map{JSONObject().put("id",it.id).put("title",it.title.take(120)).put("codec",it.codec.take(40)).put("language",it.language.take(40)).put("source",false)}))
-            .put("subtitles",JSONArray(player.subtitles.filter{model.media.subtitleTrackPublished(it.id)}.take(16).map{JSONObject().put("id",it.id).put("title",it.title.take(120))}))
+            .put("subtitles",JSONArray(subtitleChoices.filterNot { it.getBoolean("source") }.take(16).map {
+                JSONObject().put("id", it.getInt("id")).put("title", it.getString("title").take(120))
+            }))
             .put("sourceSubtitles",JSONArray(media.sourceText.takeIf{media.sourceSubtitles}.orEmpty().take(16).map{JSONObject().put("id",it.index).put("title",it.title.take(120)).put("language",it.language.take(40))}))
             .put("sidecars",JSONArray(media.sidecars.take(8).map(::fileJson))).put("selectedAudio",if(media.compatible)media.selectedSourceAudio?:-1 else player.selectedAudio)
             .put("selectedSubtitle",player.selectedSubtitle).put("selectedSourceSubtitle",media.selectedSourceSubtitle))
@@ -198,18 +232,25 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
         when(operation){
             "session.requestGrant"->{
                 val request=authorization.request(p.getString("origin"),p.getJSONObject("instance"),command.getString("controllerId"))
-                check(model.sessionEpoch==command.getLong("sessionEpoch")&&model.remote.authorized(command)){"TV登录或控制授权已变化"}
-                pending=request
+                check(model.remote.authorized(command)&&model.sessionEpoch==command.getLong("sessionEpoch")){"TV登录或控制授权已变化"}
+                pending=Grant(TvGrantScope.from(command), request)
                 return JSONObject().put("request",request.request).put("instance",request.instance)
             }
             "session.adopt"->{
-                val request=pending?:error("授权请求已失效，请重新授权")
+                val grant = pending?.takeIf { it.scope == TvGrantScope.from(command) }
+                    ?: error("授权请求已失效，请重新授权")
+                val request = grant.request
                 check(request.controllerId==command.getString("controllerId")&&request.request.getString("id")==p.getString("requestId")){"授权请求不匹配"}
                 check(request.request.getLong("expiresAt")*1000>System.currentTimeMillis()){"授权请求已过期"}
+                suspend fun valid() = model.remote.authorized(command) && pending === grant &&
+                    model.sessionEpoch == grant.scope.session
+                check(valid()) { "TV登录或控制授权已变化" }
                 val credential=authorization.exchange(request)
-                model.adoptDeviceCredential(credential){model.sessionEpoch==command.getLong("sessionEpoch")&&model.remote.authorized(command)};pending=null
+                check(valid()) { "TV登录或控制授权已变化" }
+                model.adoptDeviceCredential(credential, ::valid)
+                if (pending === grant) pending = null
             }
-            "session.cancelSwitch"->pending=null
+            "session.cancelSwitch"->if (pending?.scope == TvGrantScope.from(command)) pending=null
             "app.navigate"->{model.navigate(TvRoute.valueOf(p.getString("route")))}
             "app.list"->{val start=p.optInt("offset").coerceAtLeast(0);val count=p.optInt("count",32).coerceIn(1,32);val kind=p.optString("kind","files");if(kind!="files"){check(command.getLong("mediaEpoch")==model.media.controlEpoch){"播放内容已变化"};return listMedia(kind,start,count)};return remoteBrowsePage(files(),start,count)}
             "app.back"->(back?:error("TV界面尚未就绪"))()
@@ -227,7 +268,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 "decoder"->model.media.setVideoDecodePolicy(VideoDecodePolicy.valueOf(p.getString("value")))
                 else->error("设置不支持")
             }
-            "media.open","image.open"->when {p.has("cancelHandoff")->return handoff.cancel(command,p.getString("cancelHandoff"));p.has("handoff")->return handoff.open(command,p);else->model.open(find(p.getString("id")),files())}
+            "media.open","image.open"->when {p.has("cancelHandoff")->return handoff.cancel(command,p.getString("cancelHandoff"));p.has("handoff")->return handoff.open(command,p);else->files().let { model.open(find(it, p.getString("id")),it) }}
             "playback.play"->if(!player.playWhenReady)model.media.togglePlayback()
             "playback.pause"->player.pause()
             "playback.stop"->model.media.closeAndSave()
@@ -269,7 +310,14 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             }
             "audio.select"->{val id=p.getInt("id");if(p.optBoolean("source")){check(model.media.state.value.compatible&&model.media.state.value.sourceAudio.any{it.index==id}){"音轨已变化"};model.media.selectSourceAudio(id)}else{check(id==-1||player.state.value.audio.any{it.id==id}){"音轨已变化"};model.media.selectAudio(id)}}
             "subtitle.disable"->model.media.subtitlesOff()
-            "subtitle.select"->{val id=p.getInt("id");if(p.optBoolean("source")){check(model.media.state.value.sourceText.any{it.index==id});model.media.selectSourceSubtitle(id)}else{check(model.media.subtitleTrackPublished(id)&&player.state.value.subtitles.any{it.id==id});model.media.selectPlayerSubtitle(id)}}
+            "subtitle.select" -> {
+                val id = p.getInt("id")
+                val source = p.optBoolean("source")
+                check(!model.media.state.value.busy && subtitleRows().any {
+                    it.getInt("id") == id && it.getBoolean("source") == source
+                }) { "字幕轨道已变化或尚未准备好，请刷新" }
+                if (source) model.media.selectSourceSubtitle(id) else model.media.selectPlayerSubtitle(id)
+            }
             "subtitle.selectNasFile"->{val file=model.media.state.value.sidecars.firstOrNull{remoteFileId(it)==p.getString("id")}?:error("字幕列表已变化");model.media.selectExternalSubtitle(file)}
             "subtitle.setDelay"->{val delay=p.getLong("delayMs");require(delay in -600000..600000);player.subtitleDelay(delay)}
             "subtitle.setAppearance"->{
@@ -281,7 +329,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             "queue.next","image.next"->model.media.navigateQueue(1)
             "queue.previous","image.previous"->model.media.navigateQueue(-1)
             "queue.select","image.selectIndex"->{val q=model.media.state.value.queue?:error("队列为空");val index=p.getInt("index");val selected=q.select(index)?:error("队列已变化");model.open(selected.current,selected.items)}
-            "queue.set"->{if(p.has("handoffId"))return handoff.append(command,p);val ids=p.getJSONArray("ids");require(ids.length() in 1..100);val items=(0 until ids.length()).map{find(ids.getString(it))};val index=p.optInt("index");require(index in items.indices);model.open(items[index],items)}
+            "queue.set"->{if(p.has("handoffId"))return handoff.append(command,p);val ids=p.getJSONArray("ids");require(ids.length() in 1..100);val rows=files();val items=(0 until ids.length()).map{find(rows,ids.getString(it))};val index=p.optInt("index");require(index in items.indices);model.open(items[index],items)}
             "image.setTransform"->{val scale=p.getDouble("scale").toFloat();val x=p.optDouble("x").toFloat();val y=p.optDouble("y").toFloat();require(scale.isFinite()&&scale in 1f..3f&&x.isFinite()&&y.isFinite()&&x in -1f..1f&&y in -1f..1f);resetImageEpoch();if(scale>1)model.media.requestOriginalImage();imageTransform.value=JSONObject().put("revision",++imageRevision).put("scale",scale).put("x",x).put("y",y)}
             else->error("此操作尚不支持")
         }

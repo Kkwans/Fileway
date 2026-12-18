@@ -17,6 +17,17 @@ import java.net.URL
 import java.util.Locale
 import java.util.UUID
 
+internal fun ResourceRef.remoteServerFile(): Boolean =
+    downloadId.isEmpty() && path.isNotBlank() && wirePath.isNotBlank() &&
+        !wirePath.startsWith("/@catalog/") && !wirePath.startsWith("/@ugreen/") &&
+        !path.startsWith("/@catalog/") && !path.startsWith("/@ugreen/")
+
+internal fun TvMediaState.remotePreviewFile(id: String): ResourceRef? {
+    if (!fileSource) return null
+    return (sequenceOf(file).filterNotNull() + queue?.items.orEmpty().asSequence())
+        .firstOrNull { it.remoteServerFile() && remoteFileId(it) == id }
+}
+
 /** Directory tokens refer to immutable, bounded TV-owned lists. The phone
  * never supplies a filesystem path, credential or preview URL. */
 internal class TvRemoteBrowse(private val model: TvModel) {
@@ -115,18 +126,25 @@ internal class TvRemoteBrowse(private val model: TvModel) {
                 val browseId = payload.optString("browseId").takeIf(String::isNotEmpty)
                 val epoch = model.media.controlEpoch.takeUnless { browseId != null }
                 if (epoch != null) check(command.getLong("mediaEpoch") == epoch) { "播放内容已变化" }
-                val source = if (epoch == null) page().files else model.media.state.value.let {
-                    it.queue?.items.orEmpty() + listOfNotNull(it.file)
+                val media = model.media.state.value
+                val selected = if (epoch == null) file(page().files) else
+                    media.remotePreviewFile(payload.getString("id")) ?: error("当前内容不支持文件预览，请刷新")
+                fun stillCurrent(): Boolean {
+                    if (current != scope) return false
+                    if (epoch == null) return browseId != null && pages.containsKey(browseId)
+                    val now = model.media.state.value
+                    return epoch == model.media.controlEpoch && now.fileSource &&
+                        now.file == media.file && now.queue === media.queue
                 }
-                val selected = file(source)
-                require(selected.mediaKind() in setOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO))
+                require(selected.remoteServerFile() && selected.mediaKind() in setOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO))
                 val preview = previewSlots.withPermit {
                     verify(scope, command)
+                    check(stillCurrent()) { "预览来源已变化" }
                     val lease = scope.owner.api.preview(selected.path, selected.wirePath, contain = true)
                     try { readPreview(lease.url, epoch, browseId) } finally { lease.release() }
                 }
                 verify(scope, command)
-                check(current == scope && (epoch == null || epoch == model.media.controlEpoch)) { "预览来源已变化" }
+                check(stillCurrent()) { "预览来源已变化" }
                 val id = UUID.randomUUID().toString()
                 previews[id] = preview
                 if (previews.size > 8) previews.remove(previews.keys.first())
@@ -136,7 +154,8 @@ internal class TvRemoteBrowse(private val model: TvModel) {
                 val id = payload.getString("previewId")
                 val preview = previews[id]?.takeIf { it.expires > SystemClock.elapsedRealtime() &&
                     it.browse == payload.optString("browseId").takeIf(String::isNotEmpty) &&
-                    (it.media == null || it.media == model.media.controlEpoch) } ?: error("预览已过期")
+                    (it.media == null || (it.media == model.media.controlEpoch && model.media.state.value.fileSource)) &&
+                    (it.browse == null || pages.containsKey(it.browse)) } ?: error("预览已过期")
                 chunk(id, preview, payload.getInt("offset"))
             }
             else -> error("此操作尚不支持")
