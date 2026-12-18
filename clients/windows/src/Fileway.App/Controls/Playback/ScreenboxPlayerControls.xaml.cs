@@ -1311,7 +1311,13 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         }
         if (_menuOpen) return;
         if (args.Key == VirtualKey.Space && args.OriginalSource is not Button) { args.Handled = true; await TogglePlayAsync(); }
-        else if (args.Key == VirtualKey.F11) { _responsiveness?.Record(PlaybackDiagnosticEvent.FullscreenInput); args.Handled = true; ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty); }
+        else if (args.Key == VirtualKey.F11)
+        {
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            _responsiveness?.Record(PlaybackDiagnosticEvent.FullscreenInput);
+            ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty);
+        }
         else if (args.Key == VirtualKey.Escape && _fullscreen) { args.Handled = true; ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty); }
     }
     private void Controls_SizeChanged(object sender, SizeChangedEventArgs args)

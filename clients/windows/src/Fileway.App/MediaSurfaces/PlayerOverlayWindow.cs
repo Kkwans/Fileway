@@ -902,7 +902,12 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         if (_disposed || args.Handled) return;
         for (DependencyObject? source = args.OriginalSource as DependencyObject; source is not null; source = VisualTreeHelper.GetParent(source))
             if (source is TextBox or PasswordBox or NumberBox or MenuFlyoutPresenter) return;
-        if (args.Key == VirtualKey.F11) { args.Handled = true; ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty); }
+        if (args.Key == VirtualKey.F11)
+        {
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty);
+        }
         else if (args.Key == VirtualKey.F10) { args.Handled = true; ShowControls(); }
         else if (args.Key == VirtualKey.Escape) { args.Handled = true; ExitFullscreenRequested?.Invoke(this, EventArgs.Empty); }
     }
