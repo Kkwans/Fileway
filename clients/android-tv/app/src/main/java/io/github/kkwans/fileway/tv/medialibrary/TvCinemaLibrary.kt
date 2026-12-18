@@ -139,18 +139,30 @@ internal fun CinemaLibrary(
     val pending = input.pending
     val requested = binding?.targetId?.takeIf { binding.targetOrigin == "poster" }
     var selected by remember(category) { mutableStateOf(savedIds[category]) }
-    val index = works.indexOfFirst { it.id == (pending?.id ?: requested ?: selected) }.takeIf { it >= 0 }
+    val byId = remember(works) { works.indices.associateBy { works[it].id } }
+    val index = byId[pending?.id ?: requested ?: selected]
         ?: (savedPositions[category] ?: 0).coerceIn(0, works.lastIndex.coerceAtLeast(0))
     val card = works.getOrNull(index)
-    val current = remember { FocusRequester() }
+    // Only mounted tiles register. The map is not UI state and does not retain
+    // the entire library or any poster data when a row is disposed.
+    val requesters = remember(category) { mutableMapOf<String, FocusRequester>() }
     val tab = remember { FocusRequester() }
     val sortButton = remember { FocusRequester() }
     val window = LocalWindowInfo.current
+    fun fullyVisible(row: Int): Boolean {
+        val visible = scroll.layoutInfo
+        val item = visible.visibleItemsInfo.firstOrNull { it.index == row } ?: return false
+        return item.offset >= visible.viewportStartOffset &&
+            item.offset + item.size <= visible.viewportEndOffset
+    }
     fun move(next: Int) {
         if (next in works.indices) {
-            selected = works[next].id
-            input.move(TvMediaFocusTarget(works[next].id, "poster"))
-            if (scroll.firstVisibleItemIndex != next / columns) bridge.requestFocus()
+            val target = TvMediaFocusTarget(works[next].id, "poster")
+            selected = target.id
+            input.move(target)
+            if (fullyVisible(next / columns) && requesters[target.id]?.requestFocus() == true) {
+                input.settle(target)
+            } else if (scroll.firstVisibleItemIndex != next / columns) bridge.requestFocus()
         }
     }
     LaunchedEffect(card?.id, category, columns, requested, pending, active, window.isWindowFocused) {
@@ -160,13 +172,21 @@ internal fun CinemaLibrary(
             selected = card.id
             savedIds[category] = card.id
             savedPositions[category] = index
-            if (pending != null || requested != null || missing || scroll.firstVisibleItemIndex != index / columns) {
+            if (!fullyVisible(index / columns) && (pending != null || requested != null ||
+                    missing || scroll.firstVisibleItemIndex != index / columns)) {
                 scroll.scrollToItem(index / columns)
             }
             if (active && window.isWindowFocused && (pending != null || requested != null || missing)) {
-                withFrameNanos { }
                 if (input.pending != pending) return@LaunchedEffect
-                if (current.requestFocus()) {
+                // scrollToItem can place the target synchronously. Only wait if
+                // this frame has not attached the new row yet.
+                var acquired = requesters[card.id]?.requestFocus() == true
+                if (!acquired) {
+                    withFrameNanos { }
+                    if (input.pending != pending || !window.isWindowFocused) return@LaunchedEffect
+                    acquired = requesters[card.id]?.requestFocus() == true
+                }
+                if (acquired) {
                     if (requested != null) binding?.onRestored?.invoke()
                     binding?.onOpen?.invoke(card.id, "poster")
                 }
@@ -185,7 +205,7 @@ internal fun CinemaLibrary(
         }
     }
     fun direction(key: Key, target: TvMediaFocusTarget): Boolean {
-        val from = input.index(target) { id -> works.indexOfFirst { it.id == id } }
+        val from = input.index(target) { id -> byId[id] ?: -1 }
         if (from < 0) return false
         if (key == Key.DirectionUp && from < columns) {
             input.cancel()
@@ -205,7 +225,7 @@ internal fun CinemaLibrary(
         return true
     }
     Box(Modifier.fillMaxSize().cinemaKeys(input, { focused }, ::direction) { target ->
-        if (active && works.any { it.id == target.id }) {
+        if (active && target.id in byId) {
             binding?.onOpen?.invoke(target.id, "poster")
             onItem(target.id)
         }
@@ -262,8 +282,13 @@ internal fun CinemaLibrary(
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         for (i in row * columns until minOf(works.size, (row + 1) * columns)) key(works[i].id) {
                             val work = works[i]
-                            CinemaTile(work, loader, width, null, true, index == i,
-                                Modifier.then(if (i == index) Modifier.focusRequester(current) else Modifier)
+                            val requester = remember(work.id) { FocusRequester() }
+                            DisposableEffect(requesters, work.id, requester) {
+                                requesters[work.id] = requester
+                                onDispose { if (requesters[work.id] === requester) requesters.remove(work.id) }
+                            }
+                            CinemaTile(work, loader, width, null, true, false,
+                                Modifier.focusRequester(requester)
                                     .onFocusChanged {
                                         val target = TvMediaFocusTarget(work.id, "poster")
                                         if (it.isFocused && (input.pending == null || input.pending == target)) {

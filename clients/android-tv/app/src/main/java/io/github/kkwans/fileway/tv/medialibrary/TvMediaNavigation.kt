@@ -1,7 +1,6 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCollectionRef
@@ -31,7 +30,9 @@ internal class TvMediaNavigation {
     private val parents = ArrayDeque<TvMediaEntry>()
     var current by mutableStateOf(TvMediaEntry(sequence, TvMediaPage.Root))
         private set
-    var inputRevision by mutableLongStateOf(0L)
+    // An input token invalidates stale asynchronous restores. No visual
+    // element depends on the counter, and every key-down increments it.
+    var inputRevision = 0L
         private set
 
     fun cancelRestore() { inputRevision++ }

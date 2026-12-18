@@ -900,12 +900,12 @@ private fun tvAvailability(value: MediaCatalogAvailability): String? = when (val
     MediaCatalogAvailability.UNKNOWN -> "来源状态未知"
 }
 
-private fun tvRating(value: MediaCatalogRating?): TvMediaRating? {
+internal fun tvRating(value: MediaCatalogRating?): TvMediaRating? {
     value ?: return null
     return tvRating(value.provider, value.metric, value.value, value.scale, value.count, value.countPrecision)
 }
 
-private fun tvRating(provider: String, metric: MediaRatingMetric, value: Double, scale: Double?,
+internal fun tvRating(provider: String, metric: MediaRatingMetric, value: Double, scale: Double?,
     count: Long? = null, countPrecision: String? = null): TvMediaRating? {
     val source = when (provider.lowercase(Locale.ROOT)) {
         "douban" -> TvMediaRatingSource.DOUBAN
