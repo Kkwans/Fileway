@@ -49,9 +49,9 @@ public sealed partial class CinemaWindow
         if (detail.Seasons.Count == 0)
         {
             if (card.ContinueVersion is { } resume)
-                playback.Children.Add(DetailAction("继续观看", () => _ = StartAsync(resume, false, token), primary: true));
+                playback.Children.Add(DetailAction("继续观看", () => _ = StartAsync(resume, false, token), icon: "play", primary: true));
             else if (card.CanPlay)
-                playback.Children.Add(DetailAction("播放", () => _ = PlayCardAsync(card, token), primary: true));
+                playback.Children.Add(DetailAction("播放", () => _ = PlayCardAsync(card, token), icon: "play", primary: true));
             if (card.CanPlay)
                 playback.Children.Add(DetailAction("选择片源", () => _ = PlayCardAsync(card, token, choose: true)));
             if (CanDownload && detail.CanDownload)
