@@ -47,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
+import io.github.kkwans.nasfilebrowser.data.MediaCatalogArtwork
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayDarkCanvasOwner
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayLightStatusIconsOwner
@@ -99,7 +101,7 @@ internal fun PhoneMediaCollectionResult(
             CollectionPosterCollage(
                 collection = collection,
                 imageLoader = imageLoader,
-                modifier = Modifier.fillMaxWidth(if (LocalDensity.current.fontScale > 1.2f) 0.28f else 0.34f).widthIn(max = 120.dp).height(76.dp),
+                modifier = Modifier.height(76.dp),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -134,53 +136,42 @@ private fun CollectionPosterCollage(
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val posters = collection.preview.take(3).map { card ->
-        card.artwork?.let { MediaArtwork(catalog = it) } ?: card.backdrop?.let { MediaArtwork(catalog = it) }
+    val binding = LocalMediaArtworkBinding.current
+    var unavailable by remember(binding, collection) { mutableStateOf(emptySet<MediaCatalogArtwork>()) }
+    // A preview may contain fewer than three items. A failed poster can use
+    // the same item's backdrop, but never borrow an unrelated item's artwork.
+    val covers = remember(collection, unavailable) {
+        collection.preview.asSequence().distinctBy { it.ref }.mapNotNull { card ->
+            card.artwork?.takeUnless { it in unavailable }
+                ?: card.backdrop?.takeUnless { it in unavailable }
+        }.take(3).toList()
     }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.surfaceContainer),
+    val fraction = if (LocalDensity.current.fontScale > 1.2f) 0.28f else 0.34f
+    val singlePoster = covers.size == 1 && covers.first().role != "backdrop"
+    val width = if (singlePoster || covers.isEmpty()) Modifier.width(51.dp)
+        else Modifier.fillMaxWidth(fraction)
+    Row(
+        modifier = modifier.then(width).clip(RoundedCornerShape(9.dp)),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (posters.isEmpty()) {
+        if (covers.isEmpty()) {
             EditorialArtworkPlaceholder(
                 title = collection.name,
                 style = EditorialArtworkStyle.COLLAGE,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for (index in 0 until 3) {
-                    val art = posters.getOrNull(index)
-                    val itemTitle = collection.preview.getOrNull(index)?.title.orEmpty()
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(7.dp)),
-                    ) {
-                        if (art != null) {
-                            MediaImage(
-                                art,
-                                imageLoader,
-                                Modifier.fillMaxSize(),
-                                framed = false,
-                                placeholderTitle = itemTitle,
-                                placeholderStyle = EditorialArtworkStyle.COLLAGE,
-                            )
-                        } else {
-                            EditorialArtworkPlaceholder(
-                                title = collection.name,
-                                style = EditorialArtworkStyle.COLLAGE,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
+        }
+        covers.forEach { art ->
+            key(art) {
+                MediaImage(
+                    MediaArtwork(catalog = art),
+                    imageLoader,
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)),
+                    framed = false,
+                    placeholderTitle = collection.name,
+                    placeholderStyle = EditorialArtworkStyle.COLLAGE,
+                    onUnavailable = { unavailable = unavailable + art },
+                )
             }
         }
     }
