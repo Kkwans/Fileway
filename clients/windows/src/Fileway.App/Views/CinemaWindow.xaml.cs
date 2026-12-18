@@ -263,7 +263,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         var token = _current.Token;
         var page = _page;
         StopCarousel();
-        SetHomeScene((page with { Offset = 0 }) == new Destination());
+        SetSceneRoute((page with { Offset = 0 }) == new Destination(), page.Card is not null);
+        Sections.Spacing = page.Card is null ? 18 : 15;
         _measure.Clear();
         Sections.Children.Clear();
         Scene.Opacity = 1;

@@ -89,7 +89,7 @@ public static class DialogOrdering
         var secondary = commandSpace is not null ? Find(commandSpace, "SecondaryButton") : Find(dialog, "SecondaryButton");
         var close = commandSpace is not null ? Find(commandSpace, "CloseButton") : Find(dialog, "CloseButton");
         if (primary is Button primaryButton && close is Button closeButton)
-            ApplyButtonStyles(primaryButton, secondary as Button, closeButton);
+            ApplyButtonStyles(dialog, primaryButton, secondary as Button, closeButton);
         var hasPrimaryAndClose = !string.IsNullOrWhiteSpace(dialog.PrimaryButtonText) &&
             !string.IsNullOrWhiteSpace(dialog.CloseButtonText);
         if (commandSpace is Grid { ColumnDefinitions.Count: 5 } nativeGrid &&
@@ -148,17 +148,18 @@ public static class DialogOrdering
         return null;
     }
 
-    private static void ApplyButtonStyles(Button primary, Button? secondary, Button close)
+    private static void ApplyButtonStyles(ContentDialog dialog, Button primary, Button? secondary, Button close)
     {
-        // The SDK template accents whichever button is the dialog default, so a
-        // DefaultButton=Close dialog otherwise shows two filled primary actions.
+        // Follow explicit per-dialog styles, otherwise use the shared defaults to
+        // stop the SDK from giving the default Close command a second accent.
         var resources = Application.Current.Resources;
-        if (resources["FwPrimaryButtonStyle"] is Style primaryStyle) primary.Style = primaryStyle;
-        if (resources["FwSecondaryButtonStyle"] is Style secondaryStyle)
-        {
-            close.Style = secondaryStyle;
-            if (secondary is not null) secondary.Style = secondaryStyle;
-        }
+        primary.Style = dialog.ReadLocalValue(ContentDialog.PrimaryButtonStyleProperty) as Style
+            ?? (Style)resources["FwPrimaryButtonStyle"];
+        close.Style = dialog.ReadLocalValue(ContentDialog.CloseButtonStyleProperty) as Style
+            ?? (Style)resources["FwSecondaryButtonStyle"];
+        if (secondary is not null)
+            secondary.Style = dialog.ReadLocalValue(ContentDialog.SecondaryButtonStyleProperty) as Style
+                ?? (Style)resources["FwSecondaryButtonStyle"];
     }
 
     internal static void FocusCloseButton(ContentDialog dialog)

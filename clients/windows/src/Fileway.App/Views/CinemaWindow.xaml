@@ -9,11 +9,35 @@
       <SolidColorBrush x:Key="CinemaNavFocusBrush" Color="#91B5D4"/>
       <SolidColorBrush x:Key="CinemaNavPointerBrush" Color="#23B7CCE3"/>
       <SolidColorBrush x:Key="CinemaNavPressedBrush" Color="#3906090D"/>
+      <SolidColorBrush x:Key="CinemaDetailActionBrush" Color="#4C162B3C"/>
+      <SolidColorBrush x:Key="CinemaDetailStrokeBrush" Color="#428BA5BB"/>
+      <SolidColorBrush x:Key="CinemaDetailPrimaryBrush" Color="#FF1768E3"/>
+      <SolidColorBrush x:Key="CinemaDetailPrimaryTextBrush" Color="#FFFFFFFF"/>
+      <SolidColorBrush x:Key="CinemaDetailLinkBrush" Color="#FFB7D5F0"/>
+      <SolidColorBrush x:Key="CinemaDetailLinkSurfaceBrush" Color="#8C0B1017"/>
+      <SolidColorBrush x:Key="CinemaDetailDialogBrush" Color="#FF121F2B"/>
+      <SolidColorBrush x:Key="CinemaDetailSegmentBrush" Color="#C4121D28"/>
+      <SolidColorBrush x:Key="CinemaDetailNumberBrush" Color="#98202B36"/>
+      <SolidColorBrush x:Key="CinemaDetailSeasonSelectedBrush" Color="#FF283C4E"/>
+      <SolidColorBrush x:Key="CinemaDetailSeasonSelectedHoverBrush" Color="#FF344C63"/>
+      <SolidColorBrush x:Key="CinemaDetailSeasonSelectedTextBrush" Color="#FFF0F5FA"/>
      </ResourceDictionary>
      <ResourceDictionary x:Key="HighContrast">
       <StaticResource x:Key="CinemaNavFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <StaticResource x:Key="CinemaNavPointerBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaNavPressedBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaDetailActionBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaDetailStrokeBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <StaticResource x:Key="CinemaDetailPrimaryBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="CinemaDetailPrimaryTextBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
+      <StaticResource x:Key="CinemaDetailLinkBrush" ResourceKey="SystemColorHotlightColorBrush"/>
+      <StaticResource x:Key="CinemaDetailLinkSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaDetailDialogBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaDetailSegmentBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaDetailNumberBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaDetailSeasonSelectedBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="CinemaDetailSeasonSelectedHoverBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="CinemaDetailSeasonSelectedTextBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
      </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
    <Style x:Key="CinemaNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource FwNavigationButtonStyle}">
@@ -70,12 +94,245 @@
     <Setter Property="FocusVisualPrimaryThickness" Value="1"/>
     <Setter Property="FocusVisualSecondaryThickness" Value="1"/>
    </Style>
+   <Style x:Key="CinemaDetailActionButtonStyle" TargetType="Button" BasedOn="{StaticResource CinemaNavigationButtonStyle}">
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="MinWidth" Value="0"/>
+    <Setter Property="MinHeight" Value="40"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Background" Value="{ThemeResource CinemaDetailActionBrush}"/>
+    <Setter Property="BorderBrush" Value="{ThemeResource CinemaDetailStrokeBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+   </Style>
+   <Style x:Key="CinemaDetailPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource CinemaDetailActionButtonStyle}">
+    <Setter Property="Background" Value="{ThemeResource CinemaDetailPrimaryBrush}"/>
+    <Setter Property="BorderBrush" Value="{ThemeResource CinemaDetailPrimaryBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource CinemaDetailPrimaryTextBrush}"/>
+   </Style>
+   <Style x:Key="CinemaDetailTextButtonStyle" TargetType="Button" BasedOn="{StaticResource CinemaDetailActionButtonStyle}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="Foreground" Value="{ThemeResource CinemaDetailLinkBrush}"/>
+   </Style>
+   <Style x:Key="CinemaDetailSynopsisLinkButtonStyle" TargetType="Button" BasedOn="{StaticResource CinemaDetailTextButtonStyle}">
+    <Setter Property="Background" Value="{ThemeResource CinemaDetailLinkSurfaceBrush}"/>
+    <Setter Property="CornerRadius" Value="5"/>
+   </Style>
+   <Style x:Key="CinemaDetailSegmentStyle" TargetType="Border">
+    <Setter Property="Background" Value="{ThemeResource CinemaDetailSegmentBrush}"/>
+    <Setter Property="BorderBrush" Value="{ThemeResource CinemaDetailStrokeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="9"/>
+    <Setter Property="Padding" Value="3"/>
+   </Style>
+   <Style x:Key="CinemaDetailNumberButtonStyle" TargetType="Button" BasedOn="{StaticResource CinemaDetailActionButtonStyle}">
+    <Setter Property="Background" Value="{ThemeResource CinemaDetailNumberBrush}"/>
+    <Setter Property="CornerRadius" Value="8"/>
+   </Style>
+   <Style x:Key="CinemaDetailSeasonItemStyle" TargetType="ComboBoxItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Padding" Value="10,5"/>
+    <Setter Property="MinHeight" Value="34"/>
+    <Setter Property="UseSystemFocusVisuals" Value="True"/>
+    <Setter Property="FocusVisualMargin" Value="-1"/>
+    <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaNavFocusBrush}"/>
+    <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource FwCanvasBrush}"/>
+    <Setter Property="FocusVisualPrimaryThickness" Value="1"/>
+    <Setter Property="FocusVisualSecondaryThickness" Value="1"/>
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="ComboBoxItem">
+       <Grid x:Name="Face" Margin="3,1" CornerRadius="6" Control.IsTemplateFocusTarget="True"
+          Background="{TemplateBinding Background}">
+        <VisualStateManager.VisualStateGroups>
+         <VisualStateGroup x:Name="CommonStates">
+          <VisualState x:Name="Normal"/>
+          <VisualState x:Name="PointerOver">
+           <VisualState.Setters><Setter Target="Face.Background" Value="{ThemeResource CinemaNavPointerBrush}"/></VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Pressed">
+           <VisualState.Setters><Setter Target="Face.Background" Value="{ThemeResource CinemaNavPressedBrush}"/></VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Disabled">
+           <VisualState.Setters><Setter Target="Face.Opacity" Value="{ThemeResource FwDisabledCommandOpacity}"/></VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Selected">
+           <VisualState.Setters>
+            <Setter Target="Face.Background" Value="{ThemeResource CinemaDetailSeasonSelectedBrush}"/>
+            <Setter Target="LabelHost.Foreground" Value="{ThemeResource CinemaDetailSeasonSelectedTextBrush}"/>
+            <Setter Target="CheckMark.Opacity" Value="1"/>
+           </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="SelectedUnfocused">
+           <VisualState.Setters>
+            <Setter Target="Face.Background" Value="{ThemeResource CinemaDetailSeasonSelectedBrush}"/>
+            <Setter Target="LabelHost.Foreground" Value="{ThemeResource CinemaDetailSeasonSelectedTextBrush}"/>
+            <Setter Target="CheckMark.Opacity" Value="1"/>
+           </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="SelectedPointerOver">
+           <VisualState.Setters>
+            <Setter Target="Face.Background" Value="{ThemeResource CinemaDetailSeasonSelectedHoverBrush}"/>
+            <Setter Target="LabelHost.Foreground" Value="{ThemeResource CinemaDetailSeasonSelectedTextBrush}"/>
+            <Setter Target="CheckMark.Opacity" Value="1"/>
+           </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="SelectedPressed">
+           <VisualState.Setters>
+            <Setter Target="Face.Background" Value="{ThemeResource CinemaDetailSeasonSelectedBrush}"/>
+            <Setter Target="LabelHost.Foreground" Value="{ThemeResource CinemaDetailSeasonSelectedTextBrush}"/>
+            <Setter Target="CheckMark.Opacity" Value="1"/>
+           </VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="SelectedDisabled">
+           <VisualState.Setters><Setter Target="Face.Opacity" Value="{ThemeResource FwDisabledCommandOpacity}"/></VisualState.Setters>
+          </VisualState>
+         </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="25"/></Grid.ColumnDefinitions>
+        <ContentPresenter x:Name="LabelHost" Content="{TemplateBinding Content}"
+          ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+          Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+          AutomationProperties.AccessibilityView="Raw"/>
+        <FontIcon x:Name="CheckMark" Grid.Column="1" Glyph="&#xE73E;" FontSize="11" Opacity="0"
+          Foreground="{ThemeResource CinemaDetailSeasonSelectedTextBrush}"
+          AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False"/>
+       </Grid>
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
+   </Style>
+   <DataTemplate x:Key="CinemaDetailSeasonChooser">
+    <ComboBox MinWidth="104" MaxWidth="168" MinHeight="36" Padding="12,4,10,4" CornerRadius="8"
+      ItemContainerStyle="{StaticResource CinemaDetailSeasonItemStyle}"
+      BorderThickness="1" Background="{ThemeResource CinemaDetailActionBrush}" BorderBrush="{ThemeResource CinemaDetailStrokeBrush}"
+      FontSize="13" VerticalAlignment="Center"
+      UseSystemFocusVisuals="True" FocusVisualMargin="-2" FocusVisualPrimaryThickness="1"
+      FocusVisualSecondaryThickness="1" FocusVisualPrimaryBrush="{ThemeResource CinemaNavFocusBrush}"
+      FocusVisualSecondaryBrush="{ThemeResource FwCanvasBrush}">
+     <ComboBox.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <SolidColorBrush x:Key="ComboBoxBackground" Color="#79162331"/>
+         <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#A4233546"/>
+         <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#CC192633"/>
+         <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="#A41B2D3D"/>
+         <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#508BA5BB"/>
+         <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#748BA5BB"/>
+         <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#748BA5BB"/>
+         <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushFocused" Color="#FF91B5D4"/>
+         <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushUnfocused" Color="#508BA5BB"/>
+         <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="#FFCFDBE6"/>
+         <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FF14212D"/>
+         <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="Transparent"/>
+         <SolidColorBrush x:Key="ControlFillColorDefaultBrush" Color="#66172837"/>
+         <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="#FF2A3C4E"/>
+         <SolidColorBrush x:Key="SystemControlHighlightListAccentMediumBrush" Color="#FF334A60"/>
+         <SolidColorBrush x:Key="SystemControlHighlightListAccentHighBrush" Color="#FF25384B"/>
+         <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#FF3A4C5D"/>
+         <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#FF263746"/>
+         <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#FF2A3C4E"/>
+         <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="#FF2A3C4E"/>
+         <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#FF334A60"/>
+         <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#FF25384B"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast"/>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </ComboBox.Resources>
+    </ComboBox>
+   </DataTemplate>
+   <Style x:Key="CinemaDetailSourceItemStyle" TargetType="ListViewItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Padding" Value="10,6,10,6"/>
+    <Setter Property="MinHeight" Value="54"/>
+    <Setter Property="Margin" Value="0,2,0,2"/>
+    <Setter Property="UseSystemFocusVisuals" Value="True"/>
+    <Setter Property="FocusVisualMargin" Value="-2"/>
+    <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaNavFocusBrush}"/>
+    <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource FwCanvasBrush}"/>
+    <Setter Property="FocusVisualPrimaryThickness" Value="1"/>
+    <Setter Property="FocusVisualSecondaryThickness" Value="1"/>
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="ListViewItem">
+       <ListViewItemPresenter ContentTransitions="{TemplateBinding ContentTransitions}"
+          Control.IsTemplateFocusTarget="True" SelectionIndicatorVisualEnabled="False"
+          SelectionCheckMarkVisualEnabled="False" ContentMargin="{TemplateBinding Padding}"
+          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center"
+          CornerRadius="7"
+          DisabledOpacity="{ThemeResource FwDisabledCommandOpacity}"
+          FocusVisualMargin="{TemplateBinding FocusVisualMargin}" FocusVisualPrimaryBrush="{TemplateBinding FocusVisualPrimaryBrush}"
+          FocusVisualSecondaryBrush="{TemplateBinding FocusVisualSecondaryBrush}" FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="1"
+          PointerOverBackground="{ThemeResource ListViewItemBackgroundPointerOver}"
+          PointerOverForeground="{ThemeResource ListViewItemForegroundPointerOver}"
+          PressedBackground="{ThemeResource ListViewItemBackgroundPressed}"
+          SelectedBackground="{ThemeResource ListViewItemBackgroundSelected}"
+          SelectedForeground="{ThemeResource ListViewItemForegroundSelected}"
+          SelectedPointerOverBackground="{ThemeResource ListViewItemBackgroundSelectedPointerOver}"
+          SelectedPressedBackground="{ThemeResource ListViewItemBackgroundSelectedPressed}" />
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
+   </Style>
+   <DataTemplate x:Key="CinemaDetailSourceList">
+    <ListView MinWidth="320" MaxHeight="380" SelectionMode="Single">
+     <ListView.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+         <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#FF243546"/>
+         <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#FF2D4255"/>
+         <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#FF263B4C"/>
+         <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#FF1C2B39"/>
+         <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#FF192836"/>
+         <SolidColorBrush x:Key="ListViewItemFocusBorderBrush" Color="#FF91B5D4"/>
+         <SolidColorBrush x:Key="ListViewItemFocusSecondaryBorderBrush" Color="#FF0B1017"/>
+         <CornerRadius x:Key="ListViewItemCornerRadius">7</CornerRadius>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+         <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+        </ResourceDictionary>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </ListView.Resources>
+    </ListView>
+   </DataTemplate>
+   <DataTemplate x:Key="CinemaDetailSourceDialog">
+    <ContentDialog RequestedTheme="Dark" CornerRadius="12"
+      Background="{ThemeResource CinemaDetailDialogBrush}" BorderBrush="{ThemeResource CinemaDetailStrokeBrush}" BorderThickness="1"
+      PrimaryButtonStyle="{StaticResource CinemaDetailPrimaryButtonStyle}"
+      SecondaryButtonStyle="{StaticResource CinemaDetailActionButtonStyle}"
+      CloseButtonStyle="{StaticResource CinemaDetailActionButtonStyle}">
+     <ContentDialog.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <SolidColorBrush x:Key="ContentDialogBackground" Color="#FF101B25"/>
+         <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#FF364A5C"/>
+         <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF1768E3"/>
+         <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF2976ED"/>
+         <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#FF155DC7"/>
+         <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFFFF"/>
+         <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFFFF"/>
+         <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFFFF"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast"/>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </ContentDialog.Resources>
+    </ContentDialog>
+   </DataTemplate>
    <!-- Detail mode uses the platform ToggleButton template and semantics. Local brushes
         leave the workspace tabs and all other ToggleButtons untouched. -->
    <DataTemplate x:Key="CinemaEpisodeModeButton">
-    <ToggleButton MinWidth="54" MinHeight="34" Padding="7,0" BorderThickness="1" CornerRadius="8"
-      FontSize="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-      UseSystemFocusVisuals="True" FocusVisualMargin="-3"
+    <ToggleButton MinWidth="56" MinHeight="30" Padding="6,0" BorderThickness="1" CornerRadius="6"
+      FontSize="13" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+      UseSystemFocusVisuals="True" FocusVisualMargin="-1"
       FocusVisualPrimaryBrush="{ThemeResource CinemaNavFocusBrush}" FocusVisualPrimaryThickness="1"
       FocusVisualSecondaryBrush="{ThemeResource FwCanvasBrush}" FocusVisualSecondaryThickness="1">
      <ToggleButton.Resources>
@@ -189,6 +446,47 @@
      <GradientStop Color="#FF0B1017" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
+   <!-- Detail has a wider transparent artwork area than catalog pages. -->
+   <Rectangle x:Name="DetailReadingShade" Visibility="Collapsed">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+     <GradientStop Color="#EC0B1017" Offset="0"/>
+     <GradientStop Color="#AD0B1017" Offset="0.18"/>
+     <GradientStop Color="#940B1017" Offset="0.37"/>
+     <GradientStop Color="#650B1017" Offset="0.51"/>
+     <GradientStop Color="#1D0B1017" Offset="0.64"/>
+     <GradientStop Color="#070B1017" Offset="0.83"/>
+     <GradientStop Color="#000B1017" Offset="1"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
+   <Rectangle x:Name="DetailBrightReadingShade" Visibility="Collapsed" Opacity="0">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+     <GradientStop Color="#AE0B1017" Offset="0"/>
+     <GradientStop Color="#BD0B1017" Offset="0.33"/>
+     <GradientStop Color="#C00B1017" Offset="0.49"/>
+     <GradientStop Color="#930B1017" Offset="0.63"/>
+     <GradientStop Color="#580B1017" Offset="0.75"/>
+     <GradientStop Color="#000B1017" Offset="0.89"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
+   <Rectangle x:Name="DetailChromeShade" VerticalAlignment="Top" Height="119" Visibility="Collapsed">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+     <GradientStop Color="#B80B1017" Offset="0"/>
+     <GradientStop Color="#800B1017" Offset="0.37"/>
+     <GradientStop Color="#140B1017" Offset="0.79"/>
+     <GradientStop Color="#000B1017" Offset="1"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
+   <Rectangle x:Name="DetailShelfShade" Visibility="Collapsed">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+     <GradientStop Color="#000B1017" Offset="0"/>
+     <GradientStop Color="#000B1017" Offset="0.44"/>
+     <GradientStop Color="#480B1017" Offset="0.62"/>
+     <GradientStop Color="#AB0B1017" Offset="0.75"/>
+     <GradientStop Color="#F80B1017" Offset="0.925"/>
+     <GradientStop Color="#FF0B1017" Offset="0.971"/>
+     <GradientStop Color="#FF0B1017" Offset="1"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
    <!-- One photographic field under the home chrome, with separate protection for
         the toolbar, reading column and handoff to the canvas. -->
    <Rectangle x:Name="HomeReadingShade" Visibility="Collapsed">
@@ -272,6 +570,9 @@
          <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#63E6F1FF"/>
          <SolidColorBrush x:Key="TextControlBackground" Color="#55222C39"/>
          <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#70334152"/>
+         <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#FFB6C5D3"/>
+         <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#FFC2CFDA"/>
+         <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#FFC2CFDA"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
          <StaticResource x:Key="TextControlBorderBrush" ResourceKey="SystemColorWindowTextColorBrush"/>

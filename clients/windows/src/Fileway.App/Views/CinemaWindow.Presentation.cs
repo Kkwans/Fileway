@@ -151,25 +151,32 @@ public sealed partial class CinemaWindow
     private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201));
     private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
     private static readonly SolidColorBrush CinemaTransparent = new(Microsoft.UI.Colors.Transparent);
-    private bool _homeScene, _immersiveBackdrop;
+    private bool _homeScene, _detailScene, _immersiveBackdrop, _immersiveDetail;
 
-    private void SetHomeScene(bool home)
+    private void SetSceneRoute(bool home, bool detail)
     {
         _homeScene = home;
+        _detailScene = detail;
         ResetBackdropArtwork();
-        SynchronizeBackdropSurfaces(home && !_access.HighContrast);
+        var contrast = _access.HighContrast;
+        SynchronizeBackdropSurfaces(home && !contrast, detail && !contrast);
     }
 
-    private void SynchronizeBackdropSurfaces(bool immersive)
+    private void SynchronizeBackdropSurfaces(bool immersive, bool detail)
     {
         _immersiveBackdrop = immersive;
+        _immersiveDetail = detail;
         var homeLayer = immersive ? Visibility.Visible : Visibility.Collapsed;
+        var detailLayer = detail ? Visibility.Visible : Visibility.Collapsed;
         var normalLayer = immersive ? Visibility.Collapsed : Visibility.Visible;
+        var standardShade = immersive || detail ? Visibility.Collapsed : Visibility.Visible;
         BackdropViewport.Visibility = homeLayer;
         PreviousBackdrop.Visibility = Backdrop.Visibility = normalLayer;
         HomeReadingShade.Visibility = HomeBrightReadingShade.Visibility = HomeChromeShade.Visibility = HomeShelfShade.Visibility = homeLayer;
-        StandardReadingShade.Visibility = ContrastVeil.Visibility = StandardBottomShade.Visibility = normalLayer;
-        NavigationSurface.Background = immersive ? CinemaTransparent : CinemaNavSurface;
+        StandardReadingShade.Visibility = ContrastVeil.Visibility = StandardBottomShade.Visibility = standardShade;
+        DetailReadingShade.Visibility = DetailBrightReadingShade.Visibility = DetailChromeShade.Visibility =
+            DetailShelfShade.Visibility = detailLayer;
+        NavigationSurface.Background = immersive || detail ? CinemaTransparent : CinemaNavSurface;
     }
 
     private void ResetBackdropArtwork()
@@ -180,7 +187,7 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(Backdrop, "");
         _brightBackdrop = false;
         _homeBackdropContrast = 0;
-        HomeBrightReadingShade.Opacity = ContrastVeil.Opacity = 0;
+        HomeBrightReadingShade.Opacity = DetailBrightReadingShade.Opacity = ContrastVeil.Opacity = 0;
     }
 
     private double FeaturedSceneHeight(double contentHeight) =>
@@ -242,12 +249,13 @@ public sealed partial class CinemaWindow
         _backdropTransition = null;
         if (highContrast) frame = null;
         bool immersive = _homeScene && !highContrast;
+        bool detail = _detailScene && !highContrast;
         // The system contrast can change while the current route stays open.
         // Reconcile visibility before publishing so an inactive layer cannot keep showing stale art.
-        if (_immersiveBackdrop != immersive)
+        if (_immersiveBackdrop != immersive || _immersiveDetail != detail)
         {
             ResetBackdropArtwork();
-            SynchronizeBackdropSurfaces(immersive);
+            SynchronizeBackdropSurfaces(immersive, detail);
         }
         var current = immersive ? HomeBackdrop : Backdrop;
         var previous = immersive ? PreviousHomeBackdrop : PreviousBackdrop;
@@ -256,7 +264,8 @@ public sealed partial class CinemaWindow
         _brightBackdrop = (frame?.Contrast ?? 0) >= .30;
         var required = frame?.Contrast ?? 0;
         bool crossfading = MotionEnabled && (frame != null || immersive && previous.Source is not null);
-        ContrastVeil.Opacity = _homeScene ? 0 : required;
+        ContrastVeil.Opacity = _homeScene || detail ? 0 : required;
+        DetailBrightReadingShade.Opacity = detail ? required : 0;
         // Leave the stronger protection in place until the brighter outgoing frame is gone.
         HomeBrightReadingShade.Opacity = !immersive ? 0 :
             crossfading && previous.Source is not null ? Math.Max(_homeBackdropContrast, required) : required;
@@ -490,13 +499,16 @@ public sealed partial class CinemaWindow
             visual.Children.Add(new Border { BorderBrush = FilmStrokeBrush, BorderThickness = new Thickness(1),
                 CornerRadius = visual.CornerRadius, IsHitTestVisible = false });
         }
-        if (card.Progress is > 0 and <= 1)
+        bool isEpisode = queue != null;
+        bool completedEpisode = isEpisode && !showResume && card.CanPlay && card.Progress is 1;
+        bool edgeTrack = (continuing || isEpisode) && !_access.HighContrast;
+        if (card.Progress is > 0 and <= 1 && !completedEpisode)
         {
             var progress = new ProgressBar
             {
                 Height = 4, Maximum = 1, Value = card.Progress.Value,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = continuing && !_access.HighContrast ? new Thickness(0) : new Thickness(10, 0, 10, 8),
+                Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8),
                 IsHitTestVisible = false,
             };
             AutomationProperties.SetName(progress, card.Title + " · 观看进度");
@@ -508,21 +520,21 @@ public sealed partial class CinemaWindow
                 var fill = new Grid
                 {
                     Height = progress.Height, Margin = progress.Margin,
-                    CornerRadius = continuing ? new CornerRadius(0) : new CornerRadius(2),
-                    Background = continuing ? ContinueRailTrackBrush : FilmTrackBrush,
+                    CornerRadius = edgeTrack ? new CornerRadius(0) : new CornerRadius(2),
+                    Background = edgeTrack ? ContinueRailTrackBrush : FilmTrackBrush,
                     VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
                 };
-                if (continuing) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
+                if (edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(card.Progress.Value, GridUnitType.Star) });
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - card.Progress.Value, GridUnitType.Star) });
-                fill.Children.Add(new Border { Background = continuing ? ContinueRailFillBrush : HeroAccentBrush });
+                fill.Children.Add(new Border { Background = edgeTrack ? ContinueRailFillBrush : HeroAccentBrush });
                 visual.Children.Add(fill);
             }
             visual.Children.Add(progress);
         }
-        if (showResume)
+        if (showResume || completedEpisode)
         {
-            var resumeLabel = Label(EpisodeResumeText, 12, true);
+            var resumeLabel = Label(showResume ? EpisodeResumeText : Localization.IsEnglish ? "✓ Watched" : "✓ 已看完", 12, true);
             AutomationProperties.SetAccessibilityView(resumeLabel, AccessibilityView.Raw);
             if (!_access.HighContrast) resumeLabel.Foreground = HeroTitleBrush;
             visual.Children.Add(new Border { Child = resumeLabel, Padding = new Thickness(7, 2, 7, 3),
@@ -537,7 +549,7 @@ public sealed partial class CinemaWindow
         var accessibleTitle = continuing ? card.Title : title;
         var tile = new StackPanel { Spacing = 3 };
         tile.Children.Add(visual);
-        var caption = Label(title, 15, true);
+        var caption = Label(title, 15, true, lines: isEpisode ? 2 : 1);
         caption.Margin = new Thickness(1, 3, 1, 0);
         tile.Children.Add(caption);
         string info = card.Position is { } position && card.Duration is { } duration && duration > position
