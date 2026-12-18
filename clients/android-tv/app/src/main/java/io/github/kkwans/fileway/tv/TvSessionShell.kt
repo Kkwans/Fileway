@@ -153,6 +153,8 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
     }
     if (active && hidden == 0) {
         CompositionLocalProvider(LocalTvRibbonDark provides dark) { TvRibbon(shell, targets, ::select) }
-        BackHandler(shell.ribbonFocused) { shell.enterBody() }
+        BackHandler(shell.ribbonFocused) {
+            if (model.state.value.openingRoute != null) model.backDirectory() else shell.enterBody()
+        }
     }
 }

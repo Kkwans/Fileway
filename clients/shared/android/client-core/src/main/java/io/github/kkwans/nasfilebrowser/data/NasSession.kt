@@ -162,8 +162,9 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
         catch (error: Exception) { if (error is CancellationException) throw error; AccountWriteAcknowledgement(tokenStorageFailed = true) }
     }
     private suspend fun response(method: String, endpoint: String, body: JSONObject? = null, accepted: Set<Int> = setOf(200), statusTextBody: Boolean = false, rawBody: ByteArray? = null,
-        onAccepted: (suspend (Int, String?) -> Unit)? = null): String {
+        directoryListing: Boolean = false, onAccepted: (suspend (Int, String?) -> Unit)? = null): String {
         val command = JSONObject().put("op", "request").put("session", id).put("method", method).put("endpoint", endpoint)
+        if (directoryListing) command.put("scope", "directory_listing")
         body?.let { command.put("body", it) }
         rawBody?.let { command.put("bodyBase64", Base64.encodeToString(it, Base64.NO_WRAP)) }
         val result = native(command) as JSONObject
@@ -186,6 +187,12 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
         }
     }
     suspend fun request(method: String, endpoint: String, body: JSONObject? = null) = JSONObject(response(method, endpoint, body))
+
+    /** A visible, cancellable browse operation. Preserve the server's escaped path verbatim. */
+    suspend fun browseDirectory(wirePath: String): JSONObject {
+        require(wirePath.startsWith('/') && '?' !in wirePath && '#' !in wirePath)
+        return JSONObject(response("GET", "/api/resources$wirePath", directoryListing = true))
+    }
     suspend fun action(method: String, endpoint: String, body: JSONObject? = null): JSONObject {
         val text = response(method, endpoint, body, setOf(200, 201, 202, 204), statusTextBody = true)
         return if (text.isBlank()) JSONObject() else JSONObject(text)

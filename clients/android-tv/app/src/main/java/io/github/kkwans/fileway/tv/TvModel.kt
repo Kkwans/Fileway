@@ -242,6 +242,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         // storage failure before this point leaves the old player/session usable.
         store.activate(profile, account, bound.owner)
         if(generation!=bound.generation){store.deactivate(account,bound.owner);throw CancellationException("登录来源已变化")}
+        cancelNavigation()
         shell.reset()
         tabDirectories.clear()
         openRequest++
@@ -253,7 +254,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         media.closeAndSave()
         runCatching { old?.api?.close() }
         if(generation!=bound.generation){store.deactivate(account,bound.owner);throw CancellationException("登录来源已变化")}
-        sessionJob?.cancel(); recentJob?.cancel(); cancelNavigation();sessionRecoveryJob?.cancel();recoveryRevision=-1
+        sessionJob?.cancel(); recentJob?.cancel();sessionRecoveryJob?.cancel();recoveryRevision=-1
         stack.clear(); anchors.clear();directoryOrigin=null;settingsOrigin=null;failedDirectory=null
         context = bound
         updates.bind(bound)
@@ -438,14 +439,19 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             openingRoute = request.route.takeIf { request.transition == DirectoryTransition.SWITCH_ROUTE },
             notice = if (it.search && it.busy && !it.searchDone) "搜索已停止，已保留收到的结果；可刷新重新搜索" else it.notice) }
         navigationJob = viewModelScope.launch {
-            val response: JSONObject
             val files: List<ResourceRef>
             val path: String
             val wire: String
             val name: String
             try {
-                response = bound.api.request("GET", "/api/resources${request.wire.ifEmpty { SearchResult.encodePath(request.path) }}")
-                files = directoryFiles(response)
+                // Parsing and materializing thousands of entries must not block D-pad or Back.
+                // The child context retains the navigation job and its JNI cancellation.
+                val (response, entries) = withContext(Dispatchers.Default) {
+                    val listing = bound.api.browseDirectory(request.wire.ifEmpty { SearchResult.encodePath(request.path) })
+                    ensureActive()
+                    listing to directoryFiles(listing)
+                }
+                files = entries
                 path = response.getString("path")
                 wire = response.getString("wirePath")
                 name = if (request.path != "/") response.getString("name").ifEmpty { "/" } else "/"
