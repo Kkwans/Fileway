@@ -43,7 +43,7 @@ public sealed partial class CinemaWindow
                 }
                 slot.Content = items.Items.Count == 0
                     ? Label(library.Name + " · 暂无作品", muted: true)
-                    : RailSection(library.Name, items.Items, false, () => Go(new(Library: library)), token);
+                    : RailSection(library.Name, items.Items, false, () => Go(new(Library: library)), token, homeRail: true);
             }
             catch (Exception error)
             {

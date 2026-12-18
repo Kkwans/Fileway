@@ -477,7 +477,7 @@ public sealed partial class CinemaWindow
     }
 
     private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
-        bool showResume = false, bool catalog = false)
+        bool showResume = false, bool catalog = false, bool homeRail = false)
     {
         bool continuing = landscape && queue is null && card.ContinueVersion != null;
         var image = new Image { Stretch = Stretch.UniformToFill };
@@ -604,13 +604,58 @@ public sealed partial class CinemaWindow
             region.Children.Add(button);
             play.Margin = new Thickness(0, 0, 0, 48);
             region.Children.Add(play);
-            region.PointerEntered += (_, _) => play.Visibility = Visibility.Visible;
-            region.PointerExited += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
-            region.GotFocus += (_, _) => play.Visibility = Visibility.Visible;
-            region.LostFocus += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
+            if (homeRail) BindHomeRailShortcut(region, button, play, token);
+            else
+            {
+                region.PointerEntered += (_, _) => play.Visibility = Visibility.Visible;
+                region.PointerExited += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
+                region.GotFocus += (_, _) => play.Visibility = Visibility.Visible;
+                region.LostFocus += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
+            }
             return region;
         }
         return button;
+    }
+
+    private static void BindHomeRailShortcut(Grid region, Button details, Button play, CancellationToken token)
+    {
+        bool mouseInside = false;
+        void Refresh()
+        {
+            if (!region.IsLoaded || region.XamlRoot is not { } root || token.IsCancellationRequested) return;
+            bool show = mouseInside;
+            // GotFocus/LostFocus may run after another focus change. Read the live
+            // target, and never collapse the shortcut while it actually has focus.
+            for (var target = FocusManager.GetFocusedElement(root) as DependencyObject;
+                 !show && target is not null && !ReferenceEquals(target, region);
+                 target = VisualTreeHelper.GetParent(target))
+            {
+                if (ReferenceEquals(target, play) ||
+                    ReferenceEquals(target, details) && details.FocusState == FocusState.Keyboard)
+                    show = true;
+            }
+            var visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (play.Visibility != visibility) play.Visibility = visibility;
+        }
+
+        void ChangeMouse(PointerRoutedEventArgs args, bool inside)
+        {
+            if (args.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse ||
+                !region.IsLoaded || token.IsCancellationRequested) return;
+            mouseInside = inside;
+            Refresh();
+        }
+        region.PointerEntered += (_, args) => ChangeMouse(args, true);
+        region.PointerExited += (_, args) => ChangeMouse(args, false);
+        region.PointerCanceled += (_, args) => ChangeMouse(args, false);
+        region.GotFocus += (_, _) => Refresh();
+        region.LostFocus += (_, _) => Refresh();
+        region.Loaded += (_, _) => Refresh();
+        region.Unloaded += (_, _) =>
+        {
+            mouseInside = false;
+            play.Visibility = Visibility.Collapsed;
+        };
     }
 
     private static string EpisodeResumeText => Localization.IsEnglish ? "Last watched" : "上次观看";
@@ -634,11 +679,12 @@ public sealed partial class CinemaWindow
         return string.Join("  ·  ", new[] { duration, progress }.Where(value => value.Length > 0));
     }
 
-    private StackPanel RailSection(string title, IReadOnlyList<CinemaCard> cards, bool landscape, Action viewAll, CancellationToken token)
+    private StackPanel RailSection(string title, IReadOnlyList<CinemaCard> cards, bool landscape, Action viewAll,
+        CancellationToken token, bool homeRail = false)
     {
         var section = new StackPanel { Spacing = 8 };
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token));
+        foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token, homeRail: homeRail));
         var viewer = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollMode = ScrollMode.Disabled };

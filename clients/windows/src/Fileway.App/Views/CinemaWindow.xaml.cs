@@ -608,7 +608,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             if (data.Items.Count == 0) continue;
             var library = _scope.Source == CinemaSource.UGreen ? home.Libraries.FirstOrDefault(l => l.Id == row.Id) : null;
             Sections.Children.Add(RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",
-                () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token));
+                () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token, homeRail: true));
         }
         if (Sections.Children.Count == 0) ShowMessage("还没有可浏览的影视", home.Libraries.Count == 0
             ? "当前来源暂无可见媒体库。请检查授权或先在服务端添加媒体库。" : "选择左侧媒体库，或在扫描完成后刷新。", () => _ = RenderAsync());
