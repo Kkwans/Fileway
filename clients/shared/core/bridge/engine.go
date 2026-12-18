@@ -148,7 +148,10 @@ func (e *Engine) execute(c Command) (any, error) {
 		return nil, nil
 	}
 	timeout := 30 * time.Second
-	if c.Op == "request" {
+	directoryListing := c.Op == "request" && c.Scope == "directory_listing"
+	if directoryListing {
+		timeout = transport.DirectoryListingTimeout
+	} else if c.Op == "request" {
 		timeout = transport.RequestTimeout(c.Method, c.Endpoint)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -259,6 +262,12 @@ func (e *Engine) execute(c Command) (any, error) {
 	case "login":
 		return b.Login(ctx, c.Session, c.Username, c.Password)
 	case "request":
+		if directoryListing {
+			if c.Method != "GET" || c.Query != "" || c.BodyBase64 != nil || len(c.Body) != 0 && string(c.Body) != "null" {
+				return nil, errors.New("invalid directory listing request")
+			}
+			return b.RequestDirectory(ctx, c.Session, c.Endpoint)
+		}
 		if c.BodyBase64 != nil {
 			body, err := rawResourceBody(c)
 			if err != nil {

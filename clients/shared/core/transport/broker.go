@@ -188,6 +188,10 @@ func (s *Session) replaceToken(token string) error {
 }
 
 func (s *Session) do(ctx context.Context, method, endpoint string, body []byte, headers http.Header) (*http.Response, error) {
+	return s.doWithOptions(ctx, method, endpoint, body, requestOptions{headers: headers})
+}
+
+func (s *Session) doWithOptions(ctx context.Context, method, endpoint string, body []byte, options requestOptions) (*http.Response, error) {
 	u, err := Endpoint(s.base, endpoint)
 	if err != nil {
 		return nil, err
@@ -196,7 +200,7 @@ func (s *Session) do(ctx context.Context, method, endpoint string, body []byte, 
 	if err != nil {
 		return nil, err
 	}
-	for k, values := range headers {
+	for k, values := range options.headers {
 		for _, v := range values {
 			req.Header.Add(k, v)
 		}
@@ -207,7 +211,7 @@ func (s *Session) do(ctx context.Context, method, endpoint string, body []byte, 
 	if token := s.currentToken(); token != "" {
 		req.Header.Set("X-Auth", token)
 	}
-	res, err := s.requestClient(method, endpoint).Do(req)
+	res, err := s.requestClient(method, endpoint, options.headerTimeout).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -261,7 +265,7 @@ func (b *Broker) Login(ctx context.Context, sessionID, username, password string
 }
 
 func (b *Broker) Request(ctx context.Context, id, method, endpoint string, body []byte) (Response, error) {
-	return b.request(ctx, id, method, endpoint, body, nil)
+	return b.request(ctx, id, method, endpoint, body, requestOptions{})
 }
 
 // RequestRaw uses the existing selected/authenticated transport for file bytes.
@@ -269,10 +273,10 @@ func (b *Broker) RequestRaw(ctx context.Context, id, method, endpoint string, bo
 	if method != http.MethodPut && method != http.MethodPost || !strings.HasPrefix(endpoint, "/api/resources/") {
 		return Response{}, errors.New("invalid raw resource write")
 	}
-	return b.request(ctx, id, method, endpoint, body, http.Header{"Content-Type": {"application/octet-stream"}})
+	return b.request(ctx, id, method, endpoint, body, requestOptions{headers: http.Header{"Content-Type": {"application/octet-stream"}}})
 }
 
-func (b *Broker) request(ctx context.Context, id, method, endpoint string, body []byte, headers http.Header) (Response, error) {
+func (b *Broker) request(ctx context.Context, id, method, endpoint string, body []byte, options requestOptions) (Response, error) {
 	if method != "GET" && method != "PUT" && method != "POST" && method != "DELETE" && method != "PATCH" {
 		return Response{}, errors.New("unsupported method")
 	}
@@ -282,7 +286,7 @@ func (b *Broker) request(ctx context.Context, id, method, endpoint string, body 
 	}
 	ctx, done := combined(ctx, s.ctx)
 	defer done()
-	res, err := s.do(ctx, method, endpoint, body, headers)
+	res, err := s.doWithOptions(ctx, method, endpoint, body, options)
 	if err != nil {
 		return Response{}, err
 	}
