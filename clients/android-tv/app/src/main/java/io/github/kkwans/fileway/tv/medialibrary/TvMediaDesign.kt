@@ -11,37 +11,38 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaShape
+import io.github.kkwans.fileway.tv.LocalTvLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSpace
 import io.github.kkwans.fileway.tv.tvTextStyle
 import kotlin.math.floor
 
 /** TV roles are measured in window dp and user-scaled sp, never physical output pixels. */
 internal object MediaLayout {
-    val pageInset get() = FilewayMediaSpace.Tv.pageInset
+    val pageInset: Dp @Composable get() = LocalTvLayout.current.horizontal
     val sectionGap get() = FilewayMediaSpace.Tv.sectionGap
-    val itemGap get() = FilewayMediaSpace.Tv.itemGap
-    val focusGutter get() = FilewayMediaSpace.Tv.focusGutter
-    val shape = RoundedCornerShape(FilewayMediaShape.card)
-    val rowPadding get() = PaddingValues(horizontal = pageInset, vertical = focusGutter)
+    val itemGap = 15.dp
+    val focusGutter = 11.dp
+    val radius = 11.dp
+    val shape = RoundedCornerShape(radius)
+    val rowPadding: PaddingValues @Composable get() = PaddingValues(horizontal = pageInset, vertical = focusGutter)
 }
 
 internal object MediaType {
-    val workTitle get() = tvTextStyle(36, 44, FontWeight.Medium)
-    val pageTitle get() = tvTextStyle(28, 36, FontWeight.Medium)
-    val sectionTitle get() = tvTextStyle(24, 32, FontWeight.Medium)
-    val itemTitle get() = tvTextStyle(20, 28, FontWeight.Medium)
-    val body get() = tvTextStyle(18, 28)
-    val action get() = tvTextStyle(18, 24, FontWeight.Medium)
-    val secondary get() = tvTextStyle(16, 24)
-    val badge get() = tvTextStyle(16, 22, FontWeight.Medium)
+    val workTitle = tvTextStyle(36, 44, FontWeight.Medium)
+    val pageTitle = tvTextStyle(23, 32, FontWeight.Medium)
+    val sectionTitle = tvTextStyle(18f, 26.5f, FontWeight.Medium)
+    val itemTitle = tvTextStyle(14.5f, 21f, FontWeight.Medium)
+    val body = tvTextStyle(15.5f, 24f)
+    val action = tvTextStyle(15.5f, 22f, FontWeight.Medium)
+    val secondary = tvTextStyle(13.5f, 19.6f)
+    val badge = tvTextStyle(13, 19, FontWeight.Medium)
 }
 
 /** Keep complete cards in the viewport; large text reduces columns instead of shrinking text. */
 @Composable
-internal fun mediaCardWidth(viewport: Dp, minimum: Dp, maximumColumns: Int): Dp {
+internal fun mediaCardWidth(viewport: Dp, minimum: Dp, maximumColumns: Int, inset: Dp = MediaLayout.pageInset): Dp {
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val available = (viewport - MediaLayout.pageInset * 2).coerceAtLeast(1.dp)
+    val available = (viewport - inset * 2).coerceAtLeast(1.dp)
     val minimumWidth = minimum * scale
     val columns = floor((available + MediaLayout.itemGap) / (minimumWidth + MediaLayout.itemGap))
         .toInt().coerceIn(1, maximumColumns)

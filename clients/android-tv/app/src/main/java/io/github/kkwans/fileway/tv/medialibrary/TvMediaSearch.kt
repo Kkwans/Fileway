@@ -28,6 +28,7 @@ import androidx.tv.material3.Text
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogPerson
 import io.github.kkwans.fileway.tv.LocalTvInteractive
+import io.github.kkwans.fileway.tv.LocalTvRibbon
 import io.github.kkwans.fileway.tv.TvField
 import io.github.kkwans.fileway.design.R as Art
 
@@ -44,7 +45,7 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
     onMode: (TvMediaSearchMode) -> Unit, onBack: () -> Unit, onItem: (String) -> Unit,
     onPerson: (String, String) -> Unit, onCollection: (String, String) -> Unit, onRetry: () -> Unit, onMore: () -> Unit) {
     val focus = remember { FocusRequester() }
-    val interactive = LocalTvInteractive.current
+    val interactive = LocalTvInteractive.current && LocalTvRibbon.current.bodyActive
     val routeFocus = LocalTvMediaFocusBinding.current
     val entryTarget = remember {
         resolveTvSearchEntryFocusTarget(routeFocus?.let {

@@ -1,0 +1,140 @@
+package io.github.kkwans.fileway.tv
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Text
+import io.github.kkwans.fileway.tv.medialibrary.TvMediaRoute
+import io.github.kkwans.nasfilebrowser.app.SessionContext
+import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
+import kotlinx.coroutines.CancellationException
+
+@Composable
+internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Boolean, exit: () -> Unit) {
+    val shell = model.shell
+    val host by model.remote.state.collectAsStateWithLifecycle()
+    val pairedDialog = host.approval != null || host.pairingOpen || host.invitation != null
+    val active = !playing && !pairedDialog
+    val targets = remember { TvDestination.entries.associateWith { FocusRequester() } }
+    val selected = shell.selected ?: TvDestination.FILES
+    val media = shell.mediaDestination
+    val dark = LocalTvRibbonDark.current || media == TvDestination.HOME || media == TvDestination.LIBRARY
+    var hidden by remember { mutableIntStateOf(0) }
+    val hide: () -> Unit = remember { { hidden++ } }
+    val show: () -> Unit = remember { { hidden-- } }
+    val bodyActive = active && !shell.ribbonFocused
+    var retry by remember { mutableIntStateOf(0) }
+    val catalog by produceState<Result<MediaLibraryRepository>?>(null, session, retry) {
+        value = null
+        try {
+            val repository = model.catalogRepository(session)
+            if (model.context === session) value = Result.success(repository)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (model.context === session) value = Result.failure(failure)
+        }
+    }
+
+    fun openMedia(destination: TvDestination) {
+        model.leaveFiles()
+        shell.showMedia(destination)
+    }
+    fun backToHome() {
+        if (media == TvDestination.HOME) exit() else openMedia(TvDestination.HOME)
+    }
+    fun select(destination: TvDestination) {
+        if (shell.selected == destination) {
+            shell.enterBody()
+            return
+        }
+        val route = destination.route
+        if (route == null) openMedia(destination) else model.openTab(route)
+        shell.focusRibbon()
+    }
+
+    val bridge = TvRibbonBridge(targets.getValue(selected), shell.enterRevision, bodyActive,
+        shell::focusRibbon, { openMedia(TvDestination.LIBRARY) }, hide, show)
+    val body = remember { FocusRequester() }
+    var bodyFocused by remember { mutableStateOf(false) }
+    val foreground = rememberUpdatedState(active)
+    BackHandler(active) { backToHome() }
+    CompositionLocalProvider(LocalTvRibbon provides bridge, LocalTvInteractive provides active, LocalTvRibbonDark provides dark) {
+        Box(Modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current)
+            .focusRequester(body).onFocusChanged {
+                bodyFocused = it.hasFocus
+                if (it.hasFocus) shell.onBodyFocus()
+            }.focusGroup()
+            .pointerInput(shell) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (foreground.value && event.changes.any { it.pressed && !it.previousPressed }) {
+                            shell.onBodyFocus()
+                        }
+                    }
+                }
+            }) {
+            // The coordinator survives a tab switch. It emits no hidden catalogue UI.
+            val repository = catalog?.getOrNull()
+            if (repository != null) {
+                TvMediaRoute(session, repository, model.imageLoader,
+                    destination = media, playing = playing, onExit = ::backToHome,
+                    onHomeReady = shell::firstContentReady,
+                    currentSourceId = model.media::currentCatalogSourceId,
+                    currentItem = model.media::currentCatalogItem,
+                    onFiles = { model.openTab(TvRoute.FILES) },
+                    onPlayback = { variant, fromStart, checkpoint ->
+                        if (model.context === session) model.media.openCatalog(repository, variant, fromStart, checkpoint)
+                    },
+                    onDownload = { if (model.context === session) model.downloadMedia(it) },
+                    onUGreenPlayback = { video, file, resumeMs ->
+                        if (model.context === session) model.media.openUGreen(repository, video, file, resumeMs)
+                    })
+            } else if (media != null && catalog == null) {
+                TvLoadingSkeleton(when (media) {
+                    TvDestination.LIBRARY -> TvSkeleton.LIBRARY
+                    TvDestination.SEARCH -> TvSkeleton.SEARCH
+                    else -> TvSkeleton.HOME
+                })
+            } else if (media != null) {
+                Column(Modifier.align(Alignment.Center).padding(top = LocalTvLayout.current.contentTop),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("暂时无法打开影视目录，请检查连接。")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvButton("重试", { retry++ })
+                        TvButton("浏览文件", { model.openTab(TvRoute.FILES) })
+                        TvButton("设置", { model.openTab(TvRoute.SETTINGS) })
+                    }
+                }
+            }
+            if (media == null) {
+                TvBrowseScreen(model, ::backToHome, active = bodyActive,
+                    onCatalog = { openMedia(TvDestination.HOME) })
+            }
+        }
+    }
+    // A registered page anchor takes precedence. A newly available body without an
+    // anchor can still receive Down, including the repository failure actions.
+    LaunchedEffect(bodyActive, shell.enterRevision, catalog) {
+        if (bodyActive) {
+            withFrameNanos { }
+            if (!bodyFocused && !shell.ribbonFocused) body.requestFocus()
+        }
+    }
+    if (active && hidden == 0) {
+        CompositionLocalProvider(LocalTvRibbonDark provides dark) { TvRibbon(shell, targets, ::select) }
+        BackHandler(shell.ribbonFocused) { shell.enterBody() }
+    }
+}

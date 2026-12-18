@@ -2,6 +2,13 @@ package io.github.kkwans.fileway.tv.medialibrary
 
 internal data class TvMediaFocusTarget(val id: String, val origin: String)
 
+internal fun resolveTvRibbonHomeFocus(
+    continueIds: List<String>, heroIds: List<String>, posterIds: List<String>,
+): TvMediaFocusTarget? =
+    continueIds.firstOrNull()?.let { TvMediaFocusTarget(it, "continue") }
+        ?: heroIds.firstOrNull()?.let { TvMediaFocusTarget(it, "hero") }
+        ?: posterIds.firstOrNull()?.let { TvMediaFocusTarget(it, "poster") }
+
 internal fun resolveTvSearchEntryFocusTarget(requested: TvMediaFocusTarget?): TvMediaFocusTarget =
     requested ?: TvMediaFocusTarget("search-field", "search")
 

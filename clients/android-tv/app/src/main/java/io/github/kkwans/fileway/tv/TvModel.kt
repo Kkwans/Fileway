@@ -34,6 +34,7 @@ data class TvState(
     val rootEntries:List<ResourceRef> = emptyList(),val recentPlayback: List<PlaybackSnapshot> = emptyList(), val profile: ServerProfile? = null,
     val seekStepSeconds:Int=10, val controlsTimeoutSeconds:Int=5, val detailsHoldMillis:Int=1000,
     val display: TvDisplayPreferences = TvDisplayPreferences(),
+    val openingRoute: TvRoute? = null,
 )
 
 class TvModel(application: Application) : AndroidViewModel(application) {
@@ -54,6 +55,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     val profiles = store.profiles.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     var context: SessionContext? = null
         private set
+    internal val shell = TvShellState()
+
+    // Only restore navigation coordinates. The server must authorize fresh directory contents.
+    private data class SavedDirectory(val path: String, val wire: String, val parents: List<Pair<String, String>>)
+    private val tabDirectories = mutableMapOf<TvRoute, SavedDirectory>()
     private val catalogLock = Mutex()
     private var catalogJournal: MediaWriteJournal? = null
     private var catalogSession: Pair<SessionContext, MediaLibraryRepository>? = null
@@ -102,10 +108,13 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         val failedSearch: SearchRestore?,
         val activeSearch: SearchRestore?,
         val previous: SettingsOrigin?,
+        val mediaOrigin: TvDestination?,
     )
     private data class DirectoryRequest(
         val path: String, val wire: String, val route: TvRoute, val transition: DirectoryTransition,
         val previous: Pair<String, String>? = null, val origin: DirectoryOrigin? = null,
+        val parents: List<Pair<String, String>> = emptyList(),
+        val mediaOrigin: TvDestination? = null,
     )
     private var loadingDirectory: DirectoryRequest? = null
     private var failedDirectory: DirectoryRequest? = null
@@ -221,7 +230,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         // storage failure before this point leaves the old player/session usable.
         store.activate(profile, account, bound.owner)
         if(generation!=bound.generation){store.deactivate(account,bound.owner);throw CancellationException("登录来源已变化")}
-        mutable.update { it.copy(connected = false, restoring = true, files = emptyList(), recentPlayback = emptyList(), health = null) }
+        shell.reset()
+        tabDirectories.clear()
+        openRequest++
+        mutable.update { it.copy(connected = false, restoring = true, files = emptyList(), rootEntries = emptyList(),
+            recentPlayback = emptyList(), health = null, notice = null) }
         context = null
         updates.unbind(erase = true)
         imageLoader.memoryCache?.clear()
@@ -295,6 +308,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
 
     private fun cancelNavigation() {
         navigationRevision++
+        if (state.value.openingRoute != null) mutable.update { it.copy(openingRoute = null) }
         navigationJob?.cancel()
         navigationJob = null
         loadingDirectory = null
@@ -329,9 +343,34 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         return pages > MAX_SAVED_SEARCH_PAGES || items > MAX_SAVED_SEARCH_ITEMS
     }
 
-    fun navigate(route: TvRoute) {
+    /** External commands keep their existing root-directory semantics, even if a different tab is visible. */
+    fun navigate(route: TvRoute) = changeRoute(route, restoreDirectory = false)
+
+    internal fun openTab(route: TvRoute) = changeRoute(route, restoreDirectory = true)
+
+    internal fun leaveFiles() {
+        ++openRequest
+        // Do not destroy a completed file search, a failed retry or its parent stack on a media tab switch.
+        if (loadingDirectory == null && !state.value.busy) return
+        cancelNavigation()
+        mutable.update { page ->
+            page.copy(busy = false, notice = if (page.search && !page.searchDone)
+                "搜索已停止，已保留收到的结果；可刷新重新搜索" else page.notice)
+        }
+    }
+
+    private fun changeRoute(route: TvRoute, restoreDirectory: Boolean) {
+        val mediaOrigin = shell.mediaDestination
+        val current = state.value
+        if (current.route in browseRoutes && !current.search && current.route != route) {
+            tabDirectories[current.route] = SavedDirectory(current.path, current.wirePath, stack.toList())
+        }
+        shell.showFiles(route)
         openRequest++
         if (state.value.route == route && !state.value.search) {
+            if (route == TvRoute.SETTINGS && mediaOrigin != null) {
+                settingsOrigin = settingsOrigin?.copy(mediaOrigin = mediaOrigin)
+            }
             if (loadingDirectory != null || failedDirectory != null) {
                 cancelNavigation(); failedDirectory = null
                 mutable.update { it.copy(busy = false, error = null) }
@@ -339,7 +378,9 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (route in browseRoutes) {
-            loadDirectory(DirectoryRequest("/", "/", route, DirectoryTransition.SWITCH_ROUTE))
+            val location = if (restoreDirectory) tabDirectories[route] else null
+            loadDirectory(DirectoryRequest(location?.path ?: "/", location?.wire ?: "/", route,
+                DirectoryTransition.SWITCH_ROUTE, parents = location?.parents.orEmpty(), mediaOrigin = mediaOrigin))
             return
         }
         if (route == TvRoute.SETTINGS) {
@@ -353,7 +394,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 SettingsOrigin(it, page.copy(files = if (discardSearchFiles) emptyList() else page.files,
                     error = if (reloadSearch) null else page.error), stack.toList(), directoryOrigin, anchorKey(), anchor(),
                     reloadSearch, failedDirectory, failedSearchRestore, activeSearchRestore,
-                    settingsOrigin?.takeIf { previous -> previous.owner === it })
+                    settingsOrigin?.takeIf { previous -> previous.owner === it }, mediaOrigin)
             }
         } else settingsOrigin = null
         cancelNavigation(); failedDirectory = null; stack.clear(); directoryOrigin = null
@@ -368,10 +409,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     fun browse(path: String, wire: String, push: Boolean = true) {
         openRequest++
         val current = state.value
-        val pendingRoute = loadingDirectory?.takeIf { it.transition == DirectoryTransition.SWITCH_ROUTE }?.route
+        val pending = loadingDirectory?.takeIf { it.transition == DirectoryTransition.SWITCH_ROUTE }
+        val pendingRoute = pending?.route
         loadDirectory(DirectoryRequest(path, wire, pendingRoute ?: current.route,
             if (pendingRoute != null) DirectoryTransition.SWITCH_ROUTE else if (push) DirectoryTransition.ENTER else DirectoryTransition.REFRESH,
-            previous = current.path to current.wirePath))
+            previous = current.path to current.wirePath, mediaOrigin = pending?.mediaOrigin))
     }
 
     private fun loadDirectory(request: DirectoryRequest) {
@@ -381,6 +423,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         loadingDirectory = request
         val expected = navigationRevision
         mutable.update { it.copy(busy = true, error = null,
+            openingRoute = request.route.takeIf { request.transition == DirectoryTransition.SWITCH_ROUTE },
             notice = if (it.search && it.busy && !it.searchDone) "搜索已停止，已保留收到的结果；可刷新重新搜索" else it.notice) }
         navigationJob = viewModelScope.launch {
             val response: JSONObject
@@ -399,7 +442,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 if (context === bound && navigationRevision == expected) {
                     loadingDirectory = null; failedDirectory = request
                     val target = if (request.transition == DirectoryTransition.SWITCH_ROUTE) "“${request.route.title}”" else "目录“${request.path}”"
-                    mutable.update { it.copy(busy = false, error = "无法打开$target：${error.message ?: "请重试"}") }
+                    mutable.update { it.copy(busy = false, openingRoute = null, error = "无法打开$target：${error.message ?: "请重试"}") }
                 }
                 return@launch
             }
@@ -407,17 +450,23 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             when (request.transition) {
                 DirectoryTransition.ENTER -> request.previous?.takeIf { it != (request.path to request.wire) }?.let(stack::addLast)
                 DirectoryTransition.BACK -> if (stack.lastOrNull() == request.previous) stack.removeLast()
-                DirectoryTransition.SWITCH_ROUTE -> { stack.clear(); directoryOrigin = null; settingsOrigin = null }
+                DirectoryTransition.SWITCH_ROUTE -> {
+                    stack.clear()
+                    stack.addAll(request.parents)
+                    directoryOrigin = null
+                    settingsOrigin = null
+                }
                 DirectoryTransition.FROM_SOURCE -> { stack.clear(); directoryOrigin = request.origin }
                 DirectoryTransition.REFRESH -> Unit
             }
             loadingDirectory = null; failedDirectory = null
-            mutable.update { it.copy(route = request.route, path = path, wirePath = wire, files = files,
+            mutable.update { it.copy(route = request.route, path = path, wirePath = wire, files = files, openingRoute = null,
                 search = false, searchQuery = "", searchDone = false, busy = false, error = null,
                 notice = if (it.search) null else it.notice) }
 
             // The directory is already visible. Ancillary history failures cannot
             // turn that successful read into a failed navigation or a retry.
+            if (request.transition == DirectoryTransition.FROM_SOURCE) shell.showFiles(request.route)
             if (request.path != "/") recentAccess.record(ResourceRef(request.path, request.wire, name, true, "", 0))
             try { store.saveDirectory(bound.account, request.path, request.wire) }
             catch (error: Exception) {
@@ -430,12 +479,21 @@ class TvModel(application: Application) : AndroidViewModel(application) {
 
     fun backDirectory(): Boolean {
         if (loadingDirectory != null || failedDirectory != null) {
+            val request = loadingDirectory ?: failedDirectory
             openRequest++; cancelNavigation(); failedDirectory = null
             mutable.update { it.copy(busy = false, error = null) }
+            if (request?.transition == DirectoryTransition.SWITCH_ROUTE) {
+                when {
+                    request.mediaOrigin != null -> shell.showMedia(request.mediaOrigin)
+                    state.value.search -> shell.showSearch()
+                    else -> shell.showFiles(state.value.route)
+                }
+            }
             return true
         }
         val current = state.value
         if (current.search) {
+            shell.showFiles(current.route)
             if (current.route in browseRoutes) browse(current.path, current.wirePath, false)
             else {
                 openRequest++; cancelNavigation()
@@ -466,6 +524,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 searchScope = page.searchScope, searchBasePath = page.searchBasePath,
                 error = page.error, busy = false,
                 notice = if (interruptedSearch) "搜索已停止，已保留收到的结果；可刷新重新搜索" else page.notice) }
+            when {
+                origin.mediaOrigin != null -> shell.showMedia(origin.mediaOrigin)
+                page.search -> shell.showSearch()
+                else -> shell.showFiles(page.route)
+            }
             if (activeSearch != null && (interruptedSearch || origin.reloadSearch)) {
                 startSearch(activeSearch.query, activeSearch.scope, activeSearch)
             }
@@ -493,6 +556,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                     page.search && page.busy && !page.searchDone -> "搜索已停止，已保留收到的结果；可刷新重新搜索"
                     else -> page.notice
                 }) }
+            if (page.search) shell.showSearch() else shell.showFiles(page.route)
             if (origin.reloadSearch && origin.anchorKey != null && origin.anchor != null) {
                 startSearch(page.searchQuery, page.searchScope,
                     SearchRestore(origin.owner, origin.anchorKey, origin.anchor, page.searchQuery, page.searchScope))
@@ -506,7 +570,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh() {
         val current = state.value
-        if (current.search) { search(current.searchQuery, current.searchScope); return }
+        if (current.search) { startSearch(current.searchQuery, current.searchScope, null); return }
         if (current.route in browseRoutes) {
             openRequest++
             loadDirectory(DirectoryRequest(current.path, current.wirePath, current.route, DirectoryTransition.REFRESH))
@@ -529,7 +593,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         else refresh()
     }
 
-    fun search(query: String, scope: SearchScope) = startSearch(query, scope, null)
+    fun search(query: String, scope: SearchScope) {
+        if (context == null) return
+        shell.showSearch()
+        startSearch(query, scope, null)
+    }
 
     private fun startSearch(query: String, scope: SearchScope, restore: SearchRestore?) {
         openRequest++
@@ -676,6 +744,9 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         mutable.update { if (it.notice == expected) it.copy(notice = null) else it }
     }
     fun disconnect() {
+        shell.reset()
+        tabDirectories.clear()
+        openRequest++
         authenticationJob?.cancel(); cancelNavigation(); failedDirectory = null; sessionJob?.cancel(); recentJob?.cancel();sessionRecoveryJob?.cancel(); generation++
         stack.clear(); directoryOrigin = null; settingsOrigin = null; anchors.clear()
         val bound = context

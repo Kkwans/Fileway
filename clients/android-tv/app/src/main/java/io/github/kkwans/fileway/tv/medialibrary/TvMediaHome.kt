@@ -29,6 +29,9 @@ import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogRowId
 import kotlinx.coroutines.delay
 import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.fileway.tv.LocalTvLayout
+import io.github.kkwans.fileway.tv.TvLoadingSkeleton
+import io.github.kkwans.fileway.tv.TvSkeleton
 
 private val MediaHeroHeight = 380.dp
 
@@ -54,6 +57,7 @@ fun TvMediaHome(
     autoRotate: Boolean = true,
     interactionPaused: Boolean = false,
     scrollState: LazyListState = rememberLazyListState(),
+    libraryOnly: Boolean = false,
     navigation: @Composable () -> Unit = {},
 ) {
     val colors = LocalMediaColors.current
@@ -66,6 +70,11 @@ fun TvMediaHome(
         .filter { (_, shelf) -> tvMediaShelfVisible(shelf) }
     val hasContent = state.featured.isNotEmpty() || state.continuing.isNotEmpty() || rows.isNotEmpty() || shelves.isNotEmpty()
     val initialLoading = state.loading
+    val layout = LocalTvLayout.current
+    if (initialLoading && !hasContent && state.error == null) {
+        TvLoadingSkeleton(if (libraryOnly) TvSkeleton.LIBRARY else TvSkeleton.HOME, modifier.fillMaxSize())
+        return
+    }
     val currentOnMoreShelf by rememberUpdatedState(onMoreShelf)
     LaunchedEffect(scrollState, catalog?.hasMore, catalog?.loading, catalog?.error, onMoreShelf != null) {
         if (catalog?.hasMore != true || catalog.loading || catalog.error != null || onMoreShelf == null) return@LaunchedEffect
@@ -78,9 +87,10 @@ fun TvMediaHome(
         val catalogColumns = ((maxWidth - MediaLayout.pageInset * 2 + MediaLayout.itemGap) /
             (catalogWidth + MediaLayout.itemGap)).toInt().coerceAtLeast(1)
         val catalogRows = catalog?.let { tvMediaCatalogRows(it.items, catalogColumns) }.orEmpty()
-        LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(MediaLayout.sectionGap)) {
-            item(key = "navigation") { navigation() }
+        LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize().padding(top = layout.contentTop),
+            contentPadding = PaddingValues(bottom = layout.vertical), verticalArrangement = Arrangement.spacedBy(MediaLayout.sectionGap)) {
+            if (libraryOnly) item(key = "navigation", contentType = "filters") { navigation() }
+            if (!libraryOnly) {
             if (state.featured.isNotEmpty()) item(key = "featured") {
                 MediaFeaturedCarousel(state.scopeKey, state.featured.take(5), imageLoader, onItem, onPlay,
                     autoRotate, interactionPaused)
@@ -129,6 +139,7 @@ fun TvMediaHome(
             }
             if (initialLoading && !showCatalog) item(key = "shelf:catalog:header") {
                 MediaCatalogSkeleton(catalogWidth)
+            }
             }
             state.shelves.forEach { shelf ->
                 if (shelf.id == "catalog") {

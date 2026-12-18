@@ -5,7 +5,17 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -22,8 +32,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalWindowInfo
+import io.github.kkwans.fileway.tv.LocalTvRibbon
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -47,12 +60,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.tv.material3.*
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaPalette
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaShape
+import io.github.kkwans.fileway.tv.LocalTvLayout
+import io.github.kkwans.fileway.tv.LocalTvMotion
+import io.github.kkwans.fileway.tv.TvRibbonAction
+import io.github.kkwans.fileway.tv.TvRibbonColors
+import io.github.kkwans.fileway.tv.TvRibbonEasing
+import io.github.kkwans.fileway.tv.TvTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeader
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeaderStyle
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSpace
 import io.github.kkwans.fileway.tv.LocalTvInteractive
+import io.github.kkwans.fileway.tv.delayedBusy
 import io.github.kkwans.fileway.tv.tvTouch
 import kotlinx.coroutines.delay
 import io.github.kkwans.fileway.design.R as Art
@@ -64,33 +82,35 @@ internal data class TvMediaFocusBinding(
 internal val LocalTvMediaFocusBinding = staticCompositionLocalOf<TvMediaFocusBinding?> { null }
 
 @Composable internal fun Modifier.tvMediaReturnFocus(id: String, origin: String): Modifier {
-    val binding = LocalTvMediaFocusBinding.current
-    val interactive = LocalTvInteractive.current
+    val binding = LocalTvMediaFocusBinding.current ?: return this
+    val latest by rememberUpdatedState(binding)
+    val interactive = LocalTvInteractive.current && LocalTvRibbon.current.bodyActive
+    val window = LocalWindowInfo.current
     val requester = remember(id, origin) { FocusRequester() }
     val bringIntoView = remember(id, origin) { BringIntoViewRequester() }
-    val requested = binding?.let { it.targetId == id && it.targetOrigin == origin } == true
-    LaunchedEffect(requested, interactive) {
-        if (requested && interactive) {
-            withFrameNanos { }
-            runCatching { bringIntoView.bringIntoView() }
-            if (runCatching { requester.requestFocus() }.getOrDefault(false)) binding.onRestored.invoke()
-        }
+    val requested = binding.targetId == id && binding.targetOrigin == origin
+    LaunchedEffect(id, origin, requested, interactive, window.isWindowFocused) {
+        if (!requested || !interactive || !window.isWindowFocused) return@LaunchedEffect
+        withFrameNanos { }
+        bringIntoView.bringIntoView()
+        coroutineContext.ensureActive()
+        if (window.isWindowFocused && latest.targetId == id && latest.targetOrigin == origin &&
+            requester.requestFocus()) latest.onRestored()
     }
-    return if (requested) focusRequester(requester).bringIntoViewRequester(bringIntoView) else this
+    val tracked = onFocusChanged {
+        if (it.isFocused && interactive && (latest.targetId == null ||
+                latest.targetId == id && latest.targetOrigin == origin)) latest.onOpen(id, origin)
+    }
+    return if (requested) tracked.focusRequester(requester).bringIntoViewRequester(bringIntoView) else tracked
 }
 
-internal val LocalMediaColors = staticCompositionLocalOf { FilewayMediaPalette.dark }
+internal val LocalMediaColors = staticCompositionLocalOf { TvRibbonColors.dark }
 
-/** The library owns its neutral surfaces while reusing the app's licensed typography. */
 @Composable
 fun TvMediaTheme(dark: Boolean = true, content: @Composable () -> Unit) {
-    val colors = if (dark) FilewayMediaPalette.dark else FilewayMediaPalette.light
-    val scheme = MaterialTheme.colorScheme.copy(
-        background = colors.canvas, surface = colors.surface, onBackground = colors.text,
-        onSurface = colors.text, primary = colors.accent,
-    )
-    CompositionLocalProvider(LocalMediaColors provides colors) {
-        MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, content = content)
+    TvTheme(dark) {
+        CompositionLocalProvider(LocalMediaColors provides if (dark) TvRibbonColors.dark else TvRibbonColors.light,
+            content = content)
     }
 }
 
@@ -104,17 +124,19 @@ internal fun MediaAction(
     selected: Boolean = false,
     enabled: Boolean = true,
 ) {
-    val colors = LocalMediaColors.current
-    val emphasize = primary && enabled
-    MediaSurface(onClick, modifier.heightIn(min = FilewayMediaSpace.Tv.remoteTarget), enabled = enabled,
-        selected = selected, container = if (emphasize) colors.play else colors.raised,
-        contentColor = if (emphasize) colors.onPlay else colors.text) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (icon != null) Icon(painterResource(icon), null, Modifier.size(24.dp))
-            Text(label, style = MediaType.action)
+    TvRibbonAction(onClick, modifier, enabled, selected, primary = primary) {
+        if (icon != null) {
+            Icon(painterResource(icon), null, Modifier.size(if (primary) 22.dp else 18.dp))
+            Spacer(Modifier.width(5.dp))
         }
+        Text(label, style = MediaType.action)
     }
+}
+
+internal enum class MediaArtworkStyle(val gap: Dp, val separation: Color, val ring: Color) {
+    Home(1.5.dp, Color(0xFF0A1012), Color(0xFFDDFFF1)),
+    Library(2.dp, Color(0xFF14201E), Color(0xFFD3FCE9)),
+    Detail(2.dp, Color(0xFF091113), Color(0xFFDDFFF1)),
 }
 
 @Composable
@@ -126,20 +148,56 @@ internal fun MediaSurface(
     container: Color = LocalMediaColors.current.surface,
     contentColor: Color = LocalMediaColors.current.text,
     selectionContainer: Boolean = true,
+    artworkStyle: MediaArtworkStyle? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalMediaColors.current
     val interactive = LocalTvInteractive.current && enabled
     val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val highlighted = focused && interactive
     val shape = MediaLayout.shape
-    val surface = if (selected && selectionContainer) colors.selected else container
+    val surface = when {
+        selected && selectionContainer -> colors.selected
+        hovered && interactive -> colors.raised
+        else -> container
+    }
+    val frame = if (artworkStyle == null) {
+        Modifier.drawBehind {
+            if (highlighted) drawRoundRect(colors.focus, cornerRadius = CornerRadius(MediaLayout.radius.toPx()),
+                style = Stroke(4.dp.toPx()))
+        }
+    } else {
+        val motion = LocalTvMotion.current
+        val scale = animateFloatAsState(
+            if (highlighted && !pressed) motion.focusScale else 1f,
+            tween(motion.duration(if (pressed) 80 else 155), easing = TvRibbonEasing), label = "artwork-focus",
+        )
+        Modifier.zIndex(if (highlighted) 1f else 0f)
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+            .drawBehind {
+                if (highlighted || (interactive && hovered)) {
+                    fun frame(outset: Dp, color: Color) {
+                        val d = outset.toPx()
+                        drawRoundRect(color, Offset(-d, -d), Size(size.width + 2 * d, size.height + 2 * d),
+                            CornerRadius(MediaLayout.radius.toPx() + d))
+                    }
+                    if (highlighted) {
+                        frame(4.5.dp, artworkStyle.ring)
+                        frame(artworkStyle.gap, artworkStyle.separation)
+                    } else frame(1.dp, artworkStyle.ring.copy(alpha = .55f))
+                }
+            }
+    }
     Surface(onClick = onClick, enabled = interactive, interactionSource = interaction,
-        modifier = modifier.tvTouch(onClick, interactive, interaction)
-            .focusProperties { canFocus = interactive }.semantics { this.selected = selected; role = Role.Button },
+        modifier = modifier.tvTouch(onClick, interactive, interaction).hoverable(interaction, enabled = interactive)
+            .focusProperties { canFocus = interactive }.semantics { this.selected = selected; role = Role.Button }
+            .then(frame),
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(FilewayMediaShape.focusRing, colors.focus), shape = shape)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = surface, contentColor = contentColor,
             focusedContainerColor = surface, focusedContentColor = contentColor,
@@ -171,8 +229,9 @@ internal fun MediaArtwork(
             Column(Modifier.fillMaxSize().padding(start = FilewayMediaSpace.Tv.content, top = FilewayMediaSpace.Tv.content,
                 end = FilewayMediaSpace.Tv.content, bottom = 36.dp)
                 .clearAndSetSemantics {}, verticalArrangement = Arrangement.SpaceBetween) {
-                Text(if (artwork == null || failed) "暂无海报" else "正在加载", Modifier.align(Alignment.End),
+                if (request == null || failed) Text("暂无海报", Modifier.align(Alignment.End),
                     style = MediaType.secondary, color = colors.secondary)
+                else Spacer(Modifier.height(1.dp))
                 Text(fallbackTitle, style = MediaType.itemTitle, color = colors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         } else if (!ready && !decorative) Icon(painterResource(fallbackIcon), null, Modifier.size(32.dp), tint = colors.secondary)
@@ -217,12 +276,12 @@ internal fun MediaPoster(item: TvMediaCard, imageLoader: ImageLoader, onClick: (
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MediaSurface({ focus?.onOpen?.invoke(item.id, "poster"); onClick() }, Modifier.fillMaxWidth().aspectRatio(2f / 3f)
             .tvMediaReturnFocus(item.id, "poster")
-            .semantics { contentDescription = item.title }) {
+            .semantics { contentDescription = item.title }, artworkStyle = MediaArtworkStyle.Library) {
             MediaArtwork(item.poster, imageLoader, Modifier.fillMaxSize(), fallbackTitle = item.title)
             item.primaryRating?.let { rating ->
                 Text("${rating.source.label} ${rating.valueLabel}", Modifier.align(Alignment.TopStart)
-                    .padding(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xE617191D)).padding(horizontal = 6.dp, vertical = 3.dp),
-                    style = MediaType.badge, color = Color(0xFFF1C875), maxLines = 2)
+                    .padding(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xE60A1417)).padding(horizontal = 6.dp, vertical = 3.dp),
+                    style = MediaType.badge, color = colors.score, maxLines = 2)
             }
             item.extentLabel?.takeIf(String::isNotBlank)?.let { label ->
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(
@@ -232,7 +291,7 @@ internal fun MediaPoster(item: TvMediaCard, imageLoader: ImageLoader, onClick: (
             }
         }
         Text(item.title, style = MediaType.itemTitle, color = colors.text,
-            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOfNotNull(item.yearLabel, item.availabilityLabel).filter(String::isNotBlank).joinToString(" · "),
             style = MediaType.secondary, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -328,6 +387,7 @@ internal fun MediaStatus(message: String, onRetry: (() -> Unit)? = null, compact
 
 @Composable
 internal fun MediaInlineLoading(message: String, modifier: Modifier = Modifier) {
+    if (!delayedBusy(true)) return
     val colors = LocalMediaColors.current
     Row(modifier.padding(horizontal = MediaLayout.pageInset),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,12 +415,13 @@ internal fun MediaLoadingStatus(message: String, compact: Boolean = false) {
 
 @Composable private fun MediaLoadingRing(size: Dp) {
     val colors = LocalMediaColors.current
-    val rotation = rememberInfiniteTransition(label = "media-loading").animateFloat(
+    val motion = LocalTvMotion.current
+    val rotation = if (motion.lite) null else rememberInfiniteTransition(label = "media-loading").animateFloat(
         initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(animation = tween(900, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(animation = tween(motion.duration(900), easing = LinearEasing)),
         label = "media-loading-rotation",
     )
-    Canvas(Modifier.size(size).rotate(rotation.value)) {
+    Canvas(Modifier.size(size).graphicsLayer { rotationZ = rotation?.value ?: 0f }) {
         val stroke = 3.dp.toPx()
         val inset = stroke / 2f
         drawArc(color = colors.secondary.copy(alpha = .18f), startAngle = 0f, sweepAngle = 360f,
@@ -382,7 +443,7 @@ fun TvMediaTopBar(
     onFilters: (() -> Unit)? = null, filterActive: Boolean = false,
 ) {
     val colors = LocalMediaColors.current
-    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = 28.dp, bottom = 8.dp),
+    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = LocalTvLayout.current.vertical, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Text("栖卷", style = MediaType.pageTitle, color = colors.text)
         LazyRow(Modifier.weight(1f).focusGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -411,21 +472,19 @@ fun TvMediaTopBar(
 @Composable
 internal fun MediaQuietAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     icon: Int? = null, selected: Boolean = false, enabled: Boolean = true) {
-    MediaSurface(onClick, modifier.heightIn(min = FilewayMediaSpace.Tv.remoteTarget), enabled = enabled, selected = selected,
-        container = Color.Transparent, selectionContainer = false) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) Icon(painterResource(icon), null, Modifier.size(24.dp))
-            Text(label, style = MediaType.action)
+    TvRibbonAction(onClick, modifier, enabled, selected, quiet = true) {
+        if (icon != null) {
+            Icon(painterResource(icon), null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
         }
+        Text(label, style = MediaType.action)
     }
 }
 
 @Composable
 internal fun MediaIconAction(label: String, onClick: () -> Unit, icon: Int, modifier: Modifier = Modifier,
     enabled: Boolean = true) {
-    MediaSurface(onClick, modifier.size(48.dp).semantics { contentDescription = label }, enabled = enabled,
-        container = Color.Transparent) {
-        Icon(painterResource(icon), null, Modifier.align(Alignment.Center).size(24.dp))
+    TvRibbonAction(onClick, modifier, enabled, quiet = true, iconLabel = label) {
+        Icon(painterResource(icon), null, Modifier.size(21.dp))
     }
 }

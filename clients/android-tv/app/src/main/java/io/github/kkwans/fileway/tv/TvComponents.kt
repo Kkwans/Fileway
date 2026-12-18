@@ -17,7 +17,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -27,7 +26,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
@@ -35,7 +33,6 @@ import io.github.kkwans.fileway.design.R as Art
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -44,11 +41,13 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.Window
 import androidx.tv.material3.*
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPalette
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 
 internal val LocalTvInteractive = staticCompositionLocalOf { true }
 internal val LocalTvCompact = staticCompositionLocalOf { false }
-private val LocalTvMediaTheme = staticCompositionLocalOf { false }
 internal val LocalTvConfirmKeyGuard = staticCompositionLocalOf<TvConfirmKeyGuard?> { null }
 
 internal fun TvConfirmKeyGuard.intercept(event: KeyEvent): Boolean = consume(
@@ -62,89 +61,57 @@ val LocalTvRemoteGateway=staticCompositionLocalOf<TvRemoteGateway?>{null}
 @Immutable internal data class TvSurfaceRoles(
     val chrome: Color, val raised: Color, val secondaryText: Color, val outline: Color,
 )
-internal val LocalTvSurfaces = staticCompositionLocalOf { TvSurfaceRoles(
-    Color(0xFF28282A), Color(0xFF48484B), Color(0xFFD0D0D2), Color(0xFF66666A),
-) }
+internal val LocalTvSurfaces = staticCompositionLocalOf { TvRibbonColors.darkSurfaces }
 internal val TvShape = RoundedCornerShape(12.dp)
 internal val TvOptionIconSize = 24.dp
 
 private val TvTypography = Typography(
-    displayLarge = tvTextStyle(36, 44, FontWeight.SemiBold),
-    displayMedium = tvTextStyle(32, 40, FontWeight.SemiBold),
-    displaySmall = tvTextStyle(28, 36, FontWeight.SemiBold),
-    headlineLarge = tvTextStyle(28, 36, FontWeight.SemiBold),
-    headlineMedium = tvTextStyle(26, 34, FontWeight.SemiBold),
-    headlineSmall = tvTextStyle(24, 32, FontWeight.Medium),
-    titleLarge = tvTextStyle(26, 34, FontWeight.SemiBold),
-    titleMedium = tvTextStyle(20, 28, FontWeight.Medium),
-    titleSmall = tvTextStyle(18, 26, FontWeight.Medium),
-    bodyLarge = tvTextStyle(18, 26, FontWeight.Medium), bodyMedium = tvTextStyle(17, 24),
-    bodySmall = tvTextStyle(16, 22),
-    labelLarge = tvTextStyle(18, 24, FontWeight.Medium),
-    labelMedium = tvTextStyle(16, 22, FontWeight.Medium),
-    labelSmall = tvTextStyle(14, 20, FontWeight.Medium),
-)
-
-// Only the player migrates in this slice; ordinary pages retain their existing metrics.
-private val TvMediaTypography = Typography(
     displayLarge = tvTextStyle(36, 44, FontWeight.Medium),
     displayMedium = tvTextStyle(32, 40, FontWeight.Medium),
     displaySmall = tvTextStyle(28, 36, FontWeight.Medium),
     headlineLarge = tvTextStyle(28, 36, FontWeight.Medium),
     headlineMedium = tvTextStyle(24, 32, FontWeight.Medium),
-    headlineSmall = tvTextStyle(24, 32, FontWeight.Medium),
-    titleLarge = tvTextStyle(24, 32, FontWeight.Medium),
+    headlineSmall = tvTextStyle(22, 30, FontWeight.Medium),
+    titleLarge = tvTextStyle(23, 32, FontWeight.Medium),
     titleMedium = tvTextStyle(20, 28, FontWeight.Medium),
-    titleSmall = tvTextStyle(18, 28, FontWeight.Medium),
-    bodyLarge = tvTextStyle(18, 28), bodyMedium = tvTextStyle(18, 28), bodySmall = tvTextStyle(16, 24),
-    labelLarge = tvTextStyle(18, 24, FontWeight.Medium), labelMedium = tvTextStyle(16, 24, FontWeight.Medium),
-    labelSmall = tvTextStyle(16, 22, FontWeight.Medium),
+    titleSmall = tvTextStyle(18, 26, FontWeight.Medium),
+    bodyLarge = tvTextStyle(16, 24),
+    bodyMedium = tvTextStyle(15, 23),
+    bodySmall = tvTextStyle(14, 21),
+    labelLarge = tvTextStyle(15.5f, 22f, FontWeight.Medium),
+    labelMedium = tvTextStyle(15, 21, FontWeight.Medium),
+    labelSmall = tvTextStyle(14, 20, FontWeight.Medium),
 )
 
 @Composable fun TvTheme(dark: Boolean, media: Boolean = false, content: @Composable () -> Unit) {
-    // Raised, quiet neutral layers for projection; blue belongs to actions and
-    // focus. Video and image canvases retain their own black surface.
-    val colors = if (dark) darkColorScheme(
-        primary = FilewayPalette.darkAccent, onPrimary = FilewayPalette.darkCanvas,
-        secondary = FilewayPalette.darkAccent, secondaryContainer = Color(0xFF424245),
-        onSecondaryContainer = Color(0xFFF0F4FA),
-        background = if (media) Color(0xFF111214) else Color(0xFF303032),
-        surface = if (media) TvPlayerDesign.surface else Color(0xFF38383B),
-        onBackground = if (media) TvPlayerDesign.text else Color(0xFFF0F4FA),
-        onSurface = if (media) TvPlayerDesign.text else Color(0xFFF0F4FA),
-    ) else lightColorScheme(
-        primary = FilewayPalette.blue, onPrimary = Color.White,
-        secondary = FilewayPalette.blue, secondaryContainer = Color(0xFFE6EDF8),
-        onSecondaryContainer = FilewayPalette.lightText,
-        background = FilewayPalette.lightCanvas, surface = FilewayPalette.lightSurface,
-        onBackground = FilewayPalette.lightText, onSurface = FilewayPalette.lightText,
+    val immersive = dark || media
+    val palette = if (immersive) TvRibbonColors.dark else TvRibbonColors.light
+    val surfaces = if (immersive) TvRibbonColors.darkSurfaces else TvRibbonColors.lightSurfaces
+    val base = if (immersive) darkColorScheme() else lightColorScheme()
+    val colors = base.copy(
+        primary = palette.accent, onPrimary = palette.onAccent,
+        primaryContainer = palette.selected, onPrimaryContainer = palette.text,
+        surfaceTint = palette.accent, border = palette.secondary, borderVariant = surfaces.outline,
+        secondary = palette.accent, onSecondary = palette.onAccent,
+        secondaryContainer = palette.selected, onSecondaryContainer = palette.text,
+        background = palette.canvas, onBackground = palette.text,
+        surface = palette.surface, onSurface = palette.text,
+        surfaceVariant = palette.raised, onSurfaceVariant = palette.secondary,
     )
-    val surfaces = if (media) TvSurfaceRoles(TvPlayerDesign.surface, TvPlayerDesign.raised, TvPlayerDesign.secondary, TvPlayerDesign.outline)
-        else if (dark) TvSurfaceRoles(Color(0xFF28282A), Color(0xFF48484B), Color(0xFFD0D0D2), Color(0xFF66666A))
-        else TvSurfaceRoles(Color(0xFFEDF1F6), Color(0xFFE6EDF6), FilewayPalette.lightSecondary, Color(0xFFB2BFCE))
-    MaterialTheme(colorScheme = colors, typography = if (media) TvMediaTypography else TvTypography) {
-        CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalTvSurfaces provides surfaces,
-            LocalTvMediaTheme provides media, content = content)
+    MaterialTheme(colorScheme = colors, typography = TvTypography) {
+        CompositionLocalProvider(LocalContentColor provides palette.text, LocalTvSurfaces provides surfaces,
+            LocalTvRibbonDark provides immersive, content = content)
     }
 }
 
 @Composable fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false, enabled: Boolean = true,
     icon: Int? = null, content: (@Composable RowScope.() -> Unit)? = null) {
-    val interactive = LocalTvInteractive.current
-    var focused by remember { mutableStateOf(false) }
-    val shape = TvShape
-    val colors = MaterialTheme.colorScheme
-    val media = LocalTvMediaTheme.current
-    val interaction = remember { MutableInteractionSource() }
-    Button(onClick = onClick, enabled = enabled && interactive, interactionSource = interaction, modifier = modifier.heightIn(min = 48.dp).tvTouch(onClick, enabled && interactive, interaction).focusProperties { canFocus=interactive }.semantics { this.selected = selected }.onFocusChanged { focused = it.isFocused }
-        .border(2.dp, if (focused) { if (media) TvPlayerDesign.focus else colors.primary } else Color.Transparent, shape),
-        shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
-        border = if (media) ButtonDefaults.border(focusedBorder = Border.None) else ButtonDefaults.border(),
-        colors = ButtonDefaults.colors(containerColor = if (selected) colors.primary.copy(alpha = .18f) else colors.surface,
-            contentColor = if (selected) colors.primary else colors.onSurface, focusedContainerColor = LocalTvSurfaces.current.raised, focusedContentColor = colors.onSurface),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+    TvRibbonAction(onClick, modifier, enabled, selected) {
         if (content != null) content() else {
-            if (icon != null) { Icon(androidx.compose.ui.res.painterResource(icon), null, Modifier.size(22.dp)); Spacer(Modifier.width(10.dp)) }
+            if (icon != null) {
+                Icon(painterResource(icon), null, Modifier.size(21.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -168,6 +135,7 @@ private val TvMediaTypography = Typography(
             .padding(12.dp), singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
             visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = options, keyboardActions = keyboardActions)
     }
 }
@@ -177,9 +145,11 @@ private val TvMediaTypography = Typography(
         TvRemoteDialogKeys(onBack)
         val body=remember { FocusRequester() }
         LaunchedEffect(title) { androidx.compose.runtime.withFrameNanos {};body.requestFocus() }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .16f))) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = .60f))) {
             Column(Modifier.align(Alignment.CenterEnd).width((maxWidth * .46f).coerceIn(320.dp, 460.dp)).fillMaxHeight()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha=.90f), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = .97f), RoundedCornerShape(topStart = 19.dp, bottomStart = 19.dp))
+                .padding(start = 20.dp, end = LocalTvLayout.current.horizontal, top = LocalTvLayout.current.vertical,
+                    bottom = LocalTvLayout.current.vertical), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     TvToolbarAction("关闭",Art.drawable.fileway_ic_close,onDismiss)
@@ -292,8 +262,8 @@ fun Modifier.tvTouch(onClick: () -> Unit, enabled: Boolean = true, interaction: 
 
 @Composable fun delayedBusy(busy: Boolean): Boolean {
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(busy) { if (busy) { kotlinx.coroutines.delay(200); visible = true } else visible = false }
-    return visible
+    LaunchedEffect(busy) { if (busy) { kotlinx.coroutines.delay(300); visible = true } else visible = false }
+    return busy && visible
 }
 
 
@@ -303,17 +273,8 @@ internal fun tvDate(value:String):String=runCatching {
 
 
 @Composable internal fun TvToolbarAction(label:String,icon:Int,onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true) {
-    val interactive=LocalTvInteractive.current
-    var focused by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    Button(onClick=onClick, enabled=enabled && interactive, interactionSource=interaction,
-        modifier=modifier.size(48.dp).tvTouch(onClick,enabled && interactive,interaction).focusProperties { canFocus=interactive }.semantics { contentDescription=label }
-            .onFocusChanged { focused=it.isFocused }.border(2.dp,if(focused)colors.primary else Color.Transparent,TvShape),
-        shape=ButtonDefaults.shape(TvShape), scale=ButtonDefaults.scale(focusedScale=1f), contentPadding=PaddingValues(12.dp),
-        colors=ButtonDefaults.colors(containerColor=Color.Transparent,contentColor=LocalTvSurfaces.current.secondaryText,
-            focusedContainerColor=LocalTvSurfaces.current.raised,focusedContentColor=colors.onSurface)) {
-        Icon(painterResource(icon),null,Modifier.size(24.dp))
+    TvRibbonAction(onClick, modifier, enabled, quiet = true, iconLabel = label) {
+        Icon(painterResource(icon), null, Modifier.size(21.dp))
     }
 }
 
@@ -328,14 +289,28 @@ internal fun tvDate(value:String):String=runCatching {
     val colors=MaterialTheme.colorScheme
     val interaction=remember { MutableInteractionSource() }
     val active = enabled && interactive
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val dark = LocalTvRibbonDark.current
+    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val focusFill = if (dark) Color(0xFFF6FBFA) else Color.White
+    val focusText = if (dark) Color(0xFF101D20) else palette.text
+    val pressFill = if (dark) palette.accent else palette.selected
     val rowModifier = modifier.fillMaxWidth().heightIn(min = if (dense) 48.dp else 52.dp)
-        .tvTouch(onClick, active, interaction).focusProperties { canFocus = interactive }
+        .tvTouch(onClick, active, interaction).hoverable(interaction, enabled = active)
+        .focusProperties { canFocus = active }
+        .border(2.dp, if (focused && active) palette.focus else Color.Transparent, TvShape)
     val shape = ListItemDefaults.shape(TvShape)
-    val scale = ListItemDefaults.scale(focusedScale = 1f)
-    val rowColors = ListItemDefaults.colors(containerColor=Color.Transparent,contentColor=colors.onSurface,
-        selectedContainerColor=colors.primary.copy(alpha=.12f),selectedContentColor=colors.onSurface,
-        focusedContainerColor=colors.onSurface,focusedContentColor=colors.surface,
-        focusedSelectedContainerColor=colors.onSurface,focusedSelectedContentColor=colors.surface)
+    val scale = ListItemDefaults.scale(focusedScale = 1f, pressedScale = 1f,
+        focusedSelectedScale = 1f, pressedSelectedScale = 1f)
+    val rowColors = ListItemDefaults.colors(
+        containerColor = if (hovered) palette.raised else Color.Transparent, contentColor = colors.onSurface,
+        selectedContainerColor = palette.selected, selectedContentColor = palette.accent,
+        focusedContainerColor = focusFill, focusedContentColor = focusText,
+        focusedSelectedContainerColor = focusFill, focusedSelectedContentColor = focusText,
+        pressedContainerColor = pressFill, pressedContentColor = focusText,
+        pressedSelectedContainerColor = pressFill, pressedSelectedContentColor = focusText,
+        disabledContainerColor = Color.Transparent, disabledContentColor = palette.secondary.copy(alpha = .65f))
     val headlineContent: @Composable () -> Unit = {
         Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
@@ -367,17 +342,7 @@ internal fun tvDate(value:String):String=runCatching {
 }
 
 @Composable internal fun TvQuietAction(label:String,onClick:()->Unit) {
-    val interactive=LocalTvInteractive.current
-    var focused by remember { mutableStateOf(false) }
-    val interaction=remember { MutableInteractionSource() }
-    val colors=MaterialTheme.colorScheme
-    Button(onClick=onClick,enabled=interactive,interactionSource=interaction,
-        modifier=Modifier.heightIn(min=48.dp).tvTouch(onClick,enabled=interactive,interaction=interaction).focusProperties { canFocus=interactive }
-            .onFocusChanged { focused=it.isFocused }.border(2.dp,if(focused)colors.primary else Color.Transparent,TvShape),
-        shape=ButtonDefaults.shape(TvShape),scale=ButtonDefaults.scale(focusedScale=1f),
-        contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
-        colors=ButtonDefaults.colors(containerColor=Color.Transparent,contentColor=LocalTvSurfaces.current.secondaryText,
-            focusedContainerColor=LocalTvSurfaces.current.raised,focusedContentColor=colors.onSurface)) {
-        Text(label,style=MaterialTheme.typography.labelMedium)
+    TvRibbonAction(onClick, quiet = true) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlin.coroutines.coroutineContext
 
 /** In-memory results and cursors belong only to this session and query. */
@@ -116,6 +117,13 @@ internal class TvMediaRouteState(
     private var userStateJob: Job? = null
     private var variantsRef: MediaCatalogRef? = null
 
+    /** All requests are replaced by cancelling their owning Job. Some repository
+     * paths finish in NonCancellable, so recheck the caller before any mutation. */
+    private suspend fun <T> T.currentResult(): T {
+        coroutineContext.ensureActive()
+        return this
+    }
+
     fun close() { (listOf(homeJob, catalogJob, searchJob, peopleJob, filesJob, collectionsJob, collectionWorksJob, personWorksJob, detailJob, technicalJob, creditsJob, seasonsJob, episodesJob, sourcesJob, sourceRecoveryJob, userStateJob) + homeRowJobs.values).forEach { it?.cancel() } }
 
     fun start(savedFilter: String, savedFacets: MediaCatalogFacetFilter = MediaCatalogFacetFilter()) {
@@ -131,12 +139,12 @@ internal class TvMediaRouteState(
         checking = home == null; homeError = null; catalogLoading = false; homeRefreshing = true
         homeJob = scope.launch {
             try {
-                if (!capabilityKnown && session.api.clientCapabilities().mediaLibraryVersion < 1) {
+                if (!capabilityKnown && session.api.clientCapabilities().currentResult().mediaLibraryVersion < 1) {
                     checking = false; homeError = "服务器尚未启用影视中心，或当前无法读取。"; return@launch
                 }
                 capabilityKnown = true; supported = true
                 loadCatalog(true)
-                when (val result = repository.home()) {
+                when (val result = repository.home().currentResult()) {
                     is MediaReadResult.Success -> if (result.scope == repository.scope) {
                         home = result.value
                         syncHomeRows(result.value.rows)
@@ -145,19 +153,16 @@ internal class TvMediaRouteState(
                     is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                         if (result.error.invalidatesTvData()) {
                             catalogJob?.cancel(); catalogLoading = false
+                            editSearch(""); closePerson(); closeCollection()
                             supported = false; closeDetail()
                             home = null; homeRows = emptyList(); catalog = emptyList(); catalogCursor = null
-                            searchResults = emptyList(); searchCursor = null
-                            people = emptyList(); peopleCursor = null; files = emptyList(); filesCursor = null
-                            collections = emptyList(); collectionsCursor = null; collectionRef = null; collectionWorks = emptyList(); collectionWorksCursor = null
-                            personRef = null; personWorks = emptyList(); personWorksCursor = null
                         }
                         checking = false; homeError = tvMediaFailure(result.error)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { checking = false; homeError = "无法读取服务器能力，请检查连接后重试。" }
-            finally { homeRefreshing = false }
+            catch (_: Exception) { coroutineContext.ensureActive(); checking = false; homeError = "无法读取服务器能力，请检查连接后重试。" }
+            finally { if (isActive) homeRefreshing = false }
         }
     }
 
@@ -179,7 +184,7 @@ internal class TvMediaRouteState(
         val cursor = if (append) current.cursor else null
         updateHomeRow(rowId) { it.copy(loading = true, error = null, retryAppend = false) }
         homeRowJobs[rowId] = scope.launch {
-            when (val result = repository.homeRow(rowId, cursor)) {
+            when (val result = repository.homeRow(rowId, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val incoming = tvMediaHomeRowState(result.value) ?: return@launch
                     updateHomeRow(rowId) { latest ->
@@ -212,7 +217,7 @@ internal class TvMediaRouteState(
 
     fun selectFilter(value: String) {
         if (value !in setOf("all", "movie", "series", "video") || value == filter) return
-        filter = value; loadCatalog(true)
+        filter = value; loadCatalog(true, discardCurrent = true)
         if (searchedQuery.isNotBlank()) when (searchMode) {
             TvMediaSearchMode.WORKS -> loadSearch(true, discardCurrent = true)
             TvMediaSearchMode.PEOPLE -> loadPeople(true, discardCurrent = true)
@@ -224,7 +229,7 @@ internal class TvMediaRouteState(
     fun selectFacetFilter(value: MediaCatalogFacetFilter) {
         if (value == facetFilter) return
         facetFilter = value
-        loadCatalog(true)
+        loadCatalog(true, discardCurrent = true)
         if (searchedQuery.isNotBlank() && searchMode == TvMediaSearchMode.WORKS) {
             loadSearch(true, discardCurrent = true)
         }
@@ -232,6 +237,8 @@ internal class TvMediaRouteState(
 
     fun chooseSearchMode(mode: TvMediaSearchMode) {
         if (searchMode == mode) return
+        searchJob?.cancel(); peopleJob?.cancel(); filesJob?.cancel(); collectionsJob?.cancel()
+        searchLoading = false; peopleLoading = false; filesLoading = false; collectionsLoading = false
         searchMode = mode
         if (searchedQuery.isNotBlank()) when (mode) {
             TvMediaSearchMode.WORKS -> loadSearch(true, discardCurrent = true)
@@ -291,7 +298,7 @@ internal class TvMediaRouteState(
         if (discardCurrent) { people = emptyList(); peopleCursor = null }
         peopleLoading = true; peopleError = null
         peopleJob = scope.launch {
-            when (val result = repository.searchPeople(searchedQuery, cursor = cursor)) {
+            when (val result = repository.searchPeople(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     people = (if (reset) page.items else people + page.items).distinctBy { "${it.ref.libraryId}/${it.ref.personId}" }
@@ -313,7 +320,7 @@ internal class TvMediaRouteState(
         if (discardCurrent) { collections = emptyList(); collectionsCursor = null }
         collectionsLoading = true; collectionsError = null
         collectionsJob = scope.launch {
-            when (val result = repository.searchCollections(searchedQuery, cursor = cursor)) {
+            when (val result = repository.searchCollections(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     collections = (if (reset) page.items else collections + page.items).distinctBy { "${it.ref.libraryId}/${it.ref.collectionId}" }
@@ -337,6 +344,7 @@ internal class TvMediaRouteState(
 
     fun closeCollection() {
         collectionWorksJob?.cancel()
+        collectionWorksLoading = false
         collectionRef = null; collectionName = ""; collectionWorks = emptyList(); collectionWorksCursor = null; collectionWorksError = null
     }
 
@@ -347,7 +355,7 @@ internal class TvMediaRouteState(
         if (reset) { collectionWorks = emptyList(); collectionWorksCursor = null }
         collectionWorksLoading = true; collectionWorksError = null
         collectionWorksJob = scope.launch {
-            when (val result = repository.collectionWorks(item, cursor = cursor)) {
+            when (val result = repository.collectionWorks(item, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     collectionWorks = (if (reset) page.items else collectionWorks + page.items).distinctBy { tvMediaKey(it.ref) }
@@ -369,7 +377,7 @@ internal class TvMediaRouteState(
         if (discardCurrent) { files = emptyList(); filesCursor = null }
         filesLoading = true; filesError = null
         filesJob = scope.launch {
-            when (val result = repository.searchFiles(searchedQuery, cursor = cursor)) {
+            when (val result = repository.searchFiles(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     files = (if (reset) page.items else files + page.items).distinctBy { it.fileId }
@@ -393,6 +401,7 @@ internal class TvMediaRouteState(
 
     fun closePerson() {
         personWorksJob?.cancel()
+        personWorksLoading = false
         personRef = null; personName = ""; personWorks = emptyList(); personWorksCursor = null; personWorksError = null
     }
 
@@ -403,7 +412,7 @@ internal class TvMediaRouteState(
         if (reset) { personWorks = emptyList(); personWorksCursor = null }
         personWorksLoading = true; personWorksError = null
         personWorksJob = scope.launch {
-            when (val result = repository.personWorks(item, cursor = cursor)) {
+            when (val result = repository.personWorks(item, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     personWorks = (if (reset) page.items else personWorks + page.items).distinctBy { tvMediaKey(it.ref) }
@@ -426,7 +435,7 @@ internal class TvMediaRouteState(
         searchLoading = true; searchError = null
         val query = facetFilter.apply(MediaCatalogQuery(query = searchedQuery, sort = MediaCatalogSort.ID, limit = 24))
         searchJob = scope.launch {
-            when (val result = repository.catalog(query, continuation)) {
+            when (val result = repository.catalog(query, continuation).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     searchResults = (if (reset) page.items else searchResults + page.items).distinctBy { tvMediaKey(it.ref) }
@@ -453,7 +462,7 @@ internal class TvMediaRouteState(
         }, sort = MediaCatalogSort.NEWEST, limit = 24))
         catalogLoading = true; catalogError = null
         catalogJob = scope.launch {
-            when (val result = repository.catalog(query, cursor)) {
+            when (val result = repository.catalog(query, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     catalog = (if (reset) page.items else catalog + page.items).distinctBy { tvMediaKey(it.ref) }
@@ -476,7 +485,7 @@ internal class TvMediaRouteState(
         val card = detail?.card ?: error("影视资料尚未加载完成")
         val poster = card.artwork?.let { runCatching { repository.artworkEndpoint(it) }.getOrNull() }
         val seasonId = if (onlySeason) selectedSeason ?: error("请先选择要下载的季") else null
-        val plan = when (val result = repository.downloadPlan(series, seasonId)) {
+        val plan = when (val result = repository.downloadPlan(series, seasonId).currentResult()) {
             is MediaReadResult.Success -> {
                 check(result.scope == repository.scope) { throw kotlinx.coroutines.CancellationException("影视会话已切换") }
                 result.value
@@ -510,6 +519,7 @@ internal class TvMediaRouteState(
     fun closeDetail() {
         detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits(); resetUserStateWrite()
         ref = null; detail = null; technical = null; detailCursor = null; selectedSeason = null
+        seasons = emptyList(); episodes = emptyList(); jumpedEpisodeId = null
         variants = emptyList(); variantsRef = null; sourcesCursor = null
         detailLoading = false; seasonsLoading = false; episodesLoading = false
     }
@@ -536,7 +546,7 @@ internal class TvMediaRouteState(
         if (reset) { credits = emptyList(); creditsCursor = null }
         creditsLoading = true; creditsError = null
         creditsJob = scope.launch {
-            when (val result = repository.listItemCredits(item.libraryId, item.itemId, revision, limit = 50, cursor = cursor)) {
+            when (val result = repository.listItemCredits(item.libraryId, item.itemId, revision, limit = 50, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     credits = (if (reset) page.items else credits + page.items).distinctBy { it.personId }
@@ -556,13 +566,13 @@ internal class TvMediaRouteState(
         detailJob?.cancel(); val cursor = detailCursor
         detailLoading = true; detailError = null
         detailJob = scope.launch {
-            when (val result = repository.catalogDetail(item, cursor)) {
+            when (val result = repository.catalogDetail(item, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) when (val value = result.value) {
                     is MediaCatalogDetail.Complete -> {
                         detail = value; detailCursor = null
                         loadTechnical(item)
                         if (value.card?.userState != null) {
-                            pendingUserState = repository.pendingUserStateOperation(item)
+                            pendingUserState = repository.pendingUserStateOperation(item).currentResult()
                             if (pendingUserState != null) userStateError = "观看状态尚待确认，请确认原操作，避免重复提交。"
                         }
                         if (tvCanBrowseSources(value.detail.item.kind)) loadDetailSources(item)
@@ -574,10 +584,23 @@ internal class TvMediaRouteState(
                     if (result.error.invalidatesTvData()) {
                         detail = null; detailCursor = null
                         if (result.error.kind in setOf(MediaFailureKind.AUTHENTICATION, MediaFailureKind.FORBIDDEN, MediaFailureKind.NOT_FOUND)) {
+                            closeSources()
+                            technicalJob?.cancel(); technical = null
+                            variants = emptyList(); variantsRef = null; sourcesCursor = null
+                            seasonsJob?.cancel(); episodesJob?.cancel(); closeCredits()
+                            seasons = emptyList(); episodes = emptyList()
                             catalog = catalog.filterNot { it.ref == item }
+                            homeRows = homeRows.map { row -> row.copy(items = row.items.filterNot { it.ref == item }) }
+                            searchResults = searchResults.filterNot { it.ref == item }
+                            files = files.filterNot { it.card.ref == item }
+                            collectionWorks = collectionWorks.filterNot { it.ref == item }
+                            personWorks = personWorks.filterNot { it.ref == item }
                             home = home?.let { value -> value.copy(
                                 hero = value.hero?.let { row -> row.copy(items = row.items.filterNot { it.ref == item }) },
-                                rows = value.rows.map { row -> row.copy(items = row.items.filterNot { it.ref == item }) },
+                                rows = value.rows.map { row -> row.copy(
+                                    items = row.items.filterNot { it.ref == item },
+                                    continuing = row.continuing.filterNot { it.card.ref == item || it.variant.ref == item },
+                                ) },
                             ) }
                         }
                     }
@@ -620,10 +643,10 @@ internal class TvMediaRouteState(
         userStateError = null
         userStateJob = scope.launch {
             try {
-                when (val result = submit()) {
+                when (val result = submit().currentResult()) {
                     is MediaWriteResult.Success -> {
                         pendingUserState = null
-                        when (val fresh = repository.getUserState(item)) {
+                        when (val fresh = repository.getUserState(item).currentResult()) {
                             is MediaReadResult.Success -> detail?.let { loaded ->
                                 detail = loaded.copy(card = loaded.card?.copy(userState = fresh.value))
                             }
@@ -635,7 +658,7 @@ internal class TvMediaRouteState(
                                 userStateError = "操作已保存，暂时无法刷新观看状态。"
                             }
                         }
-                        repository.forgetResolvedOperation(operation)
+                        repository.forgetResolvedOperation(operation).currentResult()
                     }
                     is MediaWriteResult.Failure -> {
                         val unknown = result.error.mutationMayHaveCommitted
@@ -643,18 +666,18 @@ internal class TvMediaRouteState(
                         userStateError = if (unknown) "结果尚待确认，请使用原操作确认，避免重复提交。"
                         else tvMediaFailure(result.error)
                         if (!unknown) {
-                            repository.forgetResolvedOperation(operation)
+                            repository.forgetResolvedOperation(operation).currentResult()
                             if (result.error.invalidatesTvData()) loadDetail()
                         }
                     }
                 }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                pendingUserState = repository.pendingUserStateOperation(item)
+                pendingUserState = repository.pendingUserStateOperation(item).currentResult()
                 userStateError = if (pendingUserState != null) "结果尚待确认，请使用原操作确认，避免重复提交。"
                 else "未能更新观看状态，请刷新详情后重试。"
             } finally {
-                if (ref == item) userStateBusy = false
+                if (isActive && ref == item) userStateBusy = false
             }
         }
     }
@@ -666,7 +689,7 @@ internal class TvMediaRouteState(
         if (reset) { seasons = emptyList(); seasonsCursor = null }
         seasonsLoading = true; seasonsError = null
         seasonsJob = scope.launch {
-            when (val result = repository.seasons(item, limit = 20, cursor = cursor)) {
+            when (val result = repository.seasons(item, limit = 20, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     seasons = (if (reset) page.items else seasons + page.items).distinctBy { it.ref.itemId }
@@ -702,7 +725,7 @@ internal class TvMediaRouteState(
         if (reset) { episodes = emptyList(); episodesCursor = null }
         episodesLoading = true; episodesError = null
         episodesJob = scope.launch {
-            when (val result = repository.episodes(item, season, limit = 20, cursor = cursor)) {
+            when (val result = repository.episodes(item, season, limit = 20, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     episodes = (if (reset) page.items else episodes + page.items).distinctBy { tvMediaKey(it.ref) }
@@ -726,7 +749,7 @@ internal class TvMediaRouteState(
             var cursor: MediaCatalogCursor? = null
             var found: String? = null
             for (pageIndex in 0 until 50) {
-                when (val result = repository.episodes(item, season, limit = 100, cursor = cursor)) {
+                when (val result = repository.episodes(item, season, limit = 100, cursor = cursor).currentResult()) {
                     is MediaReadResult.Success -> {
                         if (result.scope != repository.scope) break
                         val page = result.value
@@ -771,7 +794,7 @@ internal class TvMediaRouteState(
                 sourcesRecovering = true; sourcesError = null
                 sourceRecoveryJob = scope.launch {
                     try {
-                        val support = repository.scanSupport()
+                        val support = repository.scanSupport().currentResult()
                         if (support !is MediaReadResult.Success || !support.value.available) {
                             sourcesError = "服务器未提供可用的本地扫描能力。"
                             return@launch
@@ -779,7 +802,7 @@ internal class TvMediaRouteState(
                         var cursor: String? = null
                         var binding: MediaLibrarySource? = null
                         do {
-                            when (val result = repository.listSources(ref.libraryId, cursor = cursor)) {
+                            when (val result = repository.listSources(ref.libraryId, cursor = cursor).currentResult()) {
                                 is MediaReadResult.Success -> {
                                     binding = result.value.items.firstOrNull { it.id == variant.bindingId } ?: binding
                                     cursor = result.value.nextCursor
@@ -796,10 +819,10 @@ internal class TvMediaRouteState(
                             return@launch
                         }
                         val operation = repository.newOperation()
-                        when (val result = repository.startScan(operation, ref.libraryId, source.id, source.revision, support.value.localRulesRevision)) {
+                        when (val result = repository.startScan(operation, ref.libraryId, source.id, source.revision, support.value.localRulesRevision).currentResult()) {
                             is MediaWriteResult.Success -> {
                                 pendingSourceRecovery = null
-                                repository.forgetResolvedOperation(operation)
+                                repository.forgetResolvedOperation(operation).currentResult()
                                 sourcesError = "已开始重新扫描，完成后请重新打开片源面板。"
                                 refreshHome()
                             }
@@ -808,14 +831,14 @@ internal class TvMediaRouteState(
                                 pendingSourceRecovery = operation.takeIf { unknown }
                                 sourcesError = if (unknown) "扫描结果尚待确认，再次选择重新扫描以确认原操作。"
                                 else {
-                                    repository.forgetResolvedOperation(operation)
+                                    repository.forgetResolvedOperation(operation).currentResult()
                                     tvMediaFailure(result.error)
                                 }
                             }
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { sourcesError = "无法开始重新扫描，请检查连接后重试。" }
-                    finally { sourcesRecovering = false }
+                    catch (_: Exception) { coroutineContext.ensureActive(); sourcesError = "无法开始重新扫描，请检查连接后重试。" }
+                    finally { if (isActive) sourcesRecovering = false }
                 }
             }
         }
@@ -825,10 +848,10 @@ internal class TvMediaRouteState(
         sourcesRecovering = true; sourcesError = null
         sourceRecoveryJob = scope.launch {
             try {
-                when (val result = repository.retryOperation(operation)) {
+                when (val result = repository.retryOperation(operation).currentResult()) {
                     is MediaWriteResult.Success -> {
                         pendingSourceRecovery = null
-                        repository.forgetResolvedOperation(operation)
+                        repository.forgetResolvedOperation(operation).currentResult()
                         sourcesError = "已开始重新扫描，完成后请重新打开片源面板。"
                         refreshHome()
                     }
@@ -837,23 +860,24 @@ internal class TvMediaRouteState(
                         pendingSourceRecovery = operation.takeIf { unknown }
                         sourcesError = if (unknown) "扫描结果尚待确认，再次选择重新扫描以确认原操作。"
                         else {
-                            repository.forgetResolvedOperation(operation)
+                            repository.forgetResolvedOperation(operation).currentResult()
                             tvMediaFailure(result.error)
                         }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
+                coroutineContext.ensureActive()
                 pendingSourceRecovery = operation
                 sourcesError = "扫描结果尚待确认，再次选择重新扫描以确认原操作。"
-            } finally { sourcesRecovering = false }
+            } finally { if (isActive) sourcesRecovering = false }
         }
     }
 
     private fun loadTechnical(ref: MediaCatalogRef) {
         technicalJob?.cancel()
         technicalJob = scope.launch {
-            when (val result = repository.identification(ref)) {
+            when (val result = repository.identification(ref).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope && this@TvMediaRouteState.ref == ref) {
                     technical = result.value.file?.technical
                 }
@@ -877,6 +901,7 @@ internal class TvMediaRouteState(
         if (variantsRef != item || sourcesLoading || sourcesError != null) loadSourcesFor(item, reset = true)
     }
     fun closeSources() {
+        sourceRecoveryJob?.cancel(); sourcesRecovering = false; pendingSourceRecovery = null
         sourcesJob?.cancel(); sourceRef = null; sourcesError = null; sourcesLoading = false
     }
     fun loadSources(reset: Boolean) {
@@ -890,7 +915,7 @@ internal class TvMediaRouteState(
         variantsRef = item
         sourcesLoading = true; sourcesError = null
         sourcesJob = scope.launch {
-            when (val result = repository.playbackVariants(item, limit = 20, cursor = cursor)) {
+            when (val result = repository.playbackVariants(item, limit = 20, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     variants = (if (reset) result.value.items else variants + result.value.items).distinctBy(::tvVariantKey)
                     sourcesCursor = result.value.nextCursor

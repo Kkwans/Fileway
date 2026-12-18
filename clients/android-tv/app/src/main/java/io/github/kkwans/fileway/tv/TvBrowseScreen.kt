@@ -3,7 +3,6 @@ package io.github.kkwans.fileway.tv
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -20,8 +19,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.gestures.snapping.SnapPosition
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,10 +55,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,7 +72,6 @@ import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.*
 
 private val browseRoutes = listOf(TvRoute.FILES, TvRoute.VIDEO, TvRoute.MUSIC, TvRoute.IMAGES)
-private val destinations = listOf(TvRoute.HOME) + browseRoutes + TvRoute.FAVORITES + TvRoute.DOWNLOADS
 private val tileGap = 12.dp
 private val tileFocusInset = 5.dp
 
@@ -88,7 +82,10 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val recent by model.recentAccess.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val bodyFocus = remember { FocusRequester() }
-    val destinationFocus = remember { FocusRequester() }
+    val ribbon = LocalTvRibbon.current
+    val destinationFocus = ribbon.up
+    val layout = LocalTvLayout.current
+    val interactive = LocalTvInteractive.current
     val homeEntryFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     val locationFocus = remember { FocusRequester() }
@@ -108,7 +105,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val canBrowse = state.route in browseRoutes
     val globalSearch = !canBrowse
     val panelOpen = searchOpen || locationOpen || optionsOpen || details != null
-    val canRestore by rememberUpdatedState(!panelOpen)
+    val canRestore by rememberUpdatedState(active && !panelOpen)
     val hasParent = !state.search && canBrowse && state.path != "/"
     val ready = !state.busy || state.search
     val files = when {
@@ -128,7 +125,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     fun returnFocus(target: FocusRequester = bodyFocus) {
         scope.launch {
             withFrameNanos {}
-            if (!target.requestFocus() && target != searchFocus) searchFocus.requestFocus()
+            if (canRestore && !target.requestFocus()) ribbon.requestTop()
         }
     }
 
@@ -158,15 +155,19 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     }
     val closeOptions: () -> Unit = { optionsOpen = false; returnFocus(optionsFocus) }
 
-    LaunchedEffect(active, state.route, state.search) {
-        if (!active) {
+    LaunchedEffect(active, interactive, state.route, state.search, state.openingRoute, ribbon.enterRevision) {
+        if (!interactive) {
             searchOpen = false
             details = null
             locationOpen = false
             optionsOpen = false
-        } else if (inSettings) {
-            withFrameNanos {}
-            if (canRestore && !bodyFocus.requestFocus()) destinationFocus.requestFocus()
+        } else if (active && !panelOpen && state.openingRoute == null) {
+            if (inSettings || state.route == TvRoute.DOWNLOADS) {
+                withFrameNanos {}
+                if (canRestore && !bodyFocus.requestFocus()) ribbon.requestTop()
+            } else {
+                restoreRequest++
+            }
         }
     }
 
@@ -174,9 +175,17 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
         if (!backFromPage()) onExit()
     }
 
-    CompositionLocalProvider(LocalTvInteractive provides active) {
+    state.openingRoute?.let { target ->
+        TvLoadingSkeleton(when (target) {
+            TvRoute.IMAGES -> TvSkeleton.PHOTOS
+            else -> TvSkeleton.FILES
+        })
+        return
+    }
+    if (panelOpen) ribbon.Hide()
+    key(model.sessionEpoch) {
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            Modifier.fillMaxSize().tvRibbonBackdrop(state.dark)
                 .then(if (atHome) Modifier.onPreviewKeyEvent {
                     if (it.type == KeyEventType.KeyDown) homeEngaged = true
                     false
@@ -188,24 +197,23 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                         }
                     }
                 } else Modifier)
-                .then(if (active) Modifier else Modifier.clearAndSetSemantics {})
+                .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {})
         ) {
-            val horizontal = maxWidth * (state.safePercent / 100f)
-            val vertical = maxHeight * (state.safePercent / 100f)
+            val horizontal = layout.horizontal
+            val vertical = layout.vertical
             val compact = maxHeight - vertical * 2 < 430.dp
             val colors = MaterialTheme.colorScheme
             CompositionLocalProvider(LocalTvCompact provides compact) {
-                Column(Modifier.fillMaxSize().padding(horizontal = horizontal, vertical = vertical)) {
-                    TvBrowseTopBar(
-                        state, bodyFocus, destinationFocus, searchFocus, selectRoute, onSearch = { searchOpen = true }, onCatalog = onCatalog,
-                    )
-                    Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                Column(Modifier.fillMaxSize()
+                    .padding(start = horizontal, end = horizontal, top = layout.contentTop, bottom = vertical)) {
                     val pageTools: @Composable RowScope.() -> Unit = {
                         val selected = focusedBrowseFile?.let { focused -> files.firstOrNull { it.mediaKey == focused.mediaKey } }
                         if (selected != null) TvButton("详情", {
                             detailsFromToolbar = true; details = selected; detailCandidates = files
                         }, modifier = Modifier.focusRequester(detailsFocus).focusProperties { down = bodyFocus },
                             icon = Art.drawable.fileway_ic_info)
+                        TvToolbarAction("在文件中搜索", Art.drawable.fileway_ic_search, { searchOpen = true },
+                            Modifier.focusRequester(searchFocus))
                         TvToolbarAction("浏览选项", Art.drawable.fileway_ic_more_actions, { optionsOpen = true },
                             Modifier.focusRequester(optionsFocus))
                     }
@@ -251,7 +259,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                                 onDetails = { file, candidates -> detailsFromToolbar = false; details = file; detailCandidates = candidates },
                                 selectRoute = selectRoute, userEngaged = homeEngaged,
                             )
-                            inSettings -> TvSettingsScreen(model, onBack = { backFromPage() })
+                            inSettings -> TvSettingsScreen(model, onBack = { if (!backFromPage()) onExit() })
                             state.route == TvRoute.DOWNLOADS && !state.search -> TvDownloadsScreen(model)
                             else -> key(model.anchorKey(), state.search, state.grid, state.gridColumns, state.sortAscending) {
                                 TvFiles(model, state, files,
@@ -300,6 +308,16 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
         )
         if (active && optionsOpen) TvPanel("浏览选项", closeOptions) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!state.search) {
+                    items(listOf(TvRoute.VIDEO, TvRoute.MUSIC, TvRoute.RECENT_ACCESS, TvRoute.DOWNLOADS),
+                        key = { it.name }, contentType = { "destination" }) { route ->
+                        TvOptionRow(route.title, { optionsOpen = false; selectRoute(route) },
+                            showSelection = false)
+                    }
+                    if (onCatalog != null) item(key = "media", contentType = "destination") {
+                        TvOptionRow("影视", { optionsOpen = false; onCatalog() }, showSelection = false)
+                    }
+                }
                 if (canBrowse || state.search) {
                     item {
                         TvOptionRow(
@@ -385,178 +403,6 @@ private fun TvBrowseNotice(message: String, modifier: Modifier, onDismiss: (Bool
 }
 
 @Composable
-private fun TvBrowseTopBar(
-    state: TvState,
-    bodyFocus: FocusRequester,
-    destinationFocus: FocusRequester,
-    searchFocus: FocusRequester,
-    selectRoute: (TvRoute) -> Unit,
-    onSearch: () -> Unit,
-    onCatalog: (() -> Unit)?,
-) {
-    val current = if (state.search) null else if (state.route in setOf(TvRoute.RECENT, TvRoute.RECENT_ACCESS)) TvRoute.HOME else state.route
-    val down = if (state.busy && !state.search) FocusRequester.Default else bodyFocus
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val split = maxWidth < 320.dp
-        val showBrandName = maxWidth >= 600.dp
-        if (split) {
-            Column {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TvBrowseBrand(showName = true)
-                    Spacer(Modifier.weight(1f))
-                    TvBrowseUtilities(state, down, destinationFocus, searchFocus, onSearch, onCatalog) { selectRoute(TvRoute.SETTINGS) }
-                }
-                TvDestinationTabs(current, down, destinationFocus, selectRoute, Modifier.fillMaxWidth())
-            }
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvBrowseBrand(showName = showBrandName)
-                TvDestinationTabs(current, down, destinationFocus, selectRoute, Modifier.weight(1f))
-                TvBrowseUtilities(state, down, destinationFocus, searchFocus, onSearch, onCatalog) { selectRoute(TvRoute.SETTINGS) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvBrowseBrand(showName: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Image(painterResource(Art.drawable.fileway_ic_launcher_foreground), null, Modifier.size(32.dp))
-        if (showName) Text("栖卷", style = MaterialTheme.typography.titleMedium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun TvDestinationTabs(
-    current: TvRoute?,
-    bodyFocus: FocusRequester,
-    destinationFocus: FocusRequester,
-    selectRoute: (TvRoute) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = MaterialTheme.typography.labelLarge
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val tabWidth = remember(style, density, measurer) {
-        val width = destinations.maxOf {
-            measurer.measure(AnnotatedString(it.title), style.copy(fontWeight = FontWeight.SemiBold)).size.width
-        }
-        with(density) { width.toDp() + 24.dp }.coerceAtLeast(60.dp)
-    }
-    val gap = 4.dp
-    val selectedIndex = current?.let(destinations::indexOf) ?: -1
-    val scroll = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0))
-    BoxWithConstraints(modifier) {
-        val slots = ((maxWidth + gap) / (tabWidth + gap)).toInt().coerceIn(1, destinations.size)
-        val rowWidth = tabWidth * slots + gap * (slots - 1)
-        LaunchedEffect(selectedIndex, slots) {
-            if (slots == destinations.size) scroll.scrollToItem(0)
-            else if (selectedIndex >= 0 && selectedIndex !in scroll.firstVisibleItemIndex until scroll.firstVisibleItemIndex + slots) {
-                scroll.scrollToItem(selectedIndex)
-            }
-        }
-        LazyRow(
-            modifier = Modifier.align(Alignment.Center).width(rowWidth).focusGroup(),
-            state = scroll,
-            flingBehavior = rememberSnapFlingBehavior(scroll, SnapPosition.Start),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            items(destinations, key = { it.name }) { route ->
-                val selected = route == current
-                TvTopDestination(
-                    route.title, selected, { selectRoute(route) }, bodyFocus,
-                    modifier = if (selected) Modifier.width(tabWidth).focusRequester(destinationFocus) else Modifier.width(tabWidth),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvBrowseUtilities(
-    state: TvState,
-    bodyFocus: FocusRequester,
-    destinationFocus: FocusRequester,
-    searchFocus: FocusRequester,
-    onSearch: () -> Unit,
-    onCatalog: (() -> Unit)?,
-    onSettings: () -> Unit,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        onCatalog?.let { TvTopDestination("影视", false, it, bodyFocus) }
-        val settings = state.route == TvRoute.SETTINGS && !state.search
-        val searchModifier = Modifier.focusRequester(searchFocus)
-        TvTopDestination("搜索", state.search, onSearch, bodyFocus,
-            modifier = if (state.search) searchModifier.focusRequester(destinationFocus) else searchModifier,
-            icon = Art.drawable.fileway_ic_search, showLabel = false)
-        TvTopDestination("设置", settings, onSettings, bodyFocus,
-            modifier = if (settings) Modifier.focusRequester(destinationFocus) else Modifier,
-            icon = Art.drawable.fileway_ic_settings, showLabel = false)
-    }
-}
-
-@Composable
-private fun TvTopDestination(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    bodyFocus: FocusRequester,
-    modifier: Modifier = Modifier,
-    icon: Int? = null,
-    showLabel: Boolean = true,
-) {
-    val interactive = LocalTvInteractive.current
-    val colors = MaterialTheme.colorScheme
-    val surfaces = LocalTvSurfaces.current
-    val interaction = remember { MutableInteractionSource() }
-    var focused by remember { mutableStateOf(false) }
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        enabled = interactive,
-        interactionSource = interaction,
-        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .tvTouch(onClick, interactive, interaction)
-            .focusProperties { canFocus = interactive; down = bodyFocus }
-            .onFocusChanged { focused = it.isFocused }
-            .border(2.dp, if (focused) colors.primary else Color.Transparent, TvShape)
-            .then(if (showLabel) Modifier else Modifier.semantics { contentDescription = label }),
-        shape = SelectableSurfaceDefaults.shape(TvShape),
-        scale = SelectableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = SelectableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = surfaces.secondaryText,
-            selectedContainerColor = colors.onSurface.copy(alpha = .11f),
-            selectedContentColor = colors.onSurface,
-            focusedContainerColor = surfaces.raised,
-            focusedContentColor = colors.onSurface,
-            focusedSelectedContainerColor = surfaces.raised,
-            focusedSelectedContentColor = colors.onSurface,
-            pressedContainerColor = surfaces.raised,
-            pressedContentColor = colors.onSurface,
-            pressedSelectedContainerColor = surfaces.raised,
-            pressedSelectedContentColor = colors.onSurface,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = surfaces.secondaryText,
-        ),
-    ) {
-        Row(
-            Modifier.align(Alignment.Center).padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) Icon(painterResource(icon), null, Modifier.size(24.dp))
-            if (showLabel) Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
 private fun TvBrowseHeader(
     state: TvState,
     count: Int,
@@ -599,7 +445,7 @@ private fun TvBrowseHeader(
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = tileFocusInset, end = tileFocusInset, bottom = 6.dp).tvRemoteKeys {
-        it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP && destinationFocus.requestFocus()
+        it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP && destinationFocus != FocusRequester.Default && destinationFocus.requestFocus()
     }) {
         val wide = maxWidth >= 620.dp
         Column {
@@ -672,7 +518,7 @@ private fun TvHome(
         listOf(TvHomeShelf.PLAYBACK to playback, TvHomeShelf.ACCESS to access, TvHomeShelf.ROOTS to roots)
             .filter { it.second.isNotEmpty() }
     }
-    val interactive = LocalTvInteractive.current
+    val interactive = LocalTvInteractive.current && LocalTvRibbon.current.bodyActive
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val pageKey = model.anchorKey()
     val resourceKey = remember(pageKey, interactive, restoreRequest) { model.anchor().key }
@@ -881,7 +727,8 @@ private fun TvFiles(
     val pageKey = model.anchorKey()
     val requester = remember { FocusRequester() }
     val showBusy = delayedBusy(busy)
-    val canFocusContent = interactive && enabled && (files.isNotEmpty() || !busy)
+    val canAct = interactive && enabled && (files.isNotEmpty() || !busy)
+    val canFocusContent = canAct && LocalTvRibbon.current.bodyActive
     var restorePending by remember(canFocusContent, restoreRequest, files.isEmpty()) { mutableStateOf(canFocusContent) }
     if (files.isEmpty()) {
         LaunchedEffect(windowFocused, restorePending) {
@@ -902,7 +749,7 @@ private fun TvFiles(
     val targetKey = files[target].mediaKey
     var targetFocused by remember(targetKey) { mutableStateOf(false) }
     val initialIndex = if (anchor.ascending != state.sortAscending || anchor.grid != state.grid) target else restoredIndex
-    fun canUsePage() = canFocusContent && model.media.state.value.file == null && model.anchorKey() == pageKey
+    fun canUsePage() = canAct && model.media.state.value.file == null && model.anchorKey() == pageKey
     fun recordAnchor(file: ResourceRef, index: Int, offset: Int) {
         model.rememberAnchor(file.mediaKey, index, offset)
     }

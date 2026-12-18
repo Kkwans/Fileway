@@ -5,13 +5,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import io.github.kkwans.fileway.tv.LocalTvRibbon
+import io.github.kkwans.fileway.tv.LocalTvRibbonDark
+import io.github.kkwans.fileway.tv.LocalTvLayout
+import io.github.kkwans.fileway.tv.TvDestination
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -41,138 +50,184 @@ import kotlinx.coroutines.withContext
 import java.util.LinkedHashMap
 import java.util.Locale
 
-private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue")
-
 @Composable internal fun TvMediaRoute(
     session: SessionContext,
     repository: MediaLibraryRepository,
     imageLoader: ImageLoader,
     onExit: () -> Unit,
+    onHomeReady: () -> Unit,
     currentSourceId: () -> String?,
-    onSettings: (() -> Unit)? = null,
+    currentItem: () -> MediaCatalogRef?,
+    destination: TvDestination?,
+    playing: Boolean,
+    onFiles: () -> Unit,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?) -> Unit,
     onDownload: (List<MediaDownloadRequest>) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
 ) {
-    val interactive = LocalTvInteractive.current
+    val ribbon = LocalTvRibbon.current
+    val interactive = LocalTvInteractive.current && ribbon.bodyActive
     val health by session.api.sessionHealth.collectAsState()
-    if (session.api.identity.id != repository.scope.account.userId ||
+    val account = MediaAccountScope(session.profile.id, session.profile.sourceRevision, session.account.key, session.account.userId)
+    if (repository.scope != MediaSessionScope(account, session.owner, session.generation) ||
+        session.api.identity.id != account.userId ||
         health?.code == SessionHealthCode.ACCOUNT_CHANGED || health?.code == SessionHealthCode.EXPIRED) {
-        TvMediaTheme {
-            Column(Modifier.fillMaxSize()) {
-                MediaStatus("登录状态已变化，请重新进入影视中心。")
-                MediaAction("返回文件", onExit)
+        if (destination != null) {
+            TvMediaTheme(LocalTvRibbonDark.current) {
+                Column(Modifier.fillMaxSize().padding(top = LocalTvLayout.current.contentTop)) {
+                    MediaStatus("登录状态已变化，请重新登录。")
+                    MediaAction("浏览文件", onFiles)
+                }
             }
         }
-        BackHandler(enabled = interactive) { onExit() }
         return
     }
-    key(session.owner, session.generation, session.api.identity.deviceSessionId) {
-        val scope = rememberCoroutineScope()
-        val route = remember(session, repository, scope) { TvMediaRouteState(session, repository, scope) }
-        val sourceJourney = remember(route) { TvMediaSourceJourney() }
-        val watch = remember(repository, scope) { ContinueWatching(repository, scope) }
-        val watching by watch.state.collectAsState()
-        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-        val context = LocalContext.current
-        val art = remember(session, repository, context) { TvCatalogArtworkRequests(session, repository, context) }
-        val holder = rememberSaveableStateHolder()
-        val homeScroll = rememberLazyListState()
-        val detailScroll = rememberLazyListState()
-        var filter by rememberSaveable { mutableStateOf("all") }
-        var filtersOpen by rememberSaveable { mutableStateOf(false) }
-        var facetGenre by rememberSaveable { mutableStateOf<String?>(null) }
-        var facetCountry by rememberSaveable { mutableStateOf<String?>(null) }
-        var facetYearFrom by rememberSaveable { mutableStateOf<Int?>(null) }
-        var facetYearTo by rememberSaveable { mutableStateOf<Int?>(null) }
-        var library by rememberSaveable { mutableStateOf<String?>(null) }
-        var item by rememberSaveable { mutableStateOf<String?>(null) }
-        var season by rememberSaveable { mutableStateOf<String?>(null) }
-        var homeAnchor by rememberSaveable { mutableStateOf<String?>(null) }
-        var homeOrigin by rememberSaveable { mutableStateOf<String?>(null) }
-        var homeAnchorIndex by remember { mutableIntStateOf(-1) }
-        var lastAnchor by remember { mutableStateOf<String?>(null) }
-        var lastOrigin by remember { mutableStateOf<String?>(null) }
-        var restoreId by remember { mutableStateOf<String?>(null) }
-        var restoreOrigin by remember { mutableStateOf<String?>(null) }
-        var awaitingPlayer by remember { mutableStateOf(false) }
-        var playerWasShown by remember { mutableStateOf(false) }
-        var initialFocusRequested by remember { mutableStateOf(false) }
-        var focusedDetail by remember { mutableStateOf<String?>(null) }
-        var startFromBeginning by remember { mutableStateOf(false) }
-        var downloadBusy by remember { mutableStateOf(false) }
-        var downloadError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val route = remember(session, repository, scope) { TvMediaRouteState(session, repository, scope) }
+    val watch = remember(repository, scope) { ContinueWatching(repository, scope) }
+    val context = LocalContext.current
+    val art = remember(session, repository, context) { TvCatalogArtworkRequests(session, repository, context) }
+    val holder = rememberSaveableStateHolder()
+    val homeScroll = rememberLazyListState()
+    val libraryScroll = rememberLazyListState()
+    val anchors = remember(route) { mutableMapOf<TvDestination, TvMediaFocusTarget>() }
+    DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
+    LaunchedEffect(route) { route.start("all") }
+    LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
+    LaunchedEffect(route.supported) { if (!route.supported) anchors.clear() }
+    if (destination == null) return
+    val watching by watch.state.collectAsState()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(route, route.home?.state, playing, lifecycle) {
+        if (!playing && lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
+            while (isActive) {
+                delay(5_000)
+                if (!route.homeRefreshing) route.refreshHome()
+            }
+        }
+    }
+    key(destination, route.supported) {
+        val navigation = remember { TvMediaNavigation() }
+        val sourceJourney = remember { TvMediaSourceJourney() }
+        val detailHolder = rememberSaveableStateHolder()
+        val entry = navigation.current
+        val page = entry.page
+        val libraryOnly = destination == TvDestination.LIBRARY
+        val searching = destination == TvDestination.SEARCH || page == TvMediaPage.Collections
+        val ugreenOpen = page == TvMediaPage.UGreen
+        val personPage = (page as? TvMediaPage.Person)?.ref
+        val collectionPage = (page as? TvMediaPage.Collection)?.ref
+        val detailRef = (page as? TvMediaPage.Detail)?.ref
+        val libraryId = detailRef?.libraryId
+        val itemId = detailRef?.itemId
+        val creditsPage = entry.credits
+        val pageScope = key(entry.id) { rememberCoroutineScope() }
+        var filtersOpen by remember { mutableStateOf(false) }
         var watchMenu by remember { mutableStateOf<MediaCatalogContinue?>(null) }
-        var searching by rememberSaveable { mutableStateOf(false) }
-    var ugreenOpen by rememberSaveable { mutableStateOf(false) }
-        var personPage by remember(route) { mutableStateOf<MediaCatalogPersonRef?>(null) }
-        var personReturnItem by remember(route) { mutableStateOf<String?>(null) }
-        var personReturnLibrary by remember(route) { mutableStateOf<String?>(null) }
-        var personReturnSeason by remember(route) { mutableStateOf<String?>(null) }
-        var creditsPage by remember(route) { mutableStateOf(false) }
-        var collectionPage by remember(route) { mutableStateOf<MediaCatalogCollectionRef?>(null) }
-        val libraryId = library
-        val itemId = item
+        var startFromBeginning by remember { mutableStateOf(false) }
+        var downloadBusy by remember(entry.id) { mutableStateOf(false) }
+        var downloadError by remember(entry.id) { mutableStateOf<String?>(null) }
+        var restoreTarget by remember(entry.id) { mutableStateOf(entry.focus) }
+        var entered by remember(entry.id) { mutableStateOf(false) }
+        var playbackOrigin by remember(entry.id) { mutableStateOf<TvMediaFocusTarget?>(null) }
+        var lastEpisode by remember(entry.id) { mutableStateOf<String?>(null) }
         val heroFocusIds = route.home?.hero?.items.orEmpty().map { tvMediaKey(it.ref) }
         val continueFocusIds = watching.items.map { it.id }
         val posterFocusIds = (route.homeRows.flatMap { it.items } + route.catalog).map { tvMediaKey(it.ref) }.distinct()
-        val homeFocusIds = (heroFocusIds + continueFocusIds + posterFocusIds).distinct()
-        val entryFocusTarget = resolveTvMediaEntryFocusTarget(
-            searching = searching && route.supported,
-            homeLoaded = route.home != null,
-            heroIds = heroFocusIds,
-            continueIds = continueFocusIds,
-            posterIds = posterFocusIds,
-            canSearch = route.home?.capabilities?.get("search") == true,
-        )
-        fun restore(id: String?, origin: String?) { restoreId = id; restoreOrigin = origin }
-        fun restoreHome(id: String?, origin: String?) {
-            val target = resolveTvMediaFocusTarget(id, origin, homeFocusIds, homeAnchorIndex)
-            restore(target?.id, target?.origin)
+        val entryFocusTarget = when {
+            detailRef != null -> TvMediaFocusTarget(tvMediaKey(detailRef), "detail-back")
+            personPage != null -> TvMediaFocusTarget("person-back", "search-person")
+            collectionPage != null -> TvMediaFocusTarget("collection-back", "search-collection")
+            ugreenOpen -> null
+            searching && route.supported -> TvMediaFocusTarget("search-field", "search")
+            libraryOnly -> TvMediaFocusTarget("filters", "navigation")
+            else -> resolveTvRibbonHomeFocus(continueFocusIds, heroFocusIds, posterFocusIds)
         }
-        DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
-        LaunchedEffect(route) { route.start(filter, MediaCatalogFacetFilter(facetGenre, facetCountry, facetYearFrom, facetYearTo)) }
-        LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
-        LaunchedEffect(route, route.home?.state, interactive, lifecycle) {
-            if (interactive && lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
-                while (isActive) {
-                    delay(5_000)
-                    if (!route.homeRefreshing) route.refreshHome()
+        val available = LocalTvInteractive.current
+        LaunchedEffect(available, route.home, watching, entryFocusTarget) {
+            if (available && destination == TvDestination.HOME && page == TvMediaPage.Root &&
+                route.home != null && entryFocusTarget != null && watch.state.value == watching && !watching.loading) onHomeReady()
+        }
+        fun restore(id: String?, origin: String?) {
+            restoreTarget = if (id != null && origin != null) TvMediaFocusTarget(id, origin) else null
+        }
+        fun cancelRestore() {
+            navigation.cancelRestore()
+            entered = true
+            restoreTarget = null
+        }
+        fun activatePage() {
+            val next = navigation.current
+            val nextPage = next.page
+            if (nextPage is TvMediaPage.Detail) route.openDetail(nextPage.ref, next.season)
+            else route.closeDetail()
+            if (nextPage is TvMediaPage.Person && nextPage.ref != route.personRef) {
+                route.openPerson(nextPage.ref, nextPage.name)
+            } else if (nextPage !is TvMediaPage.Person && nextPage !is TvMediaPage.Detail) route.closePerson()
+            if (nextPage is TvMediaPage.Collection && nextPage.ref != route.collectionRef) {
+                route.openCollection(nextPage.ref, nextPage.name)
+            } else if (nextPage !is TvMediaPage.Collection && nextPage !is TvMediaPage.Detail) route.closeCollection()
+        }
+        fun push(next: TvMediaPage) {
+            if (navigation.current !== entry) return
+            entry.season = route.selectedSeason
+            navigation.push(next)
+            activatePage()
+        }
+        fun back() {
+            if (navigation.current !== entry) return
+            when {
+                filtersOpen -> filtersOpen = false
+                route.sourceRef != null -> { route.closeSources(); restoreTarget = entry.focus }
+                creditsPage -> {
+                    entry.credits = false
+                    route.closeCredits()
+                    restore(tvMediaDetailFocusId(libraryId, itemId), "detail-back")
                 }
+                navigation.pop() -> {
+                    detailHolder.removeState(entry.id)
+                    activatePage()
+                }
+                else -> onExit()
             }
         }
-        LaunchedEffect(route, libraryId, itemId, route.supported) {
-            if (route.supported && libraryId != null && itemId != null) {
-                route.openDetail(repository.catalogRef(libraryId, itemId), season)
-            } else route.closeDetail()
+        if (page != TvMediaPage.Root) ribbon.Hide()
+        DisposableEffect(navigation) {
+            onDispose { route.closeDetail(); route.closeCollection(); route.closePerson() }
         }
-        LaunchedEffect(route.selectedSeason) { route.selectedSeason?.let { season = it } }
-    LaunchedEffect(route.jumpedEpisodeId) { route.jumpedEpisodeId?.let { restore(it, "episode") } }
-        LaunchedEffect(interactive, itemId, libraryId, route.supported, entryFocusTarget) {
-            if (!interactive) return@LaunchedEffect
-            if (itemId == null || !route.supported) {
-                if (itemId == null) focusedDetail = null
-                if (!initialFocusRequested && entryFocusTarget != null) {
-                    initialFocusRequested = true
-                    restoreId = entryFocusTarget.id
-                    restoreOrigin = entryFocusTarget.origin
-                }
-            } else if (route.supported && libraryId != null) {
-                val id = "$libraryId/$itemId"
-                if (focusedDetail != id) {
-                    initialFocusRequested = true; focusedDetail = id; restoreId = id; restoreOrigin = "detail-back"
-                }
+        LaunchedEffect(route.detail, creditsPage) {
+            if (creditsPage && route.detail != null) route.openCredits()
+        }
+        LaunchedEffect(route.jumpedEpisodeId) { route.jumpedEpisodeId?.let { restore(it, "episode") } }
+        LaunchedEffect(interactive, ribbon.enterRevision, entry.id, entryFocusTarget) {
+            if (!interactive) {
+                entered = false
+                restoreTarget = null
+            } else if (!entered && !playing && !ugreenOpen && entryFocusTarget != null) {
+                entered = true
+                val previous = entry.focus ?: anchors[destination].takeIf { page == TvMediaPage.Root }
+                restoreTarget = previous ?: entryFocusTarget
             }
         }
-        LaunchedEffect(interactive, awaitingPlayer) {
-            if (awaitingPlayer && !interactive) playerWasShown = true
-            if (awaitingPlayer && interactive && playerWasShown) {
+        // Pairing, a menu or a move to the ribbon must never be mistaken for playback.
+        val playingRef = if (playing) currentItem() else null
+        LaunchedEffect(playing, playingRef, entry.id) {
+            if (playing) {
+                if (playbackOrigin == null) playbackOrigin = entry.focus
+                if (playingRef != null) lastEpisode = tvMediaKey(playingRef)
+            } else if (playbackOrigin != null) {
                 watch.load()
-                if (lastOrigin != null && lastOrigin in TvHomeFocusOrigins) restoreHome(lastAnchor, lastOrigin) else restore(lastAnchor, lastOrigin)
-                awaitingPlayer = false; playerWasShown = false
+                val origin = playbackOrigin
+                val finalId = lastEpisode
+                val target = if (origin?.origin == "episode" && finalId != null &&
+                    route.episodes.any { tvMediaKey(it.ref) == finalId }) TvMediaFocusTarget(finalId, "episode") else origin
+                entry.focus = target
+                restoreTarget = target
+                playbackOrigin = null
+                lastEpisode = null
             }
         }
-        fun closeSources() { route.closeSources(); restore(lastAnchor, lastOrigin) }
+        fun closeSources() { route.closeSources(); restoreTarget = entry.focus }
         fun openSources(ref: MediaCatalogRef, intent: TvMediaSourceIntent, fromStart: Boolean = false) {
             startFromBeginning = fromStart
             sourceJourney.open(tvMediaKey(ref), intent)
@@ -184,18 +239,11 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                 it.ref == ref && tvVariantKey(it) == selectedId && it.available
             } else null
             if (selected != null) {
-                awaitingPlayer = true
-                playerWasShown = false
                 onPlayback(selected, fromStart, null)
             } else openSources(ref, TvMediaSourceIntent.PLAY, fromStart)
         }
         fun openDetailPerson(personId: String, name: String) {
-            libraryId?.let { targetLibrary ->
-                personReturnItem = itemId; personReturnLibrary = targetLibrary; personReturnSeason = season
-                val ref = MediaCatalogPersonRef(targetLibrary, personId)
-                personPage = ref; route.openPerson(ref, name); searching = true; creditsPage = false
-                item = null; library = null; season = null
-            }
+            libraryId?.let { push(TvMediaPage.Person(MediaCatalogPersonRef(it, personId), name)) }
         }
         fun downloadVariant(variant: MediaCatalogVariant, target: MediaCatalogRef) {
             val episode = route.episodes.firstOrNull { it.ref == target }
@@ -215,7 +263,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
             if (downloadBusy) return
             downloadBusy = true
             downloadError = null
-            scope.launch {
+            pageScope.launch {
                 try {
                     val requests = route.prepareMediaDownloads(onlySeason)
                     onDownload(requests)
@@ -227,84 +275,50 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
         fun playContinue(entry: MediaCatalogContinue, fromStart: Boolean) {
             if (watching.items.none { it === entry } || watching.removing == entry.id) return
             watchMenu = null
-            awaitingPlayer = true
-            playerWasShown = false
             onPlayback(entry.variant, fromStart, entry)
         }
-        fun closePersonPage() {
-            val target = resolveTvCatalogSearchFocusTarget(lastAnchor, lastOrigin,
-                route.people.map { "person:${it.ref.libraryId}/${it.ref.personId}" })
-            route.closePerson(); personPage = null
-            if (personReturnItem != null && personReturnLibrary != null) {
-                val returnItem = personReturnItem
-                val returnLibrary = personReturnLibrary
-                searching = false
-                item = personReturnItem; library = personReturnLibrary; season = personReturnSeason
-                personReturnItem = null; personReturnLibrary = null; personReturnSeason = null
-                restore(tvMediaDetailFocusId(returnLibrary, returnItem), "detail-back")
-            } else {
-                searching = true
-                restore(target.id, target.origin)
-            }
-        }
-        fun closeCollectionPage() {
-            val target = resolveTvCatalogSearchFocusTarget(lastAnchor, lastOrigin,
-                route.collections.map { "collection:${it.ref.collectionId}" })
-            route.closeCollection(); collectionPage = null
-            restore(target.id, target.origin)
-        }
-        fun closeSearch() {
-            if (personPage != null) closePersonPage()
-            if (collectionPage != null) closeCollectionPage()
-            searching = false; restoreHome(homeAnchor, homeOrigin)
-        }
-        fun back() {
-            when {
-                filtersOpen -> filtersOpen = false
-                ugreenOpen -> ugreenOpen = false
-                creditsPage -> { creditsPage = false; route.closeCredits(); restore(tvMediaDetailFocusId(libraryId, itemId), "detail-back") }
-                route.sourceRef != null -> closeSources()
-                item != null -> {
-                    item = null; library = null; season = null
-                    if (collectionPage != null) restore("collection-back", "search-collection")
-                    else if (personPage != null) restore("person-back", "search-person")
-                    else if (searching) {
-                        val target = resolveTvCatalogSearchFocusTarget(lastAnchor, lastOrigin,
-                            route.files.map { "file:${it.fileId}" } + route.searchResults.map { tvMediaKey(it.ref) } +
-                                route.collectionWorks.map { tvMediaKey(it.ref) } + route.personWorks.map { tvMediaKey(it.ref) })
-                        restore(target.id, target.origin)
-                    } else restoreHome(homeAnchor, homeOrigin)
-                }
-                collectionPage != null -> closeCollectionPage()
-                personPage != null -> closePersonPage()
-                searching -> closeSearch()
-                else -> onExit()
-            }
-        }
         BackHandler(enabled = interactive) { back() }
-        val focus = TvMediaFocusBinding(restoreId, restoreOrigin, { id, origin ->
-            lastAnchor = id; lastOrigin = origin
-            if (origin in TvHomeFocusOrigins) {
-                homeAnchor = id; homeOrigin = origin; homeAnchorIndex = homeFocusIds.indexOf(id)
+        val ticket = navigation.inputRevision
+        val target = restoreTarget.takeIf { interactive && !filtersOpen && route.sourceRef == null && watchMenu == null }
+        val focus = TvMediaFocusBinding(target?.id, target?.origin, { id, origin ->
+            val anchor = TvMediaFocusTarget(id, origin)
+            if (navigation.current === entry) {
+                entry.focus = anchor
+                if (page == TvMediaPage.Root) anchors[destination] = anchor
             }
-        }, { restoreId = null; restoreOrigin = null })
+        }, {
+            if (navigation.current === entry && ticket == navigation.inputRevision && restoreTarget == target) {
+                entry.focus = target
+                if (page == TvMediaPage.Root && target != null) anchors[destination] = target
+                restoreTarget = null
+            }
+        })
 
-        TvMediaTheme {
+        TvMediaTheme(LocalTvRibbonDark.current) {
             CompositionLocalProvider(LocalTvMediaFocusBinding provides focus) {
-                if (filtersOpen) TvMediaFilterDialog(route.facetFilter, { filtersOpen = false }) { value ->
-                    facetGenre = value.genre
-                    facetCountry = value.country
-                    facetYearFrom = value.yearFrom
-                    facetYearTo = value.yearTo
+                if (filtersOpen && interactive) TvMediaFilterDialog(route.facetFilter, { filtersOpen = false }) { value ->
                     route.selectFacetFilter(value)
                     filtersOpen = false
                 }
+                Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown) cancelRestore()
+                    false
+                }.pointerInput(navigation, entry.id) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            if (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed && !it.previousPressed }) {
+                                cancelRestore()
+                            }
+                        }
+                    }
+                }.padding(top = if (searching && page == TvMediaPage.Root) LocalTvLayout.current.contentTop - 28.dp else 0.dp)) {
+                detailHolder.SaveableStateProvider(entry.id) {
                 if (ugreenOpen) {
-                    TvMediaUGreenScreen(session, repository, imageLoader, art, { ugreenOpen = false }, onUGreenPlayback)
+                    TvMediaUGreenScreen(session, repository, imageLoader, art, ::back, onUGreenPlayback)
                 } else if (itemId == null || !route.supported) {
-                    if (searching && collectionPage != null && route.supported) {
+                    if (collectionPage != null && route.supported) {
                         TvMediaWorksPage(
-                            header = { TvMediaCollectionWorksHeader(route.collectionName, ::closeCollectionPage) },
+                            header = { TvMediaCollectionWorksHeader(route.collectionName, ::back) },
                             cards = route.collectionWorks.map { tvCard(it, art) },
                             imageLoader = imageLoader,
                             loading = route.collectionWorksLoading,
@@ -313,20 +327,20 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             hasMore = route.collectionWorksCursor != null,
                             onItem = { id ->
                                 route.collectionWorks.firstOrNull { tvMediaKey(it.ref) == id }?.let {
-                                    library = it.ref.libraryId; item = it.ref.itemId; season = null
+                                    push(TvMediaPage.Detail(it.ref))
                                 }
                             },
                             onRetry = { route.loadCollectionWorks(true) },
                             onMore = { route.loadCollectionWorks(false) },
                         )
-                    } else if (searching && personPage != null && route.supported) {
+                    } else if (personPage != null && route.supported) {
                         val selected = requireNotNull(personPage)
                         val person = route.people.firstOrNull { it.ref == selected }
                         val portraitEndpoint = person?.portraitEndpoint ?: (route.credits.firstOrNull { it.personId == selected.personId }
                             ?: route.detail?.detail?.credits?.items?.firstOrNull { it.personId == selected.personId })?.portraitEndpoint
                         TvMediaWorksPage(
                             header = { TvMediaPersonWorksHeader(route.personName.ifBlank { person?.name.orEmpty() }, person?.roles.orEmpty(),
-                                portraitEndpoint?.let(art::forEndpoint), imageLoader, ::closePersonPage) },
+                                portraitEndpoint?.let(art::forEndpoint), imageLoader, ::back) },
                             cards = route.personWorks.map { tvCard(it, art) },
                             imageLoader = imageLoader,
                             loading = route.personWorksLoading,
@@ -335,7 +349,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             hasMore = route.personWorksCursor != null,
                             onItem = { id ->
                                 route.personWorks.firstOrNull { tvMediaKey(it.ref) == id }?.let {
-                                    library = it.ref.libraryId; item = it.ref.itemId; season = null
+                                    push(TvMediaPage.Detail(it.ref))
                                 }
                             },
                             onRetry = { route.loadPersonWorks(true) },
@@ -354,17 +368,17 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             route.home?.capabilities?.get("collections") == true, imageLoader,
                             personPortrait = { person -> person.portraitEndpoint?.let(art::forEndpoint) },
                             onQuery = route::editSearch, onSubmit = { route.submitSearch(route.searchQuery) }, onMode = route::chooseSearchMode,
-                            onBack = ::closeSearch, onItem = { id ->
+                            onBack = ::back, onItem = { id ->
                                 (route.searchResults + route.files.map { it.card } + route.collectionWorks + route.personWorks + route.catalog + route.home?.hero?.items.orEmpty()).firstOrNull { tvMediaKey(it.ref) == id }?.let {
-                                    library = it.ref.libraryId; item = it.ref.itemId; season = null
+                                    push(TvMediaPage.Detail(it.ref))
                                 }
                             }, onPerson = { libraryId, personId ->
                                 route.people.firstOrNull { it.ref.libraryId == libraryId && it.ref.personId == personId }?.let {
-                                    personPage = it.ref; route.openPerson(it.ref, it.name); restore("person-back", "search-person")
+                                    push(TvMediaPage.Person(it.ref, it.name))
                                 }
                             }, onCollection = { libraryId, collectionId ->
                                 route.collections.firstOrNull { it.ref.libraryId == libraryId && it.ref.collectionId == collectionId }?.let {
-                                    collectionPage = it.ref; route.openCollection(it.ref, it.name); restore("collection-back", "search-collection")
+                                    push(TvMediaPage.Collection(it.ref, it.name))
                                 }
                             }, onRetry = route::retrySearch, onMore = {
                                 when (route.searchMode) {
@@ -386,7 +400,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                         MediaCatalogHomeState.SCANNING -> "正在扫描媒体库，已发现的内容会逐步显示。"
                         else -> null
                     }
-                    holder.SaveableStateProvider("tv-media-home") {
+                    holder.SaveableStateProvider(destination.name) {
                         TvMediaHome(TvMediaHomeState(session.owner,
                             featured = featured.map { tvCard(it, art) },
                             continuing = watching.items.map {
@@ -410,7 +424,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                                 else "请在手机端添加来源并完成扫描。"),
                             imageLoader, onItem = { id ->
                                 (rowCards + route.catalog + featured).firstOrNull { tvMediaKey(it.ref) == id }?.let {
-                                    library = it.ref.libraryId; item = it.ref.itemId; season = null
+                                    push(TvMediaPage.Detail(it.ref))
                                 }
                             }, onContinue = { id -> watching.items.firstOrNull { it.id == id }?.let { playContinue(it, false) } },
                             onContinueOptions = { id -> watchMenu = watching.items.firstOrNull { it.id == id } },
@@ -423,27 +437,26 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                                 val target = resolveTvCatalogCategoryFocusTarget(value,
                                     listOf("all", "movie", "series", "video"))
                                 restore(target.id, target.origin)
-                                filter = value; route.selectFilter(value)
+                                route.selectFilter(value)
                             },
-                            autoRotate = false, interactionPaused = !interactive, scrollState = homeScroll,
+                            autoRotate = false, interactionPaused = !interactive,
+                            scrollState = if (libraryOnly) libraryScroll else homeScroll,
+                            libraryOnly = libraryOnly,
                             navigation = {
-                                val navigation = listOf(TvMediaNavigationItem("media", "影视"), TvMediaNavigationItem("ugreen", "绿联"), TvMediaNavigationItem("files", "文件")) +
-                                    if (route.home?.capabilities?.get("collections") == true)
-                                        listOf(TvMediaNavigationItem("collections", "合集")) else emptyList()
-                                TvMediaTopBar(navigation, "media", { id ->
-                                    when (id) {
-                                        "ugreen" -> ugreenOpen = true
-                                        "files" -> onExit()
-                                        "collections" -> {
+                                Row(Modifier.padding(horizontal = LocalTvLayout.current.horizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    MediaAction("筛选", { filtersOpen = true },
+                                        Modifier.tvMediaReturnFocus("filters", "navigation").focusProperties { up = ribbon.up },
+                                        selected = route.facetFilter.active)
+                                    if (route.home?.capabilities?.get("collections") == true) {
+                                        MediaAction("合集", {
                                             route.editSearch(""); route.chooseSearchMode(TvMediaSearchMode.COLLECTIONS)
-                                            searching = true; homeAnchor = "search"; homeOrigin = "navigation"
-                                        }
+                                            push(TvMediaPage.Collections)
+                                        }, Modifier.tvMediaReturnFocus("collections", "navigation").focusProperties { up = ribbon.up })
                                     }
-                                }, onSearch = if (route.home?.capabilities?.get("search") == true) ({
-                                    route.chooseSearchMode(TvMediaSearchMode.WORKS)
-                                    searching = true; homeAnchor = "search"; homeOrigin = "navigation"
-                                }) else null, onSettings = onSettings,
-                                onFilters = { filtersOpen = true }, filterActive = route.facetFilter.active)
+                                    MediaAction("绿联影视", { push(TvMediaPage.UGreen) },
+                                        Modifier.tvMediaReturnFocus("ugreen", "navigation").focusProperties { up = ribbon.up })
+                                }
                             })
                     }
                     }
@@ -540,7 +553,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                                 val name = detail?.credits?.items?.firstOrNull { it.personId == personId }?.name.orEmpty()
                                 openDetailPerson(personId, name)
                             },
-                            onAllPeople = { creditsPage = true; route.openCredits() },
+                            onAllPeople = { entry.credits = true },
                             onSeason = { route.selectSeason(it) },
                             onMoreSeasons = if (route.seasonsCursor != null) ({ route.loadSeasons(false) }) else null,
                             onEpisode = { id -> route.episodes.firstOrNull { tvMediaKey(it.ref) == id }?.let { openSources(it.ref, TvMediaSourceIntent.PLAY) } },
@@ -548,15 +561,17 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                             onMoreEpisodes = if (route.episodesCursor != null) ({ route.loadEpisodes(false) }) else null,
                             onJumpEpisode = { route.jumpToEpisode(it) },
                             onRetry = route::loadDetail, onRetryUserState = route::retryUserState,
-                            onRetryEpisodes = { route.loadEpisodes(true) }, scrollState = detailScroll)
+                            onRetryEpisodes = { route.loadEpisodes(true) }, scrollState = rememberLazyListState())
                         }
                     }
+                }
+                }
                 }
                 watchMenu?.takeIf { entry -> interactive && watching.items.any { it === entry } }?.let { entry ->
                     fun dismiss() { watchMenu = null; restore(entry.id, "continue") }
                     TvContinueActions(entry, ::dismiss, onDetails = {
                         watchMenu = null
-                        library = entry.card.ref.libraryId; item = entry.card.ref.itemId; season = null
+                        push(TvMediaPage.Detail(entry.card.ref))
                     }, onStartOver = { playContinue(entry, true) }, onRemove = {
                         dismiss()
                         watch.remove(entry)
@@ -579,7 +594,7 @@ private val TvHomeFocusOrigins = setOf("poster", "hero", "hero-play", "continue"
                         route.variants.firstOrNull { it.editionId == editionId && tvVariantKey(it) == sourceId }
                             ?.takeIf { it.available }?.let {
                                 if (sourceJourney.confirm(sourceId)) {
-                                    route.closeSources(); awaitingPlayer = true; playerWasShown = false; onPlayback(it, startFromBeginning, null)
+                                    route.closeSources(); onPlayback(it, startFromBeginning, null)
                                 } else closeSources()
                             }
                     }
