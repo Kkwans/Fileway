@@ -33,10 +33,19 @@ import io.github.kkwans.nasfilebrowser.app.*
 @Composable
 internal fun Modifier.tvDirectoryPane(): Modifier {
     val dark = LocalTvRibbonDark.current
-    val shape = RoundedCornerShape(18.dp)
-    val shades = if (dark) listOf(Color(0xD9233437), Color(0xC2121F23))
-        else listOf(Color.White.copy(.75f), Color.White.copy(.4f))
-    return clip(shape).background(Brush.linearGradient(shades)).border(.75.dp, LocalTvSurfaces.current.outline, shape)
+    val translucent = LocalTvDisplay.current.transparency
+    val outline = LocalTvSurfaces.current.outline
+    val panel = remember(dark, translucent, outline) {
+        val shape = RoundedCornerShape(18.dp)
+        val shades = when {
+            !translucent && dark -> listOf(Color(0xFF213235), Color(0xFF101B1E))
+            !translucent -> listOf(Color.White, Color(0xFFF5F9F9))
+            dark -> listOf(Color(0xD9233437), Color(0xC2121F23))
+            else -> listOf(Color.White.copy(.75f), Color.White.copy(.4f))
+        }
+        Modifier.clip(shape).background(Brush.linearGradient(shades)).border(.75.dp, outline, shape)
+    }
+    return then(panel)
 }
 
 @Composable
@@ -147,7 +156,7 @@ internal fun TvDirectoryRow(
                     color = secondary, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             }
             if (size) DirectoryValue(if (file.directory) "—" else tvSize(file.size), false, secondary)
-            if (date) DirectoryValue(tvDate(file.modified).take(10).ifBlank { "—" }, true, secondary)
+            if (date) DirectoryValue(remember(file.modified) { tvDate(file.modified).take(10).ifBlank { "—" } }, true, secondary)
         }
     }
 }
@@ -174,16 +183,16 @@ internal fun TvDirectoryPreview(
         Column(Modifier.fillMaxWidth().tvDirectoryPane()) {
             Box(Modifier.fillMaxWidth().height(artHeight)) {
                 if (file.directory) {
-                    Box(Modifier.matchParentSize().background(Brush.linearGradient(
-                        listOf(Color(0xFF524E40), Color(0xFF29393A), Color(0xFF142729)))))
+                    Box(Modifier.matchParentSize().background(remember { Brush.linearGradient(
+                        listOf(Color(0xFF524E40), Color(0xFF29393A), Color(0xFF142729))) }))
                     Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null,
                         Modifier.align(Alignment.Center).padding(bottom = 22.dp).size(minOf(60.dp, artHeight * .42f)),
                         tint = Color(0xFFE9CA90))
                 } else {
                     TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), large = true)
                 }
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    .44f to Color.Transparent, 1f to Color(0xBD060D10))))
+                Box(Modifier.matchParentSize().background(remember { Brush.verticalGradient(
+                    .44f to Color.Transparent, 1f to Color(0xBD060D10)) }))
                 Text(if (file.directory) file.name else file.name.substringBeforeLast('.').ifBlank { file.name },
                     Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 11.dp),
                     color = Color.White, fontSize = 21.sp, lineHeight = 26.5.sp, fontWeight = FontWeight.Medium,

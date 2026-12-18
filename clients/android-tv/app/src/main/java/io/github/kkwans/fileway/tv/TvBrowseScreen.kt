@@ -969,6 +969,7 @@ internal fun TvBrowseAction(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val focusBorder = if (showFocusFill) Border(BorderStroke(2.dp, colors.primary), shape = TvShape) else Border.None
+    val motion = LocalTvMotion.current
     val scope = rememberCoroutineScope()
     val confirmGuard = LocalTvConfirmKeyGuard.current
     val view = LocalView.current
@@ -1054,7 +1055,8 @@ internal fun TvBrowseAction(
                 if (!interactive) false else { hold?.invoke(); true }
             } } else Modifier),
         shape = ClickableSurfaceDefaults.shape(TvShape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = focusedScale),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = minOf(focusedScale, motion.focusScale),
+            pressedScale = if (motion.reduced) 1f else .98f),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusBorder),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (hovered) surfaces.raised else containerColor, contentColor = contentColor,

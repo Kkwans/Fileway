@@ -73,7 +73,8 @@ internal fun TvRibbon(
         val tint = if (dark) Color.White else TvRibbonColors.lightText
         val pill = if (dark) Brush.linearGradient(listOf(Color(0x871C2A2D), Color(0x6B0B161C)))
             else Brush.linearGradient(listOf(Color(0xDDFFFFFF), Color(0xBBDCEBE8)))
-        if (maxWidth >= tabWidth * 5 + 222.dp) {
+        val narrow = maxWidth < tabWidth * 5 + 265.dp
+        if (!narrow) {
             Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(25.5.dp), contentAlignment = Alignment.Center) {
@@ -83,7 +84,6 @@ internal fun TvRibbon(
                 Text("栖卷", color = palette.text, style = tvTextStyle(21.5f, 29f, FontWeight.Medium), maxLines = 1)
             }
         }
-        val narrow = maxWidth < tabWidth * 5 + 265.dp
         Box(Modifier.align(if (narrow) Alignment.CenterStart else Alignment.Center)
             .requiredHeight(44.5.dp).background(pill, CircleShape)
             .border(.75.dp, tint.copy(alpha = .18f), CircleShape).padding(horizontal = 3.dp),
@@ -192,10 +192,12 @@ private fun RibbonItem(
                 if (show) { delay(280); hint = true }
             }
             if (hint && show) {
-                Text(destination.title, style = tvTextStyle(13f, 19f, FontWeight.Medium), maxLines = 1,
-                    color = palette.text, modifier = Modifier.offset(y = 38.dp)
-                        .wrapContentWidth(unbounded = true).background(palette.surface, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 4.dp))
+                // Fit the label inside the 24 dp gutter above the page's first row.
+                Text(destination.title, style = tvTextStyle(13f, 17f, FontWeight.Medium), maxLines = 1,
+                    color = palette.text, modifier = Modifier.offset(y = 33.5.dp)
+                        .wrapContentWidth(if (destination == TvDestination.SETTINGS) Alignment.End
+                            else Alignment.CenterHorizontally, unbounded = true)
+                        .background(palette.surface, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp))
             }
         }
     }
