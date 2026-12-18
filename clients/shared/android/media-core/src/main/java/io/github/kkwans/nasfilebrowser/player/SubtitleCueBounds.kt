@@ -24,7 +24,10 @@ internal fun subtitleBitmapVisibleRect(bitmap: android.graphics.Bitmap): Rect = 
 
 /** Same fractional anchors and text size as our SubtitleView; no video capture. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun subtitleCueBounds(cues: List<Cue>, view: SubtitleView, textSize: Float, fontKey: String): Rect? {
+internal fun subtitleCueBounds(
+    cues: List<Cue>, view: SubtitleView, textSize: Float, fontKey: String,
+    measureCenteredText: Boolean = false,
+): Rect? {
     if (view.width <= 0 || view.height <= 0 || textSize <= 0) return null
     val width = view.width - view.paddingLeft - view.paddingRight
     val height = view.height - view.paddingTop - view.paddingBottom
@@ -52,12 +55,18 @@ internal fun subtitleCueBounds(cues: List<Cue>, view: SubtitleView, textSize: Fl
                 .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(true).build()
             val top = ((height * cue.line).roundToInt() + view.paddingTop - layout.height)
                 .coerceIn(view.paddingTop, (view.paddingTop + height - layout.height).coerceAtLeast(view.paddingTop))
+            val plain = text.toString()
+            val glyph = Rect()
             for (line in 0 until layout.lineCount) {
                 val start = layout.getLineStart(line); val end = layout.getLineEnd(line)
-                val glyph = Rect()
-                paint.getTextBounds(text.toString(), start, end, glyph)
+                paint.getTextBounds(plain, start, end, glyph)
                 val baseline = top + layout.getLineBaseline(line)
-                add(Rect(0, baseline + glyph.top - 1, width, baseline + glyph.bottom + 1))
+                // Only narrow a default centered text line. Keep authored layout,
+                // outline padding and multi-line spans clear of the popup.
+                val inset = if (measureCenteredText) ((width - maxOf(layout.getLineWidth(line),
+                    glyph.width().toFloat())) * .5f - padding * 2).toInt().coerceAtLeast(0) else 0
+                add(Rect(view.paddingLeft + inset, baseline + glyph.top - 1,
+                    view.paddingLeft + width - inset, baseline + glyph.bottom + 1))
             }
         }
     }

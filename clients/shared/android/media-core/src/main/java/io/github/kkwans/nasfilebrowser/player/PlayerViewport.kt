@@ -44,6 +44,20 @@ internal fun subtitleHudTranslation(manual: Float, minimum: Float, maximum: Floa
 
 /** Coordinates in viewport pixels for a transient panel that covers only part of a line. */
 data class SubtitleObstruction(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    /** Use the wider free lane only for ordinary dialogue that actually overlaps a menu. */
+    internal fun textShift(
+        start: Int, end: Int, upper: Int, lower: Int, base: Float, viewport: Int,
+    ): Int {
+        if (viewport <= 0 || end <= start || start >= right || end <= left ||
+            upper + base >= bottom || lower + base <= top) return 0
+        val margin = viewport / 20
+        val useLeft = left >= viewport - right
+        val laneStart = if (useLeft) margin else right
+        val laneEnd = if (useLeft) left else viewport - margin
+        if (end - start > laneEnd - laneStart) return 0
+        return laneStart + (laneEnd - laneStart - (end - start)) / 2 - start
+    }
+
     internal fun avoid(
         start: Int, end: Int, upper: Int, lower: Int, base: Float, minimum: Float,
     ): Float {
@@ -154,21 +168,37 @@ class PlayerViewport(context: Context, synchronizeComposeSurface: Boolean = fals
     private fun updateSubtitleOffset() {
         clipBounds = Rect(0, 0, width, height)
         val pixels = content.height * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.scale
-        val pictureBounds = subtitleCueBounds(pictureCues, text, pixels, appearance.fontKey)
+        val panel = floatingPanel
+        fun centeredText(cues: List<Cue>) = panel != null && cues.isNotEmpty() && cues.all { cue ->
+            cue.bitmap == null && cue.position == Cue.DIMEN_UNSET && cue.verticalType == Cue.TYPE_UNSET &&
+                cue.shearDegrees == 0f && cue.multiRowAlignment == null &&
+                (cue.textAlignment == null || cue.textAlignment == android.text.Layout.Alignment.ALIGN_CENTER)
+        }
+        val canShiftText = authoredBounds == null && centeredText(pictureCues)
+        val canShiftStage = centeredText(stageCues)
+        val pictureBounds = subtitleCueBounds(pictureCues, text, pixels, appearance.fontKey, canShiftText)
         authoredBounds?.let { if (pictureBounds == null) Unit else pictureBounds.union(it) }
         val combined = pictureBounds ?: authoredBounds
-        fun offset(bounds: Rect?, origin: Int, originX: Int = 0): Float {
-            if (bounds == null || height <= 0) return 0f
+        fun place(layer: View, bounds: Rect?, origin: Int, originX: Int, shiftText: Boolean) {
+            if (bounds == null || height <= 0) {
+                layer.translationX = 0f
+                layer.translationY = 0f
+                return
+            }
             val minimum = -(bounds.top + origin).toFloat()
             val maximum = (height - bounds.bottom - origin).toFloat()
             val manual = if (appearance.verticalOffset < 0f) -appearance.verticalOffset * minimum
                 else appearance.verticalOffset * maximum
             val base = subtitleHudTranslation(manual, minimum, maximum, bottomInset)
-            return floatingPanel?.avoid(bounds.left + originX, bounds.right + originX,
+            val shift = if (shiftText && panel != null) panel.textShift(bounds.left + originX, bounds.right + originX,
+                bounds.top + origin, bounds.bottom + origin, base, width) else 0
+            layer.translationX = shift.toFloat()
+            layer.translationY = panel?.avoid(bounds.left + originX + shift, bounds.right + originX + shift,
                 bounds.top + origin, bounds.bottom + origin, base, minimum) ?: base
         }
-        pictureSubtitles.translationY = offset(combined, content.top, content.left)
-        stageText.translationY = offset(subtitleCueBounds(stageCues, stageText, pixels, appearance.fontKey), 0)
+        place(pictureSubtitles, combined, content.top, content.left, canShiftText)
+        place(stageText, subtitleCueBounds(stageCues, stageText, pixels, appearance.fontKey, canShiftStage),
+            0, 0, canShiftStage)
     }
     private fun updateStageSafeArea(insets: WindowInsets?) {
         val cutout = insets?.displayCutout

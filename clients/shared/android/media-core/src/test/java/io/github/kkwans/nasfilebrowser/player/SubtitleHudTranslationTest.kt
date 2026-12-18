@@ -4,6 +4,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SubtitleHudTranslationTest {
+    @Test fun onlyOverlappingShortDialogueMovesBesideThePopup() {
+        val small = SubtitleObstruction(670, 80, 910, 410)
+        assertEquals(0, small.textShift(380, 580, 420, 480, -90f, 960))
+        val large = SubtitleObstruction(420, 80, 910, 410)
+        val shift = large.textShift(380, 580, 420, 480, -90f, 960)
+        assertEquals(-246, shift)
+        assertEquals(-90f, large.avoid(380 + shift, 580 + shift, 420, 480, -90f, -420f), 0f)
+        assertEquals(0, large.textShift(380, 580, 420, 480, 0f, 960))
+        assertEquals(0, large.textShift(0, 960, 420, 480, -90f, 960))
+        assertEquals(246, SubtitleObstruction(50, 80, 540, 410).textShift(380, 580, 420, 480, -90f, 960))
+    }
+
     @Test fun popupAffectsOnlyClippedInkAndPreservesTheTopEdge() {
         val popup = SubtitleObstruction(550, 160, 800, 450)
         assertEquals(-40f, popup.avoid(20, 540, 380, 430, -40f, -380f), 0f)
