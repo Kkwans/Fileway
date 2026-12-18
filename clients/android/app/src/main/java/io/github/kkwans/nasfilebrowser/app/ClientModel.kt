@@ -389,6 +389,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private val returnNavigation = ClientNavigationHistory()
     private var compactSizeRequest = 0L
     private var pendingDirectory: Pair<String, String>? = null
+    private var directoryRead = 0L
     private var playback: PlaybackBinding? = null
     private var localPlayback: DownloadRecord? = null
     private var localPlaybackFactory: androidx.media3.datasource.DataSource.Factory? = null
@@ -568,7 +569,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         targetNetwork: ConnectionMode,
         owner: AccountRecord,
     ): Pair<ServerProfile, AccountRecord>? {
-        val instance = verifiedInstances.getString(owner.key, null)?.takeIf { it.isNotBlank() } ?: return null
+        val instance = verifiedInstanceId(verifiedInstances.getString(owner.key, null)) ?: return null
         val candidates = store.profiles.first().filter {
             it.id != current.id && it.network == targetNetwork && it.backend == current.backend
         }
@@ -627,7 +628,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         operation?.cancel(); generation++
         closeSession(); navigation.clear()
         val expected = generation
-        mutable.value = mutable.value.copy(startupPending = automatic, busy = true, stage = if (restored == null) "正在登录服务器" else "正在准备连接", error = null, selected = null, image = null, mediaQueue = null, previewScope = "", fileLayout = FileLayout.COVER, searchDisplayed = false)
+        mutable.value = mutable.value.copy(startupPending = automatic, connected = false, busy = true,
+            stage = if (restored == null) "正在登录服务器" else "正在准备连接", error = null, notice = null,
+            selected = null, image = null, mediaQueue = null, previewScope = "", serverLabel = "",
+            path = "/", wirePath = "/", files = emptyList(), permissions = ServerPermissions(),
+            fileLayout = FileLayout.COVER, searchDisplayed = false)
         operation = viewModelScope.launch {
             var opened: NasSession? = null
             var phase = LoginPhase.LOCAL_RECORDS
@@ -676,7 +681,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     val candidate = NasSession.restore(profile, token, restored.userId)
                     opened = candidate
                     val instance = withTimeoutOrNull(5000) {
-                        candidate.request("GET", "/api/instance").optString("id")
+                        verifiedInstanceId(candidate.request("GET", "/api/instance").opt("id"))
                     }
                     check(sameVerifiedPrincipal(expectedInstance, original.second.userId, instance, candidate.identity.id)) {
                         "登录来源已变化"
@@ -776,12 +781,13 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     previewScope = opened.id, accountName = account.username, fileLayout = directory?.fileLayout ?: FileLayout.COVER, permissions = opened.identity.permissions)
                 if (foreground) startSessionSync(bound)
                 if (original == null) viewModelScope.launch {
-                    try {
-                        val id = bound.api.request("GET", "/api/instance").optString("id")
-                        if (sessionCurrent(bound) && id.isNotBlank())
-                            verifiedInstances.edit().putString(account.key, id).apply()
+                    // Prove this binding again. A legacy or malformed response must
+                    // not silently reuse a previous server's identity at this URL.
+                    val id = try {
+                        verifiedInstanceId(bound.api.request("GET", "/api/instance").opt("id"))
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { /* Legacy servers still support manual login. */ }
+                    catch (_: Exception) { null }
+                    if (sessionCurrent(bound)) verifiedInstances.edit().putString(account.key, id).apply()
                 }
                 // Background token renewal so cold-start stays fast without blocking UI
                 if (restored != null) {
@@ -831,10 +837,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (profile != null) operation = viewModelScope.launch {
             try {
                 val accounts = store.accounts(profile)
-                val recent = accounts.firstOrNull { store.token(profile, it) != null }
+                // Choosing a server does not select one of several identities.
+                val onlyAccount = accounts.singleOrNull()?.takeIf { store.token(profile, it) != null }
                 if (generation == expected) {
                     mutable.value = mutable.value.copy(accounts = accounts, busy = false, stage = "")
-                    if (recent != null) restore(recent)
+                    if (onlyAccount != null) restore(onlyAccount)
                 }
             }
             catch (error: Exception) { if (error !is CancellationException && generation == expected) mutable.value = mutable.value.copy(busy = false, error = "无法读取档案账号，请重试") }
@@ -862,19 +869,22 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         "${bound.owner}\u0000${wire.ifEmpty { path }}"
     private suspend fun applyDirectory(data: JSONObject, path: String, wire: String, bound: SessionContext) {
         val files = directoryFiles(data)
-        if (generation == bound.generation && context == bound) {
+        currentCoroutineContext().ensureActive()
+        if (sessionCurrent(bound)) {
             directoryCache.put(directoryCacheKey(bound, path, wire), files)
             store.saveDirectory(bound.account, path, wire)
-            if (generation == bound.generation && context == bound) {
+            currentCoroutineContext().ensureActive()
+            if (sessionCurrent(bound)) {
                 if (pendingDirectory == (path to wire)) pendingDirectory = null
                 mutable.value = mutable.value.copy(busy = false, stage = "", path = path, wirePath = wire, files = files, error = null)
                 recentAccess.record(ResourceRef(path, wire, data.optString("name").ifEmpty { path.substringAfterLast('/').ifEmpty { "/" } }, true, "", 0))
             }
         }
     }
-    private fun directoryFiles(data: JSONObject): List<ResourceRef> {
+    private suspend fun directoryFiles(data: JSONObject): List<ResourceRef> = withContext(Dispatchers.Default) {
         val items = data.optJSONArray("items") ?: error("服务器返回了不支持的目录格式")
-        return (0 until items.length()).map { index ->
+        (0 until items.length()).map { index ->
+            if (index % 128 == 0) ensureActive()
             val item = items.getJSONObject(index)
             ResourceRef(item.optString("path"), item.optString("wirePath"), item.optString("name"), item.optBoolean("isDir"), item.optString("type"), item.optLong("size"), item.optString("modified"), previewWidth = item.optJSONObject("resolution")?.optInt("width") ?: 0, previewHeight = item.optJSONObject("resolution")?.optInt("height") ?: 0, riskLevel = item.optString("riskLevel"))
         }.sortedWith(compareByDescending<ResourceRef> { it.directory }.thenBy { it.name.lowercase() })
@@ -1895,12 +1905,13 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     private fun browse(path: String, wire: String, preserveSearch: Boolean = returnNavigation.keepsSearch(navigationScope())) {
         val bound = context ?: return
+        val read = ++directoryRead
         pendingDirectory = path to wire
         if (preserveSearch) search.cancel() else {
             search.close()
             mutable.value = mutable.value.copy(searchDisplayed = false)
         }
-        operation?.cancel(); val expected = generation
+        operation?.cancel()
         val cachedFiles = directoryCache.get(directoryCacheKey(bound, path, wire))
         if (cachedFiles != null) {
             mutable.value = mutable.value.copy(busy = false, stage = "", path = path, wirePath = wire, files = cachedFiles, error = null)
@@ -1908,13 +1919,37 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             mutable.value = mutable.value.copy(busy = true, stage = "正在读取目录", error = null)
         }
         operation = viewModelScope.launch {
-            try { loadDirectory(path, wire, bound) } catch (error: Exception) {
-                if (error !is CancellationException && generation == expected && cachedFiles == null) {
-                    mutable.value = mutable.value.copy(busy = false, error = error.message ?: "目录读取失败")
-                }
+            try {
+                loadDirectory(path, wire, bound)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (sessionCurrent(bound) && directoryRead == read) directoryFailure(path, wire, failure)
             }
         }
     }
+
+    private fun directoryFailure(path: String, wire: String, failure: Exception) {
+        val status = (failure as? ServiceException)?.status
+        val denied = status == 401 || status == 403 || status == 404
+        val current = mutable.value
+        val sameDirectory = current.path == path && current.wirePath == wire
+        // A rejected parent can invalidate cached children and other spellings
+        // of an opaque path. Never serve them from this session's LRU again.
+        if (denied) directoryCache.evictAll()
+        val hide = denied && (sameDirectory || status == 401)
+        val message = when (status) {
+            403 -> "当前账号无权访问此目录，请检查共享权限"
+            404 -> "目录已移动或删除，请返回上级目录"
+            else -> operationFeedback(failure, "无法读取目录，请重试")
+        }
+        mutable.value = current.copy(busy = false, stage = "",
+            files = if (hide) emptyList() else current.files,
+            error = if (!denied && sameDirectory && current.files.isNotEmpty())
+                "$message。当前显示上次读取的内容。" else message)
+    }
+
     fun retry() {
         if (mutable.value.busy) return
         val target = pendingDirectory ?: (mutable.value.path to mutable.value.wirePath)
@@ -2553,17 +2588,25 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             current.selected != null || current.image != null || current.tab != "files" || current.searchDisplayed ||
             documents.state.value.file != null || documentEdits.state.value.file != null || archives.state.value.file != null || shell.state.value.open) return
         transferRefreshPending = false
+        val read = directoryRead
         transferRefresh = viewModelScope.launch {
             try {
                 val files = directoryFiles(bound.api.request("GET", "/api/resources${current.wirePath.ifEmpty { SearchResult.encodePath(current.path) }}"))
-                directoryCache.put(directoryCacheKey(bound, current.path, current.wirePath), files)
+                currentCoroutineContext().ensureActive()
+                if (!sessionCurrent(bound) || read != directoryRead) return@launch
                 val after = mutable.value
-                if (context === bound && generation == bound.generation && after.path == current.path && after.wirePath == current.wirePath &&
-                    !after.busy && after.selected == null && after.image == null) mutable.value = after.copy(files = files)
-                else if (context === bound) transferRefreshPending = true
+                if (after.path == current.path && after.wirePath == current.wirePath &&
+                    !after.busy && after.selected == null && after.image == null) {
+                    directoryCache.put(directoryCacheKey(bound, current.path, current.wirePath), files)
+                    mutable.value = after.copy(files = files)
+                } else transferRefreshPending = true
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (context === bound) mutable.value = mutable.value.copy(notice = "文件任务状态已更新，目录刷新失败，请刷新查看实际结果")
+                if (sessionCurrent(bound) && read == directoryRead) {
+                    if (error is ServiceException && error.status in setOf(401, 403, 404)) {
+                        directoryFailure(current.path, current.wirePath, error)
+                    } else mutable.value = mutable.value.copy(notice = "文件任务状态已更新，目录刷新失败，请刷新查看实际结果")
+                }
             } finally {
                 if (context === bound) { transferRefresh = null; if (transferRefreshPending) refreshTransferDirectoryIfVisible() }
             }

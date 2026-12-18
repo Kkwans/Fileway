@@ -59,7 +59,17 @@ class ClientSessionTest {
             waitReady(profileA)
             assertEquals(2, storage.accounts(profileA).size)
             assertEquals("/a", storage.directory(accountOne)?.path)
-            withContext(Dispatchers.Main) { model.selectProfile(profileA); model.restore(accountOne) }
+            withContext(Dispatchers.Main) { model.selectProfile(profileA) }
+            withTimeout(15_000) {
+                model.state.first { it.profile?.id == profileA.id && !it.busy && it.accounts.size == 2 }
+            }
+            withContext(Dispatchers.Main) {
+                val chooser = model.state.value
+                assertFalse(chooser.connected)
+                assertFalse(chooser.busy)
+                assertEquals(setOf("one", "two"), chooser.accounts.map { it.username }.toSet())
+                model.restore(chooser.accounts.single { it.key == accountOne.key })
+            }
             waitReady(profileA, "/a")
             assertTrue(model.state.value.serverLabel.endsWith("one"))
         } finally {
@@ -70,9 +80,54 @@ class ClientSessionTest {
         }
     }
 
+    @Test fun directoryRetryDropsDeniedFilesAndKeepsFilesOnTemporaryFailure() = runBlocking {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val storage = ProfileStore(ClientDatabase.get(application), CredentialVault(application))
+        val fixture = Fixture("directory")
+        val profile = storage.save(ServerProfile(name = "Directory retry", address = fixture.url))
+        val holder = ViewModelStore()
+        val model = withContext(Dispatchers.Main) {
+            ViewModelProvider(holder, ViewModelProvider.AndroidViewModelFactory(application))["retry", ClientModel::class.java]
+        }
+        suspend fun awaitFolder(name: String) = withTimeout(15_000) {
+            model.state.first {
+                it.connected && !it.busy && it.path == "/folder" && it.error == null && it.files.singleOrNull()?.name == name
+            }
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                model.selectProfile(profile)
+                model.connectDraft(profile.name, fixture.url, BackendKind.NAS, "one", "test-fixture", "direct")
+            }
+            val root = withTimeout(15_000) {
+                model.state.first { it.connected && !it.busy && it.profile?.id == profile.id && it.files.size == 1 }
+            }
+            withContext(Dispatchers.Main) { model.open(root.files.single()) }
+            var listed = awaitFolder(fixture.folderName).files
+            for (status in listOf(403, 404, 503)) {
+                fixture.folderStatus = status
+                withContext(Dispatchers.Main) { model.retry() }
+                val failed = withTimeout(15_000) {
+                    model.state.first { it.connected && !it.busy && it.path == "/folder" && !it.error.isNullOrBlank() }
+                }
+                if (status == 503) assertEquals(listed, failed.files) else assertTrue(failed.files.isEmpty())
+                fixture.folderName = "after-$status"
+                fixture.folderStatus = 200
+                withContext(Dispatchers.Main) { model.retry() }
+                listed = awaitFolder(fixture.folderName).files
+            }
+        } finally {
+            withContext(Dispatchers.Main) { holder.clear() }
+            storage.remove(profile)
+            fixture.close()
+        }
+    }
+
     internal class Fixture(private val label: String) : Closeable {
         val logins = AtomicInteger()
         @Volatile var rejectRequests = false
+        @Volatile var folderStatus = 200
+        @Volatile var folderName = label
         private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         private val sockets = ConcurrentHashMap.newKeySet<Socket>()
         private val acceptor = Thread({
@@ -89,7 +144,7 @@ class ClientSessionTest {
             socket.soTimeout = 10_000
             val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
             val line = reader.readLine() ?: return
-            val endpoint = line.split(' ')[1]
+            val endpoint = line.split(' ')[1].substringBefore('?')
             val headers = mutableMapOf<String, String>()
             while (true) {
                 val header = reader.readLine() ?: return
@@ -116,7 +171,18 @@ class ClientSessionTest {
                 endpoint.startsWith("/api/resources/") -> {
                     check(headers["x-auth"].orEmpty().count { it == '.' } == 2)
                     if (endpoint == "/api/resources/late") { lateStarted.countDown(); releaseLate.await(10, TimeUnit.SECONDS) }
-                    response = JSONObject().put("items", JSONArray().put(JSONObject().put("path", "/folder").put("wirePath", "/folder").put("name", label).put("isDir", true))).toString()
+                    val folder = endpoint == "/api/resources/folder"
+                    val status = if (folder) folderStatus else 200
+                    if (status != 200) {
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 $status Fixture Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            flush()
+                        }
+                        return
+                    }
+                    val path = if (folder) "/folder/child" else "/folder"
+                    response = JSONObject().put("items", JSONArray().put(JSONObject().put("path", path).put("wirePath", path)
+                        .put("name", if (folder) folderName else label).put("isDir", !folder))).toString()
                     type = "application/json"
                 }
                 else -> error("unexpected fixture endpoint")

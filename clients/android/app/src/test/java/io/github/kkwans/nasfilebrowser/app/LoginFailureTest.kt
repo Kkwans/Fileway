@@ -16,6 +16,14 @@ class LoginFailureTest {
         assertFalse(sameVerifiedPrincipal("server-a", 7L, "server-a", 8L))
         assertFalse(sameVerifiedPrincipal(null, 7L, null, 7L))
         assertFalse(sameVerifiedPrincipal(" ", 7L, " ", 7L))
+        assertFalse(sameVerifiedPrincipal("null", 7L, "null", 7L))
+        assertFalse(sameVerifiedPrincipal("server-a", -1, "server-a", -1))
+    }
+
+    @Test fun instanceIdsAreNeverCoercedFromMissingOrMalformedResponses() {
+        listOf(null, "null", "NULL", " ", " id", "bad\nvalue", 123L, false, listOf("server"))
+            .forEach { assertNull(verifiedInstanceId(it)) }
+        assertEquals("server-a", verifiedInstanceId("server-a"))
     }
 
     @Test fun definitiveAuthenticationFailureUsesTheActualLoginContext() {

@@ -123,6 +123,16 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
     val tabletConfig = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current
     val splitController = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalSplitWorkspaceController.current
 
+    LaunchedEffect(state.files.isEmpty(), state.error, workspaceHost) {
+        if (state.files.isEmpty() && state.error != null) {
+            details = null
+            pendingTrash = null
+            selected = emptySet()
+            selecting = false
+            workspaceHost?.clearInspection()
+        }
+    }
+
     fun handleWorkspaceTap(file: ResourceRef) {
         val host = workspaceHost ?: return
         when (tabletConfig.resolveClickAction(TabletWorkspacePolicy.actionFor(file))) {

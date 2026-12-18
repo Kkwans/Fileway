@@ -12,8 +12,14 @@ import java.security.UnrecoverableKeyException
 import javax.crypto.BadPaddingException
 import javax.net.ssl.SSLException
 
+// JSONObject.optString coerces JSON null and non-string values to text. Those
+// values cannot establish a server identity, even if both routes return them.
+internal fun verifiedInstanceId(raw: Any?): String? = (raw as? String)?.takeIf { id ->
+    id.isNotBlank() && !id.equals("null", ignoreCase = true) && id.none { it.isWhitespace() || it.isISOControl() }
+}
+
 internal fun sameVerifiedPrincipal(expectedInstance: String?, expectedUser: Long, actualInstance: String?, actualUser: Long): Boolean =
-    !expectedInstance.isNullOrBlank() && expectedInstance == actualInstance && expectedUser == actualUser
+    verifiedInstanceId(expectedInstance) != null && expectedInstance == actualInstance && expectedUser >= 0 && expectedUser == actualUser
 
 internal enum class LoginPhase { LOCAL_RECORDS, EMBEDDED_NETWORK, RESTORE, SIGN_IN, VERIFY, SAVE_LOGIN, ACTIVATE, DIRECTORY }
 internal data class LoginFailureFeedback(val message: String, val reason: String, val diagnostic: String)
