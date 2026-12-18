@@ -579,6 +579,12 @@ public sealed partial class CinemaWindow
 
     private static string EpisodeResumeText => Localization.IsEnglish ? "Last watched" : "上次观看";
 
+    private static string PartialEpisodeProgress(double progress, bool english)
+    {
+        // A fraction below 1 may round to 100% with P0. Only a completed episode may show completion.
+        return english ? $"Progress {Math.Min(progress, .99):P0}" : $"进度 {Math.Min(progress, .99):P0}";
+    }
+
     private static string EpisodeMetadata(CinemaCard card, bool resume)
     {
         bool english = Localization.IsEnglish;
@@ -588,7 +594,7 @@ public sealed partial class CinemaWindow
             !resume && card.Progress is 1 ? english ? "Watched" : "已看完" :
             card.Position is { TotalSeconds: > 0 } watched && card.Duration is { } length && watched < length
                 ? english ? $"Watched {(int)watched.TotalMinutes}:{watched.Seconds:00}" : $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}" :
-            card.Progress is > 0 and < 1 ? english ? $"Progress {card.Progress:P0}" : $"进度 {card.Progress:P0}" : "";
+            card.Progress is > 0 and < 1 and double partial ? PartialEpisodeProgress(partial, english) : "";
         return string.Join("  ·  ", new[] { duration, progress }.Where(value => value.Length > 0));
     }
 
