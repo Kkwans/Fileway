@@ -751,7 +751,7 @@ public sealed partial class CinemaWindow
         var header = BuildCatalogHeader(route, token);
         if (route.Kind != SearchKind.Works)
         {
-            await AppendSubjectsAsync(route, null, token);
+            await AppendSubjectsAsync(route, token);
             return;
         }
 
