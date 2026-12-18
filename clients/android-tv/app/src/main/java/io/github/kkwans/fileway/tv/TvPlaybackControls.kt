@@ -259,7 +259,7 @@ internal fun TvPlaybackControls(
         }, transport = {
             val unit = if (series) "集" else "项"
             TvHudAction(if (sequence) "上一$unit" else "后退 $seekStepSeconds 秒",
-                if (sequence) Art.drawable.fileway_ic_skip_previous else Art.drawable.fileway_ic_skip_back,
+                if (sequence) Art.drawable.fileway_ic_skip_previous else Art.drawable.fileway_ic_fast_rewind,
                 onPrevious, action(focus.previous, TvPlayerPage.QUEUE).width(48.dp),
                 previous && interactive, circle = true, size = 27.dp)
             TvHudAction(if (ended) "重播" else if (playing) "暂停播放" else "继续播放",
@@ -268,7 +268,7 @@ internal fun TvPlaybackControls(
                 onToggle, action(focus.play, TvPlayerPage.QUEUE).width(48.dp),
                 enabled && interactive, primary = true, circle = true, size = 27.dp)
             TvHudAction(if (sequence) "下一$unit" else "快进 $seekStepSeconds 秒",
-                if (sequence) Art.drawable.fileway_ic_skip_next else Art.drawable.fileway_ic_skip_forward,
+                if (sequence) Art.drawable.fileway_ic_skip_next else Art.drawable.fileway_ic_fast_forward,
                 onNext, action(focus.next, TvPlayerPage.QUEUE).width(48.dp),
                 next && interactive, circle = true, size = 27.dp)
         }, rightActions = {

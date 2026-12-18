@@ -26,6 +26,29 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
+/** Describe only codecs we can identify. The information panel retains the raw track format. */
+internal fun tvCodecLabel(raw: String?): String? {
+    val codec = raw?.trim()?.takeIf { it.isNotBlank() && it != "未知" } ?: return null
+    return when (codec.lowercase(java.util.Locale.ROOT).substringAfter('/').substringBefore('.')) {
+        "avc", "avc1", "avc3", "h264" -> "H.264"
+        "hevc", "hvc1", "hev1", "h265" -> "HEVC"
+        "av1", "av01", "av01-main" -> "AV1"
+        "vp09", "vp9" -> "VP9"
+        "aac", "mp4a-latm" -> "AAC"
+        "ac3", "ac-3" -> "Dolby Digital"
+        "eac3", "ec-3" -> "Dolby Digital Plus"
+        "true-hd", "truehd" -> "TrueHD"
+        "flac" -> "FLAC"
+        "opus" -> "Opus"
+        "dts" -> "DTS"
+        else -> when (codec.lowercase(java.util.Locale.ROOT)) {
+            "video/x-vnd.on2.vp9" -> "VP9"
+            "audio/vnd.dts" -> "DTS"
+            else -> codec
+        }
+    }
+}
+
 internal fun TvLayout.storyWidth() = minOf(371.dp, (width - playerHorizontal * 2) * .42f)
 internal fun TvLayout.stageWidth() = (width - playerHorizontal * 2 - storyWidth() - 12.dp).coerceAtLeast(1.dp)
 internal fun TvLayout.stageHeight() = minOf(stageWidth() * (9f / 16f), height - playerVertical * 2 - 132.dp).coerceAtLeast(1.dp)
@@ -164,10 +187,9 @@ internal fun BoxScope.TvPlaybackHeader(
                 catalog?.quality ?: if (player.width > 0 && player.height > 0) "${player.width} × ${player.height}" else null,
                 state.info?.optString("dynamicRange")?.takeIf { it.isNotBlank() }
                     ?: player.sourceDynamicRange.takeUnless { it.isBlank() || it == "未知" },
-                state.info?.optString("videoCodec")?.takeIf { it.isNotBlank() }
-                    ?: player.sourceVideoCodec.takeUnless { it.isBlank() || it == "未知" },
+                tvCodecLabel(state.info?.optString("videoCodec")) ?: tvCodecLabel(player.sourceVideoCodec),
                 if (state.compatible) "SDR 兼容" else null,
-                player.audio.firstOrNull { it.id >= 0 && it.id == player.selectedAudio }?.codec?.takeIf { it.isNotBlank() },
+                tvCodecLabel(player.audio.firstOrNull { it.id >= 0 && it.id == player.selectedAudio }?.codec),
             )
             Text(specs.joinToString(" · "), style = tvTextStyle(13, 19), color = Color(0xFFDAE2E2),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)

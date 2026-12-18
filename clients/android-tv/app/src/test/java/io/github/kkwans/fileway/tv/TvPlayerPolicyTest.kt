@@ -10,6 +10,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TvPlayerPolicyTest {
+    @Test fun hudUsesReadableAndTruthfulCodecLabels() {
+        org.junit.Assert.assertEquals("H.264", tvCodecLabel("avc1.64000A"))
+        org.junit.Assert.assertEquals("AAC", tvCodecLabel("audio/mp4a-latm"))
+        org.junit.Assert.assertEquals("HEVC", tvCodecLabel("hvc1.1.6.L120"))
+        org.junit.Assert.assertEquals("custom", tvCodecLabel("custom"))
+        org.junit.Assert.assertNull(tvCodecLabel("未知"))
+    }
+
     @Test fun displayOnlyResourcesAreNeverFileSources() {
         val ref = ResourceRef("", "/@catalog/example", "Example", false, "video", 42)
         assertFalse(TvMediaState(file = ref, catalogSource = true).fileSource)
