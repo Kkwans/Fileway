@@ -1588,7 +1588,7 @@ public sealed partial class MainPage : Page, IDisposable
         }
         catch (Exception) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; SetNotice("详情未能打开", "请重新选择项目后重试。", InfoBarSeverity.Warning); }
     }
-    private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateWorkspacePreview(); UpdateGridMetrics(); }
+    private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateWorkspacePreviewFromLayout(); UpdateGridMetrics(); }
     private void FilesArea_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateGridMetrics();
     private void ApplyTheme()
     {
@@ -1603,7 +1603,7 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void Workspace_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateWorkspacePreview();
+        UpdateWorkspacePreviewFromLayout();
         UpdateFileCommandLabels();
     }
 

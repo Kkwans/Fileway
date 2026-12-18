@@ -17,6 +17,7 @@ public sealed partial class MainPage
     private bool _workspacePreviewFailed;
     private bool? _workspacePreviewStacked;
     private bool? _workspacePreviewCompact;
+    private bool _workspacePreviewLayoutQueued;
     // An old service may ignore cancellation. Cap outstanding payloads even then.
     private readonly SemaphoreSlim _workspacePreviewSlot = new(1, 1);
 
@@ -45,6 +46,31 @@ public sealed partial class MainPage
             ActiveFiles.SelectedItem is not FileRow row || row.File.Resource.Account != session.Account)
             return null;
         return new PreviewSelection(row, session.Id, _navigationRevision, _generation, _thumbnails, session.Permissions.Download, CategoryOf(row));
+    }
+
+    private void UpdateWorkspacePreviewFromLayout()
+    {
+        if (_disposed) return;
+        // When the sidebar switches from docked to overlay, the body can first
+        // be measured with the former sidebar width. Let that single layout
+        // pass finish without clearing this selection's preview. Settled narrow
+        // widths and changes to selection, permissions or session stay immediate.
+        if (_sidebarOverlay && SidebarColumn.Width.Value == 0 &&
+            SidebarColumn.ActualWidth > 0 && BrowserBody.ActualWidth < 860 &&
+            BrowserBody.ActualWidth + SidebarColumn.ActualWidth >= 860 &&
+            BrowserBody.ActualHeight >= 360 && WorkspacePreviewPanel.Visibility == Visibility.Visible &&
+            _workspacePreviewSelection is { } selection && selection == CurrentWorkspacePreviewSelection())
+        {
+            if (_workspacePreviewLayoutQueued) return;
+            _workspacePreviewLayoutQueued = DispatcherQueue.TryEnqueue(() =>
+            {
+                _workspacePreviewLayoutQueued = false;
+                UpdateWorkspacePreview();
+            });
+            if (_workspacePreviewLayoutQueued) return;
+        }
+
+        UpdateWorkspacePreview();
     }
 
     private void UpdateWorkspacePreview()
