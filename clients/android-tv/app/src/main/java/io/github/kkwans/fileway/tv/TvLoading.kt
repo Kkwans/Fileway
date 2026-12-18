@@ -1,7 +1,6 @@
 package io.github.kkwans.fileway.tv
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
@@ -26,7 +25,13 @@ import kotlin.math.cos
 
 internal enum class TvSkeleton { HOME, LIBRARY, DETAIL, EPISODES, FILES, PHOTOS, FAVORITES, HISTORY, SEARCH }
 
-private val sweepEase = CubicBezierEasing(.35f, 0f, .65f, 1f)
+/** The last frame of an iteration may be one Float below 1. Avoid inverting a cubic there. */
+internal fun tvSweepPosition(fraction: Float): Float {
+    val x = fraction.coerceIn(0f, 1f)
+    val near = if (x <= .5f) x else 1f - x
+    val eased = near * near * (3f - 2f * near)
+    return if (x <= .5f) eased else 1f - eased
+}
 
 /** The shell owns the header and focus. SEARCH receives only the result viewport. */
 @Composable
@@ -167,7 +172,7 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 drawPath(copy, vein, alpha = 1f - strength)
                 drawPath(tiles, fill, alpha = 1f - strength)
                 if (active && !search) clipPath(art) {
-                    translate((-455f + 1500f * sweepEase.transform(t % 1f)) * sx) {
+                    translate((-455f + 1500f * tvSweepPosition(t % 1f)) * sx) {
                         drawRect(ray, size = androidx.compose.ui.geometry.Size(455f * sx, size.height))
                     }
                 }

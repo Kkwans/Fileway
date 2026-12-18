@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvMotionTest {
+    @Test fun sweepIsBoundedAndMonotonicAtIterationBoundaries() {
+        val samples = (0..10_000).map { it / 10_000f } + listOf(.9999999f, Math.nextDown(1f), 1f)
+        val values = samples.sorted().map(::tvSweepPosition)
+        org.junit.Assert.assertEquals(0f, values.first(), 0f)
+        org.junit.Assert.assertEquals(1f, values.last(), 0f)
+        org.junit.Assert.assertTrue(values.zipWithNext().all { (a, b) -> a <= b && b <= 1f })
+    }
+
     @Test fun systemDisablesEvenExplicitFullMotion() {
         for (mode in TvMotionMode.entries) {
             val policy = TvMotionPolicy(TvDisplayPreferences(motionMode = mode), systemEnabled = false)
