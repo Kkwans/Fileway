@@ -53,6 +53,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -94,16 +98,20 @@ fun TvMediaDetail(
     onAllEpisodes: (() -> Unit)? = null,
     onCollection: ((String) -> Unit)? = null,
     onRetrySeasons: (() -> Unit)? = null,
+    onCancelJump: (() -> Unit)? = null,
 ) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
     var jumpOpen by rememberSaveable(state.scopeKey, state.item.id) { mutableStateOf(false) }
     val seasonListState = rememberLazyListState()
-    TvMediaRowLoadMore(seasonListState, state.seasonsHasMore, state.seasonsLoading, state.seasonsError,
-        onMoreSeasons, empty = state.seasons.isEmpty())
+    SeasonDemand(state, seasonListState, onMoreSeasons)
+    val seasonFocus = remember(state.scopeKey, state.item.id) { MediaPageFocus() }
+    val episodeFocus = remember(state.scopeKey, state.item.id, state.selectedSeasonId) { MediaPageFocus() }
     val episodeListState = key(state.selectedSeasonId) { rememberLazyListState() }
-    TvMediaRowLoadMore(episodeListState, onMoreEpisodes != null, state.episodesLoading, state.episodesError,
-        onMoreEpisodes, empty = state.episodes.isEmpty())
+    MediaPageDemand(episodeListState, state.episodesPageVersion, state.episodesLoading, state.episodesError,
+        state.episodesPaused || jumpOpen || state.jump != null, onMoreEpisodes) {
+        state.episodes.isEmpty() || episodeListState.nearMediaEnd()
+    }
     val safe = LocalTvLayout.current
     val motion = LocalTvMotion.current
     val fontScale = LocalDensity.current.fontScale
@@ -115,6 +123,13 @@ fun TvMediaDetail(
     val hero = remember { FocusRequester() }
     val rememberedActions = remember(state.scopeKey, item.id) { mutableMapOf<String, FocusRequester>() }
     var lastAction by rememberSaveable(state.scopeKey, item.id) { mutableStateOf("") }
+    fun returnToAction() {
+        if (rememberedActions[lastAction]?.requestFocus() == true) return
+        scope.launch {
+            if (scrollState.firstVisibleItemIndex > 0) scrollState.scrollToItem(0)
+            hero.requestFocus()
+        }
+    }
     @Composable
     fun actionFocus(id: String): Modifier {
         val requester = remember(id) { FocusRequester() }
@@ -286,10 +301,12 @@ fun TvMediaDetail(
             }
             if (hasEpisodes) item(key = "episodes", contentType = "episodes") {
                 Column {
-                    val loading = state.needsEpisodeSkeleton()
+                    val loading = state.needsEpisodeSkeleton(onMoreEpisodes != null)
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = safe.horizontal),
                         verticalAlignment = Alignment.CenterVertically) {
-                        SeasonStrip(state, seasonListState, onSeason, onMoreSeasons, Modifier.weight(1f))
+                        SeasonStrip(state, seasonListState, onSeason, onMoreSeasons, Modifier.weight(1f),
+                            onRetrySeasons, seasonFocus, ::returnToAction)
+                        Spacer(Modifier.width(8.dp))
                         if (onJumpEpisode != null) MediaQuietAction("跳集", { jumpOpen = true },
                             enabled = state.selectedSeasonId != null && !state.episodesLoading, icon = Art.drawable.fileway_ic_skip_next)
                         if (!selectEpisodes && onAllEpisodes != null) MediaQuietAction(
@@ -299,9 +316,10 @@ fun TvMediaDetail(
                         if (onAllPeople != null && state.people.isNotEmpty()) MediaQuietAction("演职人员", onAllPeople,
                             icon = Art.drawable.fileway_ic_person)
                     }
-                    if (state.seasonsError != null) MediaStatus(state.seasonsError, onRetrySeasons, compact = true)
-                    if (state.episodesError != null) MediaStatus(state.episodesError, onRetryEpisodes, compact = true)
-                    if (state.episodes.isEmpty() && !loading && state.episodesError == null && state.seasonsError == null)
+                    if (state.seasonsError != null) Text(state.seasonsError, Modifier.padding(horizontal = safe.horizontal),
+                        style = MediaType.secondary, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (state.episodes.isEmpty() && !loading && state.episodesError == null && state.seasonsError == null &&
+                        onMoreEpisodes == null && !(state.selectedSeasonId == null && state.seasonsHasMore))
                         MediaStatus("这一季尚未收录剧集。", compact = true)
                     val width = mediaCardWidth(safe.width, 171.dp, 4)
                     val titleHeight = with(LocalDensity.current) { tvTextStyle(16, 23).lineHeight.toDp() }
@@ -326,7 +344,7 @@ fun TvMediaDetail(
                             var focused by remember { mutableStateOf(false) }
                             Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 MediaSurface({ focus?.onOpen?.invoke(episode.id, "episode"); onEpisode?.invoke(episode.id) },
-                                    Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvMediaReturnFocus(episode.id, "episode")
+                                    episodeFocus.anchor(episode.id).fillMaxWidth().aspectRatio(16f / 9f).tvMediaReturnFocus(episode.id, "episode")
                                         .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = description },
                                     enabled = onEpisode != null && episode.canPlay,
                                     artworkStyle = MediaArtworkStyle.Detail, usePosterFrame = true) {
@@ -341,13 +359,16 @@ fun TvMediaDetail(
                                 if (onEpisodeOptions != null) MediaQuietAction("查看片源", {
                                     focus?.onOpen?.invoke(episode.id, "episode-options")
                                     onEpisodeOptions(episode.id)
-                                }, Modifier.offset(x = (-8).dp).tvMediaReturnFocus(episode.id, "episode-options")
+                                }, episodeFocus.anchor("options/${episode.id}").offset(x = (-8).dp).tvMediaReturnFocus(episode.id, "episode-options")
                                     .semantics { contentDescription = "查看片源，$title" }, icon = Art.drawable.fileway_ic_high_quality)
                             }
                         }
-                        if (onMoreEpisodes != null && !loading) item("more", contentType = "more") {
-                            if (state.episodesLoading) MediaInlineLoading("正在加载更多剧集…")
-                            else MediaAction("更多剧集", onMoreEpisodes)
+                        if (!loading && (onMoreEpisodes != null || state.episodesError != null || state.episodesLoading))
+                            item("more", contentType = "more") {
+                                MediaPageTail("正在加载剧集", state.episodesError, state.episodesLoading, state.episodesPaused,
+                                    onRetryEpisodes, onMoreEpisodes, {
+                                        if (!episodeFocus.restore() && !seasonFocus.restore()) returnToAction()
+                                    }, Modifier.width(width).heightIn(min = width * (9f / 16f)))
                         }
                     }
                 }
@@ -412,43 +433,105 @@ fun TvMediaDetail(
         TvMediaTextPopup(info, entries) { info = "" }
     }
     if (jumpOpen && onJumpEpisode != null) TvEpisodeJumpDialog(
-        onDismiss = { jumpOpen = false },
-        onSubmit = { number -> onJumpEpisode(number); jumpOpen = false },
+        state.jump, onCancelJump, { jumpOpen = false }, onJumpEpisode,
     )
 }
 
+internal fun TvEpisodeJumpState?.failureFor(number: Int?): TvEpisodeJumpState? =
+    this?.takeIf { !it.loading && it.number == number && it.error != null }
+
+/** The same callback can outlive several edits and receive both IME and remote confirmation. */
+internal class EpisodeJumpSubmit(
+    private val text: () -> String,
+    private val edit: () -> Unit,
+    private val send: (Int) -> Unit,
+) : () -> Unit {
+    private var current: TvEpisodeJumpState? = null
+    private var interactive = false
+    private var sent = false
+
+    fun update(state: TvEpisodeJumpState?, enabled: Boolean) {
+        if (state !== current) sent = false
+        current = state
+        interactive = enabled
+    }
+
+    override fun invoke() {
+        val state = current
+        if (!interactive || sent || state?.loading == true || state?.resultId != null) return
+        if (state?.error != null && !state.canEdit && !state.canRetry) return
+        val input = text()
+        if (input.length !in 1..4 || !input.all(Char::isDigit)) return
+        val number = input.toIntOrNull()?.takeIf { it in 1..9999 } ?: return
+        if (state.failureFor(number)?.canEdit == true) return edit()
+        sent = true
+        send(number)
+    }
+}
+
 @Composable
-internal fun TvEpisodeJumpDialog(onDismiss: () -> Unit, onSubmit: (Int) -> Unit) {
+internal fun TvEpisodeJumpDialog(jump: TvEpisodeJumpState?, onCancelJump: (() -> Unit)?,
+    close: () -> Unit, onSubmit: (Int) -> Unit) {
+    fun dismiss() {
+        close()
+        onCancelJump?.invoke()
+    }
+    if (jump?.resultId != null) {
+        SideEffect { dismiss() }
+        return
+    }
     val colors = LocalMediaColors.current
     val interactive = LocalTvInteractive.current
-    var value by remember { mutableStateOf("") }
-    val number = value.toIntOrNull()
+    val input = rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(jump?.number?.toString().orEmpty()))
+    }
+    var value by input
+    val number = value.text.toIntOrNull()
     val valid = number != null && number in 1..9999
+    val busy = jump?.loading == true
+    val failure = jump.failureFor(number)
+    val edit = failure?.canEdit == true
+    val blocked = failure != null && !edit && !failure.canRetry
     val inputFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    TvMediaPopup("跳到第几集", 416.dp, onDismiss, Modifier.imePadding(), initialFocus = inputFocus) {
+    val latestSend = rememberUpdatedState<(Int) -> Unit> { submitted ->
+        if (onCancelJump == null) close() else inputFocus.requestFocus()
+        onSubmit(submitted)
+    }
+    val submit = remember(input, inputFocus, latestSend) {
+        EpisodeJumpSubmit({ input.value.text }, {
+            input.value = input.value.copy(selection = TextRange(0, input.value.text.length))
+            inputFocus.requestFocus()
+        }, { latestSend.value(it) })
+    }
+    SideEffect { submit.update(jump, interactive) }
+    TvMediaPopup("跳到第几集", 416.dp, ::dismiss, Modifier.imePadding(), initialFocus = inputFocus) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            BasicTextField(value, { next -> if (next.length <= 4 && next.all(Char::isDigit)) value = next },
+            BasicTextField(value, { next -> if (next.text.length <= 4 && next.text.all(Char::isDigit)) value = next },
                 Modifier.fillMaxWidth().focusRequester(inputFocus).onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = "集数" }.clip(MediaLayout.shape).background(colors.raised)
                     .border(if (focused) 2.dp else 1.dp,
                         if (focused) colors.focus else colors.secondary.copy(alpha = .25f), MediaLayout.shape)
                     .padding(horizontal = 16.dp, vertical = 13.dp),
-                enabled = interactive, singleLine = true,
+                enabled = interactive, readOnly = busy || blocked, singleLine = true,
                 textStyle = MediaType.sectionTitle.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (number != null && valid) onSubmit(number) }),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
                 decorationBox = { field ->
-                    if (value.isEmpty()) Text("输入集数", style = MediaType.sectionTitle, color = colors.secondary)
+                    if (value.text.isEmpty()) Text("输入集数", style = MediaType.sectionTitle, color = colors.secondary)
                     field()
                 })
-            Text(if (value.isNotEmpty() && !valid) "请输入 1–9999 之间的集数" else "在当前季内查找",
-                style = MediaType.secondary, color = if (value.isNotEmpty() && !valid) colors.text else colors.secondary)
+            val invalid = value.text.isNotEmpty() && !valid
+            if (delayedBusy(busy)) TvLoadingLabel("正在查找第 ${jump?.number} 集")
+            else Text(failure?.error ?: if (invalid) "请输入 1–9999 之间的集数" else "在当前季内查找",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MediaType.secondary, color = if (invalid || failure != null) colors.text else colors.secondary)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
-                MediaAction("取消", onDismiss)
-                MediaAction("跳转", { if (number != null && valid) onSubmit(number) }, primary = true, enabled = valid,
-                    icon = Art.drawable.fileway_ic_arrow_forward)
+                MediaAction(if (blocked) "关闭" else "取消", ::dismiss)
+                if (!blocked) MediaAction(if (edit) "重新输入" else if (failure != null) "重试" else "跳转",
+                    submit, primary = true, enabled = valid && !busy,
+                    icon = if (failure?.canRetry == true) Art.drawable.fileway_ic_refresh else Art.drawable.fileway_ic_arrow_forward)
             }
         }
     }

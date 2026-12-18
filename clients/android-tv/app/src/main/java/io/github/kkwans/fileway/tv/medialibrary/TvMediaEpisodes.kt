@@ -3,13 +3,16 @@ package io.github.kkwans.fileway.tv.medialibrary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -22,6 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -30,6 +36,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import coil3.ImageLoader
@@ -38,6 +46,8 @@ import coil3.compose.asPainter
 import coil3.request.crossfade
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.LocalTvLayout
+import io.github.kkwans.fileway.tv.FullRowVisibility
+import io.github.kkwans.fileway.tv.TvRibbonAction
 import io.github.kkwans.fileway.tv.LocalTvMotion
 import io.github.kkwans.fileway.tv.TvLoadingSkeleton
 import io.github.kkwans.fileway.tv.TvLoadingLabel
@@ -49,9 +59,10 @@ import kotlinx.coroutines.delay
 internal fun TvMediaEpisode.progressLabel(): String? =
     progress?.takeIf { it.isFinite() && it > 0f && it <= 1f }?.let { "${(it * 100).toInt()}%" }
 
-internal fun TvMediaDetailState.needsEpisodeSkeleton() =
+internal fun TvMediaDetailState.needsEpisodeSkeleton(moreEpisodes: Boolean = false) =
     episodes.isEmpty() && episodesError == null && seasonsError == null && error == null &&
-        (loading || seasonsLoading || episodesLoading)
+        (loading || seasonsLoading || episodesLoading || moreEpisodes && !episodesPaused ||
+            selectedSeasonId == null && seasonsHasMore && !seasonsPaused)
 
 /** A stale or inaccessible target must never select an unrelated episode by position. */
 internal fun episodePreviewIndex(episodes: List<TvMediaEpisode>, target: String?, remembered: String?): Int {
@@ -108,22 +119,91 @@ private fun EpisodeBackdrop(state: TvMediaDetailState, still: TvMediaArtwork?, l
     }
 }
 
+// Round in pixels. A fractional slot accumulated over several buttons can expose the next glyph.
+internal data class SeasonSlots(val width: Int, val count: Int) {
+    val viewport get() = width * count
+}
+
+internal fun seasonSlots(available: Int, preferred: Int, items: Int): SeasonSlots {
+    val minimum = preferred.coerceIn(1, available.coerceAtLeast(1))
+    val count = (available / minimum).coerceAtLeast(1)
+    return if (items > count) SeasonSlots(available / count, count)
+    else SeasonSlots(minimum, items.coerceAtLeast(1))
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SeasonStrip(state: TvMediaDetailState, list: LazyListState, onSeason: ((String) -> Unit)?,
-    onMore: (() -> Unit)?, modifier: Modifier) {
-    val selected = state.seasons.indexOfFirst { it.id == state.selectedSeasonId }
-    LaunchedEffect(selected, list) {
-        if (selected >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == selected }) list.scrollToItem(selected)
+    onMore: (() -> Unit)?, modifier: Modifier, retry: (() -> Unit)?, focus: MediaPageFocus, fallback: () -> Unit) {
+    val binding = LocalTvMediaFocusBinding.current
+    val target = binding?.targetId?.takeIf { binding.targetOrigin == "season" }
+    val selected = state.seasons.indexOfFirst { it.id == (target ?: state.selectedSeasonId) }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val preferred = remember(state.seasons, measurer, density) {
+        val widest = state.seasons.maxOfOrNull {
+            measurer.measure(it.label, MediaType.action, maxLines = 1).size.width
+        } ?: 0
+        val moreWidth = measurer.measure("更多季", MediaType.action, maxLines = 1).size.width
+        maxOf(widest, moreWidth) + with(density) { 12.dp.roundToPx() * 2 } + 1
     }
-    LazyRow(modifier.focusGroup(), state = list, verticalAlignment = Alignment.CenterVertically) {
-        if (state.seasons.isEmpty()) item("empty", contentType = "heading") { Text("选集", style = MediaType.sectionTitle, color = TvRibbonColors.text) }
-        items(state.seasons, key = { "season/${it.id}" }, contentType = { "season" }) { season ->
-            if (onSeason == null) Text(season.label, Modifier.padding(8.dp), style = MediaType.itemTitle, color = TvRibbonColors.secondary)
-            else MediaQuietAction(season.label, { if (state.selectedSeasonId != season.id) onSeason(season.id) },
-                Modifier.tvMediaReturnFocus(season.id, "season"), selected = state.selectedSeasonId == season.id)
+    val tail = onMore != null || state.seasonsError != null && retry != null
+    val items = state.seasons.size.coerceAtLeast(1) + if (tail) 1 else 0
+    val focusedId = remember(list) { mutableStateOf<String?>(null) }
+    BoxWithConstraints(modifier) {
+        val slots = seasonSlots(constraints.maxWidth, preferred, items)
+        LaunchedEffect(selected, list, slots) {
+            // Appending a wider season label can change the capacity while focus is ahead of selection.
+            val active = focusedId.value?.takeIf { target == null }
+            val anchor = if (active != null) state.seasons.indexOfFirst { it.id == active } else selected
+            if (anchor < 0) return@LaunchedEffect
+            val first = list.firstVisibleItemIndex.coerceIn((anchor - slots.count + 1).coerceAtLeast(0), anchor)
+            if (first != list.firstVisibleItemIndex || list.firstVisibleItemScrollOffset != 0) list.scrollToItem(first)
         }
-        if (onMore != null && state.seasonsError == null) item("more", contentType = "more") {
-            MediaQuietAction(if (state.seasonsLoading) "正在加载季…" else "更多季", onMore, enabled = !state.seasonsLoading)
+        CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
+            SeasonButtons(state, list, onSeason, onMore, retry, focus, fallback, focusedId,
+                with(density) { slots.width.toDp() }, with(density) { slots.viewport.toDp() })
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SeasonButtons(state: TvMediaDetailState, list: LazyListState, onSeason: ((String) -> Unit)?,
+    onMore: (() -> Unit)?, retry: (() -> Unit)?, focus: MediaPageFocus, fallback: () -> Unit,
+    focusedId: MutableState<String?>, slot: Dp, viewport: Dp) {
+    LazyRow(Modifier.width(viewport).focusGroup(), state = list, verticalAlignment = Alignment.CenterVertically,
+        flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start)) {
+        if (state.seasons.isEmpty()) item("empty", contentType = "heading") {
+            Text("选集", Modifier.width(slot), style = MediaType.sectionTitle, color = TvRibbonColors.text)
+        }
+        items(state.seasons, key = { "season/${it.id}" }, contentType = { "season" }) { season ->
+            if (onSeason == null) Text(season.label, Modifier.width(slot).padding(8.dp), style = MediaType.itemTitle,
+                color = TvRibbonColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else TvRibbonAction({ if (state.selectedSeasonId != season.id) onSeason(season.id) },
+                focus.anchor(season.id).width(slot).onFocusChanged {
+                    if (it.isFocused) focusedId.value = season.id
+                    else if (focusedId.value == season.id) focusedId.value = null
+                }.tvMediaReturnFocus(season.id, "season"),
+                selected = state.selectedSeasonId == season.id, quiet = true) {
+                Text(season.label, style = MediaType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (onMore != null || state.seasonsError != null && retry != null) item("more", contentType = "more") {
+            fun leave() {
+                if (!focus.restore() && state.seasons.lastOrNull()?.let { focus.focus(it.id) } != true) fallback()
+            }
+            when {
+                state.seasonsLoading || state.seasonsError == null && !state.seasonsPaused ->
+                    Box(Modifier.width(slot).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                        if (delayedBusy(true)) TvLoadingLabel("加载中")
+                    }
+                state.seasonsError != null -> {
+                    if (retry != null) MediaQuietAction("重试", { leave(); retry() },
+                        Modifier.width(slot).semantics { contentDescription = "重试季列表" })
+                }
+                onMore != null -> MediaQuietAction("更多季", { leave(); onMore() }, Modifier.width(slot))
+            }
         }
     }
 }
@@ -142,6 +222,7 @@ fun TvMediaEpisodes(
     onJumpEpisode: ((Int) -> Unit)? = null,
     onRetryEpisodes: (() -> Unit)? = null,
     onRetrySeasons: (() -> Unit)? = null,
+    onCancelJump: (() -> Unit)? = null,
 ) {
     val safe = LocalTvLayout.current
     val focus = LocalTvMediaFocusBinding.current
@@ -149,7 +230,22 @@ fun TvMediaEpisodes(
     val item = state.item
     val episodes = state.episodes
     val seasons = rememberLazyListState()
-    val grid = rememberLazyGridState()
+    val grid = key(seasonKey) { rememberLazyGridState() }
+    val seasonFocus = remember(state.scopeKey, item.id) { MediaPageFocus() }
+    val episodeFocus = remember(state.scopeKey, item.id, seasonKey) { MediaPageFocus() }
+    val mode = remember { FocusRequester() }
+    val back = remember { FocusRequester() }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val modeWidth = remember(measurer, density) {
+        val label = maxOf(measurer.measure("数字", MediaType.action, maxLines = 1).size.width,
+            measurer.measure("卡片", MediaType.action, maxLines = 1).size.width)
+        // Quiet action padding, icon and gap, rounded separately as in TvRibbonAction.
+        with(density) { (label + 12.dp.roundToPx() * 2 + 20.dp.roundToPx() + 6.dp.roundToPx() + 1).toDp() }
+    }
+    val total = if (onMoreEpisodes == null && episodes.isNotEmpty() && state.episodesError == null && !state.episodesLoading)
+        "共 ${episodes.size} 集" else null
+    val compactCount = state.seasons.size <= 2 && !state.seasonsHasMore && state.seasonsError == null
     var numbers by rememberSaveable(state.scopeKey, item.id) { mutableStateOf(false) }
     var jumping by rememberSaveable(state.scopeKey, item.id) { mutableStateOf(false) }
     val anchors = rememberSaveable(state.scopeKey, item.id, saver = mapSaver(
@@ -159,10 +255,9 @@ fun TvMediaEpisodes(
     val target = focus?.targetId?.takeIf { focus.targetOrigin == "episode" || focus.targetOrigin == "episodes-sources" }
     val index = episodePreviewIndex(episodes, target, anchors[seasonKey])
     val preview = episodes.getOrNull(index)
-    val skeleton = state.needsEpisodeSkeleton()
+    val skeleton = state.needsEpisodeSkeleton(onMoreEpisodes != null)
     val cold = skeleton && state.seasons.isEmpty()
-    TvMediaRowLoadMore(seasons, state.seasonsHasMore, state.seasonsLoading, state.seasonsError, onMoreSeasons,
-        empty = state.seasons.isEmpty())
+    SeasonDemand(state, seasons, onMoreSeasons)
     val anchor = target ?: anchors[seasonKey]
     val found = anchor != null && preview?.id == anchor
     LaunchedEffect(seasonKey, numbers, target, episodes.isEmpty(), found) {
@@ -171,17 +266,13 @@ fun TvMediaEpisodes(
             if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
         }
     }
-    val load by rememberUpdatedState(onMoreEpisodes)
     // Only a previously visited season or an explicit route request can fetch off-screen pages.
     val findAnchor = anchor != null && !found && !state.episodesLoading && state.episodesError == null
-    LaunchedEffect(grid, state.episodesLoading, state.episodesError, onMoreEpisodes != null, episodes.size, findAnchor, seasonKey) {
-        if (state.episodesLoading || state.episodesError != null || onMoreEpisodes == null) return@LaunchedEffect
-        if (findAnchor) {
-            load?.invoke()
-            return@LaunchedEffect
-        }
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.any { it.key == "more" } }
-            .collect { if (it) load?.invoke() }
+    val columns = if (numbers) 4 else 1
+    MediaPageDemand(grid, state.episodesPageVersion, state.episodesLoading, state.episodesError,
+        state.episodesPaused || jumping || state.jump != null, onMoreEpisodes) {
+        findAnchor || episodes.isEmpty() || (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >=
+            (episodes.size - columns).coerceAtLeast(0)
     }
     Box(modifier.fillMaxSize().background(TvRibbonColors.background)) {
         if (cold) TvLoadingSkeleton(TvSkeleton.EPISODES, Modifier.matchParentSize())
@@ -190,9 +281,11 @@ fun TvMediaEpisodes(
             top = safe.vertical - 4.dp, bottom = safe.vertical), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DetailBackButton("返回作品详情", onBack,
-                    Modifier.offset(x = (-4).dp).tvMediaReturnFocus(item.id, "episodes-back"))
+                    Modifier.offset(x = (-4).dp).focusRequester(back).tvMediaReturnFocus(item.id, "episodes-back"))
                 Text(item.title, Modifier.weight(1f), style = MediaType.sectionTitle, color = TvRibbonColors.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!compactCount && total != null && safe.contentWidth < 630.dp)
+                    Text(total, style = MediaType.secondary, color = TvRibbonColors.secondary, maxLines = 1)
                 if (onJumpEpisode != null) MediaQuietAction("跳集", { jumping = true },
                     enabled = state.selectedSeasonId != null && !state.episodesLoading, icon = Art.drawable.fileway_ic_skip_next)
                 if (preview != null && onEpisodeOptions != null) MediaAction("查看片源", {
@@ -206,7 +299,7 @@ fun TvMediaEpisodes(
                     if (preview != null) Column(Modifier.widthIn(max = 400.dp).padding(bottom = 34.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(listOfNotNull(state.seasons.firstOrNull { it.id == seasonKey }?.label,
-                            preview.numberLabel, preview.extentLabel, preview.progressLabel())
+                            preview.numberLabel, total.takeUnless { compactCount }, preview.extentLabel, preview.progressLabel())
                             .filter(String::isNotBlank).distinct().joinToString("   ·   "),
                             style = MediaType.itemTitle, color = TvRibbonColors.accent)
                         Text(preview.displayTitle().removePrefix(preview.numberLabel + " · "),
@@ -220,22 +313,24 @@ fun TvMediaEpisodes(
                 Column(Modifier.then(if (safe.contentWidth >= 630.dp) Modifier.width(374.dp) else Modifier.weight(1f))
                     .fillMaxHeight().clip(shape).background(Color(0xEE0A1518)).border(1.dp, Color(0x22FFFFFF), shape)
                     .padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SeasonStrip(state, seasons, onSeason, onMoreSeasons, Modifier.weight(1f))
-                        if (onMoreEpisodes == null && episodes.isNotEmpty() && state.episodesError == null && !state.episodesLoading)
-                            Text("共 ${episodes.size} 集", style = MediaType.secondary, color = TvRibbonColors.secondary)
+                    Row(Modifier.heightIn(min = 48.dp).onPreviewKeyEvent {
+                        it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown &&
+                            preview != null && episodeFocus.focus(preview.id)
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        SeasonStrip(state, seasons, onSeason, onMoreSeasons, Modifier.weight(1f),
+                            onRetrySeasons, seasonFocus) { if (state.seasons.isEmpty()) back.requestFocus() else mode.requestFocus() }
+                        if (compactCount && total != null)
+                            Text(total, style = MediaType.secondary, color = TvRibbonColors.secondary, maxLines = 1)
+                        Spacer(Modifier.width(8.dp))
                         MediaQuietAction(if (numbers) "卡片" else "数字", {
                             if (preview != null) grid.requestScrollToItem(index)
                             numbers = !numbers
-                        }, icon = if (numbers) Art.drawable.fileway_ic_layout_list else Art.drawable.fileway_ic_layout_compact)
+                        }, Modifier.width(modeWidth).focusRequester(mode),
+                            icon = if (numbers) Art.drawable.fileway_ic_layout_list else Art.drawable.fileway_ic_layout_compact)
                     }
-                    if (state.seasonsError != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(state.seasonsError, Modifier.weight(1f), style = MediaType.secondary, color = TvRibbonColors.secondary)
-                            if (onRetrySeasons != null) MediaQuietAction("重试", onRetrySeasons, icon = Art.drawable.fileway_ic_refresh)
-                        }
-                    }
-                    LazyVerticalGrid(GridCells.Fixed(if (numbers) 4 else 1), state = grid,
+                    if (state.seasonsError != null) Text(state.seasonsError, Modifier.padding(horizontal = 5.dp),
+                        style = MediaType.secondary, color = TvRibbonColors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
                         modifier = Modifier.fillMaxWidth().weight(1f).focusGroup(), contentPadding = PaddingValues(5.dp),
                         horizontalArrangement = Arrangement.spacedBy(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (skeleton) items(if (numbers) 16 else 4, key = { "placeholder/$it" },
@@ -248,14 +343,16 @@ fun TvMediaEpisodes(
                                 else Spacer(Modifier.fillMaxWidth(.65f).height(12.dp).background(TvRibbonColors.surface, CircleShape))
                             }
                         }
-                        items(episodes, key = { it.id }, contentType = { if (numbers) "number" else "episode" }) { episode ->
+                        itemsIndexed(episodes, key = { _, ep -> ep.id }, contentType = { _, _ -> if (numbers) "number" else "episode" }) { i, episode ->
                             val title = episode.displayTitle()
                             val meta = listOfNotNull(episode.statusLabel(), episode.extentLabel).joinToString(" · ")
                             val playable = onEpisode != null && episode.canPlay
                             MediaSurface({
                                 focus?.onOpen?.invoke(episode.id, "episode")
                                 if (playable) onEpisode?.invoke(episode.id) else onEpisodeOptions?.invoke(episode.id)
-                            }, Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) anchors[seasonKey] = episode.id }
+                            }, episodeFocus.anchor(episode.id).fillMaxWidth()
+                                .then(if (numbers) episodeFocus.vertical(i, columns, episodes.size) { episodes[it].id } else Modifier)
+                                .onFocusChanged { if (it.isFocused) anchors[seasonKey] = episode.id }
                                 .tvMediaReturnFocus(episode.id, "episode").semantics {
                                     contentDescription = if (meta.isEmpty()) title else "$title，$meta"
                                 },
@@ -282,18 +379,15 @@ fun TvMediaEpisodes(
                                 }
                             }
                         }
-                        if (state.episodesLoading && !skeleton) item("loading", contentType = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                            MediaInlineLoading("正在加载更多剧集…")
+                        if (!skeleton && (state.episodesLoading || state.episodesError != null || onMoreEpisodes != null))
+                            item("more", contentType = "more", span = { GridItemSpan(maxLineSpan) }) {
+                                MediaPageTail("正在加载剧集", state.episodesError, state.episodesLoading, state.episodesPaused,
+                                    onRetryEpisodes, onMoreEpisodes, {
+                                        if (!episodeFocus.restore() && !seasonFocus.restore()) mode.requestFocus()
+                                    }, Modifier.fillMaxWidth())
                         }
-                        if (state.episodesError != null) item("error", contentType = "message", span = { GridItemSpan(maxLineSpan) }) {
-                            Text(state.episodesError, style = MediaType.body, color = TvRibbonColors.text)
-                        }
-                        if (state.episodesError != null && onRetryEpisodes != null) item("retry", contentType = "action", span = { GridItemSpan(maxLineSpan) }) {
-                            MediaAction("重试", onRetryEpisodes)
-                        }
-                        if (onMoreEpisodes != null && state.episodesError == null && !state.episodesLoading)
-                            item("more", contentType = "action", span = { GridItemSpan(maxLineSpan) }) { MediaAction("更多剧集", onMoreEpisodes) }
-                        if (episodes.isEmpty() && !skeleton && state.seasonsError == null && state.episodesError == null && onMoreEpisodes == null)
+                        if (episodes.isEmpty() && !skeleton && state.seasonsError == null && state.episodesError == null &&
+                            onMoreEpisodes == null && !(state.selectedSeasonId == null && state.seasonsHasMore))
                             item("empty", contentType = "message", span = { GridItemSpan(maxLineSpan) }) {
                                 Text("这一季尚未收录剧集。", style = MediaType.body, color = TvRibbonColors.secondary)
                             }
@@ -302,8 +396,6 @@ fun TvMediaEpisodes(
             }
         }
     }
-    if (jumping && onJumpEpisode != null) TvEpisodeJumpDialog({ jumping = false }) {
-        jumping = false
-        onJumpEpisode(it)
-    }
+    if (jumping && onJumpEpisode != null)
+        TvEpisodeJumpDialog(state.jump, onCancelJump, { jumping = false }, onJumpEpisode)
 }

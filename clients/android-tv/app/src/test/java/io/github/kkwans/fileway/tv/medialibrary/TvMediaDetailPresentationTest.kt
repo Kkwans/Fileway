@@ -8,6 +8,83 @@ import org.junit.Test
 class TvMediaDetailPresentationTest {
     private val state = TvMediaDetailState("scope", TvMediaCard("work", "剧集"))
 
+    @Test fun retainedJumpActionReadsAllDigitsAndDeduplicatesImeAndRemote() {
+        var input = "9"
+        val sent = mutableListOf<Int>()
+        var edits = 0
+        val submit = EpisodeJumpSubmit({ input }, { edits++ }, { sent.add(it) })
+        submit.update(null, true)
+        val confirm: () -> Unit = submit
+        input = "999"
+        confirm()
+        confirm()
+        assertEquals(listOf(999), sent)
+        submit.update(TvEpisodeJumpState(999, loading = true), true)
+        confirm()
+        submit.update(TvEpisodeJumpState(999, error = "没有此集", canEdit = true), true)
+        confirm()
+        assertEquals(1, edits)
+        input = "8"
+        confirm()
+        submit.update(TvEpisodeJumpState(8, error = "连接失败", canRetry = true), true)
+        confirm()
+        assertEquals(listOf(999, 8, 8), sent)
+        submit.update(TvEpisodeJumpState(8, error = "无权访问"), true)
+        input = "7"
+        confirm()
+        submit.update(null, false)
+        confirm()
+        submit.update(null, true)
+        for (invalid in listOf("", "0", "-2", "10000", "1a")) {
+            input = invalid
+            confirm()
+        }
+        assertEquals(listOf(999, 8, 8), sent)
+    }
+
+    @Test fun jumpFailuresBelongOnlyToTheSubmittedNumber() {
+        val missing = TvEpisodeJumpState(42, error = "这一季没有第 42 集", canEdit = true)
+        val network = TvEpisodeJumpState(42, error = "连接失败", canRetry = true)
+        val denied = TvEpisodeJumpState(42, error = "无权访问")
+        assertTrue(missing.failureFor(42)!!.canEdit)
+        assertFalse(denied.failureFor(42)!!.canEdit)
+        assertFalse(denied.failureFor(42)!!.canRetry)
+        assertFalse(missing.failureFor(42)!!.canRetry)
+        assertTrue(network.failureFor(42)!!.canRetry)
+        assertEquals(null, network.failureFor(43))
+        assertEquals(null, network.failureFor(null))
+        assertEquals(null, network.copy(loading = true).failureFor(42))
+        assertEquals(null, TvEpisodeJumpState(42, resultId = "e42").failureFor(42))
+    }
+
+    @Test fun seasonStripExposesWholeButtonsAtDefaultAndLargeText() {
+        // 374dp panel at 2x, minus side padding, mode button and its gutter.
+        for ((available, preferred) in listOf(511 to 145, 501 to 160)) {
+            val six = seasonSlots(available, preferred, 6)
+            assertEquals(3, six.count)
+            assertTrue(six.width >= preferred)
+            assertTrue(six.viewport <= available)
+            assertTrue(available - six.viewport < six.count)
+            assertEquals(SeasonSlots(preferred, 1), seasonSlots(available, preferred, 1))
+            assertEquals(SeasonSlots(preferred, 2), seasonSlots(available, preferred, 2))
+        }
+        assertEquals(SeasonSlots(180, 1), seasonSlots(180, 260, 7))
+        assertEquals(SeasonSlots(161, 5), seasonSlots(807, 160, 15))
+    }
+
+    @Test
+    fun emptyPagesKeepGeometryUntilContentOrAManualExit() {
+        val seasons = state.copy(seasonsHasMore = true)
+        assertTrue(seasons.needsEpisodeSkeleton())
+        assertFalse(seasons.copy(seasonsPaused = true).needsEpisodeSkeleton())
+        assertFalse(seasons.copy(selectedSeasonId = "s1").needsEpisodeSkeleton())
+        assertTrue(state.needsEpisodeSkeleton(moreEpisodes = true))
+        assertFalse(state.copy(episodesPaused = true).needsEpisodeSkeleton(moreEpisodes = true))
+        assertFalse(state.copy(episodesError = "读取失败").needsEpisodeSkeleton(moreEpisodes = true))
+        assertFalse(state.copy(episodes = listOf(TvMediaEpisode("a", "", "第 1 集")))
+            .needsEpisodeSkeleton(moreEpisodes = true))
+    }
+
     @Test
     fun episodeRailReservesSpaceUntilTheFirstPageWithoutHidingExistingEpisodes() {
         assertTrue(state.copy(loading = true).needsEpisodeSkeleton())

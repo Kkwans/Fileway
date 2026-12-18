@@ -117,7 +117,22 @@ data class TvMediaHomeRowState<T>(
     val loading: Boolean = false,
     val error: String? = null,
     val retryAppend: Boolean = false,
+    val paused: Boolean = false,
+    val pageVersion: Int = 0,
 )
+
+internal data class TvFavoriteStatus(val loading: Boolean, val error: String?, val waitForFirstCard: Boolean)
+
+internal fun tvFavoriteStatus(
+    row: TvMediaHomeRowState<*>?, readable: Boolean, checking: Boolean, pending: Boolean, paused: Boolean,
+    homeError: String?,
+): TvFavoriteStatus {
+    val error = row?.error ?: homeError
+    val loading = row?.loading == true || (pending && readable) ||
+        (row == null && (checking || readable && error == null))
+    val waiting = row?.items.isNullOrEmpty() && error == null && (loading || row?.hasMore == true && !paused)
+    return TvFavoriteStatus(loading, error, waiting)
+}
 
 internal fun tvMediaShelfVisible(shelf: TvMediaShelf): Boolean =
     shelf.items.isNotEmpty() || shelf.loading || shelf.error != null || shelf.hasMore
@@ -254,6 +269,15 @@ private val tvEpisodeFilename = Regex("""(?i)(?:^|[._\s-])(?:S\d{1,2})?EP?(\d{1,
 internal fun tvMediaEpisodeTitle(numberLabel: String, title: String): String =
     if (title.isBlank() || tvEpisodeFilename.containsMatchIn(title)) numberLabel else "$numberLabel · $title"
 
+data class TvEpisodeJumpState(
+    val number: Int,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val canRetry: Boolean = false,
+    val resultId: String? = null,
+    val canEdit: Boolean = false,
+)
+
 data class TvMediaDetailState(
     val scopeKey: String,
     val item: TvMediaCard,
@@ -280,7 +304,26 @@ data class TvMediaDetailState(
     val error: String? = null,
     val progress: Float? = null,
     val collectionItems: List<TvMediaCard> = emptyList(),
+    val seasonsPaused: Boolean = false,
+    val episodesPaused: Boolean = false,
+    val seasonsPageVersion: Int = 0,
+    val episodesPageVersion: Int = 0,
+    val jump: TvEpisodeJumpState? = null,
 )
+
+/** On the full grid the tile itself opens sources. In the detail strip a
+ * disabled play tile has a separate focusable action below it. */
+internal fun TvMediaDetailState.episodeJumpTarget(
+    id: String, episodesPage: Boolean, onEpisodeOptions: ((String) -> Unit)?,
+): TvMediaFocusTarget {
+    val episode = episodes.firstOrNull { it.id == id }
+    return when {
+        episode == null || (!episode.canPlay && onEpisodeOptions == null) ->
+            TvMediaFocusTarget(item.id, if (episodesPage) "episodes-back" else "detail-back")
+        episodesPage || episode.canPlay -> TvMediaFocusTarget(id, "episode")
+        else -> TvMediaFocusTarget(id, "episode-options")
+    }
+}
 
 enum class TvMediaSourceKind { SERVER, CLOUD, NETWORK }
 

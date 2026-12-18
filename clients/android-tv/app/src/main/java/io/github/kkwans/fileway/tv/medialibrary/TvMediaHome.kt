@@ -148,6 +148,8 @@ internal data class CinemaBand(
     val shelf: TvMediaShelf,
     val row: MediaCatalogRowId? = null,
     val resume: List<TvMediaContinueItem> = emptyList(),
+    val paused: Boolean = false,
+    val pageVersion: Int = 0,
 ) {
     val id get() = shelf.id
     val continuing get() = resume.isNotEmpty()
@@ -166,7 +168,8 @@ internal fun cinemaBands(state: TvMediaHomeState): List<CinemaBand> = buildList 
     else if (state.featured.isNotEmpty()) add(CinemaBand(TvMediaShelf("recent", "新入库", state.featured)))
     state.shelves.filter { it.items.isNotEmpty() && it.id != "catalog" }.forEach { add(CinemaBand(it)) }
     state.rows.firstOrNull { it.rowId == MediaCatalogRowId.FAVORITES && it.items.isNotEmpty() }?.let {
-        add(CinemaBand(TvMediaShelf("favorites", "我的收藏", it.items, it.loading, it.error, it.hasMore), it.rowId))
+        add(CinemaBand(TvMediaShelf("favorites", "我的收藏", it.items, it.loading, it.error, it.hasMore), it.rowId,
+            paused = it.paused, pageVersion = it.pageVersion))
     }
     state.rows.firstOrNull { it.items.isNotEmpty() && it.rowId == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }
         ?.let { row -> tvMediaHomeRowShelf(row)?.let { add(CinemaBand(it, row.rowId)) } }
@@ -225,6 +228,9 @@ private fun CinemaHome(
     var actionsFocused by remember { mutableStateOf(false) }
     val firstAction = remember { FocusRequester() }
     val current = TvMediaFocusTarget(id, band.origin)
+    val favoriteTail = remember { FocusRequester() }
+    val showTail = band.row == MediaCatalogRowId.FAVORITES && !shelf.loading &&
+        (shelf.error != null || band.paused && shelf.hasMore)
     val active = enabled && ribbon.bodyActive
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -255,7 +261,9 @@ private fun CinemaHome(
     fun horizontal(step: Int) {
         val from = targetBand()
         val current = input.index(focused ?: TvMediaFocusTarget(selection ?: id, band.origin), from::find)
-        if (current >= 0) move(from, current + step)
+        if (showTail && from.id == band.id && current == count - 1 && step > 0 && input.pending == null) {
+            favoriteTail.requestFocus()
+        } else if (current >= 0) move(from, current + step)
     }
     fun shift(step: Int) {
         val from = targetBand()
@@ -312,7 +320,10 @@ private fun CinemaHome(
             binding?.onOpen?.invoke(band.keyAt((index + 1) % count), band.origin)
         }
     }
-    LaunchedEffect(band.id, count, first, columns, shelf.hasMore, shelf.loading, shelf.error) {
+    if (band.row == MediaCatalogRowId.FAVORITES) {
+        MediaPageDemand(band.id, band.pageVersion, shelf.loading, shelf.error, band.paused,
+            if (shelf.hasMore && enabled) ({ more(band) }) else null) { first + columns >= count }
+    } else LaunchedEffect(band.id, count, first, columns, shelf.hasMore, shelf.loading, shelf.error) {
         if (first + columns >= count && shelf.hasMore && !shelf.loading && shelf.error == null) more(band)
     }
     BackHandler(active && (actionsFocused || actionsPending && pending != null || row > 0)) {
@@ -492,7 +503,11 @@ private fun CinemaHome(
                             Icon(painterResource(Art.drawable.fileway_ic_more_vert), null, Modifier.size(21.dp))
                         }
                     }
-                    if (shelf.error != null) CinemaChip("重试", { retry(band) }, top)
+                    if (showTail) CinemaChip(if (shelf.error != null) "重试" else "继续加载", {
+                        move(band, index)
+                        if (shelf.error != null) retry(band) else more(band)
+                    }, top.focusRequester(favoriteTail))
+                    else if (shelf.error != null) CinemaChip("重试", { retry(band) }, top)
                     else if (failure != null && onRetry != null) CinemaChip("刷新", onRetry, top)
                 }
             }
@@ -504,7 +519,10 @@ private fun CinemaHome(
                 if (error != null) {
                     Text(error, Modifier.weight(1f), style = MediaType.secondary, color = colors.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                } else Spacer(Modifier.weight(1f))
+                } else {
+                    if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) TvLoadingLabel("正在加载收藏")
+                    Spacer(Modifier.weight(1f))
+                }
                 if (count > 1 || shelf.hasMore) {
                     Text((index + 1).toString().padStart(2, '0'), style = MediaType.itemTitle, color = colors.text)
                     if (!shelf.hasMore) {

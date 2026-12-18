@@ -4,10 +4,52 @@ import androidx.compose.ui.unit.dp
 import io.github.kkwans.fileway.tv.TvLayout
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogRowId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvCinemaHomePolicyTest {
+    @Test fun favoriteRetryRemainsDiscoverableUntilTheWholeTailIsVisible() {
+        fun show(top: Int?, focused: Boolean = false) = TvFavoriteGrid.headerRetry(focused, top, 90, -8, 400)
+        assertTrue(show(null))
+        assertTrue(show(-9))
+        assertTrue(show(311))
+        assertFalse(show(310))
+        assertFalse(show(-8))
+        assertTrue(show(200, focused = true))
+    }
+
+    @Test fun favoriteAnchorWaitsForItsPageBeforeUsingAnAdjacentCard() {
+        val all = (1..25).map { "film/$it" }
+        val wanted = all.last()
+        val first = all.take(12)
+        assertEquals(-1, TvFavoriteGrid.resolve(first, wanted, 24, null, incomplete = true))
+        assertEquals(-1, TvFavoriteGrid.resolve(first, wanted, 24, "film/8", incomplete = true))
+        assertEquals(24, TvFavoriteGrid.resolve(all, wanted, 24, null, incomplete = true))
+        assertEquals(0, TvFavoriteGrid.resolve(all.reversed(), wanted, 24, null, incomplete = true))
+        assertEquals(11, TvFavoriteGrid.resolve(first, wanted, 24, null, incomplete = false))
+        assertEquals(23, TvFavoriteGrid.resolve(all.dropLast(1), wanted, 24, wanted, incomplete = true))
+        assertEquals(-1, TvFavoriteGrid.resolve(emptyList(), wanted, 24, wanted, incomplete = false))
+    }
+
+    @Test fun productivePagesAlsoStopWhenSearchingForAStaleFavorite() {
+        assertFalse(TvFavoriteGrid.stopSeeking(true, false, true, 3))
+        assertTrue(TvFavoriteGrid.stopSeeking(true, false, true, 4))
+        assertFalse(TvFavoriteGrid.stopSeeking(false, false, true, 4))
+        assertFalse(TvFavoriteGrid.stopSeeking(true, false, false, 4))
+        assertFalse(TvFavoriteGrid.stopSeeking(true, true, true, 4))
+    }
+
+    @Test fun favoritesCarryTheManualContinuationWithoutAddingAnEmptyBand() {
+        val row = TvMediaHomeRowState(MediaCatalogRowId.FAVORITES, listOf(TvMediaCard("lib/1", "电影")),
+            hasMore = true, paused = true, pageVersion = 4)
+        val band = cinemaBands(TvMediaHomeState("scope", rows = listOf(row))).single()
+        assertTrue(band.paused && band.shelf.hasMore)
+        assertEquals(4, band.pageVersion)
+        assertEquals("lib/1", band.keyAt(0))
+        assertTrue(cinemaBands(TvMediaHomeState("scope", rows = listOf(row.copy(items = emptyList())))).isEmpty())
+    }
+
     @Test fun everyBandHasAnActionStopBeforeLeavingIt() {
         for (last in 0..4) for (row in 0..last) {
             assertEquals(CinemaHomeMove.ACTIONS, cinemaHomeVertical(true, false, row, last))

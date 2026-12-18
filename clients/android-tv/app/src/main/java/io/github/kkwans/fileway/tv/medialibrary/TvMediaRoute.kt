@@ -109,6 +109,7 @@ import java.util.Locale
         rememberLazyListState(cacheWindow = libraryWindow)
     } else key(route, route.accessRevision) { rememberLazyListState(prefetchStrategy = rowPrefetch) }
     val anchors = remember(route, route.accessRevision) { mutableMapOf<TvDestination, TvMediaFocusTarget>() }
+    val favoriteAnchor = remember(route, route.accessRevision) { FavoriteAnchor() }
     DisposableEffect(route) { onDispose { route.close() } }
     LaunchedEffect(route) { route.start("all") }
     LaunchedEffect(route.supported) { if (!route.supported) anchors.clear() }
@@ -139,12 +140,42 @@ import java.util.Locale
         val libraryOnly = destination == TvDestination.LIBRARY
         val favorites = destination == TvDestination.FAVORITES
         val history = destination == TvDestination.HISTORY
-        val savedRow = route.homeRows.firstOrNull { it.rowId == MediaCatalogRowId.FAVORITES }
+        // A direct favorites read does not turn a failed HOME into a valid home screen.
+        val homeRows = if (favorites || route.home != null) route.homeRows else emptyList()
+        val savedRow = homeRows.firstOrNull { it.rowId == MediaCatalogRowId.FAVORITES }
+        val favoritesVisible = (favorites || destination == TvDestination.HOME) && page == TvMediaPage.Root &&
+            !playing && LocalTvInteractive.current && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        if (favoritesVisible) DisposableEffect(route) {
+            route.enterFavoritesView()
+            onDispose { route.leaveFavoritesView() }
+        }
+        val favoriteAccess = favorites && favoritesVisible && route.canReadFavorites &&
+            !route.userStateBusy && route.favoriteBusy == null
+        val favoriteStatus = tvFavoriteStatus(savedRow, route.canReadFavorites, route.checking,
+            route.favoritesPending, route.favoritesBudget.paused, route.favoritesHomeError)
+        val resumeFavorites = favoriteAccess && route.favoritesPending
+        LaunchedEffect(route, resumeFavorites) {
+            if (resumeFavorites) route.resumeFavorites(favoriteAnchor.id, favoriteAnchor.index)
+        }
+        val moreFavorites: (() -> Unit)? = savedRow?.cursor?.takeIf { favoriteAccess }?.let { cursor ->
+            { route.continueHomeRow(MediaCatalogRowId.FAVORITES, cursor) }
+        }
+        DisposableEffect(route, favorites) {
+            route.setBrowsingFavorites(favorites)
+            onDispose { route.setBrowsingFavorites(false) }
+        }
+        // Seed once per entry. Scan polls must not restart a failed append or
+        // discard an in-progress full list. The initial home read may arrive late.
+        LaunchedEffect(route, favoriteAccess) {
+            if (favoriteAccess) route.ensureFavorites()
+        }
+        val loadDeferred = route.deferredCatalog && (libraryOnly || destination == TvDestination.HOME) &&
+            page == TvMediaPage.Root && !playing && LocalTvInteractive.current && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        LaunchedEffect(route, loadDeferred) {
+            if (loadDeferred && route.deferredCatalog) route.loadCatalog(reset = true)
+        }
         LaunchedEffect(destination, route.homeRefreshing, route.supported) {
-            if (route.supported && !route.homeRefreshing && page == TvMediaPage.Root) {
-                if (favorites) route.loadFavorites()
-                if (history) watch.load()
-            }
+            if (history && route.supported && !route.homeRefreshing && page == TvMediaPage.Root) watch.load()
         }
         val searching = destination == TvDestination.SEARCH || page == TvMediaPage.Collections
         val ugreenOpen = page == TvMediaPage.UGreen
@@ -167,7 +198,7 @@ import java.util.Locale
         var playbackOrigin by remember(entry.id) { mutableStateOf<TvMediaFocusTarget?>(null) }
         val heroFocusIds = route.home?.hero?.items.orEmpty().map { tvMediaKey(it.ref) }
         val continueFocusIds = watching.items.map { it.id }
-        val posterFocusIds = (route.homeRows.flatMap { it.items } + route.privateShelf + route.catalog).map { tvMediaKey(it.ref) }.distinct()
+        val posterFocusIds = (homeRows.flatMap { it.items } + route.privateShelf + route.catalog).map { tvMediaKey(it.ref) }.distinct()
         val entryFocusTarget = when {
             page == TvMediaPage.Discovery -> TvMediaFocusTarget("collection-back", "search-collection")
             detailRef != null && episodesPage -> route.episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }
@@ -183,6 +214,7 @@ import java.util.Locale
             personPage != null -> TvMediaFocusTarget("person-back", "search-person")
             collectionPage != null -> TvMediaFocusTarget("collection-back", "search-collection")
             ugreenOpen -> null
+            favorites && favoriteStatus.waitForFirstCard -> null
             favorites -> TvMediaFocusTarget(savedRow?.items?.firstOrNull()?.ref?.let(::tvMediaKey) ?: "catalog", "favorite")
             history -> TvMediaFocusTarget(watching.items.firstOrNull()?.id ?: "catalog", "history")
             searching && route.supported -> TvMediaFocusTarget("search-field", "search")
@@ -255,8 +287,8 @@ import java.util.Locale
             }
         }
         if (page != TvMediaPage.Root || filtersOpen || activeMenu != null || route.sourceRef != null) ribbon.Hide()
-        val visibleCards = remember(route.homeRows, route.home, route.privateShelf, route.catalog, watching.items) {
-            (route.catalog + route.privateShelf + route.homeRows.flatMap { it.items } +
+        val visibleCards = remember(homeRows, route.home, route.privateShelf, route.catalog, watching.items) {
+            (route.catalog + route.privateShelf + homeRows.flatMap { it.items } +
                 route.home?.hero?.items.orEmpty() + watching.items.map { it.card }).distinctBy { it.ref }
         }
         val byRef = remember(visibleCards) { visibleCards.associateBy { tvMediaKey(it.ref) } }
@@ -297,7 +329,6 @@ import java.util.Locale
         LaunchedEffect(route.detail, creditsPage) {
             if (creditsPage && route.detail != null) route.openCredits()
         }
-        LaunchedEffect(route.jumpedEpisodeId) { route.jumpedEpisodeId?.let { restore(it, "episode") } }
         LaunchedEffect(interactive, ribbon.enterRevision, entry.id, entryFocusTarget) {
             if (!interactive) {
                 entered = false
@@ -419,6 +450,13 @@ import java.util.Locale
             if (navigation.current === entry) {
                 entry.focus = anchor
                 if (page == TvMediaPage.Root) anchors[destination] = anchor
+                if (favorites && page == TvMediaPage.Root && origin == "favorite" && id != "catalog") {
+                    if (favoriteAnchor.id != id) {
+                        favoriteAnchor.id = id
+                        favoriteAnchor.index = -1
+                    }
+                    route.followFavorite(id)
+                }
             }
         }, {
             if (navigation.current === entry && ticket == navigation.inputRevision && restoreTarget == target) {
@@ -510,19 +548,37 @@ import java.util.Locale
                                 labels.second, it.progressLabel(), it.progress, watching.removing == it.id)
                         }
                         TvPersonalLibrary(favorites, films, rows, imageLoader,
-                            loading = route.checking || (if (favorites) savedRow?.loading == true else watching.loading),
-                            error = (if (favorites) savedRow?.error else watching.error) ?: route.homeError,
+                            loading = if (favorites) favoriteStatus.loading else route.checking || watching.loading,
+                            error = if (favorites) favoriteStatus.error else watching.error ?: route.homeError,
                             fileMode = onPersonalFiles,
                             retry = {
-                                if (route.home == null) route.refreshHome()
-                                else if (favorites) route.loadFavorites() else watch.load()
+                                if (favorites && route.canReadFavorites && savedRow?.error != null) route.retryHomeRow(savedRow.rowId)
+                                else if (favorites && route.canReadFavorites && route.favoritesHomeError == null) route.loadFavorites()
+                                else if (favorites || route.home == null || route.homeError != null) route.refreshHome()
+                                else watch.load()
+                            },
+                            paused = favorites && route.favoritesBudget.paused,
+                            replacing = favorites && (route.replacingFavorites || route.favoritesPending),
+                            favoriteAnchorIndex = favoriteAnchor.index.takeIf { favorites && it >= 0 && favoriteAnchor.id == target?.id },
+                            removedFavoriteId = if (favorites) route.removedFavoriteId else null,
+                            pageVersion = if (favorites) route.favoritesBudget.pageVersion else 0,
+                            refresh = {
+                                if (!favorites) watch.load()
+                                else if (!route.canReadFavorites || route.favoritesHomeError != null) route.refreshHome()
+                                else route.loadFavorites(favoriteAnchor.id)
                             },
                             more = when {
-                                favorites && savedRow?.hasMore == true -> ({ route.loadFavorites(append = true) })
+                                favorites -> moreFavorites
                                 history && watching.hasMore -> ({ watch.load(reset = false) })
                                 else -> null
                             },
-                            onOpen = { id -> byRef[id]?.let { push(TvMediaPage.Detail(it.ref, it.structureKind == MediaItemKind.EPISODE)) } },
+                            onOpen = { id -> byRef[id]?.let {
+                                if (favorites) {
+                                    favoriteAnchor.id = id
+                                    favoriteAnchor.index = films.indexOfFirst { film -> film.id == id }.coerceAtLeast(0)
+                                }
+                                push(TvMediaPage.Detail(it.ref, it.structureKind == MediaItemKind.EPISODE))
+                            } },
                             onPlay = { id -> byRef[id]?.let { work ->
                                 val resume = progressByRef[work.ref]
                                 if (resume != null) playContinue(resume, false) else play(work.ref)
@@ -583,9 +639,15 @@ import java.util.Locale
                                     progress = it.progress, removing = watching.removing == it.id)
                             },
                             continueLoading = watching.loading, continueError = watching.error, continueHasMore = watching.hasMore,
-                            rows = route.homeRows.map { row -> TvMediaHomeRowState(row.rowId,
-                                items = row.items.map(::presented), cursor = row.cursor, hasMore = row.hasMore,
-                                loading = row.loading, error = row.error, retryAppend = row.retryAppend) },
+                            rows = homeRows.map { row -> TvMediaHomeRowState(row.rowId,
+                                items = row.items.map(::presented), cursor = row.cursor,
+                                hasMore = if (row.rowId == MediaCatalogRowId.FAVORITES)
+                                    favoritesVisible && route.home != null && (row.hasMore || route.favoritesPending) &&
+                                        route.favoriteBusy == null && !route.userStateBusy
+                                else row.hasMore,
+                                loading = row.loading, error = row.error, retryAppend = row.retryAppend,
+                                paused = row.rowId == MediaCatalogRowId.FAVORITES && route.favoritesBudget.paused,
+                                pageVersion = if (row.rowId == MediaCatalogRowId.FAVORITES) route.favoritesBudget.pageVersion else 0) },
                             shelves = if (catalog != null)
                                 listOf(
                                     catalog,
@@ -616,7 +678,12 @@ import java.util.Locale
                                     if (libraryOnly) route.continueCatalog(libraryCursor, manual = libraryPaused)
                                     else route.loadCatalog(false)
                                 }),
-                            onRetryRow = route::retryHomeRow, onMoreRow = { route.loadHomeRow(it, false) },
+                            onRetryRow = route::retryHomeRow, onMoreRow = { id ->
+                                if (id == MediaCatalogRowId.FAVORITES && route.favoritesPending) {
+                                    val focus = entry.focus?.takeIf { it.origin == "band:favorites" }
+                                    route.resumeFavorites(focus?.id, savedRow?.items?.lastIndex ?: 0)
+                                } else route.continueHomeRow(id, homeRows.firstOrNull { it.rowId == id }?.cursor)
+                            },
                             onCategory = { value ->
                                 val target = resolveTvCatalogCategoryFocusTarget(value,
                                     tvLibraryCategories.map { it.id })
@@ -710,9 +777,14 @@ import java.util.Locale
                             seasonsLoading = route.seasonsLoading,
                             seasonsError = route.seasonsError,
                             seasonsHasMore = route.seasonsCursor != null,
+                            seasonsPaused = route.seasonsBudget.paused,
+                            episodesPaused = route.episodesBudget.paused,
+                            seasonsPageVersion = route.seasonsBudget.pageVersion,
+                            episodesPageVersion = route.episodesBudget.pageVersion,
                             selectedSeasonId = route.selectedSeason,
                             episodes = remember(art, route.episodes) { route.episodes.map { art.episodeCard(it) } },
                             episodesLoading = route.episodesLoading, episodesError = route.episodesError,
+                            jump = route.jump,
                             favorite = userState?.favorite == true, watched = userState?.manualWatched == true,
                             userStateBusy = tvMediaDetailUserStateBusy(route.userStateBusy, route.userStatePending), userStateError = route.userStateError,
                             sourceCount = detailSources.size,
@@ -726,15 +798,27 @@ import java.util.Locale
                         fun openEpisode(id: String, intent: TvMediaSourceIntent) {
                             route.episodes.firstOrNull { tvMediaKey(it.ref) == id }?.let { openSources(it.ref, intent) }
                         }
+                        val episodeOptions: (String) -> Unit = { openEpisode(it, TvMediaSourceIntent.BROWSE) }
+                        LaunchedEffect(route.jumpedEpisodeId) {
+                            val id = route.consumeJumpTarget() ?: return@LaunchedEffect
+                            val jumpFocus = state.episodeJumpTarget(id, episodesPage, episodeOptions)
+                            restore(jumpFocus.id, jumpFocus.origin)
+                        }
+                        val moreSeasons: (() -> Unit)? = route.seasonsCursor?.let { cursor ->
+                            { if (cursor === route.seasonsCursor && route.seasonsError == null) route.loadSeasons(false) }
+                        }
+                        val moreEpisodes: (() -> Unit)? = route.episodesCursor?.let { cursor ->
+                            { if (cursor === route.episodesCursor && route.episodesError == null) route.loadEpisodes(false) }
+                        }
                         if (episodesPage) TvMediaEpisodes(state, imageLoader, ::back, Modifier.weight(1f),
                             onSeason = route::selectSeason,
-                            onRetrySeasons = { route.loadSeasons(true) },
-                            onMoreSeasons = if (route.seasonsCursor != null) ({ route.loadSeasons(false) }) else null,
+                            onRetrySeasons = { route.loadSeasons(route.seasonsCursor == null) },
+                            onMoreSeasons = moreSeasons,
                             onEpisode = { openEpisode(it, TvMediaSourceIntent.PLAY) },
-                            onEpisodeOptions = { openEpisode(it, TvMediaSourceIntent.BROWSE) },
-                            onMoreEpisodes = if (route.episodesCursor != null) ({ route.loadEpisodes(false) }) else null,
+                            onEpisodeOptions = episodeOptions,
+                            onMoreEpisodes = moreEpisodes,
                             onJumpEpisode = route::jumpToEpisode,
-                            onRetryEpisodes = { route.loadEpisodes(true) })
+                            onRetryEpisodes = route::retryEpisodes, onCancelJump = route::cancelJump)
                         else CompositionLocalProvider(
                             androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides io.github.kkwans.fileway.tv.FullRowVisibility,
                         ) {
@@ -773,14 +857,15 @@ import java.util.Locale
                             onPerson = ::openDetailPerson,
                             onAllPeople = { entry.credits = true },
                             onSeason = { route.selectSeason(it) },
-                            onRetrySeasons = { route.loadSeasons(true) },
-                            onMoreSeasons = if (route.seasonsCursor != null) ({ route.loadSeasons(false) }) else null,
+                            onRetrySeasons = { route.loadSeasons(route.seasonsCursor == null) },
+                            onMoreSeasons = moreSeasons,
                             onEpisode = { id -> route.episodes.firstOrNull { tvMediaKey(it.ref) == id }?.let { openSources(it.ref, TvMediaSourceIntent.PLAY) } },
-                            onEpisodeOptions = { id -> route.episodes.firstOrNull { tvMediaKey(it.ref) == id }?.let { openSources(it.ref, TvMediaSourceIntent.BROWSE) } },
-                            onMoreEpisodes = if (route.episodesCursor != null) ({ route.loadEpisodes(false) }) else null,
+                            onEpisodeOptions = episodeOptions,
+                            onMoreEpisodes = moreEpisodes,
                             onJumpEpisode = { route.jumpToEpisode(it) },
                             onRetry = route::loadDetail, onRetryUserState = route::retryUserState,
-                            onRetryEpisodes = { route.loadEpisodes(true) }, scrollState = rememberLazyListState())
+                            onRetryEpisodes = route::retryEpisodes, scrollState = rememberLazyListState(),
+                            onCancelJump = route::cancelJump)
                         }
                         }
                     }
