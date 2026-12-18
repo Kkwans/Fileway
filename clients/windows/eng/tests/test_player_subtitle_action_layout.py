@@ -42,7 +42,7 @@ class ActionAxis:
     height: float
 
 
-def action_axis(button, *resource_roots):
+def resolve_action_template(button, *resource_roots):
     """Resolve the production style and presenter, not just the button setter."""
     def resolve(element, attribute, seen=frozenset()):
         reference = element.get(attribute)
@@ -61,7 +61,15 @@ def action_axis(button, *resource_roots):
         return setters
 
     values = resolve(button, "Style") | button.attrib
-    root = unique(values["Template"].find("p:ControlTemplate", NS))
+    template = values["Template"]
+    root = template if template.tag == f"{{{NS['p']}}}ControlTemplate" else template.find("p:ControlTemplate", NS)
+    if root is None:
+        raise ValueError("Button ControlTemplate missing")
+    return values, root
+
+
+def action_axis(button, *resource_roots):
+    values, root = resolve_action_template(button, *resource_roots)
     presenter = unique(root.findall(".//p:ContentPresenter", NS))
 
     def effective(element, prop, fallback):
@@ -106,12 +114,43 @@ class SubtitleActionLayoutContract(unittest.TestCase):
         self.assertGreaterEqual(local.height, 40)
         self.assertEqual(local, remote)
 
-    def test_old_template_centering_is_detected_even_with_left_button_setter(self):
-        # The old route supplied Left on the control but its presenter ignored it.
-        self.remote.attrib.update(Style="{StaticResource FwTextIconButtonStyle}",
-                                  HorizontalContentAlignment="Left", Height="40")
-        self.assertNotEqual(self.axis(self.remote), self.axis(self.local))
-        self.assertEqual(self.axis(self.remote).presenter, "Center")
+    def test_centering_regression_detected_even_when_left_setter_is_unchanged(self):
+        # Isolate the deliberately broken template in memory. Improving a
+        # separate global style must not make this negative check fail.
+        resources = ET.Element(f"{{{NS['p']}}}ResourceDictionary")
+        _, prod_template = resolve_action_template(self.remote, self.picker, self.design)
+        isolated_template = ET.fromstring(ET.tostring(prod_template))
+        unique(isolated_template.findall(".//p:ContentPresenter", NS)).set("HorizontalAlignment", "Center")
+        style = ET.SubElement(resources, f"{{{NS['p']}}}Style", {
+            f"{{{XAML}}}Key": "CenteredRegression", "BasedOn": self.remote.attrib["Style"], "TargetType": "Button"
+        })
+        setter = ET.SubElement(style, f"{{{NS['p']}}}Setter", {"Property": "Template"})
+        ET.SubElement(setter, f"{{{NS['p']}}}Setter.Value").append(isolated_template)
+        self.remote.set("Style", "{StaticResource CenteredRegression}")
+        self.assertEqual(self.axis(self.local).presenter, "Left")
+        broken = action_axis(self.remote, resources, self.picker, self.design)
+        self.assertEqual(broken.presenter, "Center")
+        self.assertNotEqual(broken, self.axis(self.local))
+
+    def test_keyboard_focus_visuals_are_separate_from_placement_and_press_states(self):
+        for action in (self.local, self.remote):
+            with self.subTest(action=action.get("AutomationProperties.Name")):
+                values, root = resolve_action_template(action, self.picker, self.design)
+                self.assertEqual(values["UseSystemFocusVisuals"], "False")
+                group = named(root, ".//p:VisualStateGroup", "FocusStates")
+                focus = named(group, "p:VisualState", "Focused")
+                named(group, "p:VisualState", "PointerFocused")
+                visible = {anim.get("Storyboard.TargetName") for anim in
+                           focus.findall(".//p:ObjectAnimationUsingKeyFrames", NS)
+                           if anim.get("Storyboard.TargetProperty") == "Visibility" and
+                           anim.find("p:DiscreteObjectKeyFrame", NS).get("Value") == "Visible"}
+                self.assertTrue(visible)
+                for target in visible:
+                    border = named(root, ".//p:Border", target)
+                    self.assertEqual(border.get("Visibility"), "Collapsed")
+                    self.assertEqual(border.get("IsHitTestVisible"), "False")
+                    self.assertGreater(min(horizontal_edges(border.attrib["BorderThickness"])), 0)
+                    self.assertTrue(border.attrib["BorderBrush"].startswith("{ThemeResource "))
 
     def test_emphasis_does_not_remove_remote_action_gating(self):
         self.assertEqual(self.remote.get("Background"), "Transparent")
