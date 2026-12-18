@@ -147,6 +147,10 @@ public sealed partial class CinemaWindow
 
     private static readonly SolidColorBrush ContinueRailFillBrush = new(Color.FromArgb(255, 21, 129, 255));
     private static readonly SolidColorBrush ContinueRailTrackBrush = new(Color.FromArgb(88, 230, 234, 242));
+    // The recent-watch artwork palette is fixed across ordinary themes, like the other cinema overlay brushes.
+    private static readonly SolidColorBrush RecentWatchProgressFillBrush = new(Color.FromArgb(255, 130, 185, 255));
+    private static readonly SolidColorBrush RecentWatchProgressEdgeBrush = new(Color.FromArgb(255, 9, 16, 26));
+    private static readonly SolidColorBrush RecentWatchProgressTrackBrush = new(Color.FromArgb(20, 9, 16, 26));
     private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(59, 125, 148, 174));
     private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201));
     private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
@@ -525,13 +529,28 @@ public sealed partial class CinemaWindow
                 {
                     Height = progress.Height, Margin = progress.Margin,
                     CornerRadius = edgeTrack ? new CornerRadius(0) : new CornerRadius(2),
-                    Background = edgeTrack ? ContinueRailTrackBrush : FilmTrackBrush,
+                    Background = continuing ? RecentWatchProgressTrackBrush : edgeTrack ? ContinueRailTrackBrush : FilmTrackBrush,
                     VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
                 };
                 if (edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(card.Progress.Value, GridUnitType.Star) });
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - card.Progress.Value, GridUnitType.Star) });
-                fill.Children.Add(new Border { Background = edgeTrack ? ContinueRailFillBrush : HeroAccentBrush });
+                if (continuing)
+                {
+                    // One fill border shares the 4-DIP track and exact progress endpoint.
+                    // Its bottom edge takes 1 DIP from the fill, rather than adding height.
+                    var completed = new Border
+                    {
+                        Background = RecentWatchProgressFillBrush,
+                        BackgroundSizing = BackgroundSizing.InnerBorderEdge,
+                        BorderBrush = RecentWatchProgressEdgeBrush,
+                        BorderThickness = new Thickness(0, 0, 0, 1),
+                        IsHitTestVisible = false,
+                    };
+                    AutomationProperties.SetAccessibilityView(completed, AccessibilityView.Raw);
+                    fill.Children.Add(completed);
+                }
+                else fill.Children.Add(new Border { Background = edgeTrack ? ContinueRailFillBrush : HeroAccentBrush });
                 visual.Children.Add(fill);
             }
             visual.Children.Add(progress);
