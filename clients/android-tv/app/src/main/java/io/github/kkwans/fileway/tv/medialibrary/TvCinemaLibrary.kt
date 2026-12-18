@@ -29,6 +29,11 @@ import androidx.tv.material3.Text
 import coil3.ImageLoader
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun CinemaChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
@@ -109,6 +114,99 @@ internal fun Modifier.cinemaKeys(
     }
 }
 
+/** Hold only identities. Paging, sorting or revocation always resolve against the live catalog. */
+internal class LibraryCursor(private val initial: String?) {
+    val input = CinemaInput()
+    var selected by mutableStateOf(initial)
+    var previewId by mutableStateOf<String?>(null)
+
+    // A bridge or toolbar can hold input without changing the last confirmed poster.
+    // Only key dispatch and the focus effect need to know whether it still owns focus.
+    private var lastPoster by mutableStateOf<TvMediaFocusTarget?>(null)
+    private var ownsFocus = false
+    var focused: TvMediaFocusTarget?
+        get() = if (ownsFocus) lastPoster else null
+        set(value) {
+            ownsFocus = value != null
+            if (value != null) lastPoster = value
+        }
+
+    fun summary(works: List<TvMediaCard>, byId: Map<String, Int>, requested: String?, savedPosition: Int): TvMediaCard? {
+        val poster = lastPoster
+        if (poster != null) return byId[poster.id]?.let { works.getOrNull(it) }
+        val index = byId[requested ?: initial] ?: savedPosition.coerceIn(0, works.lastIndex.coerceAtLeast(0))
+        return works.getOrNull(index)
+    }
+
+    fun index(byId: Map<String, Int>, requested: String?, savedPosition: Int, size: Int): Int =
+        byId[input.pending?.id ?: requested ?: selected]
+            ?: savedPosition.coerceIn(0, (size - 1).coerceAtLeast(0))
+
+    fun canJumpFrom(works: List<TvMediaCard>, from: Int, next: Int, columns: Int, sourceKey: Any): Boolean {
+        val source = focused ?: return false
+        if (from !in works.indices || next !in works.indices || source.id != works[from].id) return false
+        if (input.pending != null && input.pending != source) return false
+        val row = from / columns
+        return kotlin.math.abs(next / columns - row) == 1 && sourceKey == works[row * columns].id
+    }
+
+    fun preview(works: List<TvMediaCard>, byId: Map<String, Int>, currentIndex: () -> Int): TvMediaCard? =
+        works.getOrNull(byId[previewId] ?: currentIndex())
+
+    fun reconcile(pending: TvMediaFocusTarget?, id: String?): Boolean {
+        if (input.pending != pending) return false
+        if (pending == null || pending.id == id) return true
+        // The old target disappeared. Its key-down must never open the replacement.
+        if (id == null) input.cancel() else input.move(TvMediaFocusTarget(id, "poster"))
+        return false
+    }
+}
+
+// A fully visible source row establishes the height even when its neighbor is not mounted.
+// A laid-out, idle list can remeasure synchronously. Never queue a suspended jump
+// behind another scroll: the next key may already be moving in the other direction.
+internal fun CoroutineScope.tryLibraryRowScroll(
+    interactive: Boolean, scrolling: Boolean, mounted: Boolean,
+    offset: Int, size: Int, viewportStart: Int, viewportEnd: Int,
+    scroll: suspend () -> Unit,
+): Boolean {
+    if (!isActive || !interactive || scrolling || !mounted || size <= 0 || size > viewportEnd - viewportStart) return false
+    if (offset < viewportStart || offset + size > viewportEnd) return false
+    val jump = launch(start = CoroutineStart.UNDISPATCHED) { scroll() }
+    if (jump.isCompleted) return !jump.isCancelled
+    jump.cancel()
+    return false
+}
+
+// Read pending/selected here, outside the composition that owns the toolbar and LazyColumn.
+@Composable
+private fun LibrarySelectionEffects(
+    cursor: LibraryCursor, works: List<TvMediaCard>, currentIndex: () -> Int,
+    columns: Int, requested: String?, active: Boolean, loading: Boolean,
+    onTarget: suspend (Int, TvMediaFocusTarget?) -> Unit,
+) {
+    val pending = cursor.input.pending
+    val index = currentIndex()
+    val id = works.getOrNull(index)?.id
+    val window = LocalWindowInfo.current
+    LaunchedEffect(cursor, id, index, columns, requested, pending, active, window.isWindowFocused, id == null && loading) {
+        if (cursor.reconcile(pending, id)) onTarget(index, pending)
+    }
+    val currentId by rememberUpdatedState { works.getOrNull(currentIndex())?.id }
+    LaunchedEffect(cursor, id) {
+        if (id != null && cursor.previewId != null && cursor.previewId != id) delay(75)
+        if (currentId() == id) cursor.previewId = id
+    }
+}
+
+@Composable
+private fun LibraryPreviewSlot(
+    card: () -> TvMediaCard?,
+    content: @Composable (TvMediaCard?) -> Unit,
+) {
+    content(card())
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun CinemaLibrary(
@@ -135,44 +233,64 @@ internal fun CinemaLibrary(
     val width = (layout.contentWidth - 16.dp * (columns - 1)) / columns
     val previewHeight = (layout.height - layout.vertical * 2 - width * 1.5f - 48.dp * scale - 72.dp)
         .coerceIn(76.dp, 123.dp)
-    val input = remember(category) { CinemaInput() }
+    val cursor = remember(category) { LibraryCursor(savedIds[category]) }
+    val input = cursor.input
     val bridge = remember { FocusRequester() }
-    var focused by remember(category) { mutableStateOf<TvMediaFocusTarget?>(null) }
-    val pending = input.pending
     val requested = binding?.targetId?.takeIf { binding.targetOrigin == "poster" }
-    var selected by remember(category) { mutableStateOf(savedIds[category]) }
     val byId = remember(works) { works.indices.associateBy { works[it].id } }
-    val index = byId[pending?.id ?: requested ?: selected]
-        ?: (savedPositions[category] ?: 0).coerceIn(0, works.lastIndex.coerceAtLeast(0))
-    val card = works.getOrNull(index)
+    val currentIndex = { cursor.index(byId, requested, savedPositions[category] ?: 0, works.size) }
     // Only mounted tiles register. The map is not UI state and does not retain
     // the entire library or any poster data when a row is disposed.
     val requesters = remember(category) { mutableMapOf<String, FocusRequester>() }
     val tab = remember { FocusRequester() }
     val sortButton = remember { FocusRequester() }
     val window = LocalWindowInfo.current
+    val scope = rememberCoroutineScope()
     fun fullyVisible(row: Int): Boolean {
         val visible = scroll.layoutInfo
         val item = visible.visibleItemsInfo.firstOrNull { it.index == row } ?: return false
         return item.offset >= visible.viewportStartOffset &&
             item.offset + item.size <= visible.viewportEndOffset
     }
-    fun move(next: Int) {
+    fun move(next: Int, from: Int = -1) {
         if (next in works.indices) {
             val target = TvMediaFocusTarget(works[next].id, "poster")
-            selected = target.id
+            val row = next / columns
+            val layoutInfo = scroll.layoutInfo
+            // Capture the confirmed source before input.move and the bridge clear it.
+            val source = if (from < 0 || from / columns == row) null else {
+                layoutInfo.visibleItemsInfo.firstOrNull { it.index == from / columns }
+                    ?.takeIf { cursor.canJumpFrom(works, from, next, columns, it.key) }
+            }
+            cursor.selected = target.id
             input.move(target)
             // Keep the logical target until the new focus is acknowledged.
             // A second key can arrive before Compose dispatches onFocusChanged.
-            if (fullyVisible(next / columns) && requesters[target.id]?.requestFocus() == true) return
-            if (scroll.firstVisibleItemIndex != next / columns) bridge.requestFocus()
+            val visible = fullyVisible(row)
+            if (visible && requesters[target.id]?.requestFocus() == true) return
+            if (scroll.firstVisibleItemIndex != row && !bridge.requestFocus()) return
+            if (visible || source == null || input.pending != target) return
+            val key = works[row * columns].id
+            val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == row }
+            if (item != null && item.key != key) return
+            val jumped = scope.tryLibraryRowScroll(
+                active && window.isWindowFocused && requested == null, scroll.isScrollInProgress,
+                works[from].id in requesters, source.offset, source.size,
+                layoutInfo.viewportStartOffset, layoutInfo.viewportEndOffset,
+            ) { scroll.scrollToItem(row) }
+            // Remeasure can mount a new row. Resolve its requester only after checking
+            // the new key and bounds; the effect still owns retries and settlement.
+            if (jumped && input.pending == target && window.isWindowFocused && fullyVisible(row) &&
+                scroll.layoutInfo.visibleItemsInfo.any { it.index == row && it.key == key }) {
+                requesters[target.id]?.requestFocus()
+            }
         }
     }
-    LaunchedEffect(card?.id, category, columns, requested, pending, active, window.isWindowFocused) {
-        if (input.pending != pending) return@LaunchedEffect
+    LibrarySelectionEffects(cursor, works, currentIndex, columns, requested, active, catalog?.loading == true) { index, pending ->
+        val card = works.getOrNull(index)
         if (card != null) {
-            val missing = selected != null && card.id != selected
-            selected = card.id
+            val missing = cursor.selected != null && card.id != cursor.selected
+            cursor.selected = card.id
             savedIds[category] = card.id
             savedPositions[category] = index
             if (!fullyVisible(index / columns) && (pending != null || requested != null ||
@@ -180,13 +298,13 @@ internal fun CinemaLibrary(
                 scroll.scrollToItem(index / columns)
             }
             if (active && window.isWindowFocused && (pending != null || requested != null || missing)) {
-                if (input.pending != pending) return@LaunchedEffect
+                if (input.pending != pending) return@LibrarySelectionEffects
                 // scrollToItem can place the target synchronously. Only wait if
                 // this frame has not attached the new row yet.
-                var acquired = focused?.id == card.id || requesters[card.id]?.requestFocus() == true
+                var acquired = cursor.focused?.id == card.id || requesters[card.id]?.requestFocus() == true
                 if (!acquired) {
                     withFrameNanos { }
-                    if (input.pending != pending || !window.isWindowFocused) return@LaunchedEffect
+                    if (input.pending != pending || !window.isWindowFocused) return@LibrarySelectionEffects
                     acquired = requesters[card.id]?.requestFocus() == true
                 }
                 if (acquired) {
@@ -224,28 +342,31 @@ internal fun CinemaLibrary(
         }
         val next = cinemaGridNeighbor(from, works.size, columns, step)
         if (next == from && step == columns && catalog?.error != null) return false
-        if (next != from) move(next)
+        if (next != from) move(next, from)
         return true
     }
-    Box(Modifier.fillMaxSize().cinemaKeys(input, { focused }, ::direction) { target ->
+    Box(Modifier.fillMaxSize().cinemaKeys(input, { cursor.focused }, ::direction) { target ->
         if (active && target.id in byId) {
             binding?.onOpen?.invoke(target.id, "poster")
             onItem(target.id)
         }
     }) {
         CinemaFocusBridge(input, bridge)
-        val shown = card?.let { cinemaPreview(it, works, 75) }
-        if (shown != null) CinemaBackdrop(shown, loader, true)
+        LibraryPreviewSlot({ cursor.preview(works, byId, currentIndex) }) { shown ->
+            if (shown != null) CinemaBackdrop(shown, loader, true)
+        }
         Column(Modifier.fillMaxSize().padding(top = layout.vertical + 46.dp)) {
             Box(Modifier.fillMaxWidth().height(previewHeight).padding(horizontal = layout.horizontal),
                 contentAlignment = Alignment.CenterStart) {
-                if (shown != null) CinemaSummary(shown, true, previewHeight < 119.dp * scale)
-                else Text("片库", style = MediaType.pageTitle, color = colors.text)
+                LibraryPreviewSlot({ cursor.summary(works, byId, requested, savedPositions[category] ?: 0) }) { shown ->
+                    if (shown != null) CinemaSummary(shown, true, previewHeight < 119.dp * scale)
+                    else Text("片库", style = MediaType.pageTitle, color = colors.text)
+                }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = layout.horizontal).focusGroup()
                 .onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown && card != null) {
-                        move(index); true
+                    if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown && works.isNotEmpty()) {
+                        move(currentIndex()); true
                     } else false
                 }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val up = Modifier.focusProperties { up = ribbon.up }
@@ -276,7 +397,7 @@ internal fun CinemaLibrary(
                     if (dense) Art.drawable.fileway_ic_layout_large else Art.drawable.fileway_ic_layout_cover,
                     up.tvMediaReturnFocus("density", "navigation"))
             }
-            if (card == null) {
+            if (works.isEmpty()) {
                 if (catalog?.loading == true) MediaLoadingStatus("正在加载片库…") else empty()
             } else CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
                 // This screen scrolls by whole rows. A second TV pivot on the
@@ -301,10 +422,10 @@ internal fun CinemaLibrary(
                                         .onFocusChanged {
                                             val target = TvMediaFocusTarget(work.id, "poster")
                                             if (it.isFocused && (input.pending == null || input.pending == target)) {
-                                                focused = target
-                                                selected = work.id
+                                                cursor.focused = target
+                                                cursor.selected = work.id
                                                 binding?.onOpen?.invoke(work.id, "poster")
-                                            } else if (!it.isFocused && focused == target) focused = null
+                                            } else if (!it.isFocused && cursor.focused == target) cursor.focused = null
                                         }) {
                                     input.cancel()
                                     binding?.onOpen?.invoke(work.id, "poster")
