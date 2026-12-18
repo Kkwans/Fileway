@@ -58,6 +58,9 @@
                     <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="SystemColorHighlightTextColorBrush" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <DataTemplate x:Key="DirectoryPickerRowTemplate" x:DataType="local:DirectoryPickerRow">
+                <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+            </DataTemplate>
             <!-- Screenbox SeekBar uses SDK DefaultSliderStyle. Preserve its native
                  automation/thumb/keyboard template; specialize supported tokens. -->
             <x:Double x:Key="SliderTrackThemeHeight">3</x:Double>

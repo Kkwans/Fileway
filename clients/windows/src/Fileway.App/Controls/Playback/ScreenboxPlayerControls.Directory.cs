@@ -45,74 +45,89 @@ public sealed partial class ScreenboxPlayerControls
         AutomationProperties.SetName(refresh, "刷新" + title);
         header.Children.Add(refresh);
         panel.Children.Add(header);
-        var status = new TextBlock { FontSize = 12, Opacity = 0.85, Height = 36, TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { FontSize = 12, Opacity = 0.85, MinHeight = 36, TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         panel.Children.Add(status);
-        var list = new ListView { Height = 302, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true };
+        var list = new ListView
+        {
+            Height = 302, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = false,
+            ItemTemplate = (DataTemplate)Resources["DirectoryPickerRowTemplate"],
+        };
         AutomationProperties.SetName(list, title);
         panel.Children.Add(list);
 
         var flyout = new Flyout { Content = panel };
         var done = new TaskCompletionSource<RemoteResourceRef?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        IReadOnlyList<RemoteMediaOption> items = [];
+        IReadOnlyList<DirectoryPickerRow> shown = [];
         long latestRefresh = 0;
+        bool reading = false, allowRefresh = true;
         async Task RefreshAsync(bool force)
         {
-            if (done.Task.IsCompleted || token.IsCancellationRequested) return;
+            if (!allowRefresh || done.Task.IsCompleted || token.IsCancellationRequested) return;
             long request = ++latestRefresh;
             bool CanPublish() => DirectoryPickerRefreshPolicy.CanPublish(
                 request, latestRefresh, done.Task.IsCompleted, token.IsCancellationRequested);
             status.Text = "正在读取目录…";
+            reading = true;
             refresh.IsEnabled = false;
+            list.IsItemClickEnabled = false;
             try
             {
                 var result = await load(force);
                 if (!CanPublish()) return;
-                items = result;
                 int current = -1;
-                // Keep the ListView virtualized. A large folder must not create one XAML tree per file.
-                var rows = new string[items.Count];
-                for (int i = 0; i < items.Count; i++)
+                // Keep the ListView virtualized, but do not use display text as identity.
+                var rows = new DirectoryPickerRow[result.Count];
+                for (int i = 0; i < result.Count; i++)
                 {
-                    var item = items[i];
+                    var item = result[i];
                     if (item.IsCurrent) current = i;
-                    rows[i] = $"{i + 1}.  {item.Resource.DisplayName}\n{(item.IsCurrent ? "正在播放  ·  " : "")}{DownloadPresentationPolicy.FormatBytes(item.Size)}";
+                    rows[i] = new DirectoryPickerRow(i, item,
+                        $"{i + 1}.  {item.Resource.DisplayName}\n{(item.IsCurrent ? "正在播放  ·  " : "")}{DownloadPresentationPolicy.FormatBytes(item.Size)}");
                 }
+                shown = rows;
                 list.ItemsSource = rows;
                 list.SelectedIndex = current;
                 if (current >= 0) list.ScrollIntoView(rows[Math.Max(0, current - 2)], ScrollIntoViewAlignment.Leading);
-                status.Text = items.Count == 0 ? "未找到" + title + "。"
-                    : current >= 0 ? $"正在播放第 {current + 1} 项，共 {items.Count} 项。选择其他视频即可切换。"
-                    : subtitles ? $"共 {items.Count} 项，优先显示同名字幕。选择即可加载。"
-                    : $"共 {items.Count} 项，当前文件未在目录中找到。";
+                status.Text = shown.Count == 0 ? "未找到" + title + "。"
+                    : current >= 0 ? $"正在播放第 {current + 1} 项，共 {shown.Count} 项。选择其他视频即可切换。"
+                    : subtitles ? $"共 {shown.Count} 项，优先显示同名字幕。选择即可加载。"
+                    : $"共 {shown.Count} 项，当前文件未在目录中找到。";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || done.Task.IsCompleted) { }
             catch (Exception error)
             {
                 if (!CanPublish()) return;
-                var feedback = DirectoryPickerRefreshPolicy.AfterFailure(error, subtitles, items.Count > 0);
+                var feedback = DirectoryPickerRefreshPolicy.AfterFailure(error, subtitles, shown.Count > 0);
                 if (feedback.ClearRows)
                 {
-                    items = [];
+                    shown = [];
                     list.ItemsSource = null;
                     list.SelectedIndex = -1;
                 }
+                allowRefresh = feedback.CanRefresh;
                 status.Text = feedback.Message;
             }
-            finally { if (CanPublish()) refresh.IsEnabled = true; }
+            finally
+            {
+                if (CanPublish())
+                {
+                    reading = false;
+                    refresh.IsEnabled = allowRefresh;
+                    list.IsItemClickEnabled = shown.Count > 0;
+                }
+            }
         }
         list.ItemClick += (_, args) =>
         {
-            int index = list.Items.IndexOf(args.ClickedItem);
-            if (index >= 0 && index < items.Count && !items[index].IsCurrent)
-            {
-                done.TrySetResult(items[index].Resource);
-                CloseSettingsFlyout(flyout);
-            }
+            var resource = DirectoryPickerRefreshPolicy.SelectedResource(
+                args.ClickedItem, shown, reading, done.Task.IsCompleted, token.IsCancellationRequested);
+            if (resource is not null && done.TrySetResult(resource)) CloseSettingsFlyout(flyout);
         };
         list.ContainerContentChanging += (_, args) =>
         {
-            if (!args.InRecycleQueue && args.Item is string row) ToolTipService.SetToolTip(args.ItemContainer, row);
+            ToolTipService.SetToolTip(args.ItemContainer,
+                !args.InRecycleQueue && args.Item is DirectoryPickerRow row ? row.Label : null);
         };
         refresh.Click += async (_, _) => await RefreshAsync(true);
         ShowFlyout(flyout, MoreButton, () => done.TrySetResult(null));
