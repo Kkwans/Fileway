@@ -18,7 +18,7 @@ public sealed partial class CinemaWindow
     {
         if (home.Libraries.Count == 0)
         {
-            ShowMessage("没有可访问的绿联媒体库", "请检查当前影视来源的配置与授权。", () => _ = RenderAsync());
+            ShowHomeEmptyState(home, token);
             return;
         }
         // Keep the order in the source response. Each section completes and retries independently.

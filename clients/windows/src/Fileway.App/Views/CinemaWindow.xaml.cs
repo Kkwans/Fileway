@@ -610,7 +610,53 @@ public sealed partial class CinemaWindow : Window, IDisposable
             Sections.Children.Add(RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",
                 () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token, homeRail: true));
         }
-        if (Sections.Children.Count == 0) ShowMessage("还没有可浏览的影视", home.Libraries.Count == 0
-            ? "当前来源暂无可见媒体库。请检查授权或先在服务端添加媒体库。" : "选择左侧媒体库，或在扫描完成后刷新。", () => _ = RenderAsync());
+        if (Sections.Children.Count == 0) ShowHomeEmptyState(home, token);
+    }
+
+    private void ShowHomeEmptyState(CinemaHome home, CancellationToken token)
+    {
+        bool IsCurrent() => CinemaSearchCopy.StateIsCurrent(home.Scope, _scope, _closed, token.IsCancellationRequested);
+
+        void Refresh()
+        {
+            if (IsCurrent()) _ = RenderAsync();
+        }
+
+        void OpenManagement()
+        {
+            if (IsCurrent() && CanManageLibraries) Go(new(Row: LibraryManagementRow));
+        }
+
+        if (!IsCurrent()) return;
+        if (home.Scope.Source == CinemaSource.UGreen)
+        {
+            if (home.State == "restricted")
+                ShowMessage("没有可访问的绿联媒体库", "请在绿联云核对当前影视来源账号的媒体库授权。");
+            else if (home.State == "no_libraries")
+                ShowMessage("绿联影视来源暂无媒体库", "在绿联云添加媒体库后，再回到这里刷新。", Refresh);
+            else
+                ShowMessage("没有可访问的绿联媒体库", "请检查当前影视来源的配置与授权。", Refresh);
+            return;
+        }
+
+        if (home.State == "restricted")
+        {
+            ShowMessage("暂无可浏览的作品", "当前来源限制了部分作品的访问。请核对媒体库的访问权限。");
+            return;
+        }
+
+        if (home.Libraries.Count == 0)
+        {
+            if (home.State == "no_libraries" && CanManageLibraries)
+                ShowMessage("还没有媒体库", "添加媒体库并关联影视目录后，扫描到的作品会显示在这里。", OpenManagement, "打开媒体库管理");
+            else
+                ShowMessage("没有可访问的媒体库", "请核对来源与账号授权，或请管理员添加媒体库。");
+            return;
+        }
+
+        if (home.State == "scanning")
+            ShowMessage("正在扫描影视目录", "扫描到的作品会显示在这里。稍后可刷新查看。", Refresh);
+        else
+            ShowMessage("还没有可浏览的影视", "可选择左侧媒体库查看，或刷新首页。", Refresh);
     }
 }
