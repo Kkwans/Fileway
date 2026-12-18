@@ -55,14 +55,19 @@ public sealed partial class ScreenboxPlayerControls
         var flyout = new Flyout { Content = panel };
         var done = new TaskCompletionSource<RemoteResourceRef?>(TaskCreationOptions.RunContinuationsAsynchronously);
         IReadOnlyList<RemoteMediaOption> items = [];
+        long latestRefresh = 0;
         async Task RefreshAsync(bool force)
         {
+            if (done.Task.IsCompleted || token.IsCancellationRequested) return;
+            long request = ++latestRefresh;
+            bool CanPublish() => DirectoryPickerRefreshPolicy.CanPublish(
+                request, latestRefresh, done.Task.IsCompleted, token.IsCancellationRequested);
             status.Text = "正在读取目录…";
             refresh.IsEnabled = false;
             try
             {
                 var result = await load(force);
-                if (done.Task.IsCompleted || token.IsCancellationRequested) return;
+                if (!CanPublish()) return;
                 items = result;
                 int current = -1;
                 // Keep the ListView virtualized. A large folder must not create one XAML tree per file.
@@ -82,12 +87,19 @@ public sealed partial class ScreenboxPlayerControls
                     : $"共 {items.Count} 项，当前文件未在目录中找到。";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || done.Task.IsCompleted) { }
-            catch (Exception)
+            catch (Exception error)
             {
-                if (!done.Task.IsCompleted)
-                    status.Text = items.Count > 0 ? "刷新失败，仍可使用上次读取的列表。" : "读取失败，请检查连接后刷新。";
+                if (!CanPublish()) return;
+                var feedback = DirectoryPickerRefreshPolicy.AfterFailure(error, subtitles, items.Count > 0);
+                if (feedback.ClearRows)
+                {
+                    items = [];
+                    list.ItemsSource = null;
+                    list.SelectedIndex = -1;
+                }
+                status.Text = feedback.Message;
             }
-            finally { if (!done.Task.IsCompleted) refresh.IsEnabled = true; }
+            finally { if (CanPublish()) refresh.IsEnabled = true; }
         }
         list.ItemClick += (_, args) =>
         {
