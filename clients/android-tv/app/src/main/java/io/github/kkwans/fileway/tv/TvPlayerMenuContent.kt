@@ -55,18 +55,6 @@ import kotlinx.coroutines.flow.first
 internal fun tvPlaybackRate(rate: Float): String =
     String.format(Locale.ROOT, "%.2f", rate).removeSuffix("0") + "×"
 
-private fun tvTrackLanguage(language: String): String? = when (language.lowercase(Locale.ROOT)) {
-    "", "und", "unknown" -> null
-    "zh", "zho", "chi" -> "中文"
-    "en", "eng" -> "英语"
-    "ja", "jpn" -> "日语"
-    "ko", "kor" -> "韩语"
-    "fr", "fra", "fre" -> "法语"
-    "de", "deu", "ger" -> "德语"
-    "es", "spa" -> "西班牙语"
-    else -> language
-}
-
 private fun tvTrackFormat(codec: String): String? = when (codec.lowercase(Locale.ROOT)) {
     "" -> null
     "audio/mp4a-latm", "aac" -> "AAC"
@@ -143,11 +131,12 @@ internal fun tvPlayerSettingsRows(
     fun track(key: String, title: String, selected: Boolean, language: String, codec: String,
         origin: String? = null, fileName: String? = null, enabled: Boolean = true, action: () -> Unit,
     ): TvPlayerRow.Choice {
-        val languageName = tvTrackLanguage(language)
+        val label = tvTrackTitle(title, language)
         val format = tvTrackFormat(codec)
-        val detail = listOfNotNull(origin, languageName, format).joinToString(" · ").ifBlank { null }
-        return choice(key, title, selected, supporting = fileName, enabled = enabled, action = action)
-            .copy(value = detail, accessibilityDetail = listOfNotNull(fileName, origin, languageName ?: "语言未标注", format).joinToString("，"))
+        val detail = listOfNotNull(origin, format?.takeUnless { label.contains(it, ignoreCase = true) })
+            .joinToString(" · ").ifBlank { null }
+        return choice(key, label, selected, supporting = fileName, enabled = enabled, action = action)
+            .copy(value = detail, accessibilityDetail = listOfNotNull(fileName, detail).joinToString("，").ifBlank { null })
     }
     val rows: List<TvPlayerRow> = when (page) {
         TvPlayerPage.SETTINGS -> tvPlayerSettingsRows(state, player, resize, onExit, onNavigate)
@@ -330,7 +319,7 @@ internal fun tvPlayerSettingsRows(
             }
             TvPlayerNote(if (player.volume > 100) "已启用音频增益" else "当前媒体的输出音量")
         }
-        TvPlayerPage.INFO -> TvPlayerInfo(state, player, cache, focus)
+        TvPlayerPage.INFO -> TvPlayerInfo(model, state, player, cache, focus)
         TvPlayerPage.EXTERNAL -> TvSubtitleFiles(model, state, player, focus, onBrowserBack,
             subtitleLoading && operationErrors.isEmpty()) { onTrackOperation(TvPlayerPage.SUBTITLE) }
         TvPlayerPage.LOCAL_SUBTITLE -> TvLocalSubtitleBrowser(model.media, focus, onBack, onBrowserBack)
@@ -357,8 +346,10 @@ internal fun tvPlayerSettingsRows(
                     val settingsFocus = remember { FocusRequester() }
                     val openSettings = tracks.none { it.enabled } || focus.initialKey == more.key
                     if (tracks.isNotEmpty()) {
-                        TvPlayerChoiceList(tracks, focus, Modifier.weight(1f, fill = false), afterLast = settingsFocus,
-                            preferList = !openSettings)
+                        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                            TvPlayerChoiceList(tracks, focus, afterLast = settingsFocus,
+                                preferList = !openSettings, trackWidth = maxWidth)
+                        }
                         Spacer(Modifier.height(6.dp))
                     }
                     TvPlayerChoiceRow(more, focus.target(more.key, openSettings, Modifier.focusRequester(settingsFocus)))
@@ -604,7 +595,9 @@ private fun TvSpeedEditor(
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val scaledWidth = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val columns = (scaledWidth / 184.dp).toInt().coerceIn(1, minOf(if (audio) 3 else 4, tracks.size.coerceAtLeast(1)))
+        val needsRoom = tracks.any { it.title.length > 18 || !it.supporting.isNullOrBlank() }
+        val preferredWidth = if (needsRoom) 290.dp else if (audio) 238.dp else 224.dp
+        val columns = (scaledWidth / preferredWidth).toInt().coerceIn(1, minOf(3, tracks.size.coerceAtLeast(1)))
         val width = maxWidth
         val gap = 12.dp
         val cellWidth = (width - gap * (columns - 1)) / columns
@@ -683,7 +676,7 @@ private fun TvSpeedEditor(
         maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
-@Composable private fun TvPlayerInfo(state: TvMediaState, player: PlayerState, cache: TvCacheState, focus: TvPlayerPanelFocus) {
+@Composable private fun TvPlayerInfo(model: TvModel, state: TvMediaState, player: PlayerState, cache: TvCacheState, focus: TvPlayerPanelFocus) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     fun readable(value: String?): String = when (value?.trim()?.lowercase(Locale.ROOT)) {
@@ -720,8 +713,18 @@ private fun TvSpeedEditor(
                         .joinToString(" · ").ifBlank { "暂无信息" })
                 }
                 if (state.file?.mediaKind() == MediaKind.VIDEO) {
-                    val range = state.info?.optString("dynamicRange")
+                    val range = tvKnownSpec(state.info?.optString("dynamicRange")) ?: tvKnownSpec(player.sourceDynamicRange)
                     TvPlayerInfoField("片源动态范围", if (range.equals("sdr", ignoreCase = true)) "SDR" else readable(range))
+                    TvPlayerInfoField("视频编码", readable(tvCodecLabel(state.info?.optString("videoCodec"))
+                        ?: tvCodecLabel(player.sourceVideoCodec)))
+                    val sourceAudio = state.sourceAudio.firstOrNull { it.index == state.selectedSourceAudio && !state.sourceAudioOff }
+                    val decodedAudio = player.audio.firstOrNull { it.id >= 0 && it.id == player.selectedAudio }
+                    val audioSpec = if (state.compatible) sourceAudio?.let { tvTrackTitle(it.title, it.language) to it.codec }
+                        else decodedAudio?.let { tvTrackTitle(it.title, it.language) to it.codec }
+                    audioSpec?.let { (title, codec) ->
+                        TvPlayerInfoField("当前音轨", title)
+                        tvCodecLabel(codec)?.let { TvPlayerInfoField("音频编码", it) }
+                    }
                     if (state.fileSource) TvPlayerInfoField("请求模式", state.mode.title)
                     TvPlayerInfoField("播放来源", when {
                         state.ugreenSource -> "绿联影视"
@@ -751,7 +754,10 @@ private fun TvSpeedEditor(
                     ?.plus(state.sourceOffsetMs)
                 TvPlayerInfoField("连续缓冲至", bufferEnd?.let(::tvTime) ?: "暂无时间范围")
                 TvPlayerInfoField("磁盘缓存 / 上限", "${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}")
-                TvPlayerInfoField("传输速度", tvSpeed(cache.bytesPerSecond))
+                if (!state.downloadSource) {
+                    val speed = if (state.fileSource) cache.bytesPerSecond else model.media.directSpeed.collectAsStateWithLifecycle().value
+                    TvPlayerInfoField("传输速度", tvSpeed(speed))
+                }
                 val cacheRanges = cache.ranges.firstOrNull()?.let { range ->
                     val first = "${tvTime(range.startMs)}–${tvTime(range.endMs)}"
                     if (cache.ranges.size == 1) first else "$first 等 ${cache.ranges.size} 段"

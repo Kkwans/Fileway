@@ -145,16 +145,19 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
         restore = null
     }
     val density = LocalDensity.current
+    val categoryWidth = (layout.contentWidth * .24f).coerceIn(184.dp, 224.dp)
+    val gap = if (layout.contentWidth < 720.dp) 16.dp else 24.dp
     Row(
-        Modifier.fillMaxSize().padding(layout.horizontal, layout.contentTop, layout.horizontal, layout.vertical),
-        horizontalArrangement = Arrangement.spacedBy(layout.contentWidth * .034f),
+        Modifier.fillMaxSize().padding(layout.horizontal, layout.contentTop, layout.horizontal, layout.vertical)
+            .wrapContentWidth().widthIn(max = categoryWidth + gap + 720.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
-        Column(Modifier.width(layout.contentWidth * .24f)) {
-            Box(Modifier.height(40.dp).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
+        Column(Modifier.width(categoryWidth)) {
+            Box(Modifier.heightIn(min = 48.dp).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
                 Text("设置", style = MaterialTheme.typography.titleLarge)
             }
-            Spacer(Modifier.height(11.dp))
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.fillMaxWidth().preferencePanel().padding(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TvSettingsSection.entries.take(4).forEach { category ->
@@ -162,7 +165,7 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                             section = category
                             detail = null
                             scope.launch { withFrameNanos {}; body.requestFocus() }
-                        }, Modifier.fillMaxWidth().height(46.dp)
+                        }, Modifier.fillMaxWidth()
                             .focusRequester(navigation.getValue(category))
                             .onFocusChanged {
                                 if (it.isFocused) {
@@ -173,19 +176,19 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                                 if (category == TvSettingsSection.INTERFACE) up = ribbon.up
                                 right = body
                             }, selected = section == category, quiet = true) {
-                            Icon(painterResource(category.icon), null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(9.dp))
+                            Icon(painterResource(category.icon), null, Modifier.size(TvOptionIconSize))
+                            Spacer(Modifier.width(8.dp))
                             Text(category.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                            if (section == category) Box(Modifier.size(5.dp).background(LocalContentColor.current, CircleShape))
+                            if (section == category) Box(Modifier.size(6.dp).background(LocalContentColor.current, CircleShape))
                         }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(TvRoute.MUSIC to "音乐", TvRoute.DOWNLOADS to "下载").forEach { (route, label) ->
-                        TvRibbonAction({ model.openTab(route) }, Modifier.weight(1f).height(40.dp).preferencePill(), quiet = true) {
+                        TvRibbonAction({ model.openTab(route) }, Modifier.weight(1f).preferencePill(), quiet = true) {
                             Icon(painterResource(if (route == TvRoute.MUSIC) Art.drawable.fileway_ic_music else
-                                Art.drawable.fileway_ic_download), null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
+                                Art.drawable.fileway_ic_download), null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(label, style = MaterialTheme.typography.labelMedium)
                         }
                     }
@@ -198,7 +201,8 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                 .focusProperties { left = navigation.getValue(section) }.focusGroup()
             if (current in listOf(TvSettingsSection.INTERFACE, TvSettingsSection.MOTION, TvSettingsSection.PLAYBACK)) {
                 preferenceState.SaveableStateProvider(current.name) {
-                    TvPreferencesPanel(panel, model, state, current, body, calibration, { calibrating = true }, ::returnToMenu)
+                    TvPreferencesPanel(panel, model, state, current, body, calibration, { calibrating = true },
+                        ::returnToMenu, bytesPerSecond = cache.bytesPerSecond)
                 }
             } else {
                 val list = rememberLazyListState()
@@ -213,8 +217,8 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                         true
                     }
                 }.focusProperties { canFocus = interactive }.focusable() else Modifier
-                Column(panel, verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(panel, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (detail != null) {
                             TvButton("返回", ::closeDetail)
                             Spacer(Modifier.width(12.dp))
@@ -224,7 +228,7 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                     LazyColumn(
                         Modifier.fillMaxWidth().weight(1f).focusRequester(body).then(reading),
                         state = list,
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = PaddingValues(bottom = 32.dp),
                     ) {
                         when (current) {
@@ -336,8 +340,8 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
 
 @Composable private fun TvSettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().preferencePanel().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxWidth().preferencePanel().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         TvSectionTitle(title)
         content()

@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.ui.designsystem.drawMediaProgressTrack
+import java.util.Locale
 
 private val PlaybackFocus = TvPlayerDesign.raised
 internal fun tvPlayerSafeInset(dimension: Dp, safePercent: Int, minimum: Dp) =
@@ -86,7 +87,40 @@ internal fun tvPlayerSafeInset(dimension: Dp, safePercent: Int, minimum: Dp) =
     }
 }
 
-internal fun tvSpeed(bytes:Long):String=if(bytes>=1_048_576)"%.1f MB/s".format(bytes/1_048_576.0)else"${bytes.coerceAtLeast(0)/1024} KB/s"
+internal fun tvSpeed(bytes: Long): String = when {
+    bytes >= 1_073_741_824 -> "%.1f GB/s".format(Locale.ROOT, bytes / 1_073_741_824.0)
+    bytes >= 1_048_576 -> "%.1f MB/s".format(Locale.ROOT, bytes / 1_048_576.0)
+    bytes in 1L..1023L -> "$bytes B/s"
+    else -> "${bytes.coerceAtLeast(0) / 1024} KB/s"
+}
+
+private val sourceDimensions = Regex("""(\d{2,5})\s*[X×]\s*(\d{2,5})""")
+private val sourceDefinition = Regex("""(?:[1-9]\d{2,3}[PI]|[248]K)""")
+
+/** The selected track describes the source, independently of renderer or display HDR support. */
+internal fun tvSourceQuality(width: Int, height: Int, resolution: String?, dynamicRange: String?): String? {
+    fun dimensions(w: Int, h: Int): String? = when {
+        w <= 0 || h <= 0 -> null
+        maxOf(w, h) == 7680 || maxOf(w, h) == 8192 -> "8K"
+        maxOf(w, h) == 3840 || maxOf(w, h) == 4096 -> "4K"
+        else -> "${minOf(w, h)}P"
+    }
+    val definition = dimensions(width, height) ?: tvKnownSpec(resolution)?.uppercase(Locale.ROOT)?.let { label ->
+        when (label) {
+            "2160P", "4K UHD", "UHD" -> "4K"
+            "4320P" -> "8K"
+            else -> label.takeIf(sourceDefinition::matches) ?: sourceDimensions.matchEntire(label)?.let {
+                dimensions(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+            }
+        }
+    }
+    val range = when (tvKnownSpec(dynamicRange)?.uppercase(Locale.ROOT)) {
+        "HDR", "HDR10", "HDR10+", "HDR（PQ）", "PQ", "HDR（HLG）", "HLG" -> "HDR"
+        "杜比视界", "DOLBY-VISION", "DOLBY VISION", "DV" -> "DV"
+        else -> null
+    }
+    return listOfNotNull(definition, range).joinToString(" ").ifBlank { null }
+}
 
 internal class TvHudFocus {
     val back = FocusRequester()
@@ -101,10 +135,11 @@ internal class TvHudFocus {
 
 @Composable
 internal fun TvHudAction(
-    description: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier,
+    description: String, icon: Int?, onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, label: String? = null, selected: Boolean = false,
     primary: Boolean = false, size: Dp = 21.dp, fontSize: Float = 15.5f,
     circle: Boolean = false, glass: Boolean = false, header: Boolean = false,
+    valueDescription: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -139,7 +174,11 @@ internal fun TvHudAction(
             }
         }.tvTouch(onClick, enabled, interaction)
             .hoverable(interaction, enabled = enabled).focusProperties { canFocus = enabled }
-            .semantics { contentDescription = description; role = Role.Button },
+            .semantics {
+                contentDescription = description
+                if (valueDescription != null) stateDescription = valueDescription
+                role = Role.Button
+            },
         shape = ClickableSurfaceDefaults.shape(RectangleShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
@@ -147,19 +186,21 @@ internal fun TvHudAction(
             pressedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
     ) {
         val shell = if (circle) Modifier.size(if (primary) 48.dp else if (glass) 40.dp else 44.dp)
-            else Modifier.fillMaxWidth().height(44.dp)
+            else Modifier.fillMaxWidth().height(if (header) 42.dp else 44.dp)
         Row(shell.align(Alignment.Center).graphicsLayer { scaleX = scale; scaleY = scale }
             .background(fill, CircleShape)
-            .then(if (primary || glass) Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape) else Modifier),
+            .then(if (primary || glass) Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape) else Modifier)
+            .then(if (header && label != null) Modifier.padding(end = 2.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(icon), null, Modifier.size(size), tint = foreground)
+            if (icon != null) Icon(painterResource(icon), null, Modifier.size(size), tint = foreground)
             if (label != null) {
-                Spacer(Modifier.width(if (LocalDensity.current.fontScale >= 1.1f) 5.dp else 6.5.dp))
+                if (icon != null) Spacer(Modifier.width(if (LocalDensity.current.fontScale >= 1.1f) 5.dp else 6.5.dp))
                 Text(label, style = tvTextStyle(fontSize, 20f, FontWeight.Medium), color = foreground,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = if ('\n' in label) 2 else 1, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
             }
         }
-        val explain = enabled && (hovered || (focused && !circle && (label == null || description.contains('，'))))
+        val hint = if (valueDescription == null) description else "$description，$valueDescription"
+        val explain = enabled && (hovered || (focused && !circle && (label == null || hint.contains('，'))))
         var showHint by remember { mutableStateOf(false) }
         LaunchedEffect(explain) {
             showHint = false
@@ -168,7 +209,7 @@ internal fun TvHudAction(
         if (showHint && explain) {
             val offset = with(LocalDensity.current) { (if (header) 44.dp else (-43).dp).roundToPx() }
             Popup(alignment = Alignment.Center, offset = IntOffset(0, offset)) {
-                Text(description, style = tvTextStyle(13, 19, FontWeight.Medium), maxLines = 1,
+                Text(hint, style = tvTextStyle(13, 19, FontWeight.Medium), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = TvPlayerDesign.text,
                     modifier = Modifier.widthIn(max = 340.dp).background(TvPlayerDesign.feedback, CircleShape)
                         .padding(horizontal = 12.dp, vertical = 5.dp).clearAndSetSemantics { })
@@ -189,7 +230,7 @@ internal fun TvPlaybackControls(
     onPrevious: () -> Unit, onNext: () -> Unit, onSources: () -> Unit,
     onPanel: (TvPlayerPage, Boolean, FocusRequester) -> Unit,
     onQuickAnchor: (TvPlayerPage, Rect) -> Unit, activeQuick: TvPlayerPage?, interactive: Boolean,
-    seekStepSeconds: Int, modifier: Modifier = Modifier,
+    seekStepSeconds: Int, cue: TvSeekCue?, onDragging: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
     val layout = LocalTvLayout.current
     val density = LocalDensity.current
@@ -228,13 +269,13 @@ internal fun TvPlaybackControls(
     @Composable fun RowScope.wing(
         name: String, icon: Int, requester: FocusRequester, page: TvPlayerPage,
         text: String = name, quick: Boolean = false, detail: String? = null, active: Boolean = false,
-        font: Float = 15.5f, size: Dp = 21.dp, click: (() -> Unit)? = null,
+        font: Float = 15.5f, size: Dp = 21.dp,
     ) {
         val task = if (page == TvPlayerPage.SPEED || page == TvPlayerPage.RATIO) TvPlayerPage.SETTINGS else page
         val full = listOfNotNull(name, detail ?: text.takeIf { it != name }).joinToString("，")
         val short = if (geo.slot.value < size.value + 6 + font * density.fontScale * 2) null
             else if (text.length > 4 && geo.slot.value < 87 * density.fontScale) name else text
-        TvHudAction(full, icon, click ?: { onPanel(page, quick, requester) },
+        TvHudAction(full, icon, { onPanel(page, quick, requester) },
             action(requester, task).weight(1f).then(if (quick) Modifier.onGloballyPositioned {
                 onQuickAnchor(page, it.boundsInWindow())
             } else Modifier), interactive, short, active || activeQuick == page, size = size, fontSize = font)
@@ -245,14 +286,29 @@ internal fun TvPlaybackControls(
             TvTimeline(position, duration, buffered, onSeek,
                 Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal)
                     .focusRequester(focus.timeline).focusProperties { up = top; down = resume },
-                cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle)
+                cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle, cue, onDragging)
         }, leftActions = {
             wing(if (series) "选集" else "队列", Art.drawable.fileway_ic_playlist_play,
                 queue, TvPlayerPage.QUEUE, size = 23.dp)
             when {
                 audio -> wing("音量", Art.drawable.fileway_ic_audio, picture, TvPlayerPage.VOLUME)
-                catalog -> wing("片源", Art.drawable.fileway_ic_high_quality, picture, TvPlayerPage.SOURCES,
-                    text = quality ?: "片源", size = 23.dp, font = 14.5f, click = onSources)
+                catalog -> {
+                    val label = quality ?: "片源"
+                    val measurer = rememberTextMeasurer()
+                    val style = tvTextStyle(14.5f, 20f, FontWeight.Medium)
+                    val width = remember(label, style, density, measurer) {
+                        with(density) { measurer.measure(label, style, maxLines = 1).size.width.toDp() }
+                    }
+                    // Preserve equal wing slots. Shed the HQ glyph before truncating a source label.
+                    val icon = Art.drawable.fileway_ic_high_quality.takeIf { width + 31.dp <= geo.slot || quality == null }
+                    val text = when {
+                        quality == null && width + 31.dp > geo.slot -> null
+                        width <= geo.slot -> label
+                        else -> label.replace(' ', '\n')
+                    }
+                    TvHudAction("片源", icon, onSources, action(picture, TvPlayerPage.SOURCES).weight(1f),
+                        enabled = interactive, label = text, size = 23.dp, fontSize = 14.5f, valueDescription = quality)
+                }
                 else -> wing("画面", Art.drawable.fileway_ic_fit_screen, picture, TvPlayerPage.RATIO)
             }
             wing("设置", Art.drawable.fileway_ic_settings, settings, TvPlayerPage.SETTINGS)
@@ -292,14 +348,20 @@ internal fun tvHudTime(milliseconds: Long): String {
 internal fun TvTimeline(
     position: Long, duration: Long, buffered: Long, onSeekBy: (Long) -> Unit, modifier: Modifier,
     cachedRanges: List<TvCachedRange>, onSeekTo: (Long) -> Unit, seekStepSeconds: Int, enabled: Boolean,
-    onToggle: () -> Unit,
+    onToggle: () -> Unit, cue: TvSeekCue? = null, onDragging: (Boolean) -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
     var preview by remember(duration, enabled) { mutableStateOf<Long?>(null) }
     val seek by rememberUpdatedState(onSeekTo)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val shown = preview ?: position
+    val notifyDragging by rememberUpdatedState(onDragging)
+    DisposableEffect(preview != null) {
+        if (preview != null) notifyDragging(true)
+        onDispose { notifyDragging(false) }
+    }
+    val hint = preview?.let { TvSeekCue(position, it) } ?: cue
+    val shown = hint?.target ?: position
     val style = tvTextStyle(15.5f, 22f, FontWeight.Medium).copy(color = TvPlayerDesign.text)
     val measure = rememberTextMeasurer()
     val elapsed = remember(shown / 1000) { tvHudTime(shown) }
@@ -350,9 +412,10 @@ internal fun TvTimeline(
             }
         }.focusable(enabled), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(elapsed, Modifier.width(width), style = style, textAlign = TextAlign.Start, maxLines = 1)
-        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+        Canvas(Modifier.matchParentSize()) {
             val progress = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            val active = focused || hovered || preview != null
+            val active = focused || hovered || hint != null
             val thickness = if (active) 4.dp else 3.dp
             drawLine(Color.Black.copy(alpha = .4f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
                 strokeWidth = (thickness + 1.dp).toPx(), cap = StrokeCap.Round)
@@ -363,6 +426,8 @@ internal fun TvTimeline(
                 bufferedColor = Color.White.copy(alpha = .21f),
                 cachedRanges = ranges, downloadedColor = TvPlayerDesign.accent.copy(alpha = .35f),
                 thickness = thickness, thumbRadius = if (duration <= 0) 0.dp else if (active) 6.dp else 4.5.dp)
+        }
+        if (hint != null && duration > 0) TvSeekHint(hint, duration, Modifier.matchParentSize())
         }
         Text(total, Modifier.width(width), style = style, textAlign = TextAlign.End, maxLines = 1)
     }

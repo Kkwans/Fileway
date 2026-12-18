@@ -2,9 +2,7 @@ package io.github.kkwans.fileway.tv
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.border
@@ -72,31 +70,11 @@ internal object TvPlayerDesign {
 
 /** Animate only while a confirmed wait is visible and the activity is started. */
 @Composable internal fun TvPlaybackWaiting(title: String, modifier: Modifier = Modifier) {
-    val motion = LocalTvMotion.current
     Row(modifier.background(TvPlayerDesign.feedback, CircleShape)
         .padding(horizontal = 16.dp, vertical = 10.5.dp)
         .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (!motion.lite) {
-            val phase = remember { mutableIntStateOf(0) }
-            LaunchedEffect(motion) {
-                while (true) {
-                    delay(motion.duration(120).toLong())
-                    phase.intValue = (phase.intValue + 1) % 6
-                }
-            }
-            Canvas(Modifier.size(23.dp, 8.dp)) {
-                repeat(3) { index ->
-                    val alpha = when ((phase.intValue - index + 6) % 6) {
-                        0 -> 1f
-                        1 -> .72f
-                        else -> .42f
-                    }
-                    drawCircle(TvPlayerDesign.accent.copy(alpha = alpha), 2.25.dp.toPx(),
-                        Offset((2.5f + 9 * index).dp.toPx(), size.height / 2))
-                }
-            }
-        }
+        TvWaitArc(Modifier.size(19.dp))
         Text(title, color = TvPlayerDesign.text, style = tvTextStyle(14.5f, 21f, FontWeight.Medium))
     }
 }
@@ -120,21 +98,25 @@ internal object TvPlayerDesign {
         .semantics { dismiss { dismissLatest(); true } })
 }
 
-@Composable internal fun TvPausedPlayback(onResume: () -> Unit, pending: Boolean, modifier: Modifier = Modifier) {
+@Composable internal fun TvPausedPlayback(
+    onResume: () -> Unit, pending: Boolean, modifier: Modifier = Modifier, pauseIcon: Boolean = false,
+) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val resume = { if (!pending) onResume() }
     Button(onClick = resume, interactionSource = interaction,
-        modifier = modifier.size(72.dp).border(2.dp, playerFocusColor(focused), CircleShape)
+        modifier = modifier.size(72.dp).border(1.5.dp, if (focused) TvPlayerDesign.accent else Color.White.copy(alpha = .25f), CircleShape)
             .tvTouch(resume, interaction = interaction)
             .semantics { contentDescription = if (pending) "正在恢复播放" else "继续播放" },
         contentPadding = PaddingValues(0.dp), shape = ButtonDefaults.shape(CircleShape),
         scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
-        colors = ButtonDefaults.colors(containerColor = TvPlayerDesign.feedback, focusedContainerColor = TvPlayerDesign.raised,
+        colors = ButtonDefaults.colors(containerColor = TvPlayerDesign.feedback.copy(alpha = .65f),
+            focusedContainerColor = TvPlayerDesign.raised.copy(alpha = .78f),
             contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text)) {
         Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
             if (pending) Text("恢复中", style = tvTextStyle(16, 24), color = TvPlayerDesign.text)
-            else Icon(painterResource(Art.drawable.fileway_ic_play_arrow), null, Modifier.size(32.dp))
+            else Icon(painterResource(if (pauseIcon) Art.drawable.fileway_ic_pause_filled else Art.drawable.fileway_ic_play_filled),
+                null, Modifier.size(36.dp))
         }
     }
 }

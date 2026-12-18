@@ -111,7 +111,13 @@ class TvMediaController(
     private val current: () -> SessionContext?,
 ) {
     internal val cache=TvVideoCache(application,scope)
-    val player = NativePlayer(application, MediaResourcePolicy.LowMemoryTv, enableTvVolumeBoost = true)
+    private val directMeter = TvStreamMeter()
+    internal val directSpeed = directMeter.speed
+    private val seekEvents = MutableSharedFlow<Pair<Long, TvSeekCue>>(extraBufferCapacity = 1,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    internal val remoteSeeks = seekEvents.asSharedFlow()
+    val player = NativePlayer(application, MediaResourcePolicy.LowMemoryTv, enableTvVolumeBoost = true,
+        initialTrackPreferences = TvTrackPreferences)
     val playbackPreferences = PlaybackPreferences(application)
     internal val localSubtitles = TvLocalSubtitleStorage(application)
     private val prefs = application.getSharedPreferences("tv-playback", 0)
@@ -327,13 +333,8 @@ class TvMediaController(
         pendingNativeAudio = null
         switchInProgress = false
         requestedPresentation = null
-        subtitleIntent = SubtitleIntent.Auto
+        subtitleIntent = restoredSubtitleIntent(restore, externalSubtitle)
         subtitleFallbackIntent = SubtitleIntent.Auto
-        if (externalSubtitle != null) {
-            val choice = requireNotNull(restore?.externalSubtitle)
-            subtitleIntent = SubtitleIntent.External(externalSubtitle, "external:${externalSubtitle.mediaKey}",
-                choice.trackKey, choice.sourceVersion)
-        }
         subtitleFallbackSource = -1
         val file = ResourceRef("", "/@catalog/${item.ref.libraryId}/${item.variantId}",
             item.displayName, false, "video", item.size)
@@ -374,6 +375,7 @@ class TvMediaController(
                     catalogProgress = progress
                     mutable.update { it.copy(busy = false) }
                     watcher = scope.launch {
+                        launch { directMeter.observe(owner.api.id, lease.url) { accepts(owner, expected) && catalogLease === lease } }
                         launch {
                             lease.progressSyncFailed.collect { failed ->
                                 if (accepts(owner, expected)) mutable.update {
@@ -396,6 +398,7 @@ class TvMediaController(
                         }
                     }
                     if (subtitleIntent != SubtitleIntent.Auto) selectSubtitleIntent(subtitleIntent)
+                    else if (restore != null) player.finishDecoderRestore(generation, emptyList())
                 }
                 catalogLease?.let { if (accepts(owner, expected)) it.maintain() }
             } catch (failure: Exception) {
@@ -460,6 +463,7 @@ class TvMediaController(
                     }
                     mutable.update { it.copy(busy = false) }
                     watcher = scope.launch {
+                        launch { directMeter.observe(owner.api.id, lease.url) { accepts(owner, expected) && playbackLease === lease } }
                         val checkpoint = TvRetryCheckpoint()
                         player.state.collect { snapshot ->
                             if (!accepts(owner, expected) || snapshot.mediaGeneration != player.state.value.mediaGeneration) return@collect
@@ -496,15 +500,7 @@ class TvMediaController(
         pendingLocal = null
         pendingNativeAudio=null;switchInProgress=false;requestedPresentation=null
         val restore = restart?.decoder ?: requested?.restore
-        subtitleIntent = restart?.subtitle ?: when(requested?.restore?.subtitleMode) {
-            DecoderSubtitleMode.OFF -> SubtitleIntent.Off
-            DecoderSubtitleMode.INTERNAL -> SubtitleIntent.Native(requireNotNull(requested.restore.subtitle))
-            DecoderSubtitleMode.EXTERNAL -> requireNotNull(requested.external).let { asset ->
-                val track=requireNotNull(requested.restore.externalSubtitle)
-                SubtitleIntent.External(asset,"external:${asset.mediaKey}",track.trackKey,track.sourceVersion)
-            }
-            else -> SubtitleIntent.Auto
-        }
+        subtitleIntent = restart?.subtitle ?: restoredSubtitleIntent(requested?.restore, requested?.external)
         subtitleFallbackIntent = subtitleIntent; subtitleFallbackSource = -1
         operation?.cancel(); ++subtitleRevision; subtitleJob?.cancel(); subtitleJob = null; watcher?.cancel(); prefetch?.cancel()
         lastCatalogItem = null
@@ -557,7 +553,7 @@ class TvMediaController(
                         sourcePGSStreaming = capabilities.optInt("sourcePGSStreaming") >= 1,
                         sourceASSStreaming = capabilities.optInt("sourceASSStreaming") >= 1,
                         sourceDurationMs = (info.optDouble("duration", remote.durationMs / 1000.0) * 1000).toLong(),
-                        selectedSourceAudio = audio.firstOrNull { track -> track.preferred }?.index ?: audio.firstOrNull()?.index) }
+                        selectedSourceAudio = preferredTvSourceAudio(audio)) }
                     val sdrAvailable = capabilities.optBoolean("sdrCompatibility")
                     val video=file.mediaKind()==MediaKind.VIDEO
                     check(!video || mode != TvHdrMode.SDR || sdrAvailable) { "当前服务端不支持 SDR 兼容，请选择原生播放" }
@@ -698,9 +694,17 @@ class TvMediaController(
         return native[id]?.let { matchUniqueTvSubtitle(it, sourceSubtitleKeys(), native) }
     }
 
-    private fun preferredSourceSubtitle() = mutable.value.sourceText.firstOrNull {
-        it.language.lowercase(java.util.Locale.ROOT) in setOf("zh", "zho", "chi", "zh-cn", "zh-tw")
-    } ?: mutable.value.sourceText.firstOrNull { it.preferred }
+    private fun preferredSourceSubtitle() = preferredTvSourceSubtitle(mutable.value.sourceText)
+
+    private fun restoredSubtitleIntent(restore: DecoderRestore?, external: ResourceRef?) = when (restore?.subtitleMode) {
+        DecoderSubtitleMode.OFF -> SubtitleIntent.Off
+        DecoderSubtitleMode.INTERNAL -> SubtitleIntent.Native(requireNotNull(restore.subtitle))
+        DecoderSubtitleMode.EXTERNAL -> requireNotNull(external).let { asset ->
+            val track = requireNotNull(restore.externalSubtitle)
+            SubtitleIntent.External(asset, "external:${asset.mediaKey}", track.trackKey, track.sourceVersion)
+        }
+        else -> SubtitleIntent.Auto
+    }
 
     private fun subtitleForPath(sdr: Boolean): SubtitleIntent {
         val intent = if (subtitleIntent == SubtitleIntent.Auto && window != null && mutable.value.selectedSourceSubtitle >= 0)
@@ -999,9 +1003,10 @@ class TvMediaController(
     val canSeek: Boolean get() = ownsActivePlayback() && mutable.value.sourceDurationMs > 0 &&
         player.state.value.seekable && player.state.value.durationMs > 0
 
-    fun seek(positionMs: Long) {
+    fun seek(positionMs: Long, previewed: Boolean = false) {
         if (!canSeek) { mutable.update { it.copy(notice = "视频尚未准备好，请稍后调整进度") }; return }
         val target = positionMs.coerceIn(0, mutable.value.sourceDurationMs.coerceAtLeast(0))
+        if (!previewed) seekEvents.tryEmit(epoch to TvSeekCue(sourcePosition(), target))
         if (switchInProgress && mutable.value.busy) {
             val requested = requestedPresentation ?: (mutable.value.mode to mutable.value.compatible)
             switchMode(requested.first, forceSdr = requested.second, targetMs = target)
@@ -1014,6 +1019,7 @@ class TvMediaController(
     }
     fun seekBy(deltaMs: Long) = seek(sourcePosition() + deltaMs)
     fun selectAudio(id: Int) {
+        pendingNativeAudio = null
         player.audio(id)
         mutable.update { it.copy(sourceAudioOff = id == -1) }
         val native = player.state.value.audio.filter { it.id >= 0 }
@@ -1024,6 +1030,7 @@ class TvMediaController(
         }
     }
     fun selectSourceAudio(index: Int) {
+        pendingNativeAudio = null
         mutable.update { it.copy(selectedSourceAudio = index.takeIf { value -> value >= 0 }, sourceAudioOff = index < 0) }
         if (index < 0) player.audio(-1) else if (window != null) switchMode(mutable.value.mode, forceSdr = true)
     }
@@ -1807,6 +1814,7 @@ class TvMediaController(
 
     fun close() { scope.launch { closeAndSave() } }
     private suspend fun disposeBinding(closeUi:Boolean=false) {
+        directMeter.reset()
         catalogProgress?.capture(player.state.value, immediate = true)
         catalogProgress = null
         saveProgress(); localDownload = null; binding?.subtitleAssets?.close(); binding?.writer?.close(); binding = null; player.stop()
@@ -1822,6 +1830,7 @@ class TvMediaController(
         localRefs.clear()
     }
     fun release() {
+        directMeter.reset()
         ++epoch
         retryRequest = null
         lastCatalogItem = null

@@ -558,7 +558,7 @@ class TvPlayerUiJourneyTest {
             observeWindows("after-hidden-confirm")
             waitFor("remote pauses playback") { !tv.media.player.wantsPlay && !tv.media.player.state.value.playing }
             waitFocus("继续播放")
-            waitVisible("已暂停")
+            assertNull("playback state must not duplicate the clock", node("已暂停"))
             waitVisible("退出播放", actionable = true)
             assertNull("directory playback has no catalog details", node("作品详情"))
             val transport = bounds("继续播放")

@@ -1,7 +1,6 @@
 package io.github.kkwans.fileway.tv
 
 import android.graphics.drawable.ColorDrawable
-import android.view.KeyEvent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,10 +38,9 @@ import io.github.kkwans.nasfilebrowser.data.*
 
 @Composable
 internal fun TvPlayerCatalogSheet(
-    model: TvModel, catalog: TvPlayerCatalog, sheet: TvCatalogSheet, onBack: () -> Unit,
-    onSheet: (TvCatalogSheet) -> Unit, onMenu: (TvPlayerPage) -> Unit,
+    model: TvModel, catalog: TvPlayerCatalog, article: ScrollState, origin: TvPlayerPage,
+    onBack: () -> Unit, onMenu: (TvPlayerPage) -> Unit,
 ) {
-    if (sheet != TvCatalogSheet.STORY) return
     val layout = LocalTvLayout.current
     Dialog(onDismissRequest = onBack, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
@@ -59,65 +57,64 @@ internal fun TvPlayerCatalogSheet(
                 onDispose { }
             }
             val first = remember { FocusRequester() }
+            val trigger = remember { FocusRequester() }
+            fun Modifier.restore(page: TvPlayerPage) = if (origin == page) focusRequester(trigger) else this
             val dismiss by rememberUpdatedState(onBack)
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+                val scale = LocalDensity.current.fontScale
+                val narrow = layout.storyWidth() < 264.dp * scale
+                val episodes = catalog.series && catalog.activeEpisodes.isNotEmpty() &&
+                    layout.height - layout.playerVertical * 2 >= 408.dp * scale && catalog.storyError == null
                 Column(Modifier.align(Alignment.CenterEnd)
                     .padding(end = layout.playerHorizontal, top = layout.playerVertical, bottom = layout.playerVertical)
-                    .width(layout.storyWidth()).fillMaxHeight()
+                    .width(layout.storyWidth())
                     .clip(PanelShape).background(PanelSurface).border(1.dp, TvPlayerDesign.divider, PanelShape)
-                    .pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    .pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("作品详情", Modifier.weight(1f), style = tvTextStyle(19, 27, FontWeight.Medium))
-                        TvPlayerPanelButton("播放信息", false, { onMenu(TvPlayerPage.INFO) },
-                            Modifier.focusRequester(first), pill = true)
-                        TvPlaybackAction("关闭作品详情", Art.drawable.fileway_ic_close, onBack)
+                        Text("作品详情", Modifier.weight(1f), style = tvTextStyle(17, 24, FontWeight.Medium),
+                            color = TvPlayerDesign.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TvHudAction("播放信息", Art.drawable.fileway_ic_info, { onMenu(TvPlayerPage.INFO) },
+                            Modifier.focusRequester(first).width(if (narrow) 48.dp else 48.dp + 64.dp * scale),
+                            label = if (narrow) null else "播放信息", fontSize = 15f, size = 20.dp, header = true)
+                        TvHudAction("关闭作品详情", Art.drawable.fileway_ic_close, onBack,
+                            Modifier.width(48.dp), size = 22.dp, header = true)
                     }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        TvPlayerScore(catalog)
-                        CatalogStatus(catalog.storyError, catalog.loading, catalog::retryStory, switching = catalog.switching)
-                        if (catalog.accessible) {
-                            catalog.overview?.takeIf { it.isNotBlank() }?.let { plot ->
-                                val scroll = rememberScrollState()
-                                val step = with(LocalDensity.current) { 46.dp.toPx() }
-                                var focused by remember { mutableStateOf(false) }
-                                Box(Modifier.fillMaxWidth().heightIn(max = 112.dp)
-                                    .onFocusChanged { focused = it.isFocused }
-                                    .border(1.dp, if (focused) PanelFocus else Color.Transparent, TvShape)
-                                    .tvRemoteKeys { event ->
-                                        when (event.nativeKeyEvent.keyCode) {
-                                            KeyEvent.KEYCODE_DPAD_UP -> scroll.dispatchRawDelta(-step) != 0f
-                                            KeyEvent.KEYCODE_DPAD_DOWN -> scroll.dispatchRawDelta(step) != 0f
-                                            else -> false
-                                        }
-                                    }.focusable(enabled = scroll.maxValue > 0).padding(4.dp).verticalScroll(scroll)) {
-                                    Text(plot, style = tvTextStyle(15, 23), color = TvPlayerDesign.text)
-                                }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
+                    CatalogStatus(catalog.storyError, catalog.loading, catalog::retryStory, switching = catalog.switching)
+                    if (catalog.accessible) {
+                        TvPlayerStoryArticle(model, catalog, article, Modifier.weight(1f, fill = false))
+                        if (episodes) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(catalog.activeSeason?.label ?: "分集", Modifier.weight(1f),
+                                    style = tvTextStyle(16, 22, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TvPlayerPanelButton("全部剧集", false, { onMenu(TvPlayerPage.QUEUE) },
+                                    Modifier.restore(TvPlayerPage.QUEUE), pill = true)
                             }
-                            TvPlayerCredits(model, catalog, compact = true)
-                            if (catalog.series) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(catalog.activeSeason?.label ?: "分集", Modifier.weight(1f),
-                                        style = tvTextStyle(16, 22, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    TvPlayerPanelButton("全部剧集", false, { onSheet(TvCatalogSheet.EPISODES) }, pill = true)
-                                }
-                                EpisodeStrip(model, catalog, catalog.activeEpisodes, null, false, onBack)
+                            EpisodeStrip(model, catalog, catalog.activeEpisodes, null, false, onBack)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            val showEpisodes = catalog.series && !episodes
+                            val slot = (layout.storyWidth() - 32.dp) / (if (showEpisodes) 4 else 3)
+                            @Composable fun shortcut(label: String, icon: Int, page: TvPlayerPage) {
+                                TvHudAction(label, icon, { onMenu(page) }, Modifier.weight(1f).restore(page),
+                                    label = label.takeIf { slot >= 32.dp + 32.dp * scale }, fontSize = 15f)
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                TvPlayerPanelButton("音轨", false, { onMenu(TvPlayerPage.AUDIO) }, pill = true)
-                                TvPlayerPanelButton("字幕", false, { onMenu(TvPlayerPage.SUBTITLE) }, pill = true)
-                                TvPlayerPanelButton("片源", false, { onSheet(TvCatalogSheet.SOURCES) }, pill = true)
-                            }
-                            TvPlayerChoiceRow(TvPlayerRow.Choice("technical", "原片规格", supporting =
-                                listOfNotNull(catalog.variant.editionName, catalog.quality,
-                                    catalog.variant.size.takeIf { it > 0 }?.let(::tvSize)).filter { it.isNotBlank() }.joinToString(" · "),
-                                destination = true, selectable = false, action = { onMenu(TvPlayerPage.INFO) }))
+                            if (showEpisodes) shortcut("选集", Art.drawable.fileway_ic_playlist_play, TvPlayerPage.QUEUE)
+                            shortcut("音轨", Art.drawable.fileway_ic_audio_track, TvPlayerPage.AUDIO)
+                            shortcut("字幕", Art.drawable.fileway_ic_subtitles, TvPlayerPage.SUBTITLE)
+                            shortcut("片源", Art.drawable.fileway_ic_high_quality, TvPlayerPage.SOURCES)
                         }
                     }
                 }
             }
-            LaunchedEffect(Unit) { first.requestFocus() }
+            LaunchedEffect(Unit) {
+                if (origin == TvPlayerPage.INFO || !runCatching { trigger.requestFocus() }.getOrDefault(false)) {
+                    first.requestFocus()
+                }
+            }
         }
     }
 }

@@ -273,17 +273,20 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                     val availableWidth = (maxWidth - horizontal * 2).coerceAtLeast(0.dp)
                     val density = LocalDensity.current
                     val measure = rememberTextMeasurer()
-                    val minWidth = minOf(availableWidth, 247.dp)
-                    val maxPopupWidth = minOf(availableWidth, (availableWidth * .40f).coerceAtLeast(minWidth))
+                    val tracks = page == TvPlayerPage.AUDIO || page == TvPlayerPage.SUBTITLE
+                    val minWidth = minOf(availableWidth, if (tracks) 314.dp else 247.dp)
+                    val maxPopupWidth = minOf(availableWidth,
+                        (availableWidth * if (tracks) .52f else .40f).coerceAtLeast(minWidth))
                     val width = remember(quickLabels, page, minWidth, maxPopupWidth, density, measure) {
                         val style = tvTextStyle(17, 23, FontWeight.Medium)
-                        val maxTextPx = with(density) { (maxPopupWidth - 72.dp).coerceAtLeast(0.dp).toPx() }
+                        val inset = if (tracks) 96.dp else 72.dp
+                        val maxTextPx = with(density) { (maxPopupWidth - inset).coerceAtLeast(0.dp).toPx() }
                         var longest = 0f
                         for (label in quickLabels.asSequence() + sequenceOf(page.title)) {
                             longest = maxOf(longest, measure.measure(AnnotatedString(label.take(256)), style, maxLines = 1).size.width.toFloat())
                             if (longest >= maxTextPx) break
                         }
-                        (with(density) { longest.toDp() } + 72.dp).coerceIn(minWidth, maxPopupWidth)
+                        (with(density) { longest.toDp() } + inset).coerceIn(minWidth, maxPopupWidth)
                     }
                     val anchorX = quickAnchor?.let { with(density) { it.center.x.toDp() } }
                     val left = (anchorX?.minus(width / 2) ?: if (page == TvPlayerPage.QUEUE) horizontal else maxWidth - horizontal - width)
@@ -548,6 +551,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
     afterLast: FocusRequester? = null,
     alignSelectedRow: Boolean = false,
     preferList: Boolean = true,
+    trackWidth: Dp? = null,
 ) {
     val choices = remember(rows) { rows.filterIsInstance<TvPlayerRow.Choice>() }
     val first = choices.firstOrNull { it.enabled }?.key
@@ -579,6 +583,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                             left = if (focus.hasSection) focus.section else FocusRequester.Cancel
                             right = FocusRequester.Cancel
                         }),
+                    trackWidth = trackWidth,
                 )
             }
         }
