@@ -45,6 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -186,6 +188,7 @@ internal fun PhoneMediaRoute(
     var preferredSource by remember(route, navigation.detail) { mutableStateOf<String?>(null) }
     var pendingDirectPlay by remember(route) { mutableStateOf<Pair<String, Boolean>?>(null) }
     var collectionLookup by remember(route) { mutableStateOf<Job?>(null) }
+    var episodeJumpJob by remember(route) { mutableStateOf<Job?>(null) }
     var episodeJumpBusy by remember(route) { mutableStateOf(false) }
     var episodeJumpProblem by remember(route) { mutableStateOf<MediaProblem?>(null) }
     var mediaDownloadBusy by remember(route) { mutableStateOf(false) }
@@ -268,6 +271,14 @@ internal fun PhoneMediaRoute(
         if (libraryId != null && detailId != null) route.openDetail(repository.catalogRef(libraryId, detailId), detailDestination.seasonId)
         else route.closeDetail()
     }
+    DisposableEffect(route, libraryId, detailId, route.selectedSeason, navigation.current is PhoneMediaDestination.Detail) {
+        onDispose {
+            episodeJumpJob?.cancel()
+            episodeJumpJob = null
+            episodeJumpBusy = false
+            episodeJumpProblem = null
+        }
+    }
     LaunchedEffect(route.selectedSeason) {
         if (libraryId != null && detailId != null) route.selectedSeason?.let {
             navigation = navigation.updateSeason(libraryId, detailId, it)
@@ -275,8 +286,9 @@ internal fun PhoneMediaRoute(
         }
     }
     val firstPlayableEpisode = route.episodes.firstOrNull { it.card.actions.can(MediaCatalogAction.PLAY) }?.ref
-    LaunchedEffect(detailId, route.selectedSeason, firstPlayableEpisode) {
-        if (route.detail?.detail?.item?.kind == MediaItemKind.SERIES && firstPlayableEpisode != null && route.sourceRef == null)
+    LaunchedEffect(libraryId, detailId, route.selectedSeason, firstPlayableEpisode) {
+        if (route.detail?.detail?.item?.kind == MediaItemKind.SERIES && firstPlayableEpisode != null &&
+            firstPlayableEpisode.libraryId == libraryId && route.selectedSeason != null && route.sourceRef == null)
             route.preloadSources(firstPlayableEpisode)
     }
     LaunchedEffect(route, navigation.person) {
@@ -643,9 +655,9 @@ internal fun PhoneMediaRoute(
             PhoneMediaAction.DownloadSeries -> prepareDownloadPlan(false)
             is PhoneMediaAction.Sort -> route.chooseSort(intent.sort)
             is PhoneMediaAction.SelectSeason -> route.selectSeason(intent.id)
-            is PhoneMediaAction.JumpToEpisode -> {
+            is PhoneMediaAction.JumpToEpisode -> if (!episodeJumpBusy && route.isCurrentDetail(detailRef)) {
                 episodeJumpBusy = true; episodeJumpProblem = null
-                scope.launch {
+                episodeJumpJob = scope.launch {
                     try {
                         val lookup = route.findEpisode(intent.seasonId, intent.number)
                         if (!route.isCurrentDetail(detailRef) || route.selectedSeason != intent.seasonId) {
@@ -658,7 +670,9 @@ internal fun PhoneMediaRoute(
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
                         episodeJumpProblem = MediaProblem("无法查找剧集", "请检查连接后重试。", "重试")
-                    } finally { episodeJumpBusy = false }
+                    } finally {
+                        if (kotlin.coroutines.coroutineContext[Job]?.isActive == true) episodeJumpBusy = false
+                    }
                 }
             }
             is PhoneMediaAction.Play -> if (intent.kind == MediaTargetKind.CONTINUE) {
@@ -1011,7 +1025,10 @@ internal fun PhoneMediaRoute(
             label = "mediaSubpageOverlay",
         ) { page ->
             if (page != null) {
-                val active = page.identity() == overlay?.identity() && LocalFilewayPageActive.current
+                val target = page.identity() == overlay?.identity()
+                val active = target && LocalFilewayPageActive.current
+                val liveAction by rememberUpdatedState(action.takeIf { active })
+                val pageAction: (PhoneMediaAction) -> Unit = { intent -> liveAction?.invoke(intent) }
                 val destination = (page as? MediaOverlay.Content)?.destination
                 val match = destination as? PhoneMediaDestination.Match
                 val editor = destination as? PhoneMediaDestination.Editor
@@ -1073,40 +1090,57 @@ internal fun PhoneMediaRoute(
                         }
                     } else if (page is MediaOverlay.Credits) {
                         pages.SaveableStateProvider("media-credits/${page.library}/${page.item}") {
-                            PhoneMediaCredits(route.detail?.card?.title.orEmpty(), route.credits.map { credit ->
-                                MediaCredit(credit.id, credit.name, formatCreditRoleLabel(credit.kind, credit.role, credit.roles),
-                                    portrait = credit.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, personId = credit.personId)
-                            }, route.creditsLoading, route.creditsProblem, route.creditsCursor != null, imageLoader, ::back, action, subpage)
+                            val (title, section) = rememberOverlayFrame(route, page, target) {
+                                val ref = repository.catalogRef(page.library, page.item)
+                                if (!route.isCurrentDetail(ref)) "" to MediaSection<MediaCredit>(loading = true)
+                                else route.detail?.card?.title.orEmpty() to MediaSection(route.credits.map { credit ->
+                                    MediaCredit(credit.id, credit.name, formatCreditRoleLabel(credit.kind, credit.role, credit.roles),
+                                        portrait = credit.portraitEndpoint?.let { MediaArtwork(endpoint = it) }, personId = credit.personId)
+                                }, route.creditsLoading, route.creditsProblem, route.creditsCursor != null)
+                            }
+                            PhoneMediaCredits(title, section.entries, section.loading, section.problem,
+                                active && section.hasMore, imageLoader, ::back, pageAction, subpage)
                         }
                     } else if (destination is PhoneMediaDestination.Detail) {
                         val pageLibrary = destination.libraryId
                         val pageItem = destination.itemId
                         pages.SaveableStateProvider("media-detail/$pageLibrary/$pageItem") {
                             val visibleRef = repository.catalogRef(pageLibrary, pageItem)
-                            val isSeriesDetail = route.detail?.detail?.item?.kind == MediaItemKind.SERIES
-                            val matchingCheckpoint = watching.items.firstOrNull { checkpoint ->
-                                checkpoint.card.ref == visibleRef &&
-                                    (!isSeriesDetail || route.episodes.isEmpty() || route.episodes.any { it.ref == checkpoint.variant.ref })
+                            val details = rememberOverlayFrame(route, page, target) {
+                                if (!route.isCurrentDetail(visibleRef)) {
+                                    PhoneMediaDetailState(session.owner, key(visibleRef), "", "正在加载", loading = true)
+                                } else {
+                                    val series = route.detail?.detail?.item?.kind == MediaItemKind.SERIES
+                                    val checkpoint = watching.items.firstOrNull { entry ->
+                                        entry.card.ref == visibleRef &&
+                                            (!series || route.episodes.isEmpty() || route.episodes.any { it.ref == entry.variant.ref })
+                                    }
+                                    route.detailState(session.owner, key(visibleRef), preferredSource, checkpoint)
+                                        .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
+                                            jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem,
+                                            downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem)
+                                }
                             }
-                            val details = route.detailState(session.owner, "$pageLibrary/$pageItem", preferredSource, matchingCheckpoint)
                             LaunchedEffect(active, details.sourceItemId) {
-                                if (!active) return@LaunchedEffect
+                                if (!active || !route.isCurrentDetail(visibleRef)) return@LaunchedEffect
                                 val id = details.sourceItemId ?: return@LaunchedEffect
                                 val sourceRef = if (id == key(visibleRef)) visibleRef else route.episode(id)?.ref
                                 if (route.sourcesFor(id).isEmpty() && !route.loadingSourcesFor(id) && route.sourceProblem(id) == null)
                                     sourceRef?.let(route::preloadSources)
                             }
-                            PhoneMediaDetail(details
-                                .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
-                                    jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem,
-                                    downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem),
-                                imageLoader, action, detailCanvas, rememberLazyListState(), display)
+                            PhoneMediaDetail(details, imageLoader, pageAction, detailCanvas, rememberLazyListState(), display)
                         }
                     } else if (collection != null) {
                         pages.SaveableStateProvider("media-collection/${collection.libraryId}/${collection.collectionId}") {
                             Box(detailCanvas) {
-                                PhoneMediaCollectionWorks(route.collectionName, route.collectionWorks.map(::poster), route.collectionWorksLoading,
-                                    route.collectionWorksProblem, route.collectionWorksCursor != null, imageLoader, onBack = ::back, onAction = action)
+                                val works = rememberOverlayFrame(route, page, target) {
+                                    if (route.collection != MediaCatalogCollectionRef(collection.libraryId, collection.collectionId))
+                                        MediaSection<MediaPoster>(loading = true)
+                                    else MediaSection(route.collectionWorks.map(::poster), route.collectionWorksLoading,
+                                        route.collectionWorksProblem, route.collectionWorksCursor != null)
+                                }
+                                PhoneMediaCollectionWorks(collection.name, works.entries, works.loading,
+                                    works.problem, active && works.hasMore, imageLoader, onBack = ::back, onAction = pageAction)
                             }
                         }
                     } else if (personPage != null) {
@@ -1120,17 +1154,22 @@ internal fun PhoneMediaRoute(
                             }.orEmpty()
                         pages.SaveableStateProvider("media-person/${person.libraryId}/${person.personId}") {
                             Box(subpage) {
+                                val works = rememberOverlayFrame(route, page, target) {
+                                    if (route.person != person) MediaSection<MediaPersonWorkEntry>(loading = true)
+                                    else MediaSection(route.personWorks.map { MediaPersonWorkEntry(poster(it), it.structureKind) },
+                                        route.personWorksLoading, route.personWorksProblem, route.personWorksCursor != null)
+                                }
                                 PhoneMediaPersonWorks(
-                                    name = route.personName.ifBlank { result?.name.orEmpty() },
+                                    name = personPage.name.ifBlank { result?.name.orEmpty() },
                                     roles = result?.roles.orEmpty().ifEmpty { creditRoles },
                                     portrait = portraitEndpoint?.let { MediaArtwork(endpoint = it) },
-                                    entries = route.personWorks.map { MediaPersonWorkEntry(poster(it), it.structureKind) },
-                                    loading = route.personWorksLoading,
-                                    problem = route.personWorksProblem,
-                                    hasMore = route.personWorksCursor != null,
+                                    entries = works.entries,
+                                    loading = works.loading,
+                                    problem = works.problem,
+                                    hasMore = active && works.hasMore,
                                     imageLoader = imageLoader,
                                     onBack = ::back,
-                                    onAction = action,
+                                    onAction = pageAction,
                                 )
                             }
                         }
@@ -1374,6 +1413,22 @@ internal fun phoneMediaContinueTitle(displayTitle: String): Pair<String, String?
 private fun continuePoster(entry: MediaCatalogContinue): MediaPoster {
     val (title, subtitle) = phoneMediaContinueTitle(entry.displayTitle)
     return poster(entry.card.copy(title = title)).copy(subtitle = subtitle ?: summary(entry.card, null))
+}
+
+// AnimatedContent keeps both pages composed until the exit animation ends.
+// Retain only the last committed model in that page's composition. Reusing a
+// mutable route for the departing page would paint the next item's controls.
+private class OverlayFrame<T : Any>(var value: T? = null)
+
+@Composable
+private fun <T : Any> rememberOverlayFrame(
+    route: PhoneMediaRouteState, page: MediaOverlay, target: Boolean, read: () -> T,
+): T {
+    val frame = remember(route, page.identity()) { OverlayFrame<T>() }
+    if (!target) frame.value?.let { return it }
+    val model = read()
+    SideEffect { frame.value = model }
+    return model
 }
 
 private sealed interface MediaOverlay {

@@ -119,7 +119,8 @@ internal class PhoneMediaRouteState(
     var sourcesProblem by mutableStateOf<MediaProblem?>(null); private set
     var sourcesCursor by mutableStateOf<MediaCatalogCursor?>(null); private set
 
-    private var detailRef: MediaCatalogRef? = null
+    private var detailRef by mutableStateOf<MediaCatalogRef?>(null)
+    private var episodeRevision = 0L
     private var detailCursor: MediaCatalogCursor? = null
     private var desiredSeason: String? = null
     private var resolvedEpisode: MediaCatalogEpisode? = null
@@ -147,7 +148,10 @@ internal class PhoneMediaRouteState(
     private var episodesJob: Job? = null
     private var sourcesJob: Job? = null
     private var sourceRecoveryJob: Job? = null
-    private var pendingSourceRecovery: MediaOperation? = null
+    // A scan applies to one source binding. A retry must never replay an
+    // unrelated library's pending operation from a previously closed sheet.
+    private val pendingSourceRecoveries = mutableMapOf<Pair<String, String>, MediaOperation>()
+    private var sourcePanelRevision = 0L
     private var userStateJob: Job? = null
     private var variantsRef: MediaCatalogRef? = null
 
@@ -617,7 +621,18 @@ internal class PhoneMediaRouteState(
                     collectionWorksProblem = pageProblem(page.state, page.nextCursor != null)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesVisibleData()) { collectionWorks = emptyList(); collectionWorksCursor = null }
+                    if (result.error.invalidatesVisibleData()) {
+                        collectionWorks = emptyList(); collectionWorksCursor = null
+                        if (result.error.revokesResource()) {
+                            // A suspended hub scan has its own copy of the visited groups.
+                            collectionHubJob?.cancel(); collectionHubLoading = false
+                            collectionsJob?.cancel(); collectionsLoading = false
+                            visitedCollections.remove(ref)
+                            collectionHub = collectionHub.filterNot { it.ref == ref }
+                            collections = collections.filterNot { it.ref == ref }
+                            localCache?.invalidateCollection(repository.scope, ref)
+                        }
+                    }
                     collectionWorksProblem = problem(result.error, "无法加载合集作品")
                 }
             }
@@ -664,6 +679,7 @@ internal class PhoneMediaRouteState(
     fun closePerson() {
         personWorksJob?.cancel()
         person = null; personName = ""; personWorks = emptyList(); personWorksCursor = null; personWorksProblem = null
+        personWorksLoading = false
     }
 
     fun openCredits() {
@@ -689,7 +705,10 @@ internal class PhoneMediaRouteState(
         if (reset) { credits = emptyList(); creditsCursor = null }
         creditsLoading = true; creditsProblem = null
         creditsJob = scope.launch {
-            when (val result = repository.listItemCredits(ref.libraryId, ref.itemId, revision, limit = 50, cursor = cursor)) {
+            val response = repository.listItemCredits(ref.libraryId, ref.itemId, revision, limit = 50, cursor = cursor)
+            coroutineContext.ensureActive()
+            if (detailRef != ref) return@launch
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     credits = (if (reset) page.items else credits + page.items).distinctBy { it.personId }
@@ -712,7 +731,10 @@ internal class PhoneMediaRouteState(
         if (reset) { personWorks = emptyList(); personWorksCursor = null }
         personWorksLoading = true; personWorksProblem = null
         personWorksJob = scope.launch {
-            when (val result = repository.personWorks(ref, cursor = cursor)) {
+            val response = repository.personWorks(ref, cursor = cursor)
+            coroutineContext.ensureActive()
+            if (person != ref) return@launch
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     personWorks = (if (reset) page.items else personWorks + page.items).distinctBy { key(it.ref) }
@@ -868,13 +890,10 @@ internal class PhoneMediaRouteState(
 
     fun openDetail(ref: MediaCatalogRef, restoreSeason: String?) {
         if (detailRef == ref && (detail != null || detailLoading)) return
-        detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits()
-        resetUserStateWrite()
-        detailRef = ref; desiredSeason = restoreSeason; detailCursor = null
-        variants = emptyList(); variantsRef = null; sourcesCursor = null
+        closeDetail()
+        detailRef = ref; desiredSeason = restoreSeason
         val cached = localCache?.peekDetail(repository.scope, key(ref))
-        detail = cached; technical = null; detailProblem = null; seasons = emptyList(); seasonsCursor = null
-        selectedSeason = null; episodes = emptyList(); episodesCursor = null
+        detail = cached
         if (cached != null && cached.detail.item.kind == MediaItemKind.SERIES && restoreSeason != null) {
             localCache?.peekEpisodes(repository.scope, key(ref), restoreSeason)?.let { episodes = it }
         }
@@ -883,12 +902,31 @@ internal class PhoneMediaRouteState(
 
     fun isCurrentDetail(ref: MediaCatalogRef?): Boolean = ref != null && detailRef == ref
 
-    fun closeDetail() {
-        detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits()
-        resetUserStateWrite()
-        detailRef = null; detail = null; technical = null; detailCursor = null; selectedSeason = null
-        resolvedEpisode = null
+    private fun clearSeasonData() {
+        episodeRevision++
+        episodesJob?.cancel()
+        episodes = emptyList(); episodesCursor = null; episodesProblem = null; episodesLoading = false
+        seasons = emptyList(); seasonsCursor = null; seasonsProblem = null; seasonsLoading = false
+        selectedSeason = null; resolvedEpisode = null
+    }
+
+    private fun clearDetailContent() {
+        technicalJob?.cancel(); seasonsJob?.cancel()
+        closeSources(); closeCredits(); clearSeasonData()
+        detail = null; technical = null; detailCursor = null; desiredSeason = null
         variants = emptyList(); variantsRef = null; sourcesCursor = null
+    }
+
+    private fun rejectDetail(ref: MediaCatalogRef, error: MediaFailure) {
+        if (error.revokesResource()) localCache?.invalidateDetail(repository.scope, key(ref))
+        clearDetailContent()
+    }
+
+    fun closeDetail() {
+        detailJob?.cancel()
+        resetUserStateWrite()
+        clearDetailContent()
+        detailRef = null; detailLoading = false; detailProblem = null
     }
 
     fun loadDetail() {
@@ -926,7 +964,10 @@ internal class PhoneMediaRouteState(
                     }
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesVisibleData()) { detail = null; detailCursor = null }
+                    if (result.error.invalidatesVisibleData()) {
+                        resetUserStateWrite()
+                        rejectDetail(ref, result.error)
+                    }
                     if (detail == null || result.error.invalidatesVisibleData()) {
                         detailProblem = problem(result.error, "无法加载影视详情")
                     }
@@ -981,9 +1022,10 @@ internal class PhoneMediaRouteState(
                                     loadEpisodes(reset = true)
                                 }
                             }
-                            is MediaReadResult.Failure -> {
+                            is MediaReadResult.Failure -> if (detailRef == ref && fresh.scope == repository.scope) {
                                 if (fresh.error.invalidatesVisibleData()) {
-                                    detail = null
+                                    detailJob?.cancel(); detailLoading = false
+                                    rejectDetail(ref, fresh.error)
                                     detailProblem = problem(fresh.error, "影视详情已变化")
                                 }
                                 userStateProblem = MediaProblem("操作已保存", "暂时无法刷新观看状态。", "刷新")
@@ -1021,7 +1063,10 @@ internal class PhoneMediaRouteState(
         if (reset) { seasons = emptyList(); seasonsCursor = null }
         seasonsLoading = true; seasonsProblem = null
         seasonsJob = scope.launch {
-            when (val result = repository.seasons(ref, limit = 20, cursor = cursor)) {
+            val response = repository.seasons(ref, limit = 20, cursor = cursor)
+            coroutineContext.ensureActive()
+            if (detailRef != ref) return@launch
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     seasons = (if (reset) page.items else seasons + page.items).distinctBy { it.ref.itemId }
@@ -1031,7 +1076,10 @@ internal class PhoneMediaRouteState(
                     if (target != null && selectedSeason != target.ref.itemId) selectSeason(target.ref.itemId)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesVisibleData()) { seasons = emptyList(); seasonsCursor = null; episodes = emptyList() }
+                    if (result.error.invalidatesVisibleData()) {
+                        clearSeasonData()
+                        if (result.error.revokesResource()) localCache?.invalidateEpisodes(repository.scope, key(ref))
+                    }
                     seasonsProblem = problem(result.error, "无法加载季列表")
                 }
             }
@@ -1041,6 +1089,7 @@ internal class PhoneMediaRouteState(
 
     fun selectSeason(id: String) {
         val season = seasons.firstOrNull { it.ref.itemId == id } ?: return
+        episodeRevision++
         desiredSeason = id; selectedSeason = id
         resolvedEpisode = null
         episodesJob?.cancel()
@@ -1069,7 +1118,9 @@ internal class PhoneMediaRouteState(
                     }
                 }
             }
-            when (val result = repository.episodes(ref, season, limit = 20, cursor = cursor)) {
+            val response = repository.episodes(ref, season, limit = 20, cursor = cursor)
+            coroutineContext.ensureActive()
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope && detailRef == ref && selectedSeason == season.ref.itemId) {
                     val page = result.value
                     episodes = (if (reset) page.items else episodes + page.items).distinctBy { key(it.ref) }
@@ -1079,7 +1130,14 @@ internal class PhoneMediaRouteState(
                     }
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope && detailRef == ref && selectedSeason == season.ref.itemId) {
-                    if (result.error.invalidatesVisibleData()) { episodes = emptyList(); episodesCursor = null }
+                    if (result.error.invalidatesVisibleData()) {
+                        episodeRevision++
+                        episodes = emptyList(); episodesCursor = null; resolvedEpisode = null
+                        if (result.error.revokesResource()) {
+                            localCache?.invalidateEpisodes(repository.scope, key(ref), season.ref.itemId)
+                            closeSources(); variants = emptyList(); variantsRef = null; sourcesCursor = null
+                        }
+                    }
                     if (episodes.isEmpty() || result.error.invalidatesVisibleData()) {
                         episodesProblem = problem(result.error, "无法加载剧集")
                     }
@@ -1100,8 +1158,13 @@ internal class PhoneMediaRouteState(
             ?: return PhoneEpisodeJumpLookup(null, MediaProblem("季列表已变化", "请重新选择季后重试。", "重试"))
         if (selectedSeason != seasonId) return PhoneEpisodeJumpLookup(null, MediaProblem("当前季已变化", "请先选择目标季。", "重试"))
         var cursor: MediaCatalogCursor? = null
+        val revision = ++episodeRevision
         repeat(100) {
-            when (val result = repository.episodes(ref, season, limit = 100, cursor = cursor)) {
+            val response = repository.episodes(ref, season, limit = 100, cursor = cursor)
+            coroutineContext.ensureActive()
+            if (episodeRevision != revision || detailRef != ref || selectedSeason != seasonId)
+                return PhoneEpisodeJumpLookup(null, MediaProblem("当前季已变化", "请重新选择目标季。", "重试"))
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
                     page.items.firstOrNull { it.episodeNumber == number.toLong() }?.let { episode ->
@@ -1123,7 +1186,9 @@ internal class PhoneMediaRouteState(
     private fun loadTechnical(ref: MediaCatalogRef) {
         technicalJob?.cancel()
         technicalJob = scope.launch {
-            when (val result = repository.identification(ref)) {
+            val response = repository.identification(ref)
+            coroutineContext.ensureActive()
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope && detailRef == ref) {
                     technical = result.value.file?.technical
                 }
@@ -1154,105 +1219,95 @@ internal class PhoneMediaRouteState(
     fun hasMoreSourcesFor(id: String): Boolean = variantsRef?.let(::key) == id && sourcesCursor != null
 
     fun openSources(ref: MediaCatalogRef) {
+        if (sourceRef != ref) sourcePanelRevision++
         sourceRef = ref
         if (variantsRef != ref || !sourcesLoading && variants.isEmpty() || sourcesProblem != null) loadSourcesFor(ref, reset = true)
     }
 
     fun closeSources() {
+        sourcePanelRevision++
         sourcesJob?.cancel(); sourceRef = null; sourcesProblem = null; sourcesLoading = false
     }
 
     fun recoverSource(id: String) {
         if (sourcesRecovering) return
-        pendingSourceRecovery?.let { operation ->
-            submitSourceRecovery(operation)
-            return
-        }
-        val variant = variant(id) ?: return
+        val ref = sourceRef ?: return
+        val variant = variant(id)?.takeIf { it.ref == ref && variantsRef == ref } ?: return
         when (variant.recoveryAction) {
             "retry" -> loadSources(reset = true)
             "permission" -> sourcesProblem = MediaProblem("需要来源权限", "请联系媒体库所有者检查共享权限后重试。")
-            "rescan" -> {
-                val ref = sourceRef ?: return
-                sourcesRecovering = true; sourcesProblem = null
-                sourceRecoveryJob = scope.launch {
-                    try {
-                        val support = repository.scanSupport()
-                        if (support !is MediaReadResult.Success || !support.value.available) {
-                            sourcesProblem = MediaProblem("暂时无法重新扫描", "服务器未提供可用的本地扫描能力。")
-                            return@launch
-                        }
-                        var cursor: String? = null
-                        var binding: MediaLibrarySource? = null
-                        do {
-                            when (val result = repository.listSources(ref.libraryId, cursor = cursor)) {
-                                is MediaReadResult.Success -> {
-                                    binding = result.value.items.firstOrNull { it.id == variant.bindingId } ?: binding
-                                    cursor = result.value.nextCursor
-                                }
-                                is MediaReadResult.Failure -> {
-                                    sourcesProblem = problem(result.error, "无法读取媒体库来源")
-                                    return@launch
-                                }
-                            }
-                        } while (cursor != null && binding == null)
-                        val source = binding
-                        if (source == null) {
-                            sourcesProblem = MediaProblem("来源已变化", "请关闭片源面板并刷新影视详情。")
-                            return@launch
-                        }
-                        val operation = repository.newOperation()
-                        when (val result = repository.startScan(operation, ref.libraryId, source.id, source.revision, support.value.localRulesRevision)) {
-                            is MediaWriteResult.Success -> {
-                                pendingSourceRecovery = null
-                                repository.forgetResolvedOperation(operation)
-                                sourcesProblem = MediaProblem("已开始重新扫描", "扫描完成后请重新打开片源面板。")
-                                refreshHome()
-                            }
-                            is MediaWriteResult.Failure -> {
-                                val unknown = result.error.mutationMayHaveCommitted
-                                pendingSourceRecovery = operation.takeIf { unknown }
-                                if (unknown) sourcesProblem = MediaProblem("扫描结果尚待确认", "再次选择重新扫描以确认原操作。", "确认")
-                                else {
-                                    repository.forgetResolvedOperation(operation)
-                                    sourcesProblem = problem(result.error, "无法开始重新扫描")
-                                }
-                            }
-                        }
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
-                        sourcesProblem = MediaProblem("无法开始重新扫描", "请检查连接后重试。")
-                    } finally { sourcesRecovering = false }
-                }
-            }
+            "rescan" -> recoverScan(ref, variant.bindingId)
         }
     }
 
-    private fun submitSourceRecovery(operation: MediaOperation) {
-        sourcesRecovering = true; sourcesProblem = null
+    private fun recoverScan(ref: MediaCatalogRef, bindingId: String) {
+        val target = ref.libraryId to bindingId
+        val revision = sourcePanelRevision
+        fun current() = revision == sourcePanelRevision && sourceRef == ref && variantsRef == ref
+        fun show(issue: MediaProblem) {
+            if (current()) sourcesProblem = issue
+        }
+        val unconfirmed = MediaProblem("扫描结果尚待确认", "再次选择重新扫描以确认原操作。", "确认")
+        sourcesRecovering = true
+        sourcesProblem = null
         sourceRecoveryJob = scope.launch {
             try {
-                when (val result = repository.retryOperation(operation)) {
+                val pending = pendingSourceRecoveries[target]
+                val result = if (pending != null) {
+                    repository.retryOperation(pending)
+                } else {
+                    val support = repository.scanSupport()
+                    coroutineContext.ensureActive()
+                    if (!current()) return@launch
+                    if (support !is MediaReadResult.Success || !support.value.available) {
+                        show(MediaProblem("暂时无法重新扫描", "服务器未提供可用的本地扫描能力。"))
+                        return@launch
+                    }
+                    var cursor: String? = null
+                    var binding: MediaLibrarySource? = null
+                    do {
+                        val page = repository.listSources(ref.libraryId, cursor = cursor)
+                        coroutineContext.ensureActive()
+                        if (!current() || page.scope != repository.scope) return@launch
+                        when (page) {
+                            is MediaReadResult.Success -> {
+                                binding = page.value.items.firstOrNull { it.id == bindingId }
+                                cursor = page.value.nextCursor
+                            }
+                            is MediaReadResult.Failure -> {
+                                show(problem(page.error, "无法读取媒体库来源"))
+                                return@launch
+                            }
+                        }
+                    } while (cursor != null && binding == null)
+                    val source = binding
+                    if (source == null) {
+                        show(MediaProblem("来源已变化", "请关闭片源面板并刷新影视详情。"))
+                        return@launch
+                    }
+                    repository.startScan(repository.newOperation(), ref.libraryId, source.id,
+                        source.revision, support.value.localRulesRevision)
+                }
+                coroutineContext.ensureActive()
+                if (result.scope != repository.scope) return@launch
+                if (result is MediaWriteResult.Failure && result.error.mutationMayHaveCommitted) {
+                    pendingSourceRecoveries[target] = result.operation
+                    show(unconfirmed)
+                    return@launch
+                }
+                pendingSourceRecoveries.remove(target)
+                repository.forgetResolvedOperation(result.operation)
+                when (result) {
                     is MediaWriteResult.Success -> {
-                        pendingSourceRecovery = null
-                        repository.forgetResolvedOperation(operation)
-                        sourcesProblem = MediaProblem("已开始重新扫描", "扫描完成后请重新打开片源面板。")
+                        show(MediaProblem("已开始重新扫描", "扫描完成后请重新打开片源面板。"))
                         refreshHome()
                     }
-                    is MediaWriteResult.Failure -> {
-                        val unknown = result.error.mutationMayHaveCommitted
-                        pendingSourceRecovery = operation.takeIf { unknown }
-                        sourcesProblem = if (unknown) MediaProblem("扫描结果尚待确认", "再次选择重新扫描以确认原操作。", "确认")
-                        else {
-                            repository.forgetResolvedOperation(operation)
-                            problem(result.error, "无法开始重新扫描")
-                        }
-                    }
+                    is MediaWriteResult.Failure -> show(problem(result.error, "无法开始重新扫描"))
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                pendingSourceRecovery = operation
-                sourcesProblem = MediaProblem("扫描结果尚待确认", "再次选择重新扫描以确认原操作。", "确认")
+                show(if (target in pendingSourceRecoveries) unconfirmed
+                    else MediaProblem("无法开始重新扫描", "请检查连接后重试。"))
             } finally { sourcesRecovering = false }
         }
     }
@@ -1268,7 +1323,10 @@ internal class PhoneMediaRouteState(
         variantsRef = ref
         sourcesLoading = true; sourcesProblem = null
         sourcesJob = scope.launch {
-            when (val result = repository.playbackVariants(ref, limit = 20, cursor = cursor)) {
+            val response = repository.playbackVariants(ref, limit = 20, cursor = cursor)
+            coroutineContext.ensureActive()
+            if (variantsRef != ref) return@launch
+            when (val result = response) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     variants = (if (reset) result.value.items else variants + result.value.items).distinctBy(::variantKey)
                     sourcesCursor = result.value.nextCursor
@@ -1298,6 +1356,9 @@ internal class PhoneMediaRouteState(
 
 internal fun key(ref: MediaCatalogRef): String = "${ref.libraryId}/${ref.itemId}"
 internal fun variantKey(value: MediaCatalogVariant): String = "${value.editionId}/${value.variantId}/${value.bindingId}"
+
+private fun MediaFailure.revokesResource(): Boolean = kind == MediaFailureKind.AUTHENTICATION ||
+    kind == MediaFailureKind.FORBIDDEN || kind == MediaFailureKind.NOT_FOUND
 
 internal fun MediaFailure.invalidatesVisibleData(): Boolean = kind in setOf(
     MediaFailureKind.AUTHENTICATION, MediaFailureKind.FORBIDDEN, MediaFailureKind.NOT_FOUND,

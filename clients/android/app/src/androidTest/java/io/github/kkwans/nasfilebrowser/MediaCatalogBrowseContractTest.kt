@@ -196,6 +196,194 @@ class MediaCatalogBrowseContractTest {
         }
     }
 
+    @Test fun deniedEpisodesAndDetailStayEmptyOnOfflineReentry() = runBlocking<Unit> {
+        val context = isolatedContext()
+        val journal = MediaWriteJournal.open(context)
+        val cache = MediaCatalogLocalCache(context, this)
+        var detailStatus = 200
+        var episodeStatus = 200
+        fun respond(status: Int, body: JSONObject): JSONObject {
+            if (status == 0) throw TransportException("offline")
+            return reply(status, body)
+        }
+        val seasons = JSONArray()
+        for (number in 0..1) {
+            val id = "season_$number"
+            seasons.put(JSONObject().put("seasonId", id).put("number", number).put("label", id)
+                .put("orderId", "order_1").put("card", card(id, "season")))
+        }
+        val firstEpisode = JSONObject().put("episodeId", "episode_1").put("seasonId", "season_0")
+            .put("seasonNumber", 0).put("episodeNumber", 1).put("orderId", "order_1").put("card", card("episode_1", "episode"))
+        val session = bound(ServerProfile(name = "fixture", address = "https://example.invalid")) { command ->
+            when (command.getString("op")) {
+                "open" -> "revoked-series"
+                "token" -> token()
+                "request" -> {
+                    val path = command.getString("endpoint")
+                    when {
+                        path.endsWith("/items/series_1") -> respond(detailStatus, detail())
+                        path.contains("/seasons?") -> reply(200, page(seasons, order = "order_1"))
+                        path.contains("/episodes?seasonId=season_0") ->
+                            respond(episodeStatus, page(JSONArray().put(firstEpisode), order = "order_1"))
+                        path.contains("/episodes?seasonId=season_1") -> reply(200, page(JSONArray(), order = "order_1"))
+                        else -> reply(404)
+                    }
+                }
+                else -> null
+            }
+        }
+        val repository = MediaLibraryRepository(session, { true }, journal)
+        val route = PhoneMediaRouteState(session, repository, this, cache)
+        val series = repository.catalogRef("lib_1", "series_1")
+        suspend fun awaitState(condition: () -> Boolean) = withTimeout(6000) {
+            while (!condition()) kotlinx.coroutines.delay(10)
+        }
+        try {
+            route.openDetail(series, "season_0")
+            awaitState { route.episodes.singleOrNull()?.ref?.itemId == "episode_1" }
+            episodeStatus = 403
+            route.loadEpisodes(reset = true)
+            awaitState { route.episodesProblem != null && !route.episodesLoading }
+            assertTrue(route.episodes.isEmpty())
+            route.selectSeason("season_1")
+            awaitState { !route.episodesLoading }
+            episodeStatus = 0
+            route.selectSeason("season_0")
+            assertTrue(route.episodes.isEmpty())
+            awaitState { route.episodesProblem != null && !route.episodesLoading }
+            assertTrue(route.episodes.isEmpty())
+
+            episodeStatus = 200
+            route.loadEpisodes(reset = true)
+            awaitState { route.episodes.singleOrNull()?.ref?.itemId == "episode_1" }
+            detailStatus = 404
+            route.loadDetail()
+            awaitState { route.detailProblem != null }
+            assertNull(route.detail)
+            assertTrue(route.seasons.isEmpty())
+            assertTrue(route.episodes.isEmpty())
+            route.closeDetail()
+            detailStatus = 0
+            route.openDetail(series, "season_0")
+            assertNull(route.detail)
+            awaitState { route.detailProblem != null && !route.detailLoading }
+            assertNull(route.detail)
+            assertTrue(route.seasons.isEmpty())
+            assertTrue(route.episodes.isEmpty())
+            assertNull(cache.getEpisodes(repository, "lib_1/series_1", "season_0"))
+        } finally {
+            route.close()
+            journal.close()
+        }
+    }
+
+    @Test fun deniedVisitedCollectionStaysOutOfOfflineHub() = runBlocking<Unit> {
+        val context = isolatedContext()
+        val journal = MediaWriteJournal.open(context)
+        val cache = MediaCatalogLocalCache(context, this)
+        var catalogOffline = false
+        val session = bound(ServerProfile(name = "fixture", address = "https://example.invalid")) { command ->
+            when (command.getString("op")) {
+                "open" -> "revoked-collection"
+                "token" -> token()
+                "request" -> {
+                    val path = command.getString("endpoint")
+                    when {
+                        path == "/api/client-capabilities" -> reply(200, JSONObject().put("authMethod", "json")
+                            .put("enableExec", false).put("minimumPasswordLength", 8).put("mediaLibraryVersion", 1))
+                        path.endsWith("/home") -> reply(200, home())
+                        path.contains("/catalog/items?") -> {
+                            if (catalogOffline) throw TransportException("offline")
+                            reply(200, page(JSONArray()))
+                        }
+                        path.contains("/catalog/collections/group_1/works?") -> reply(403)
+                        else -> reply(404)
+                    }
+                }
+                else -> null
+            }
+        }
+        val repository = MediaLibraryRepository(session, { true }, journal)
+        val route = PhoneMediaRouteState(session, repository, this, cache)
+        val group = MediaCatalogCollection(MediaCatalogCollectionRef("lib_1", "group_1"), "Fixture group", emptyList())
+        try {
+            route.start("all")
+            withTimeout(6000) { while (route.homeRefreshing || route.catalogRefreshing) kotlinx.coroutines.delay(10) }
+            cache.putCollections(repository, null, listOf(group))
+            route.rememberCollection(group)
+            assertEquals(group.ref, route.collectionHub.single().ref)
+            route.openCollection(group.ref, group.name)
+            withTimeout(6000) { while (route.collectionWorksProblem == null) kotlinx.coroutines.delay(10) }
+            route.closeCollection()
+            catalogOffline = true
+            route.loadCollectionHub(reset = true)
+            withTimeout(6000) { while (route.collectionHubLoading) kotlinx.coroutines.delay(10) }
+            assertNotNull(route.collectionHubProblem)
+            assertTrue(route.collectionHub.none { it.ref == group.ref })
+            catalogOffline = false
+            route.loadCollectionHub(reset = true)
+            withTimeout(6000) { while (route.collectionHubLoading) kotlinx.coroutines.delay(10) }
+            assertNull(route.collectionHubProblem)
+            assertTrue(route.collectionHub.none { it.ref == group.ref })
+        } finally {
+            route.close()
+            journal.close()
+        }
+    }
+
+    @Test fun scanConfirmationStaysWithItsOriginalLibraryAndBinding() = runBlocking<Unit> {
+        val journal = MediaWriteJournal.open(isolatedContext())
+        val sent = mutableListOf<Pair<String, String>>()
+        val session = bound(ServerProfile(name = "fixture", address = "https://example.invalid")) { command ->
+            when (command.getString("op")) {
+                "open" -> "scan-scope"
+                "token" -> token()
+                "request" -> {
+                    val endpoint = command.getString("endpoint")
+                    val library = endpoint.substringAfter("/libraries/").substringBefore('/')
+                    when {
+                        endpoint.contains("/variants?") -> reply(200, JSONObject().put("items", JSONArray().put(
+                            variant().put("availability", "missing").put("recoveryAction", "rescan"))))
+                        endpoint.endsWith("/scan-support") -> reply(200,
+                            JSONObject().put("available", true).put("localRulesRevision", 1))
+                        endpoint.contains("/sources?") -> reply(200, JSONObject().put("items", JSONArray().put(
+                            JSONObject().put("id", "binding_1").put("sourceId", "source_1").put("libraryId", library)
+                                .put("revision", 1).put("libraryRevision", 1).put("authorizationRevision", 1)
+                                .put("access", "available").put("wireRoot", "/fixture").put("displayRoot", "/fixture"))))
+                        endpoint.endsWith("/scans") -> {
+                            sent += library to command.getJSONObject("body").getString("operationId")
+                            throw TransportException("reply interrupted")
+                        }
+                        else -> reply(404)
+                    }
+                }
+                else -> null
+            }
+        }
+        val repository = MediaLibraryRepository(session, { true }, journal)
+        val route = PhoneMediaRouteState(session, repository, this)
+        suspend fun request(library: String) {
+            route.openSources(repository.catalogRef(library, "episode_1"))
+            withTimeout(6000) { while (route.sourcesLoading) kotlinx.coroutines.delay(10) }
+            assertEquals(library, route.variants.single().ref.libraryId)
+            route.recoverSource("edition_1/variant_1/binding_1")
+            withTimeout(6000) { while (route.sourcesRecovering) kotlinx.coroutines.delay(10) }
+            assertNotNull(route.sourcesProblem)
+            route.closeSources()
+        }
+        try {
+            request("lib_1")
+            request("lib_2")
+            request("lib_1")
+            assertEquals(listOf("lib_1", "lib_2", "lib_1"), sent.map { it.first })
+            assertNotEquals(sent[0].second, sent[1].second)
+            assertEquals(sent[0], sent[2])
+        } finally {
+            route.close()
+            journal.close()
+        }
+    }
+
     @Test fun scopedBrowsePartialSeasonEpisodeAndPlaybackAreConnected() = runBlocking<Unit> {
         val seen = mutableListOf<String>()
         var resolutionBody = resolution()

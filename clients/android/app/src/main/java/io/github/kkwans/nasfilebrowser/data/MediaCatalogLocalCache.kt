@@ -84,6 +84,61 @@ class MediaCatalogLocalCache(
     fun peekCollections(sessionScope: MediaSessionScope, libraryId: String?): List<MediaCatalogCollection>? =
         collectionsMemory.get(collectionKey(liveKey(sessionScope), libraryId))
 
+    private fun episodeFile(hash: String, itemId: String, seasonId: String) =
+        File(scopeDir(hash), "episodes_${sha256("$itemId\u0000$seasonId").take(24)}.json")
+
+    /** Remove only the rejected resource, including snapshots from earlier
+     * sessions of this account. Disk work shares the same queue as backfills. */
+    fun invalidateDetail(session: MediaSessionScope, itemId: String) {
+        val hash = scopeHash(session)
+        invalidation++
+        detailMemory.snapshot().keys.filter { it.startsWith("$hash|") && it.endsWith("|$itemId") }
+            .forEach { detailMemory.remove(it) }
+        enqueueDisk { File(scopeDir(hash), "detail_${sha256(itemId).take(24)}.json").delete() }
+        invalidateEpisodes(session, itemId)
+    }
+
+    fun invalidateEpisodes(session: MediaSessionScope, itemId: String, seasonId: String? = null) {
+        val hash = scopeHash(session)
+        invalidation++
+        episodesMemory.snapshot().keys.filter {
+            it.startsWith("$hash|") && it.substringBeforeLast('|').endsWith("|$itemId") &&
+                (seasonId == null || it.endsWith("|$seasonId"))
+        }.forEach { episodesMemory.remove(it) }
+        enqueueDisk {
+            if (seasonId != null) {
+                episodeFile(hash, itemId, seasonId).delete()
+            } else {
+                // Older snapshots hash series and season together. Recover the
+                // season from the first row and verify the exact file name before
+                // removing it. A season ID alone is not unique across libraries.
+                scopeDir(hash).listFiles()?.filter { it.name.startsWith("episodes_") && it.extension == "json" }
+                    ?.forEach { file ->
+                        val first = runCatching {
+                            JSONObject(file.readText()).getJSONArray("items").optJSONObject(0)
+                        }.getOrNull() ?: return@forEach
+                        val season = first.optString("seasonId")
+                        if (file == episodeFile(hash, itemId, season)) file.delete()
+                    }
+            }
+        }
+    }
+
+    fun invalidateCollection(session: MediaSessionScope, ref: MediaCatalogCollectionRef) {
+        val hash = scopeHash(session)
+        invalidation++
+        collectionsMemory.snapshot().forEach { (key, groups) ->
+            if (key.startsWith("$hash|") && groups.any { it.ref == ref }) {
+                collectionsMemory.put(key, groups.filterNot { it.ref == ref })
+            }
+        }
+        enqueueDisk {
+            // The same preview can appear in both the library and all-libraries index.
+            collectionFile(hash, ref.libraryId).delete()
+            collectionFile(hash, null).delete()
+        }
+    }
+
     // --- Suspend reads with disk backfill ---
 
     suspend fun getHome(repository: MediaLibraryRepository): MediaCatalogHome? {
@@ -138,8 +193,7 @@ class MediaCatalogLocalCache(
         val hash = scopeHash(repository.scope)
         val memKey = episodesKey(liveKey(repository.scope), itemId, seasonId)
         episodesMemory.get(memKey)?.let { return it }
-        val fileName = "episodes_${sha256("$itemId\u0000$seasonId").take(24)}.json"
-        val loaded = readFromDisk(File(scopeDir(hash), fileName)) { json ->
+        val loaded = readFromDisk(episodeFile(hash, itemId, seasonId)) { json ->
             deserializeEpisodes(json.getJSONArray("items"), repository)
         } ?: return null
         episodesMemory.get(memKey)?.let { return it }
@@ -201,8 +255,7 @@ class MediaCatalogLocalCache(
         val hash = scopeHash(repository.scope)
         val snapshot = items.toList()
         episodesMemory.put(episodesKey(liveKey(repository.scope), itemId, seasonId), snapshot)
-        val fileName = "episodes_${sha256("$itemId\u0000$seasonId").take(24)}.json"
-        persistAsync(File(scopeDir(hash), fileName)) {
+        persistAsync(episodeFile(hash, itemId, seasonId)) {
             JSONObject().put("items", serializeEpisodes(snapshot, repository))
         }
     }
