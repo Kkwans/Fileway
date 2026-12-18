@@ -18,6 +18,8 @@ public sealed partial class CinemaWindow
     private sealed class PlaybackNotice { internal bool Visible; }
     private PlaybackNotice? _playbackNotice;
     private long _playbackRefreshGeneration;
+    private CancellationToken? _startingPlaybackRender;
+    private bool _choosingPlaybackSource;
 
     private async Task DetailAsync(CinemaCard selection, CancellationToken token)
     {
@@ -898,10 +900,11 @@ public sealed partial class CinemaWindow
 
     private async Task PlayCardAsync(CinemaCard card, CancellationToken token, bool choose = false, CinemaEpisodeSequence? queue = null)
     {
-        if (_starting || !CanPreparePlayback(card.Ref.Scope, token)) return;
+        if (!CanStartPlayback(card.Ref.Scope, token)) return;
         if (card.ContinueVersion != null && !choose) { await StartAsync(card.ContinueVersion, false, token, queue); return; }
         if (card.Ref.Kind == "series") { Go(new(Card: card)); return; }
         _starting = true;
+        _startingPlaybackRender = _current?.Token;
         ++_playbackRefreshGeneration;
         PlaybackNotice? preparation = null;
         try
@@ -984,7 +987,10 @@ public sealed partial class CinemaWindow
                 // with a preparation notice, or resume the notice without confirmation.
                 CompletePlaybackNotice(preparation);
                 preparation = null;
-                var result = await dialog.ShowAsync().AsTask(token);
+                _choosingPlaybackSource = true;
+                ContentDialogResult result;
+                try { result = await dialog.ShowAsync().AsTask(token); }
+                finally { _choosingPlaybackSource = false; }
                 if (result != ContentDialogResult.None && list.SelectedIndex >= 0)
                 {
                     version = options[list.SelectedIndex];
@@ -999,13 +1005,19 @@ public sealed partial class CinemaWindow
             }
         }
         catch (Exception e) { if (CanPreparePlayback(card.Ref.Scope, token)) Warn(Explain(e)); }
-        finally { CompletePlaybackNotice(preparation); _starting = false; }
+        finally
+        {
+            CompletePlaybackNotice(preparation);
+            _startingPlaybackRender = null;
+            _starting = false;
+        }
     }
 
     private async Task StartAsync(CinemaVersion version, bool fromStart, CancellationToken token, CinemaEpisodeSequence? queue = null)
     {
-        if (_starting || !CanPreparePlayback(version.Item.Scope, token)) return;
+        if (!CanStartPlayback(version.Item.Scope, token)) return;
         _starting = true;
+        _startingPlaybackRender = _current?.Token;
         ++_playbackRefreshGeneration;
         PlaybackNotice? preparation = null;
         try
@@ -1014,7 +1026,12 @@ public sealed partial class CinemaWindow
             await OpenPlaybackCoreAsync(version, fromStart, token, queue);
         }
         catch (Exception error) { if (CanPreparePlayback(version.Item.Scope, token)) Warn(Explain(error)); }
-        finally { CompletePlaybackNotice(preparation); _starting = false; }
+        finally
+        {
+            CompletePlaybackNotice(preparation);
+            _startingPlaybackRender = null;
+            _starting = false;
+        }
     }
 
     private async Task OpenPlaybackCoreAsync(CinemaVersion version, bool fromStart, CancellationToken token, CinemaEpisodeSequence? queue)
@@ -1032,6 +1049,26 @@ public sealed partial class CinemaWindow
 
     private bool CanPreparePlayback(CinemaScope scope, CancellationToken token) =>
         !_closed && !token.IsCancellationRequested && scope == _scope;
+
+    private bool CanStartPlayback(CinemaScope scope, CancellationToken token)
+    {
+        if (!CanPreparePlayback(scope, token)) return false;
+        if (!_starting) return true;
+
+        // Do not free this admission while the retired page's request may still
+        // hold a playback lease. Only acknowledge a valid click on the new page.
+        if (_startingPlaybackRender is { IsCancellationRequested: true } previous &&
+            _current?.Token is { IsCancellationRequested: false } current && current != previous &&
+            !_choosingPlaybackSource && !_closePrompt && !_filterOpen && !_managementOperationActive && _download is null && !Notice.IsOpen)
+        {
+            Notice.Severity = InfoBarSeverity.Informational;
+            Notice.Title = Localization.IsEnglish
+                ? "The previous playback request hasn't finished. Try again shortly."
+                : "上一项播放操作尚未结束，请稍后重试。";
+            FloatingNotice.Show(Notice);
+        }
+        return false;
+    }
 
     private PlaybackNotice QueuePlaybackNotice(CinemaScope scope, CancellationToken token)
     {
