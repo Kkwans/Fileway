@@ -17,6 +17,7 @@ public sealed partial class CinemaWindow
     private Action? _retireDetailSeason;
     private sealed class PlaybackNotice { internal bool Visible; }
     private PlaybackNotice? _playbackNotice;
+    private long _playbackRefreshGeneration;
 
     private async Task DetailAsync(CinemaCard selection, CancellationToken token)
     {
@@ -901,6 +902,7 @@ public sealed partial class CinemaWindow
         if (card.ContinueVersion != null && !choose) { await StartAsync(card.ContinueVersion, false, token, queue); return; }
         if (card.Ref.Kind == "series") { Go(new(Card: card)); return; }
         _starting = true;
+        ++_playbackRefreshGeneration;
         PlaybackNotice? preparation = null;
         try
         {
@@ -1004,6 +1006,7 @@ public sealed partial class CinemaWindow
     {
         if (_starting || !CanPreparePlayback(version.Item.Scope, token)) return;
         _starting = true;
+        ++_playbackRefreshGeneration;
         PlaybackNotice? preparation = null;
         try
         {
@@ -1016,11 +1019,15 @@ public sealed partial class CinemaWindow
 
     private async Task OpenPlaybackCoreAsync(CinemaVersion version, bool fromStart, CancellationToken token, CinemaEpisodeSequence? queue)
     {
+        var visit = _page;
+        var renderToken = _current?.Token;
+        var generation = _playbackRefreshGeneration;
         var lease = await _service.OpenPlaybackAsync(version, fromStart, token);
         if (!CanPreparePlayback(version.Item.Scope, token)) { await lease.DisposeAsync(); return; }
         // OpenAsync takes ownership even on failure. Page changes must not cancel accepted playback.
         var session = await _player.OpenAsync(new PlaybackOpenRequest(new CinemaPlaybackInput(lease, queue), lease.ResumePosition), CancellationToken.None);
-        if (!_closed) _ = RefreshAfterPlaybackAsync(session, version.Item.Scope, _lifetime.Token);
+        if (!_closed && renderToken is { } origin)
+            _ = RefreshAfterPlaybackAsync(session, version.Item, visit, origin, token, generation, _lifetime.Token);
     }
 
     private bool CanPreparePlayback(CinemaScope scope, CancellationToken token) =>
@@ -1048,27 +1055,43 @@ public sealed partial class CinemaWindow
         if (owner.Visible && Notice.IsOpen) Notice.IsOpen = false;
     }
 
-    private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaScope scope, CancellationToken token)
+    private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaItemRef played, Destination visit,
+        CancellationToken renderToken, CancellationToken preparationToken, long generation, CancellationToken lifetime)
     {
+        // Playback owns its lease after handoff; its optional UI reconciliation does not
+        // own a newer route, season, source activation, notice, or ongoing operation.
+        bool CanRefresh() => !_closed && !lifetime.IsCancellationRequested && !preparationToken.IsCancellationRequested &&
+            !renderToken.IsCancellationRequested && _current?.Token == renderToken &&
+            ReferenceEquals(visit, _page) && played.Scope == _scope && generation == _playbackRefreshGeneration &&
+            !_managementOperationActive && _download is null && !Busy.IsActive &&
+            (!Notice.IsOpen || _playbackNotice is { Visible: true } && Notice.Severity == InfoBarSeverity.Informational);
+
+        bool home = (visit with { Offset = 0 }) == new Destination();
+        var card = visit.Card;
+        bool playedDetail = card != null && (card.Ref == played ||
+            (card.Ref.Kind == "series" && played.Kind == "episode" && card.ContinueVersion?.Item == played &&
+                card.Ref.Scope == played.Scope && card.Ref.LibraryId == played.LibraryId &&
+                card.Ref.ConnectionRevision == played.ConnectionRevision));
+        if (!home && !playedDetail) return;
+
         try
         {
             // The last progress acknowledgement precedes completion of the session stream.
-            await foreach (var _ in session.WatchAsync(token)) { }
-            if (_closed || scope != _scope || token.IsCancellationRequested) return;
-            if (_page.Card is { } card)
+            await foreach (var _ in session.WatchAsync(lifetime)) { }
+            if (!CanRefresh()) return;
+            if (card is not null)
             {
-                _page = _page with { Card = card with { ContinueVersion = null }, Offset = Scroll.VerticalOffset };
-                try { await _service.GetHomeAsync(scope, token); }
+                try { await _service.GetHomeAsync(played.Scope, renderToken); }
                 catch (FilewayException) { /* Detail stays available if one row is offline. */ }
+                if (!CanRefresh()) return;
+                _page = visit with { Card = card with { ContinueVersion = null }, Offset = Scroll.VerticalOffset };
             }
-            if (!_closed && _scope == scope && _page.Query == null && _page.Library == null)
-            {
-                _page = _page with { Offset = Scroll.VerticalOffset };
-                await RenderAsync();
-            }
+            else
+                _page = visit with { Offset = Scroll.VerticalOffset };
+            await RenderAsync();
         }
         catch (OperationCanceledException) { }
-        catch (Exception) { if (!_closed && scope == _scope) Warn("请刷新当前页面以查看最新进度。"); }
+        catch (Exception) { if (CanRefresh()) Warn("请刷新当前页面以查看最新进度。"); }
     }
 
     private static readonly string[] DefaultRows = ["continue", "recently-added", "recently-updated-series"];
