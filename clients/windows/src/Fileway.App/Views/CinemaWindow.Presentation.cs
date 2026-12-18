@@ -91,7 +91,14 @@ public sealed partial class CinemaWindow
             using var stream = await _service.OpenArtworkAsync(artwork, token);
             token.ThrowIfCancellationRequested();
             using var memory = new InMemoryRandomAccessStream();
-            await stream.CopyToAsync(memory.AsStreamForWrite(), token);
+            // The managed adapter buffers the final block. Complete and release a separate
+            // output cursor before giving the random-access stream to the image decoder.
+            using (var writer = memory.GetOutputStreamAt(0).AsStreamForWrite())
+            {
+                await stream.CopyToAsync(writer, token);
+                await writer.FlushAsync(token);
+            }
+            token.ThrowIfCancellationRequested();
             memory.Seek(0);
             BitmapImage? ambient = null;
             double contrast = 0;
