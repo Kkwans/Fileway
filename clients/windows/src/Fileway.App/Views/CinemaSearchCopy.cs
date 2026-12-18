@@ -11,6 +11,14 @@ internal static class CinemaSearchCopy
 
     internal static bool CanSearch(CinemaScope current, CinemaScope? authorized) => current == authorized;
 
+    internal static void RemoveVisits<T>(Stack<T> history, Func<T, bool> remove)
+    {
+        if (!history.Any(remove)) return;
+        var retained = history.Where(visit => !remove(visit)).ToArray();
+        history.Clear();
+        for (int i = retained.Length - 1; i >= 0; i--) history.Push(retained[i]);
+    }
+
     internal static bool WithdrawsSearch(Exception error) => error is FilewayException
     {
         Error: { Code: ErrorCode.AuthenticationExpired or ErrorCode.PermissionDenied or ErrorCode.SourceChanged or

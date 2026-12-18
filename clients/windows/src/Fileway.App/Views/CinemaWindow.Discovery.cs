@@ -374,12 +374,13 @@ public sealed partial class CinemaWindow
 
     private async Task AppendSubjectsAsync(Destination route, string? cursor, CancellationToken token)
     {
-        if (_service is not ICinemaDiscoveryService discovery || route.Query == null) return;
+        if (_service is not ICinemaDiscoveryService discovery || route.Query == null || !CanVisit(route)) return;
         string? next;
         var list = new StackPanel { Spacing = 8 };
         if (route.Kind == SearchKind.People)
         {
-            var people = await discovery.SearchPeopleAsync(_scope, route.Query, route.Library?.Id, cursor, token);
+            var people = await ReadCatalogPageAsync(route,
+                () => discovery.SearchPeopleAsync(_scope, route.Query, route.Library?.Id, cursor, token), token);
             token.ThrowIfCancellationRequested();
             foreach (var person in people.Items)
             {
@@ -390,7 +391,8 @@ public sealed partial class CinemaWindow
         }
         else
         {
-            var groups = await discovery.SearchCollectionsAsync(_scope, route.Query, route.Library?.Id, cursor, token);
+            var groups = await ReadCatalogPageAsync(route,
+                () => discovery.SearchCollectionsAsync(_scope, route.Query, route.Library?.Id, cursor, token), token);
             token.ThrowIfCancellationRequested();
             foreach (var group in groups.Items)
             {
@@ -407,10 +409,15 @@ public sealed partial class CinemaWindow
             var more = new Button { Content = "加载更多" };
             more.Click += async (_, _) =>
             {
-                if (!more.IsEnabled || token.IsCancellationRequested) return;
+                if (!more.IsEnabled || token.IsCancellationRequested || !CanVisit(route)) return;
                 more.IsEnabled = false;
                 try { await AppendSubjectsAsync(route, next, token); if (!token.IsCancellationRequested) Sections.Children.Remove(more); }
-                catch (Exception e) { if (!token.IsCancellationRequested) { Warn(Explain(e)); more.IsEnabled = true; } }
+                catch (Exception e)
+                {
+                    if (token.IsCancellationRequested) return;
+                    if (route.RequiresSearch && !CanVisit(route)) ShowSearchRecovery();
+                    else { Warn(Explain(e)); more.IsEnabled = true; }
+                }
             };
             Sections.Children.Add(more);
         }
