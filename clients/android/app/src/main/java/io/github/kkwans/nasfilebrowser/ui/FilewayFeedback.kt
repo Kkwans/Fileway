@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,7 +18,39 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.MainActivity
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.receiveAsFlow
+
+/** Only transient messages replace one another. Actionable retry prompts use
+ * the host directly and keep ownership until dismissed or answered. */
+internal class FilewayNotices(private val host: SnackbarHostState) {
+    private val messages = Channel<String>(Channel.CONFLATED)
+
+    fun show(message: String) {
+        val text = message.trim()
+        if (text.isNotEmpty()) messages.trySend(text)
+    }
+
+    suspend fun display() {
+        // Compare after conflation. While A is visible, a burst B → A must
+        // never discard the final A just because B has not been drawn yet.
+        messages.receiveAsFlow()
+            .filter { it != host.currentSnackbarData?.visuals?.message }
+            .collectLatest { message ->
+                host.showSnackbar(message, withDismissAction = true)
+            }
+    }
+}
+
+@Composable
+internal fun rememberFilewayNotices(host: SnackbarHostState): FilewayNotices {
+    val notices = remember(host) { FilewayNotices(host) }
+    LaunchedEffect(notices) { notices.display() }
+    return notices
+}
 
 /** Per activity. Replacing a notice cancels its old timeout instead of queuing
  * stale messages behind a user who has already moved on. */

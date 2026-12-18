@@ -35,6 +35,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import io.github.kkwans.nasfilebrowser.ui.rememberFilewayNotices
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.Alignment
@@ -126,7 +127,8 @@ internal fun PhoneMediaRoute(
     val preferences = remember(repository.scope.account, context) { PhoneMediaPreferences(context, repository.scope.account) }
     val display by preferences.state.collectAsStateWithLifecycle()
     val preferenceSaveFailed by preferences.saveFailed.collectAsStateWithLifecycle()
-    val feedback = remember { SnackbarHostState() }
+    val feedback = remember(repository.scope.account) { SnackbarHostState() }
+    val notices = rememberFilewayNotices(feedback)
     LaunchedEffect(preferenceSaveFailed) {
         if (preferenceSaveFailed) {
             val result = feedback.showSnackbar("显示偏好未能保存，已恢复原值", "重试", withDismissAction = true, duration = SnackbarDuration.Long)
@@ -553,7 +555,7 @@ internal fun PhoneMediaRoute(
                                 route.rememberCollection(matched)
                                 navigation = navigation.push(PhoneMediaDestination.Collection(matched.ref.libraryId, matched.ref.collectionId, matched.name))
                             } else {
-                                feedback.showSnackbar(if (result is MediaReadResult.Failure) "合集加载失败，请重试" else "当前媒体库中没有唯一匹配的合集")
+                                notices.show(if (result is MediaReadResult.Failure) "合集加载失败，请重试" else "当前媒体库中没有唯一匹配的合集")
                             }
                         }
                     }
@@ -621,7 +623,7 @@ internal fun PhoneMediaRoute(
             } } }
             is PhoneMediaAction.SetDensity -> scope.launch { preferences.update { it.copy(density = intent.density) } }.let { }
             is PhoneMediaAction.SetEpisodeNumbers -> scope.launch {
-                if (!preferences.update { it.copy(episodeNumbers = intent.numbers) }) feedback.showSnackbar("选集布局未能保存，请重试")
+                if (!preferences.update { it.copy(episodeNumbers = intent.numbers) }) notices.show("选集布局未能保存，请重试")
             }.let { }
             PhoneMediaAction.Filters -> filtersOpen = !filtersOpen
             is PhoneMediaAction.SetFacetFilter -> {
@@ -747,7 +749,7 @@ internal fun PhoneMediaRoute(
                     route.closeSources()
                     if (playNow) onPlayback(it, startFromBeginning, null, playbackTitle(ref?.let(::key)))
                 }
-                if (confirmed == null) scope.launch { feedback.showSnackbar("文件源已变化，请重新选择", withDismissAction = true) }
+                if (confirmed == null) notices.show("文件源已变化，请重新选择")
             }
             is PhoneMediaAction.Retry -> when (intent.section) {
                 "home", "featured" -> route.retryHome()

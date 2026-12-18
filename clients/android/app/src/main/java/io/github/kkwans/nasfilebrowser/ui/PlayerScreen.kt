@@ -306,7 +306,8 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
     val hudSettings by model.playbackPreferences.hudSettings.collectAsStateWithLifecycle()
     val deviceTime = rememberPlayerClock()
-    val feedback = remember { SnackbarHostState() }
+    val feedback = remember(file.mediaKey) { SnackbarHostState() }
+    val notices = rememberFilewayNotices(feedback)
     var subtitleFooterHeight by remember { mutableIntStateOf(0) }
     var documentGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
     var readingDocument by remember(file) { mutableStateOf(false) }
@@ -328,12 +329,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     }
                     if (requestedGeneration != model.player.state.value.mediaGeneration) return@launch
                     if (!isExternalSubtitle(name)) {
-                        feedback.showSnackbar("请选择 SRT、VTT、ASS、SSA、TTML/DFXP、SAMI/SMI 或 SUP 字幕")
-                    } else if (!model.player.canAddExternalSubtitle) feedback.showSnackbar("视频仍在加载，请稍后再添加字幕")
+                        notices.show("请选择 SRT、VTT、ASS、SSA、TTML/DFXP、SAMI/SMI 或 SUP 字幕")
+                    } else if (!model.player.canAddExternalSubtitle) notices.show("视频仍在加载，请稍后再添加字幕")
                     else model.player.addSubtitle(uri.toString(), name)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
-                    if (requestedGeneration == model.player.state.value.mediaGeneration) feedback.showSnackbar("无法读取所选字幕，请重新选择文件")
+                    if (requestedGeneration == model.player.state.value.mediaGeneration) notices.show("无法读取所选字幕，请重新选择文件")
                 } finally { readingDocument = false }
             }
         }
@@ -341,11 +342,11 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     LaunchedEffect(state.operationError, sheet) {
         if (sheet != PlayerSheet.EXTERNAL) state.operationError?.let { message ->
             model.player.clearOperationError(message)
-            feedback.showSnackbar(message, withDismissAction = true)
+            notices.show(message)
         }
     }
     LaunchedEffect(state.subtitleFontNotice) {
-        state.subtitleFontNotice?.let { feedback.showSnackbar(it) }
+        state.subtitleFontNotice?.let { notices.show(it) }
     }
     LaunchedEffect(client.busy, file) {
         showRequest = false
@@ -355,9 +356,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         showBuffering = false
         if (state.waitingForBuffer) { delay(350); showBuffering = true }
     }
-    LaunchedEffect(client.progressStatus) {
+    LaunchedEffect(client.progressStatus, feedback) {
         if (client.progressStatus == "续播保存失败，请重试" &&
-            feedback.showSnackbar("续播未能保存", actionLabel = "重试", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+            feedback.showSnackbar("续播未能保存", actionLabel = "重试", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
             model.retryProgress()
         }
     }
@@ -1132,7 +1133,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             "画中画",
                                             {
                                                 cancelGesture(); sheet = null
-                                                if (!pictureInPicture.enter()) uiScope.launch { feedback.showSnackbar("暂时无法进入画中画，请检查系统画中画权限") }
+                                                if (!pictureInPicture.enter()) notices.show("暂时无法进入画中画，请检查系统画中画权限")
                                             },
                                             iconAlphaEnabled && state.firstFrameRendered,
                                         )
@@ -1916,7 +1917,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         onAdjust = { sheet = PlayerSheet.SUBTITLE_ADJUST; touch() },
                                         onServerSubtitle = {
                                             if (model.canBrowseServerSubtitles) { sheet = PlayerSheet.EXTERNAL; touch() }
-                                            else uiScope.launch { feedback.showSnackbar(model.serverSubtitleUnavailableReason ?: "请先连接视频原来的服务器") }
+                                            else notices.show(model.serverSubtitleUnavailableReason ?: "请先连接视频原来的服务器")
                                         },
                                         onLocalSubtitle = {
                                             documentGeneration = model.player.state.value.mediaGeneration
@@ -1924,7 +1925,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             try { subtitleDocument.launch(arrayOf("*/*")) }
                                             catch (_: android.content.ActivityNotFoundException) {
                                                 documentGeneration = null
-                                                uiScope.launch { feedback.showSnackbar("此设备没有可用的文件选择器") }
+                                                notices.show("此设备没有可用的文件选择器")
                                             }
                                         },
                                     )
@@ -1961,7 +1962,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             catch (cancelled: CancellationException) { throw cancelled }
                                             catch (_: Exception) { false }
                                             finally { savingSubtitle = false }
-                                        feedback.showSnackbar(if (success) "已设为默认字幕外观" else "字幕外观保存失败，请重试")
+                                        notices.show(if (success) "已设为默认字幕外观" else "字幕外观保存失败，请重试")
                                     }
                                 }
                             },
@@ -1983,7 +1984,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         if (model.state.value.selected?.mediaKey == sourceKey) {
                                             if (success && sheet == PlayerSheet.SUBTITLE_FONT && subtitlePreview.fontKey == fontKey)
                                                 sheet = PlayerSheet.SUBTITLE_ADJUST
-                                            feedback.showSnackbar(if (success) "已设为默认字幕字体" else "默认字体保存失败，请重试")
+                                            notices.show(if (success) "已设为默认字幕字体" else "默认字体保存失败，请重试")
                                         }
                                     }
                                 }
@@ -2023,7 +2024,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         } catch (cancelled: CancellationException) { throw cancelled }
                                         catch (_: Exception) {
                                             if (sheet == PlayerSheet.SPEED_PRESETS && speedEditRevision == editRevision) presetError = "倍速预设未能保存，请重试"
-                                            else feedback.showSnackbar("倍速预设未能保存，请重试")
+                                            else notices.show("倍速预设未能保存，请重试")
                                         } finally { savingPresets = false }
                                     }
                                 }
@@ -2048,7 +2049,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         } catch (cancelled: CancellationException) { throw cancelled }
                                         catch (_: Exception) {
                                             if (speedEditRevision == editRevision) speedError = "长按倍速未能保存，请重试"
-                                            else feedback.showSnackbar("长按倍速未能保存，请重试")
+                                            else notices.show("长按倍速未能保存，请重试")
                                         }
                                         finally { savingHoldRate = false }
                                     }
@@ -2083,7 +2084,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         uiScope.launch {
                                             try { model.changeVideoDecoder(policy); sheet = null }
                                             catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { feedback.showSnackbar("无法切换解码策略，请重试") }
+                                            catch (_: Exception) { notices.show("无法切换解码策略，请重试") }
                                             finally { changingDecoder = false }
                                         }
                                     }
@@ -2116,7 +2117,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         uiScope.launch {
                                             try { model.playbackPreferences.saveHdrDisplayPolicy(policy) }
                                             catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { feedback.showSnackbar("HDR 策略未能保存，请重试") }
+                                            catch (_: Exception) { notices.show("HDR 策略未能保存，请重试") }
                                             finally { savingHdrBrightnessLock = false }
                                         }
                                     },
@@ -2132,7 +2133,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         uiScope.launch {
                                             try { model.playbackPreferences.saveHdrBrightnessLock(value) }
                                             catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { feedback.showSnackbar("亮度设置未能保存，请重试") }
+                                            catch (_: Exception) { notices.show("亮度设置未能保存，请重试") }
                                             finally { savingHdrBrightnessLock = false }
                                         }
                                     },
@@ -2152,7 +2153,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     uiScope.launch {
                                         try { model.playbackPreferences.saveHudSettings(next) }
                                         catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (_: Exception) { feedback.showSnackbar("画面信息设置未能保存，请重试") }
+                                        catch (_: Exception) { notices.show("画面信息设置未能保存，请重试") }
                                     }
                                 },
                             )
@@ -2184,7 +2185,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     uiScope.launch {
                                                         try { model.playbackPreferences.saveLevelLayout(layout) }
                                                         catch (cancelled: CancellationException) { throw cancelled }
-                                                        catch (_: Exception) { feedback.showSnackbar("提示位置未能保存，请重试") }
+                                                        catch (_: Exception) { notices.show("提示位置未能保存，请重试") }
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
