@@ -62,17 +62,28 @@ class TvCacheAndDiscoveryTest {
         assertEquals(128*1024L,cache.cacheSpace)
     }
 
-    @Test fun rewindWindowProtectsRecentlyPlayedBytesUntilCutoffMoves()=ownedCache {cache,evictor,fill->
+    @Test fun rewindWindowYieldsOnlyFullyPlayedSpansUnderPressure()=ownedCache {cache,evictor,fill->
         val chunk = 64 * 1024L
         evictor.nativeWindow(cache,"owned:file",0,0,4*chunk)
         fill(0);fill(chunk)
-        evictor.nativeWindow(cache,"owned:file",0,2*chunk,4*chunk)
-        assertEquals(0L,evictor.beginWrite(cache,"owned:file",2*chunk,chunk))
+        // The first span still contains unread bytes, so neither span can yield.
+        evictor.nativeWindow(cache,"owned:file",0,chunk/2,2*chunk+chunk/2)
+        assertEquals(0L,evictor.beginWrite(cache,"owned:file",2*chunk,chunk/2))
         assertTrue(cache.isCached("owned:file",0,2*chunk))
-        evictor.nativeWindow(cache,"owned:file",chunk,2*chunk,4*chunk)
+
+        // Rewind retention is best effort. Only a forward write needs the space.
+        evictor.nativeWindow(cache,"owned:file",0,2*chunk,4*chunk)
+        assertTrue(cache.isCached("owned:file",0,2*chunk))
         fill(2*chunk)
         assertFalse(cache.isCached("owned:file",0,chunk))
         assertTrue(cache.isCached("owned:file",chunk,2*chunk))
+        assertEquals(2*chunk,cache.cacheSpace)
+
+        evictor.nativeWindow(cache,"owned:file",2*chunk,2*chunk,4*chunk)
+        fill(3*chunk)
+        assertFalse(cache.isCached("owned:file",chunk,chunk))
+        assertTrue(cache.isCached("owned:file",2*chunk,2*chunk))
+        assertEquals(2*chunk,cache.cacheSpace)
     }
 
     @Test fun exitedVideoYieldsUnderPressureAndExpiryPreservesPinnedFile()=ownedCache {cache,evictor,fill->
