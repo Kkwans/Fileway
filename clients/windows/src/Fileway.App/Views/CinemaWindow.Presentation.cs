@@ -34,7 +34,7 @@ public sealed partial class CinemaWindow
         _hovered = false;
     }
 
-    private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token)
+    private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token, bool decorative = false)
     {
         if (artwork is null) return;
         // A horizontal rail can contain hundreds of episodes. Loaded fires on every
@@ -47,7 +47,7 @@ public sealed partial class CinemaWindow
                 var bounds = args.EffectiveViewport;
                 if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.Right <= 0 || bounds.Bottom <= 0 ||
                     bounds.Left >= sender.ActualWidth || bounds.Top >= sender.ActualHeight) return;
-                _ = SetArtworkAsync(target, artwork, token);
+                _ = SetArtworkAsync(target, artwork, token, decorative);
             }
             sender.EffectiveViewportChanged -= OnViewportChanged;
         }
@@ -133,14 +133,14 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(target, name);
     }
 
-    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, CancellationToken token)
+    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, CancellationToken token, bool decorative)
     {
         try
         {
             var result = await DecodeArtworkAsync(target, artwork, token);
             if (result == null || token.IsCancellationRequested || _closed || artwork.Scope != _scope) return;
             target.Source = result.Image;
-            MarkReady(target, "CinemaArtworkReady");
+            if (!decorative) MarkReady(target, "CinemaArtworkReady");
         }
         catch (Exception) { /* The tile keeps its local placeholder if artwork is unavailable. */ }
     }
@@ -306,7 +306,7 @@ public sealed partial class CinemaWindow
     private async Task SetDetailBackdropAsync(CinemaCard card, CancellationToken token)
     {
         DecodedArtwork? frame = null;
-        try { frame = await DecodeArtworkAsync(Backdrop, card.Backdrop ?? card.Poster, token); }
+        try { frame = await DecodeArtworkAsync(Backdrop, card.Backdrop, token); }
         catch (Exception) { /* Details remain available without a backdrop. */ }
         if (!_closed && !token.IsCancellationRequested && card.Ref.Scope == _scope) ApplyBackdrop(frame);
     }

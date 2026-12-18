@@ -18,6 +18,7 @@
       <SolidColorBrush x:Key="CinemaDetailDialogBrush" Color="#FF121F2B"/>
       <SolidColorBrush x:Key="CinemaDetailSegmentBrush" Color="#C4121D28"/>
       <SolidColorBrush x:Key="CinemaDetailNumberBrush" Color="#98202B36"/>
+      <x:Double x:Key="CinemaDetailCoverOpacity">1</x:Double>
       <SolidColorBrush x:Key="CinemaDetailSeasonSelectedBrush" Color="#FF283C4E"/>
       <SolidColorBrush x:Key="CinemaDetailSeasonSelectedHoverBrush" Color="#FF344C63"/>
       <SolidColorBrush x:Key="CinemaDetailSeasonSelectedTextBrush" Color="#FFF0F5FA"/>
@@ -35,6 +36,7 @@
       <StaticResource x:Key="CinemaDetailDialogBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailSegmentBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailNumberBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <x:Double x:Key="CinemaDetailCoverOpacity">0</x:Double>
       <StaticResource x:Key="CinemaDetailSeasonSelectedBrush" ResourceKey="SystemColorHighlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailSeasonSelectedHoverBrush" ResourceKey="SystemColorHighlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailSeasonSelectedTextBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
@@ -86,6 +88,9 @@
       </ControlTemplate>
      </Setter.Value>
     </Setter>
+   </Style>
+   <Style x:Key="CinemaDetailCoverStyle" TargetType="Image">
+    <Setter Property="Opacity" Value="{ThemeResource CinemaDetailCoverOpacity}"/>
    </Style>
    <Style x:Key="CinemaEpisodeArtworkButtonStyle" TargetType="Button">
     <Setter Property="UseSystemFocusVisuals" Value="True"/>

@@ -44,7 +44,7 @@ public sealed partial class CinemaWindow
             action.Padding = new Thickness(0);
         }
         intro.Children.Add(actions);
-        Sections.Children.Add(intro);
+        Sections.Children.Add(ComposeDetailIntro(card, intro, token));
 
         if (detail.Seasons.Count == 0)
         {
@@ -68,9 +68,29 @@ public sealed partial class CinemaWindow
             BuildDetailCredits(detail.Credits, token);
     }
 
+    private FrameworkElement ComposeDetailIntro(CinemaCard card, StackPanel intro, CancellationToken token)
+    {
+        // Keep actual landscape artwork and text-only details on their existing paths.
+        if (_access.HighContrast || card.Backdrop is not null || card.Poster is not { } cover)
+        {
+            _ = SetDetailBackdropAsync(card, token);
+            return intro;
+        }
+
+        var artwork = new Image
+        {
+            Stretch = Stretch.Uniform,
+            Style = (Style)Root.Resources["CinemaDetailCoverStyle"],
+            IsHitTestVisible = false,
+        };
+        AutomationProperties.SetAccessibilityView(artwork, AccessibilityView.Raw);
+        // A cold/failed image must not measure text or move the primary action.
+        LoadVisibleArtwork(artwork, cover, token, decorative: true);
+        return new DetailCoverPanel(intro, artwork, () => !_access.HighContrast && _ui.TextScaleFactor <= 1.35);
+    }
+
     private StackPanel BuildDetailIntro(CinemaCard card, CancellationToken token, out TextBlock targetCaption)
     {
-        _ = SetDetailBackdropAsync(card, token);
         var intro = new StackPanel { UseLayoutRounding = true };
         AutomationProperties.SetAutomationId(intro, "CinemaDetailsIntro");
         var text = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
@@ -136,7 +156,9 @@ public sealed partial class CinemaWindow
         }
         text.Children.Add(targetCaption);
 
-        bool hasBackdrop = card.Backdrop is not null || card.Poster is not null;
+        // A portrait gets its own frame; it isn't a photographic field behind the copy.
+        // Preserve the previous reading metrics when this view opens in contrast themes.
+        bool hasBackdrop = card.Backdrop is not null || _access.HighContrast && card.Poster is not null;
         void Size(double width)
         {
             var compact = width < 690;
@@ -197,6 +219,58 @@ public sealed partial class CinemaWindow
             button.ClearValue(Control.ForegroundProperty);
             button.MinWidth = 148;
         }
+    }
+
+    private sealed class DetailCoverPanel : Panel
+    {
+        private readonly FrameworkElement _content;
+        private readonly Image _cover;
+        private readonly Func<bool> _allowCover;
+
+        internal DetailCoverPanel(FrameworkElement content, Image cover, Func<bool> allowCover)
+        {
+            _content = content;
+            _cover = cover;
+            _allowCover = allowCover;
+            UseLayoutRounding = true;
+            Children.Add(cover);
+            Children.Add(content);
+        }
+
+        protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+        {
+            _content.Measure(availableSize);
+            var bounds = PlaceDetailCover(availableSize.Width, _content.DesiredSize.Width, _content.DesiredSize.Height, _allowCover());
+            _cover.Measure(new Windows.Foundation.Size(bounds.Width, bounds.Height));
+            return _content.DesiredSize;
+        }
+
+        protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
+        {
+            // Use no more width than was already available to the complete text/command block.
+            // The right-hand art never participates in its measure, even when it decodes.
+            var bounds = PlaceDetailCover(finalSize.Width, _content.DesiredSize.Width,
+                Math.Min(finalSize.Height, _content.DesiredSize.Height), _allowCover());
+            _cover.Arrange(bounds);
+            _content.Arrange(new Windows.Foundation.Rect(0, 0, finalSize.Width, finalSize.Height));
+            return finalSize;
+        }
+    }
+
+    private static Windows.Foundation.Rect PlaceDetailCover(double width, double readingWidth, double introHeight, bool enabled)
+    {
+        const double gap = 28, minimumCoverWidth = 92, maximumCoverWidth = 132;
+        if (!enabled || !double.IsFinite(width) || width < 760 ||
+            !double.IsFinite(readingWidth) || !double.IsFinite(introHeight)) return new(0, 0, 0, 0);
+        // Keep the art outside the entire left reading/action block. Reserve at
+        // least the widest text measure even while the title or metadata is short.
+        double rightField = Math.Max(readingWidth, 548) + gap;
+        double available = width - rightField;
+        double coverWidth = Math.Floor(Math.Min(maximumCoverWidth, Math.Min(available, (introHeight - 8) * 2 / 3)));
+        if (coverWidth < minimumCoverWidth) return new(0, 0, 0, 0);
+        double coverHeight = coverWidth * 1.5;
+        return new(rightField + (available - coverWidth) / 2, Math.Min(12, (introHeight - coverHeight) / 2),
+            coverWidth, coverHeight);
     }
 
     // This panel is local to the detail header. A width that fits never changes
