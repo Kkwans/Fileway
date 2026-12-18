@@ -100,12 +100,12 @@ type candidate struct {
 	manifest         manifest
 	payload          []byte
 	signature        []byte
-	assetID          int64
+	apk              githubAsset
 	manifestAssetID  int64
 	signatureAssetID int64
 }
 
-func (c candidate) key() string { return fmt.Sprintf("%d-%s.apk", c.assetID, c.manifest.SHA256) }
+func (c candidate) key() string { return fmt.Sprintf("%d-%s.apk", c.apk.ID, c.manifest.SHA256) }
 
 type handle struct {
 	owner        Owner
@@ -136,7 +136,7 @@ func (d *download) status(id string) Status {
 type upstream interface {
 	list(context.Context) ([]githubRelease, *Failure)
 	readAsset(context.Context, githubAsset, int64) ([]byte, *Failure)
-	openAsset(context.Context, int64) (*http.Response, *Failure)
+	openAsset(context.Context, githubAsset) (*http.Response, *Failure)
 }
 
 // Service is owned by one running Fileway instance. Handles and in-flight work
@@ -537,7 +537,7 @@ func (c candidate) stillPublished(releases []githubRelease) bool {
 		apk, _ := uniqueAsset(release.Assets, c.manifest.APKName)
 		manifest, _ := uniqueAsset(release.Assets, manifestName)
 		signature, _ := uniqueAsset(release.Assets, signatureName)
-		if apk.ID == c.assetID && apk.Size == c.manifest.Size &&
+		if apk.ID == c.apk.ID && apk.Size == c.manifest.Size &&
 			(apk.Digest == "" || apk.Digest == "sha256:"+c.manifest.SHA256) &&
 			manifest.ID == c.manifestAssetID && signature.ID == c.signatureAssetID {
 			return true
@@ -568,6 +568,50 @@ type catalogScan struct {
 	rejected   map[string]bool
 }
 
+type releaseMetadata struct {
+	release                       githubRelease
+	manifestAsset, signatureAsset githubAsset
+	payload, signature            []byte
+	failure                       *Failure
+}
+
+func (r *releaseMetadata) read(ctx context.Context, source upstream) {
+	r.payload, r.failure = source.readAsset(ctx, r.manifestAsset, manifestLimit)
+	if r.failure == nil {
+		r.signature, r.failure = source.readAsset(ctx, r.signatureAsset, signatureLimit)
+	}
+}
+
+// Finish the in-flight prefix on outage so earlier invalid releases still
+// revoke their handles deterministically.
+func (source *githubSource) readMetadata(ctx context.Context, batch []releaseMetadata) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	next := 0
+	for range min(metadataWorkers, len(batch)) {
+		wg.Go(func() {
+			for {
+				mu.Lock()
+				if next == len(batch) {
+					mu.Unlock()
+					return
+				}
+				r := &batch[next]
+				next++
+				mu.Unlock()
+				r.read(ctx, source)
+				if r.failure != nil && r.failure != metadataUnavailable {
+					mu.Lock()
+					next = len(batch)
+					mu.Unlock()
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func (s *Service) fetchCatalog(ctx context.Context, releases []githubRelease) (catalogScan, *Failure) {
 	scan := catalogScan{candidates: make(map[string]candidate), rejected: make(map[string]bool)}
 	tags := make(map[string]int)
@@ -583,6 +627,7 @@ func (s *Service) fetchCatalog(ctx context.Context, releases []githubRelease) (c
 	assetIDs := make(map[int64]int)
 	var parsed []candidate
 	var outage *Failure
+	var batch []releaseMetadata
 	for _, release := range releases {
 		if release.Draft || tags[release.Tag] != 1 {
 			continue
@@ -599,16 +644,19 @@ func (s *Service) fetchCatalog(ctx context.Context, releases []githubRelease) (c
 			scan.rejected[release.Tag] = true
 			continue
 		}
-		payload, failure := s.source.readAsset(ctx, manifestAsset, manifestLimit)
-		if failure == metadataUnavailable {
-			scan.rejected[release.Tag] = true
-			continue
+		batch = append(batch, releaseMetadata{release: release, manifestAsset: manifestAsset, signatureAsset: signatureAsset})
+	}
+	github, parallel := s.source.(*githubSource)
+	if parallel {
+		github.readMetadata(ctx, batch)
+	}
+	for i := range batch {
+		r := &batch[i]
+		if !parallel {
+			r.read(ctx, s.source)
 		}
-		if failure != nil {
-			outage = failure
-			break
-		}
-		signature, failure := s.source.readAsset(ctx, signatureAsset, signatureLimit)
+		release, manifestAsset, signatureAsset := r.release, r.manifestAsset, r.signatureAsset
+		payload, signature, failure := r.payload, r.signature, r.failure
 		if failure == metadataUnavailable {
 			scan.rejected[release.Tag] = true
 			continue
@@ -629,10 +677,10 @@ func (s *Service) fetchCatalog(ctx context.Context, releases []githubRelease) (c
 			continue
 		}
 		assetIDs[apk.ID]++
-		parsed = append(parsed, candidate{m, payload, signature, apk.ID, manifestAsset.ID, signatureAsset.ID})
+		parsed = append(parsed, candidate{m, payload, signature, apk, manifestAsset.ID, signatureAsset.ID})
 	}
 	for _, c := range parsed {
-		if versionCodes[c.manifest.VersionCode] != 1 || assetIDs[c.assetID] != 1 {
+		if versionCodes[c.manifest.VersionCode] != 1 || assetIDs[c.apk.ID] != 1 {
 			scan.rejected[c.manifest.Tag] = true
 			continue
 		}
@@ -679,7 +727,7 @@ func (s *Service) prepare(ctx context.Context, d *download) {
 
 func (s *Service) cacheArtifact(ctx context.Context, d *download) *Failure {
 	c := d.candidate
-	response, failure := s.source.openAsset(ctx, c.assetID)
+	response, failure := s.source.openAsset(ctx, c.apk)
 	if failure != nil {
 		return failure
 	}

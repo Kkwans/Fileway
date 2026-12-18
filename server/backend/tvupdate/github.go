@@ -12,15 +12,18 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	githubAPI         = "https://api.github.com/repos/Kkwans/Fileway/releases"
+	githubDownload    = "https://github.com/Kkwans/Fileway/releases/download/"
 	assetHost         = "release-assets.githubusercontent.com"
 	catalogPageLimit  = 2 << 20
 	catalogTotalLimit = 8 << 20
 	catalogPages      = 5
+	metadataWorkers   = 4
 )
 
 var errResponseTooLarge = errors.New("response too large")
@@ -50,10 +53,11 @@ type catalogPage struct {
 }
 
 type githubSource struct {
-	client   *http.Client
-	api      string
-	pages    [catalogPages]catalogPage
-	metadata map[githubAsset][]byte
+	client     *http.Client
+	api        string
+	pages      [catalogPages]catalogPage
+	metadataMu sync.Mutex
+	metadata   map[githubAsset][]byte
 }
 
 func newGitHubSource() *githubSource {
@@ -61,7 +65,7 @@ func newGitHubSource() *githubSource {
 		Transport: &http.Transport{
 			DialContext: githubDial, TLSHandshakeTimeout: 8 * time.Second,
 			ResponseHeaderTimeout: 12 * time.Second, IdleConnTimeout: 45 * time.Second,
-			MaxIdleConns: 4, MaxConnsPerHost: 3, DisableCompression: true,
+			MaxIdleConns: 8, MaxIdleConnsPerHost: metadataWorkers, MaxConnsPerHost: metadataWorkers, DisableCompression: true,
 			ForceAttemptHTTP2: true,
 		},
 		CheckRedirect: githubRedirect,
@@ -73,10 +77,9 @@ func githubRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) != 1 {
 		return errors.New("unexpected GitHub redirect")
 	}
-	origin := via[0].URL
-	apiAsset := strings.HasPrefix(origin.Path, "/repos/Kkwans/Fileway/releases/assets/")
-	webAsset := origin.Host == "github.com" && strings.HasPrefix(origin.Path, "/Kkwans/Fileway/releases/download/android-tv-")
-	if (!apiAsset && !webAsset) ||
+	path, ok := strings.CutPrefix(via[0].URL.String(), githubDownload)
+	tag, name, _ := strings.Cut(path, "/")
+	if !ok || !validReleaseAsset(tag, name) ||
 		u.Scheme != "https" || u.Hostname() != assetHost || (u.Port() != "" && u.Port() != "443") ||
 		u.User != nil || u.Fragment != "" || u.Opaque != "" ||
 		!strings.HasPrefix(u.EscapedPath(), "/github-production-release-asset/") {
@@ -220,11 +223,18 @@ func (source *githubSource) list(ctx context.Context) ([]githubRelease, *Failure
 	return nil, metadataUnavailable
 }
 
-func (source *githubSource) openAsset(ctx context.Context, id int64) (*http.Response, *Failure) {
-	if id <= 0 {
+func validReleaseAsset(tag, name string) bool {
+	parts := tvTag.FindStringSubmatch(tag)
+	return len(parts) == 2 && (name == manifestName || name == signatureName || name == "Fileway-TV-"+parts[1]+".apk")
+}
+
+// Only the release list needs REST quota. Never follow a URL supplied by
+// an asset or client. Keep the listed ID for cache identity and withdrawal.
+func (source *githubSource) openAsset(ctx context.Context, asset githubAsset) (*http.Response, *Failure) {
+	if asset.ID <= 0 || !validReleaseAsset(asset.releaseTag, asset.Name) {
 		return nil, metadataUnavailable
 	}
-	response, failure := source.request(ctx, source.api+"/assets/"+strconv.FormatInt(id, 10), "application/octet-stream", "")
+	response, failure := source.request(ctx, githubDownload+asset.releaseTag+"/"+asset.Name, "application/octet-stream", "")
 	if failure == nil && (response.StatusCode != http.StatusOK ||
 		(response.Header.Get("Content-Encoding") != "" && response.Header.Get("Content-Encoding") != "identity")) {
 		_ = response.Body.Close()
@@ -245,24 +255,13 @@ func (source *githubSource) readAsset(ctx context.Context, asset githubAsset, li
 	if asset.Size <= 0 || asset.Size > limit {
 		return nil, metadataUnavailable
 	}
-	if payload, ok := source.metadata[asset]; ok {
-		return payload, nil
+	source.metadataMu.Lock()
+	cached, ok := source.metadata[asset]
+	source.metadataMu.Unlock()
+	if ok {
+		return cached, nil
 	}
-	// Fetch signed manifest pairs from public release links. A cold catalog
-	// previously consumed two REST requests for every historical TV version.
-	var response *http.Response
-	var failure *Failure
-	if source.api == githubAPI && tvTag.MatchString(asset.releaseTag) &&
-		(asset.Name == manifestName || asset.Name == signatureName) {
-		endpoint := "https://github.com/Kkwans/Fileway/releases/download/" + asset.releaseTag + "/" + asset.Name
-		response, failure = source.request(ctx, endpoint, "application/octet-stream", "")
-		if failure == nil && response.StatusCode != http.StatusOK {
-			_ = response.Body.Close()
-			return nil, metadataUnavailable
-		}
-	} else {
-		response, failure = source.openAsset(ctx, asset.ID)
-	}
+	response, failure := source.openAsset(ctx, asset)
 	if failure != nil {
 		return nil, failure
 	}
@@ -274,6 +273,8 @@ func (source *githubSource) readAsset(ctx context.Context, asset githubAsset, li
 	if err != nil || int64(len(payload)) != asset.Size || !matchesDigest(payload, asset.Digest) {
 		return nil, metadataUnavailable
 	}
+	source.metadataMu.Lock()
+	defer source.metadataMu.Unlock()
 	if source.metadata != nil && (asset.Digest != "" || asset.UpdatedAt != "") {
 		if len(source.metadata) >= 128 {
 			for previous := range source.metadata {

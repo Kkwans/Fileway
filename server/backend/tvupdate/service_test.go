@@ -37,7 +37,7 @@ func (source *testSource) list(context.Context) ([]githubRelease, *Failure) {
 func (source *testSource) readAsset(_ context.Context, asset githubAsset, _ int64) ([]byte, *Failure) {
 	return source.metadata[asset.ID], source.readFailure
 }
-func (source *testSource) openAsset(ctx context.Context, _ int64) (*http.Response, *Failure) {
+func (source *testSource) openAsset(ctx context.Context, _ githubAsset) (*http.Response, *Failure) {
 	source.fetches.Add(1)
 	if source.unblock != nil {
 		select {
