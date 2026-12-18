@@ -74,6 +74,7 @@ internal static class PlaybackDownloadPresentation
         DownloadStatus.Queued => "等待下载",
         DownloadStatus.Preparing => "准备下载",
         DownloadStatus.Downloading => "下载中",
+        DownloadStatus.Paused => "下载已暂停",
         DownloadStatus.Canceling => "取消中",
         DownloadStatus.Stopped => "下载已停止",
         DownloadStatus.WaitingNetwork => "网络不可用",

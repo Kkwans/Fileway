@@ -308,6 +308,45 @@ public sealed class PlaybackDownloadPresentationTests
     }
 
     [Fact]
+    public void ExplicitlyPausedDownloadRetainsCurrentTaskEvidenceWithoutClaimingCompletion()
+    {
+        var state = State(status: DownloadStatus.Paused, received: 512, confirmed: 256, readable: null);
+        state = state with { Item = state.Item with { Snapshot = state.Item.Snapshot with { Intent = TransferIntent.Pause } } };
+
+        var view = Present(state);
+
+        Assert.Equal("下载已暂停", view.StatusText);
+        Assert.Equal(512, view.ReceivedBytes);
+        Assert.Equal(256, view.ConfirmedBytes);
+        Assert.Null(view.ReadablePrefixBytes);
+        Assert.False(view.IsIndeterminate);
+        Assert.False(view.IsComplete);
+        Assert.Equal(50, view.ProgressValue);
+        Assert.DoesNotContain("已下载并保存", view.HelpText, StringComparison.Ordinal);
+        Assert.Contains("暂停播放不会暂停下载", view.HelpText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PausedDownloadDoesNotBorrowBytesFromAnEarlierRun()
+    {
+        var state = State(status: DownloadStatus.Paused, received: 1024, confirmed: 256, readable: null);
+        var progress = state.Item.Progress!;
+        state = state with { Item = state.Item with
+        {
+            Progress = progress with { Run = progress.Run with { Generation = progress.Run.Generation - 1 } },
+            Snapshot = state.Item.Snapshot with { Intent = TransferIntent.Pause },
+        } };
+
+        var view = Present(state);
+
+        Assert.Null(view.ReceivedBytes);
+        Assert.Equal(256, view.ConfirmedBytes);
+        Assert.DoesNotContain('%', view.BytesText);
+        Assert.False(view.IsComplete);
+        Assert.False(view.ShowProgress);
+    }
+
+    [Fact]
     public void UncertainCancellationIsNeverPresentedAsConfirmedCleanup()
     {
         var state = State(status: DownloadStatus.Canceled, phase: TransferPhase.Canceled);
