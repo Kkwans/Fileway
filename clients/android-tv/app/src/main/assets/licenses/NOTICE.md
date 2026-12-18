@@ -10,3 +10,5 @@ Wholphin's Controller/PlaybackControls and navigation/card composition are visua
 Verified release audio extension must be accompanied by its lock, build/package manifest, FFmpeg source bundle and license notices; a native-only diagnostic debug build does not claim the extension is present.
 
 Additional image controls use zoom_in, zoom_out and fit_screen from the same family. Git blobs: zoom_in 7bcddbd356a399b8fdf1c4048fd9a21897c4b575; zoom_out 02977f8e0c2d48c64853a2eb273b9f579a617fc9; fit_screen 4c6044d346604e771406d1e29719f25c66e61038.
+
+Additional TV controls use the Google Material Symbols Rounded SVGs for tv, tune, music_note, restart_alt, backspace, north_east, high_quality, movie, star, play_arrow and pause. Source: https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/ (24px, default or fill1). VectorDrawable exports retain the glyph paths and translate the SVG viewport. Licensed under Apache License 2.0, see material-icons-APACHE-2.0.txt.
