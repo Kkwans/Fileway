@@ -46,6 +46,7 @@ data class TvState(
     val display: TvDisplayPreferences = TvDisplayPreferences(),
     val openingRoute: TvRoute? = null,
     val directoryOrder: TvDirectoryOrder = TvDirectoryOrder.DEFAULT,
+    val pauseInfoMode: TvPauseInfoMode = TvPauseInfoMode.FULL,
 )
 
 class TvModel(application: Application) : AndroidViewModel(application) {
@@ -59,6 +60,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         dark=preferences.getBoolean("dark",true),safePercent=preferences.getInt("safe_percent",5).coerceIn(0,8),
         grid=preferences.getBoolean("grid",true),gridColumns=preferences.getInt("grid_columns",4).coerceIn(2,6),
         clockAlways=preferences.getBoolean("clock_always",true),speedAlways=preferences.getBoolean("speed_always",true),
+        pauseInfoMode = TvPauseInfoMode.fromStored(preferences.all[TvPauseInfoMode.PREFERENCE_KEY] as? String),
         seekStepSeconds=preferences.getInt("seek_step_seconds",10).coerceIn(3,30),
         controlsTimeoutSeconds=preferences.getInt("controls_timeout_seconds",5).coerceIn(2,30),
         detailsHoldMillis=preferences.getInt("details_hold_millis",1000).coerceIn(500,2000)))
@@ -784,6 +786,10 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     fun setColumns(value:Int) {val columns=value.coerceIn(2,6);preferences.edit().putInt("grid_columns",columns).apply();mutable.update{it.copy(gridColumns=columns)} }
     fun setClockAlways(value:Boolean) {preferences.edit().putBoolean("clock_always",value).apply();mutable.update{it.copy(clockAlways=value)} }
     fun setSpeedAlways(value:Boolean) {preferences.edit().putBoolean("speed_always",value).apply();mutable.update{it.copy(speedAlways=value)} }
+    fun setPauseInfoMode(mode: TvPauseInfoMode) {
+        preferences.edit().putString(TvPauseInfoMode.PREFERENCE_KEY, mode.name).apply()
+        mutable.update { it.copy(pauseInfoMode = mode) }
+    }
     fun setSeekStep(value:Int) {val valid=value.coerceIn(3,30);preferences.edit().putInt("seek_step_seconds",valid).apply();mutable.update{it.copy(seekStepSeconds=valid)} }
     fun setControlsTimeout(value:Int) {val valid=value.coerceIn(2,30);preferences.edit().putInt("controls_timeout_seconds",valid).apply();mutable.update{it.copy(controlsTimeoutSeconds=valid)} }
     fun setDetailsHold(value:Int) {val valid=value.coerceIn(500,2000);preferences.edit().putInt("details_hold_millis",valid).apply();mutable.update{it.copy(detailsHoldMillis=valid)} }
@@ -813,6 +819,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 restoring = false, dark = it.dark, safePercent = it.safePercent, display = it.display,
                 grid = it.grid, gridColumns = it.gridColumns, clockAlways = it.clockAlways,
                 speedAlways = it.speedAlways, seekStepSeconds = it.seekStepSeconds,
+                pauseInfoMode = it.pauseInfoMode,
                 controlsTimeoutSeconds = it.controlsTimeoutSeconds, detailsHoldMillis = it.detailsHoldMillis,
             )
         }

@@ -156,7 +156,13 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             .put("connected",ui.connected).put("error",media.error?:player.error?:ui.error?:JSONObject.NULL)
             .put("notice",media.subtitleError?:media.subtitleNotice?:player.subtitleFontNotice?:media.notice?:player.operationError?:ui.notice?:JSONObject.NULL)
             .put("files",filePreview.getJSONArray("files")).put("total",filePreview.getInt("total"))
-            .put("preferences",JSONObject().put("dark",ui.dark).put("gridColumns",ui.gridColumns).put("safePercent",ui.safePercent).put("clockAlways",ui.clockAlways).put("speedAlways",ui.speedAlways).put("seekStepSeconds",ui.seekStepSeconds).put("controlsTimeoutSeconds",ui.controlsTimeoutSeconds).put("detailsHoldMillis",ui.detailsHoldMillis))
+            .put("preferences", JSONObject()
+                .put("dark", ui.dark).put("gridColumns", ui.gridColumns).put("safePercent", ui.safePercent)
+                .put("fontPercent", ui.display.fontPercent).put("motionMode", ui.display.motionMode.key)
+                .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
+                .put("pauseInfoMode", ui.pauseInfoMode.name)
+                .put("seekStepSeconds", ui.seekStepSeconds).put("controlsTimeoutSeconds", ui.controlsTimeoutSeconds)
+                .put("detailsHoldMillis", ui.detailsHoldMillis))
         if (scene == "VIDEO") content.put("subtitleStorageRevision", model.media.localSubtitles.remoteRevision())
         model.context?.let{content.put("session",JSONObject().put("origin",it.profile.address.take(512)).put("username",it.api.identity.username.take(120)))}
         media.file?.let{content.put("media",fileJson(it).put("name",it.name.take(1024)))}
@@ -259,6 +265,16 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             "app.setPreference"->when(p.getString("key")){
                 "dark"->model.setDark(p.getBoolean("value"));"gridColumns"->model.setColumns(p.getInt("value"));"safePercent"->model.setSafePercent(p.getInt("value"))
                 "clockAlways"->model.setClockAlways(p.getBoolean("value"));"speedAlways"->model.setSpeedAlways(p.getBoolean("value"))
+                "pauseInfoMode" -> model.setPauseInfoMode(TvPauseInfoMode.valueOf(p.getString("value")))
+                "fontPercent" -> {
+                    val percent = p.getInt("value")
+                    require(percent in 90..115 && percent % 5 == 0) { "字号超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(fontPercent = percent))
+                }
+                "motionMode" -> {
+                    val mode = TvMotionMode.entries.firstOrNull { it.key == p.getString("value") } ?: error("不支持此动效")
+                    model.setDisplayPreferences(model.state.value.display.copy(motionMode = mode))
+                }
                 "seekStepSeconds"->{val value=p.getInt("value");require(value in 3..30);model.setSeekStep(value)}
                 "controlsTimeoutSeconds"->{val value=p.getInt("value");require(value in 2..30);model.setControlsTimeout(value)}
                 "detailsHoldMillis"->{val value=p.getInt("value");require(value in 500..2000);model.setDetailsHold(value)}
