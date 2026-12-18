@@ -4,16 +4,24 @@ namespace Fileway.App.Controls.Playback;
 
 public sealed class DirectoryPickerRow
 {
-    internal DirectoryPickerRow(int index, RemoteMediaOption option, string label)
+    internal DirectoryPickerRow(int index, RemoteMediaOption option, string title, string? metadata)
     {
         Index = index;
         Option = option;
-        Label = label;
+        Title = title;
+        HasMetadata = !string.IsNullOrWhiteSpace(metadata);
+        Metadata = HasMetadata ? metadata! : "";
+        AccessibleName = HasMetadata ? $"{Title}，{Metadata}" : Title;
+        TooltipText = HasMetadata ? $"{Title}\n{Metadata}" : Title;
     }
 
     internal int Index { get; }
     internal RemoteMediaOption Option { get; }
-    public string Label { get; }
+    public string Title { get; }
+    public string Metadata { get; }
+    public bool HasMetadata { get; }
+    public string AccessibleName { get; }
+    public string TooltipText { get; }
     public override string ToString() => "DirectoryPickerRow (private locations redacted)";
 }
 

@@ -82,8 +82,9 @@ public sealed partial class ScreenboxPlayerControls
                 {
                     var item = result[i];
                     if (item.IsCurrent) current = i;
-                    rows[i] = new DirectoryPickerRow(i, item,
-                        $"{i + 1}.  {item.Resource.DisplayName}\n{(item.IsCurrent ? "正在播放  ·  " : "")}{DownloadPresentationPolicy.FormatBytes(item.Size)}");
+                    string bytes = item.Size >= 0 ? DownloadPresentationPolicy.FormatBytes(item.Size) : "";
+                    string metadata = item.IsCurrent ? (bytes.Length > 0 ? "正在播放  ·  " + bytes : "正在播放") : bytes;
+                    rows[i] = new DirectoryPickerRow(i, item, $"{i + 1}.  {item.Resource.DisplayName}", metadata);
                 }
                 shown = rows;
                 list.ItemsSource = rows;
@@ -126,8 +127,14 @@ public sealed partial class ScreenboxPlayerControls
         };
         list.ContainerContentChanging += (_, args) =>
         {
-            ToolTipService.SetToolTip(args.ItemContainer,
-                !args.InRecycleQueue && args.Item is DirectoryPickerRow row ? row.Label : null);
+            if (args.InRecycleQueue || args.Item is not DirectoryPickerRow row)
+            {
+                ToolTipService.SetToolTip(args.ItemContainer, null);
+                AutomationProperties.SetName(args.ItemContainer, "");
+                return;
+            }
+            ToolTipService.SetToolTip(args.ItemContainer, row.TooltipText);
+            AutomationProperties.SetName(args.ItemContainer, row.AccessibleName);
         };
         refresh.Click += async (_, _) => await RefreshAsync(true);
         ShowFlyout(flyout, MoreButton, () => done.TrySetResult(null));

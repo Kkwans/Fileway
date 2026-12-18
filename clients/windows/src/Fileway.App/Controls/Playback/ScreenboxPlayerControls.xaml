@@ -59,7 +59,12 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <DataTemplate x:Key="DirectoryPickerRowTemplate" x:DataType="local:DirectoryPickerRow">
-                <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                <StackPanel Spacing="2" Padding="0,4" AutomationProperties.AccessibilityView="Raw">
+                    <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                    <TextBlock Text="{x:Bind Metadata}"
+                               Visibility="{x:Bind HasMetadata, Converter={StaticResource FwBoolToVisibilityConverter}}"
+                               Style="{StaticResource FwCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                </StackPanel>
             </DataTemplate>
             <!-- Screenbox SeekBar uses SDK DefaultSliderStyle. Preserve its native
                  automation/thumb/keyboard template; specialize supported tokens. -->
