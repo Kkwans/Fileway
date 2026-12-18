@@ -385,7 +385,8 @@ public sealed partial class CinemaWindow
             _service.SearchAsync(_scope, route.Query!, cursor, token);
     }
 
-    private async Task AppendSubjectsAsync(Destination route, string? cursor, CancellationToken token)
+    private async Task AppendSubjectsAsync(Destination route, string? cursor, CancellationToken token,
+        StackPanel? emptyState = null, bool hasResults = false)
     {
         if (_service is not ICinemaDiscoveryService discovery || route.Query == null || !CanVisit(route)) return;
         string? next;
@@ -415,8 +416,28 @@ public sealed partial class CinemaWindow
             }
             next = groups.NextCursor;
         }
-        if (list.Children.Count == 0 && cursor == null) ShowMessage("未找到匹配项", "请尝试其他名称。");
-        Sections.Children.Add(list);
+        hasResults |= list.Children.Count != 0;
+        if (hasResults)
+        {
+            if (emptyState != null) emptyState.Visibility = Visibility.Collapsed;
+            if (list.Children.Count != 0) Sections.Children.Add(list);
+        }
+        else
+        {
+            // A visibility-filtered or budget-limited page can be empty but still
+            // return a cursor. Reuse one notice until results arrive or search ends.
+            if (emptyState == null)
+            {
+                emptyState = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0) };
+                Sections.Children.Add(emptyState);
+            }
+            emptyState.Children.Clear();
+            var heading = Label(next != null ? "暂未加载到匹配项" : "未找到匹配项", 19, true, lines: 2);
+            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+            emptyState.Children.Add(heading);
+            emptyState.Children.Add(Label(next != null ? "可继续加载下一页。" : "请尝试其他名称，或切换搜索类型。",
+                muted: true, lines: 4));
+        }
         if (next != null)
         {
             var more = new Button { Content = "加载更多" };
@@ -424,7 +445,11 @@ public sealed partial class CinemaWindow
             {
                 if (!more.IsEnabled || token.IsCancellationRequested || !CanVisit(route)) return;
                 more.IsEnabled = false;
-                try { await AppendSubjectsAsync(route, next, token); if (!token.IsCancellationRequested) Sections.Children.Remove(more); }
+                try
+                {
+                    await AppendSubjectsAsync(route, next, token, emptyState, hasResults);
+                    if (!token.IsCancellationRequested) Sections.Children.Remove(more);
+                }
                 catch (Exception e)
                 {
                     if (token.IsCancellationRequested) return;
