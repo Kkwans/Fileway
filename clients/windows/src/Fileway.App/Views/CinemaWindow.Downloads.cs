@@ -1,6 +1,8 @@
+using Fileway.App.Controls;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
@@ -15,10 +17,26 @@ public sealed partial class CinemaWindow
     private bool _choosingDownload;
     private string _transferStatus = "";
     private string _transferDetail = "";
-    private double _transferProgress;
+    private string _transferWork = "";
+    private CinemaDownloadProgress? _transferBytes;
     private TextBlock? _downloadTitle;
     private TextBlock? _downloadDetail;
+    private TextBlock? _downloadBytes;
     private ProgressBar? _downloadBar;
+    private StackPanel? _downloadLibrary;
+    private TextBlock? _downloadCounter;
+    private TextBlock? _downloadEmpty;
+    private readonly Dictionary<(string Work, string Title, string? Season), StackPanel> _downloadGroups = [];
+    private readonly Dictionary<string, SavedDownloadRow> _shownOfflinePaths = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed class SavedDownloadRow(OfflineCopy entry, StackPanel group, Border body, TextBlock size, Button play)
+    {
+        internal OfflineCopy Entry { get; set; } = entry;
+        internal StackPanel Group { get; set; } = group;
+        internal Border Body { get; } = body;
+        internal TextBlock Size { get; } = size;
+        internal Button Play { get; } = play;
+    }
 
     private bool CanDownload => _scope.Source == CinemaSource.Fileway && _session.Permissions.Download &&
         _service is ICinemaDownloadService;
@@ -152,8 +170,9 @@ public sealed partial class CinemaWindow
         using var download = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _download = download;
         _transferStatus = "正在准备下载";
-        _transferDetail = title;
-        _transferProgress = 0;
+        _transferWork = season == null ? title : $"{title} · {season}";
+        _transferDetail = "";
+        _transferBytes = null;
         Go(new(Row: DownloadsRow));
         int completed = 0;
         try
@@ -165,13 +184,12 @@ public sealed partial class CinemaWindow
                 var version = versions[i];
                 _transferStatus = $"正在下载 {i + 1} / {versions.Length}";
                 _transferDetail = version.DisplayName;
-                _transferProgress = 0;
+                _transferBytes = null;
                 RefreshTransfer();
                 var progress = new Progress<CinemaDownloadProgress>(state =>
                 {
                     if (_closed || download != _download || completed != index) return;
-                    _transferProgress = state.TotalBytes > 0 ? (double)state.ReceivedBytes / state.TotalBytes : 0;
-                    _transferDetail = state.Verifying ? "正在校验文件…" : $"{version.DisplayName}    {DownloadPresentationPolicy.FormatBytes(state.ReceivedBytes)} / {DownloadPresentationPolicy.FormatBytes(state.TotalBytes)}";
+                    _transferBytes = state;
                     RefreshTransfer();
                 });
                 await service.DownloadOriginalAsync(version, paths[i], progress, download.Token);
@@ -190,6 +208,7 @@ public sealed partial class CinemaWindow
                 _copies.Clear();
                 _copies.AddRange(recorded);
                 _indexUnreadable = false;
+                RefreshSavedCopies();
             }
             _transferStatus = $"已完成 {completed} 项";
             _transferDetail = "原画已保存到本机。";
@@ -197,8 +216,10 @@ public sealed partial class CinemaWindow
         catch (Exception error)
         {
             if (_closed) return;
-            _transferStatus = $"{(download.IsCancellationRequested ? "已取消" : "未能完成")} · 已保存 {completed} / {versions.Length}";
-            _transferDetail = download.IsCancellationRequested ? "已保存文件不受影响。" : Explain(error);
+            bool cleanupUnknown = error is FilewayException { Error.Code: ErrorCode.OutcomeUnknown };
+            _transferStatus = $"{(cleanupUnknown ? "未确认清理" : download.IsCancellationRequested ? "已取消" : "未能完成")} · 已保存 {completed} / {versions.Length}";
+            _transferDetail = cleanupUnknown ? "未能确认临时文件已清理。已保存的文件不受影响，请先核对所选目录。" :
+                download.IsCancellationRequested ? "已保存文件不受影响。" : Explain(error);
         }
         finally
         {
@@ -209,58 +230,185 @@ public sealed partial class CinemaWindow
 
     private void RefreshTransfer()
     {
-        if (_page.Row != DownloadsRow || _downloadTitle == null || _downloadDetail == null || _downloadBar == null) return;
-        _downloadTitle.Text = _transferStatus;
+        if (_page.Row != DownloadsRow || !CanDownload || _downloadTitle == null || _downloadDetail == null ||
+            _downloadBytes == null || _downloadBar == null) return;
+        _downloadTitle.Text = _transferBytes?.Verifying == true ? "正在校验文件 · 尚未保存" : _transferStatus;
         _downloadDetail.Text = _transferDetail;
-        _downloadBar.Value = Math.Clamp(_transferProgress, 0, 1);
+        ToolTipService.SetToolTip(_downloadDetail, _transferDetail);
+        _downloadDetail.Visibility = _transferDetail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var bytes = _transferBytes;
+        _downloadBytes.Text = bytes == null ? "正在等待接收…" :
+            bytes.TotalBytes > 0 ? $"{DownloadPresentationPolicy.FormatBytes(bytes.ReceivedBytes)} / {DownloadPresentationPolicy.FormatBytes(bytes.TotalBytes)}" :
+            $"已接收 {DownloadPresentationPolicy.FormatBytes(bytes.ReceivedBytes)} · 总大小未知";
+        _downloadBar.IsIndeterminate = bytes is not { TotalBytes: > 0 };
+        _downloadBar.Value = bytes is { TotalBytes: > 0 } ? Math.Clamp((double)bytes.ReceivedBytes / bytes.TotalBytes, 0, 1) : 0;
     }
 
     private void ShowDownloads()
     {
-        Sections.Children.Add(Label("下载管理", 24, true));
+        _downloadTitle = _downloadDetail = _downloadBytes = _downloadCounter = _downloadEmpty = null;
+        _downloadBar = null;
+        _downloadLibrary = null;
+        _downloadGroups.Clear();
+        _shownOfflinePaths.Clear();
+        var title = Label("下载管理", 28, true);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        Sections.Children.Add(title);
+        var intro = Label("查看当前原画下载，以及已保存到本机的文件。", 13, muted: true, lines: 2);
+        intro.Margin = new Thickness(0, -7, 0, 0);
+        Sections.Children.Add(intro);
+
         if (_transferStatus.Length > 0)
         {
-            var header = new StackPanel { Spacing = 8 };
-            header.Children.Add(_downloadTitle = Label(_transferStatus, 17, true));
-            header.Children.Add(_downloadDetail = Label(_transferDetail, muted: true, lines: 3));
-            if (_download != null)
+            bool active = _download != null;
+            var card = new StackPanel { Spacing = 8 };
+            var heading = new Grid { ColumnSpacing = 14 };
+            heading.ColumnDefinitions.Add(new ColumnDefinition());
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var copy = new StackPanel { Spacing = 4 };
+            var kicker = Label(active ? "当前批次" : "本批结果", 12, muted: true);
+            AutomationProperties.SetHeadingLevel(kicker, AutomationHeadingLevel.Level2);
+            copy.Children.Add(kicker);
+            var work = Label(_transferWork, 20, true, lines: 2);
+            ToolTipService.SetToolTip(work, _transferWork);
+            copy.Children.Add(work);
+            heading.Children.Add(copy);
+            if (active)
             {
-                header.Children.Add(_downloadBar = new ProgressBar { Maximum = 1, Value = _transferProgress, Height = 5 });
-                header.Children.Add(Command("取消本批下载", () => _download?.Cancel()));
+                var cancel = ManagementAction("取消本批下载", () => _download?.Cancel());
+                Grid.SetColumn(cancel, 1);
+                cancel.VerticalAlignment = VerticalAlignment.Center;
+                heading.Children.Add(cancel);
             }
-            Sections.Children.Add(header);
+            card.Children.Add(heading);
+            if (active)
+            {
+                var status = new DetailActionFlow { Margin = new Thickness(0, 2, 0, 0) };
+                status.Children.Add(_downloadTitle = Label(_transferStatus, 14, true, lines: 2));
+                status.Children.Add(_downloadBytes = Label("", 13, muted: true, lines: 2));
+                card.Children.Add(status);
+                card.Children.Add(_downloadBar = new ProgressBar { Maximum = 1, Height = 5 });
+                AutomationProperties.SetName(_downloadBar, "当前文件接收进度");
+                card.Children.Add(_downloadDetail = Label("", 12, muted: true, lines: 3));
+                RefreshTransfer();
+            }
+            else
+            {
+                card.Children.Add(Label(_transferStatus, 14, true, lines: 2));
+                card.Children.Add(Label(_transferDetail, 13, muted: true, lines: 4));
+            }
+            Sections.Children.Add(ManagementSurface(card));
         }
+
         if (_indexUnreadable)
         {
-            ShowMessage("暂时无法读取下载记录", "本机文件不受影响。请检查本机设置后重试。", () =>
+            var recovery = new StackPanel { Spacing = 9 };
+            recovery.Children.Add(Label("暂时无法读取下载记录", 17, true));
+            recovery.Children.Add(Label("本机文件不受影响。请检查本机设置后重试。", 13, muted: true, lines: 3));
+            recovery.Children.Add(ManagementAction("重新加载", () =>
             {
                 if (_closed || !CanDownload || _page.Row != DownloadsRow) return;
                 _indexUnreadable = !UiPreferences.TryGetOfflineCopies(_preferencesKey, out var copies);
                 if (!_indexUnreadable) { _copies.Clear(); _copies.AddRange(copies); }
                 _ = RenderAsync();
-            });
+            }));
+            Sections.Children.Add(ManagementSurface(recovery));
+            return;
         }
-        else if (_copies.Count == 0 && _download == null && _transferStatus.Length == 0)
-            ShowMessage("暂无下载", "打开作品详情，选择版本或剧集后保存原画。");
-        foreach (var group in _copies.GroupBy(x => (x.Work, x.Title, x.Season)))
+
+        _downloadLibrary = new StackPanel { Spacing = 14 };
+        var savedHeading = new Grid { ColumnSpacing = 12 };
+        savedHeading.ColumnDefinitions.Add(new ColumnDefinition());
+        savedHeading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var saved = Label("已保存到本机", 18, true, lines: 2);
+        AutomationProperties.SetHeadingLevel(saved, AutomationHeadingLevel.Level2);
+        savedHeading.Children.Add(saved);
+        _downloadCounter = Label("", 12, muted: true);
+        _downloadCounter.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_downloadCounter, 1);
+        savedHeading.Children.Add(_downloadCounter);
+        _downloadLibrary.Children.Add(savedHeading);
+        _downloadEmpty = Label("", 14, muted: true, lines: 4);
+        _downloadLibrary.Children.Add(_downloadEmpty);
+        Sections.Children.Add(_downloadLibrary);
+        RefreshSavedCopies();
+    }
+
+    private void RefreshSavedCopies()
+    {
+        if (_page.Row != DownloadsRow || !CanDownload || _indexUnreadable ||
+            _downloadLibrary == null || _downloadCounter == null || _downloadEmpty == null) return;
+        _downloadCounter.Text = $"{_copies.Count} 个文件";
+        _downloadEmpty.Visibility = _copies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _downloadEmpty.Text = _download == null && _transferStatus.Length == 0
+            ? "暂无下载。打开作品详情，选择片源或剧集后保存原画。"
+            : "还没有已保存的文件。";
+
+        // Publish and index first; only then add a new file to the live list.
+        // Existing rows keep their native button and focus while the batch proceeds.
+        foreach (var entry in _copies.AsEnumerable().Reverse())
         {
-            var section = new StackPanel { Spacing = 8 };
-            section.Children.Add(Label(group.Key.Title + (group.Key.Season == null ? "" : " · " + group.Key.Season), 18, true));
-            foreach (var entry in group)
+            var key = (entry.Work, entry.Title, entry.Season);
+            if (_shownOfflinePaths.TryGetValue(entry.Path, out var existing) && existing.Entry == entry) continue;
+            if (!_downloadGroups.TryGetValue(key, out var group))
             {
-                var row = new Grid { ColumnSpacing = 16, MinHeight = 52 };
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var text = new StackPanel { Spacing = 3 };
-                text.Children.Add(Label(Path.GetFileName(entry.Path), 14, true));
-                text.Children.Add(Label(DownloadPresentationPolicy.FormatBytes(entry.Bytes), 12, muted: true));
-                row.Children.Add(text);
-                var play = Command("本机播放", () => _ = PlayLocalAsync(entry), "play");
-                Grid.SetColumn(play, 1);
-                row.Children.Add(play);
-                section.Children.Add(row);
+                group = new StackPanel { Spacing = 6 };
+                var label = Label(entry.Season == null ? entry.Title : $"{entry.Title} · {entry.Season}", 16, true, lines: 2);
+                AutomationProperties.SetHeadingLevel(label, AutomationHeadingLevel.Level3);
+                group.Children.Add(label);
+                _downloadGroups.Add(key, group);
+                _downloadLibrary.Children.Insert(2, ManagementSurface(group));
             }
-            Sections.Children.Add(section);
+            if (existing != null)
+            {
+                var previous = existing.Entry;
+                existing.Entry = entry;
+                existing.Size.Text = DownloadPresentationPolicy.FormatBytes(entry.Bytes);
+                if (existing.Group != group)
+                {
+                    var previousGroup = existing.Group;
+                    var focus = existing.Play.FocusState;
+                    previousGroup.Children.Remove(existing.Body);
+                    existing.Group = group;
+                    group.Children.Insert(1, existing.Body);
+                    if (previousGroup.Children.Count == 1)
+                    {
+                        _downloadGroups.Remove((previous.Work, previous.Title, previous.Season));
+                        var surface = _downloadLibrary.Children.OfType<Border>().FirstOrDefault(item => item.Child == previousGroup);
+                        if (surface != null) _downloadLibrary.Children.Remove(surface);
+                    }
+                    if (focus != FocusState.Unfocused) existing.Play.Focus(focus);
+                }
+                continue;
+            }
+            var row = new Grid { ColumnSpacing = 12, MinHeight = 51 };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            var name = Path.GetFileName(entry.Path);
+            var file = Label(name, 14, true, lines: 2);
+            ToolTipService.SetToolTip(file, name);
+            text.Children.Add(file);
+            var size = Label(DownloadPresentationPolicy.FormatBytes(entry.Bytes), 12, muted: true, lines: 2);
+            text.Children.Add(size);
+            row.Children.Add(text);
+            var play = ManagementAction("本机播放", () =>
+            {
+                if (CanDownload && _page.Row == DownloadsRow && _shownOfflinePaths.TryGetValue(entry.Path, out var current))
+                    _ = PlayLocalAsync(current.Entry);
+            });
+            AutomationProperties.SetHelpText(play, name);
+            play.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(play, 1);
+            row.Children.Add(play);
+            var body = new Border
+            {
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                BorderBrush = _access.HighContrast ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText)) : FilmStrokeBrush,
+                Child = row,
+            };
+            _shownOfflinePaths.Add(entry.Path, new(entry, group, body, size, play));
+            group.Children.Insert(1, body);
         }
     }
 
