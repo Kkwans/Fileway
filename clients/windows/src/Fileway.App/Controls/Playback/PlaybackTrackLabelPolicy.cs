@@ -30,6 +30,12 @@ internal static class PlaybackTrackLabelPolicy
     {
         string? language = LanguageLabel(track.Language, english);
         var title = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : language ?? (english ? $"Track {track.Id}" : $"轨道 {track.Id}");
+        // Keep a provider's title as-is. Suppress the language detail only for an
+        // exact raw tag or exact known presentation, never a substring match.
+        static bool Same(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (language is not null && (Same(title, track.Language) || Same(title, language) ||
+            (LanguageLabel(track.Language, !english) is { } alternate && Same(title, alternate))))
+            language = null;
         var detail = string.Join(" · ", new[] { language, track.Codec, track.External ? english ? "External" : "外挂" : null }
             .Where(value => !string.IsNullOrWhiteSpace(value) && !string.Equals(value, title, StringComparison.OrdinalIgnoreCase)));
         return (title, detail);

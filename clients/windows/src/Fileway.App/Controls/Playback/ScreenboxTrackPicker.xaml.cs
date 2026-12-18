@@ -70,20 +70,20 @@ public sealed partial class ScreenboxTrackPicker : UserControl
             if (revealExternal) QueueRevealConfirmedTrack();
             return;
         }
+        bool english = Localization.IsEnglish;
         _populated = true;
         _previous = filtered; _updating = true;
         Tracks.Items.Clear(); _confirmed = null;
         if (_kind == MediaTrackKind.Subtitle)
         {
-            var off = MakeItem("关闭字幕", null, null);
+            var off = MakeItem("关闭字幕", null, null, english);
             Tracks.Items.Add(off);
             if (!filtered.Any(track => track.Selected)) _confirmed = off;
         }
-        bool english = Localization.IsEnglish;
         foreach (var track in filtered)
         {
             var (name, metadata) = PlaybackTrackLabelPolicy.Describe(track, english);
-            var item = MakeItem(name, metadata, track.Id);
+            var item = MakeItem(name, metadata, track.Id, english);
             Tracks.Items.Add(item);
             if (track.Selected) _confirmed = item;
         }
@@ -103,14 +103,15 @@ public sealed partial class ScreenboxTrackPicker : UserControl
         });
     }
 
-    private static ListViewItem MakeItem(string title, string? detail, long? id)
+    private static ListViewItem MakeItem(string title, string? detail, long? id, bool english)
     {
         var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 6) };
         panel.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14 });
         if (!string.IsNullOrWhiteSpace(detail)) panel.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis });
         var item = new ListViewItem { Content = panel, Tag = id, MinHeight = 48, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         ToolTipService.SetToolTip(item, title + (string.IsNullOrWhiteSpace(detail) ? "" : " · " + detail));
-        AutomationProperties.SetName(item, string.IsNullOrWhiteSpace(detail) ? title : $"{title}，{detail}");
+        AutomationProperties.SetName(item,
+            string.IsNullOrWhiteSpace(detail) ? title : title + (english ? ", " : "，") + detail);
         return item;
     }
 
