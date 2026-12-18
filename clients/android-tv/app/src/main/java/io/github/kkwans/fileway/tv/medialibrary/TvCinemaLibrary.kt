@@ -7,6 +7,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListPrefetchScope
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
+import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -14,10 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -230,6 +236,123 @@ private fun LibraryPreviewSlot(
     content(card())
 }
 
+// One item in this LazyColumn is an entire film row. No prediction on entry,
+// focus restoration, movement within the same row or ordinary touch scrolling.
+internal class LibraryRowWindow {
+    class Ticket(val row: Int, val id: String, val next: Int, val schedule: (Int) -> (() -> Unit)) {
+        var removePost: (() -> Unit)? = null
+    }
+
+    private var rows = 0
+    private var direction = 0
+    private var target = -1
+    private var expected: String? = null
+    private var confirmed = false
+    private var ticket: Ticket? = null
+    private var pending = -1
+    private var cancel: (() -> Unit)? = null
+
+    private fun discard() {
+        ticket?.removePost?.invoke()
+        ticket = null
+        expected = null
+        confirmed = false
+        target = -1
+    }
+
+    fun reset(count: Int = 0) {
+        discard()
+        cancel?.invoke()
+        cancel = null
+        pending = -1
+        direction = 0
+        rows = count
+    }
+
+    fun stop() = reset(rows)
+
+    fun move(from: Int, to: Int, id: String) {
+        discard()
+        if (from !in 0 until rows || to !in 0 until rows || kotlin.math.abs(to - from) != 1) return
+        if (direction != 0 && direction != to - from) stop()
+        direction = to - from
+        target = to
+        expected = id
+    }
+
+    fun focus(id: String) {
+        if (id == expected) confirmed = true else discard()
+    }
+
+    fun visible(first: Int, last: Int, schedule: (Int) -> (() -> Unit)) {
+        // The list now owns a row which has entered the viewport. Cancel only
+        // unused precompositions; completed off-screen requests still have a handle.
+        if (pending in first..last) {
+            pending = -1
+            cancel = null
+        }
+        val id = expected ?: return
+        if (target !in first..last) return
+        val next = if (direction > 0) last + 1 else first - 1
+        if (ticket?.next == next) return
+        ticket?.removePost?.invoke()
+        ticket = null
+        if (next == pending) return
+        cancel?.invoke()
+        cancel = null
+        pending = -1
+        if (next in 0 until rows) ticket = Ticket(target, id, next, schedule)
+    }
+
+    // Drawing checks only ordinary fields. No row observes the focus snapshot.
+    fun drawn(row: Int): Ticket? = ticket?.takeIf { confirmed && it.row == row && it.removePost == null }
+
+    fun deliver(request: Ticket, focusedId: String?, first: Int, last: Int) {
+        if (request !== ticket) return
+        request.removePost = null
+        discard()
+        val edge = if (direction > 0) last else first
+        if (focusedId != request.id || request.row !in first..last || request.next != edge + direction) return
+        pending = request.next
+        cancel = request.schedule(request.next)
+    }
+}
+
+private fun LibraryRowWindow.afterDraw(
+    row: Int, view: android.view.View, cursor: LibraryCursor, scroll: LazyListState,
+) {
+    val request = drawn(row) ?: return
+    if (!view.isAttachedToWindow) return
+    val send = Runnable {
+        val visible = scroll.layoutInfo.visibleItemsInfo
+        val focused = if (view.isAttachedToWindow && view.hasWindowFocus() && view.isShown &&
+            !scroll.isScrollInProgress && cursor.input.pending?.let { it.id != request.id } != true) cursor.focused?.id else null
+        deliver(request, focused, visible.firstOrNull()?.index ?: 0, visible.lastOrNull()?.index ?: -1)
+    }
+    if (view.post(send)) request.removePost = { view.removeCallbacks(send) }
+}
+
+internal val LocalLibraryRowPrefetch = compositionLocalOf<LibraryRowPrefetch?> { null }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal class LibraryRowPrefetch : LazyListPrefetchStrategy {
+    val window = LibraryRowWindow()
+
+    override fun LazyListPrefetchScope.onVisibleItemsUpdated(layoutInfo: LazyListLayoutInfo) {
+        val visible = layoutInfo.visibleItemsInfo
+        if (visible.isEmpty()) return
+        window.visible(visible.first().index, visible.last().index) { index ->
+            val handle = schedulePrefetch(index)
+            handle::cancel
+        }
+    }
+
+    override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) {
+        if (delta != 0f) window.stop()
+    }
+    override fun NestedPrefetchScope.onNestedPrefetch(firstVisibleItemIndex: Int) = Unit
+}
+
 internal fun libraryCanAppend(
     foreground: Boolean, hasCursor: Boolean, loading: Boolean, error: String?, paused: Boolean = false,
     bodyActive: Boolean = true, empty: Boolean = false,
@@ -302,6 +425,22 @@ internal fun CinemaLibrary(
     val sortButton = remember { FocusRequester() }
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
+    val prefetch = LocalLibraryRowPrefetch.current?.window
+    val host = LocalView.current
+    if (prefetch != null && active && window.isWindowFocused && onMore != null && works.isNotEmpty()) {
+        DisposableEffect(prefetch, host, works, category, columns, width) {
+            prefetch.reset((works.size + columns - 1) / columns)
+            val listener = object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: android.view.View) = Unit
+                override fun onViewDetachedFromWindow(v: android.view.View) = prefetch.stop()
+            }
+            host.addOnAttachStateChangeListener(listener)
+            onDispose {
+                host.removeOnAttachStateChangeListener(listener)
+                prefetch.reset()
+            }
+        }
+    }
     fun fullyVisible(row: Int): Boolean {
         val visible = scroll.layoutInfo
         val item = visible.visibleItemsInfo.firstOrNull { it.index == row } ?: return false
@@ -318,6 +457,7 @@ internal fun CinemaLibrary(
                 layoutInfo.visibleItemsInfo.firstOrNull { it.index == from / columns }
                     ?.takeIf { cursor.canJumpFrom(works, from, next, columns, it.key) }
             }
+            if (source != null) prefetch?.move(source.index, row, target.id) else prefetch?.stop()
             cursor.selected = target.id
             input.move(target)
             // Keep the logical target until the new focus is acknowledged.
@@ -489,7 +629,11 @@ internal fun CinemaLibrary(
                     contentPadding = PaddingValues(start = layout.horizontal, end = layout.horizontal,
                         top = 10.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(19.dp)) {
                     items((works.size + columns - 1) / columns, key = { works[it * columns].id }, contentType = { "film-row" }) { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        val drawn = if (prefetch == null) Modifier else Modifier.drawWithContent {
+                            drawContent()
+                            prefetch.afterDraw(row, host, cursor, scroll)
+                        }
+                        Row(drawn, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             for (i in row * columns until minOf(works.size, (row + 1) * columns)) key(works[i].id) {
                                 val work = works[i]
                                 val requester = remember(work.id) { FocusRequester() }
@@ -503,9 +647,13 @@ internal fun CinemaLibrary(
                                             val target = TvMediaFocusTarget(work.id, "poster")
                                             if (it.isFocused && (input.pending == null || input.pending == target)) {
                                                 cursor.focused = target
+                                                prefetch?.focus(target.id)
                                                 cursor.selected = work.id
                                                 binding?.onOpen?.invoke(work.id, "poster")
-                                            } else if (!it.isFocused && cursor.focused == target) cursor.focused = null
+                                            } else if (!it.isFocused && cursor.focused == target) {
+                                                cursor.focused = null
+                                                if (input.pending == null) prefetch?.stop()
+                                            }
                                         }) {
                                     input.cancel()
                                     binding?.onOpen?.invoke(work.id, "poster")

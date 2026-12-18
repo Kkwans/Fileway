@@ -16,6 +16,109 @@ import org.junit.Test
 class TvCinemaPolicyTest {
     private val film = TvMediaCard("library/work", "影片")
 
+    @Test fun prefetchWaitsForADirectionalLandingAndConsumesOnlyOneAdjacentRow() {
+        val window = LibraryRowWindow()
+        val events = mutableListOf<String>()
+        fun update(first: Int, last: Int) = window.visible(first, last) { row ->
+            events.add("start-$row")
+            return@visible { events.add("cancel-$row") }
+        }
+        window.reset(7)
+        update(0, 1)
+        window.move(0, 0, "a")
+        window.move(0, 3, "d")
+        update(0, 1)
+        assertTrue(events.isEmpty())
+        window.move(0, 1, "b")
+        update(0, 0)
+        assertTrue(events.isEmpty())
+        update(1, 2)
+        update(1, 2)
+        assertNull(window.drawn(1))
+        window.focus("b")
+        assertNull(window.drawn(2))
+        val draw = requireNotNull(window.drawn(1))
+        draw.removePost = { error("dispatched post must not be cancelled") }
+        assertNull(window.drawn(1))
+        assertTrue(events.isEmpty())
+        window.deliver(draw, "b", 1, 2)
+        window.deliver(draw, "b", 1, 2)
+        assertEquals(listOf("start-3"), events)
+        window.move(1, 2, "c")
+        update(2, 3)
+        window.focus("c")
+        window.deliver(requireNotNull(window.drawn(2)), "c", 2, 3)
+        assertEquals(listOf("start-3", "start-4"), events)
+        window.move(2, 1, "b")
+        update(1, 2)
+        window.focus("b")
+        window.deliver(requireNotNull(window.drawn(1)), "b", 1, 2)
+        assertEquals(listOf("start-3", "start-4", "cancel-4", "start-0"), events)
+        window.reset()
+        window.move(1, 2, "c")
+        update(2, 3)
+        assertEquals(listOf("start-3", "start-4", "cancel-4", "start-0", "cancel-0"), events)
+    }
+
+    @Test fun deferredPrefetchDropsSupersededPostsAndRechecksIdentityAndBounds() {
+        val window = LibraryRowWindow()
+        var removed = 0
+        fun staged(): LibraryRowWindow.Ticket {
+            window.move(1, 2, "card")
+            window.visible(2, 3) { error("Stale or hidden row must not be submitted") }
+            window.focus("card")
+            return requireNotNull(window.drawn(2)).also { it.removePost = { removed++ } }
+        }
+        window.reset(6)
+        val reversed = staged()
+        window.move(2, 1, "back")
+        window.deliver(reversed, "card", 2, 3)
+        val replaced = staged()
+        val newer = staged()
+        window.deliver(replaced, "card", 2, 3)
+        window.deliver(newer, "other", 2, 3)
+        window.deliver(staged(), null, 2, 3)
+        window.deliver(staged(), "card", 2, 4)
+        val detached = staged()
+        window.reset()
+        window.deliver(detached, "card", 2, 3)
+        assertEquals(3, removed)
+    }
+
+    @Test fun prefetchExcludesFootersAndStopsOnDragOrDataChange() {
+        val window = LibraryRowWindow()
+        val events = mutableListOf<Int>()
+        fun update(first: Int, last: Int) = window.visible(first, last) { row ->
+            events.add(row)
+            return@visible { events.add(-row) }
+        }
+        window.reset(4)
+        window.move(2, 3, "d")
+        update(3, 3)
+        window.focus("d")
+        assertNull(window.drawn(3))
+        window.move(1, 0, "a")
+        update(0, 1)
+        window.focus("a")
+        assertNull(window.drawn(0))
+        assertTrue(events.isEmpty())
+        window.move(0, 1, "b")
+        update(1, 2)
+        window.focus("b")
+        window.deliver(requireNotNull(window.drawn(1)), "b", 1, 2)
+        window.stop()
+        update(2, 3)
+        update(1, 2)
+        assertEquals(listOf(3, -3), events)
+        window.move(1, 2, "c")
+        update(2, 2)
+        window.focus("c")
+        window.deliver(requireNotNull(window.drawn(2)), "c", 2, 2)
+        window.reset(2)
+        update(0, 1)
+        assertEquals(listOf(3, -3, 3, -3), events)
+    }
+
     @Test fun scanPollSkipsSlowCatalogUntilTheNextIdleTick() {
         val scanning = MediaCatalogHomeState.SCANNING
         // Two ticks during a 12-second read, then the first tick after completion.

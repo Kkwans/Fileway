@@ -96,10 +96,18 @@ import java.util.Locale
     val art = remember(session, repository, context, route.accessRevision) { TvCatalogArtworkRequests(session, repository, context) }
     val holder = key(route.accessRevision) { rememberSaveableStateHolder() }
     val homeScroll = rememberLazyListState()
-    // Retain one adjacent row across a direction reversal. The cache window
-    // belongs to the live list and goes away with its authorized composition.
-    val libraryWindow = remember { LazyLayoutCacheWindow(ahead = 24.dp, behind = 24.dp) }
-    val libraryScroll = rememberLazyListState(cacheWindow = libraryWindow)
+    // Use one policy for the lifetime of this authorized list. An unknown RAM
+    // classification keeps the existing window, as does a low-RAM device.
+    val useRowPrefetch = remember(context) {
+        context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == false
+    }
+    val rowPrefetch = remember(route, route.accessRevision, useRowPrefetch) {
+        if (useRowPrefetch) LibraryRowPrefetch() else null
+    }
+    val libraryScroll = if (rowPrefetch == null) {
+        val libraryWindow = remember { LazyLayoutCacheWindow(ahead = 24.dp, behind = 24.dp) }
+        rememberLazyListState(cacheWindow = libraryWindow)
+    } else key(route, route.accessRevision) { rememberLazyListState(prefetchStrategy = rowPrefetch) }
     val anchors = remember(route, route.accessRevision) { mutableMapOf<TvDestination, TvMediaFocusTarget>() }
     DisposableEffect(route) { onDispose { route.close() } }
     LaunchedEffect(route) { route.start("all") }
@@ -422,6 +430,7 @@ import java.util.Locale
 
         TvMediaTheme(LocalTvRibbonDark.current) {
             CompositionLocalProvider(LocalTvMediaFocusBinding provides focus,
+                LocalLibraryRowPrefetch provides rowPrefetch.takeIf { libraryOnly && page == TvMediaPage.Root },
                 LocalTvSynopsis provides synopsis.takeIf { available && !filtersOpen && activeMenu == null && route.sourceRef == null }) {
                 if (filtersOpen && interactive) TvMediaFilterDialog(route.facetFilter, { filtersOpen = false }) { value ->
                     route.selectFacetFilter(value)
