@@ -128,6 +128,7 @@ class TvJourneyTest {
         waitFor("settings return to category") { focusable("显示与布局")?.isFocused == true }
         selectTab(TvDestination.PHOTOS)
         waitFor("image root") { model.state.value.route == TvRoute.IMAGES && !model.state.value.busy }
+        activate("相册目录")
         activate("Photos")
         waitFor("photo folder") { model.state.value.path == "/Photos" && !model.state.value.busy }
         val photo = InstrumentationRegistry.getArguments().getString("fixture_photo")?.takeIf(String::isNotBlank)

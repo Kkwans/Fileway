@@ -21,10 +21,10 @@ internal inline fun remoteVisibleFiles(
     recentAccess: () -> List<ResourceRef>,
 ): List<ResourceRef> = when {
     ui.search -> visible()
-    ui.route == TvRoute.HOME -> ui.rootEntries
+    ui.route == TvRoute.HOME -> ui.rootEntries.tvFolderVisibility(ui.hideHashFolders)
     ui.route == TvRoute.RECENT -> ui.recentPlayback.distinctBy { it.resourceKey }
         .map { ResourceRef(it.path, it.wirePath, it.name, false, "", 0) }
-    ui.route == TvRoute.RECENT_ACCESS -> recentAccess()
+    ui.route == TvRoute.RECENT_ACCESS -> recentAccess().tvFolderVisibility(ui.hideHashFolders)
     ui.route == TvRoute.FAVORITES -> favorites()
     else -> visible()
 }
@@ -187,8 +187,11 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             .put("files",filePreview.getJSONArray("files")).put("total",filePreview.getInt("total"))
             .put("preferences", JSONObject()
                 .put("dark", ui.dark).put("gridColumns", ui.gridColumns).put("safePercent", ui.safePercent)
+                .put("hideHashFolders", ui.hideHashFolders)
                 .put("fontPercent", ui.display.fontPercent).put("motionMode", ui.display.motionMode.key)
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
+                .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
+                .put("hudTextSize", ui.hudTextSize)
                 .put("pauseInfoMode", ui.pauseInfoMode.name)
                 .put("seekStepSeconds", ui.seekStepSeconds).put("controlsTimeoutSeconds", ui.controlsTimeoutSeconds)
                 .put("detailsHoldMillis", ui.detailsHoldMillis))
@@ -296,8 +299,16 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             "app.key"->{val code=when(p.getString("key")){"up"->KeyEvent.KEYCODE_DPAD_UP;"down"->KeyEvent.KEYCODE_DPAD_DOWN;"left"->KeyEvent.KEYCODE_DPAD_LEFT;"right"->KeyEvent.KEYCODE_DPAD_RIGHT;"ok"->KeyEvent.KEYCODE_DPAD_CENTER;"details"->KeyEvent.KEYCODE_INFO;else->error("按键不支持")};(key?:error("TV界面尚未就绪"))(code)}
             "app.inputText"->{val text=p.getString("text");require(text.length<=4096){"输入过长"};if(p.optString("target")=="search")model.search(text,SearchScope.valueOf(p.optString("scope","GLOBAL")))else (input?:error("请先选择TV中的输入框"))(text)}
             "app.setPreference"->when(p.getString("key")){
+                "hideHashFolders" -> model.setHideHashFolders(p.get("value") as? Boolean ?: error("文件夹设置无效"))
                 "dark"->model.setDark(p.getBoolean("value"));"gridColumns"->model.setColumns(p.getInt("value"));"safePercent"->model.setSafePercent(p.getInt("value"))
                 "clockAlways"->model.setClockAlways(p.getBoolean("value"));"speedAlways"->model.setSpeedAlways(p.getBoolean("value"))
+                "clockDisplay" -> model.setClockDisplay(TvReadoutMode.valueOf(p.getString("value")))
+                "speedDisplay" -> model.setSpeedDisplay(TvReadoutMode.valueOf(p.getString("value")))
+                "hudTextSize" -> {
+                    val size = p.getDouble("value")
+                    require(size == size.toInt().toDouble() && size.toInt() in tvHudSizes) { "读数字号超出范围" }
+                    model.setHudTextSize(size.toInt())
+                }
                 "pauseInfoMode" -> model.setPauseInfoMode(TvPauseInfoMode.valueOf(p.getString("value")))
                 "fontPercent" -> {
                     // JSONObject.getInt truncates fractions and can wrap a Long into a valid step.

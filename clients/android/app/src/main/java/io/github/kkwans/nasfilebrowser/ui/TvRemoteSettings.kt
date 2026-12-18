@@ -27,6 +27,7 @@ import kotlin.math.roundToInt
 @Composable internal fun TvRemoteSettings(model: TvControlModel, phone: ClientModel, snapshot: RemoteSnapshot,
     busy: Boolean, tvName: String) {
     val preferences = snapshot.content.optJSONObject("preferences") ?: JSONObject()
+    val hud = TvRemoteHudPreferences.from(preferences)
     val cache = snapshot.content.optJSONObject("cache")
     val updates = snapshot.content.optJSONObject("updates")
     val backgroundGrace by model.backgroundGraceMinutes.collectAsStateWithLifecycle()
@@ -38,7 +39,7 @@ import kotlin.math.roundToInt
     fun set(key: String, value: Any) = send("app.setPreference", JSONObject().put("key", key).put("value", value))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (listOf("dark", "gridColumns", "safePercent", "fontPercent", "motionMode").any(preferences::has)) item {
+        if (listOf("dark", "gridColumns", "safePercent", "fontPercent", "motionMode", "hideHashFolders").any(preferences::has)) item {
             SettingsGroup("显示") {
                 if (preferences.has("dark")) TvSettingSwitch("深色外观", preferences.optBoolean("dark")) { set("dark", it) }
                 if (preferences.has("fontPercent")) TvSettingSlider("界面字号", preferences.optInt("fontPercent", 100) / 5,
@@ -47,6 +48,8 @@ import kotlin.math.roundToInt
                     listOf("auto" to "跟随系统", "full" to "完整动效", "smooth" to "流畅优先", "reduced" to "减少动效"),
                     busy) { set("motionMode", it) }
                 if (preferences.has("gridColumns")) TvSettingSlider("文件列数", preferences.optInt("gridColumns"), 2..6) { set("gridColumns", it) }
+                if (preferences.has("hideHashFolders")) TvSettingSwitch("隐藏以 # 开头的文件夹",
+                    preferences.optBoolean("hideHashFolders", true)) { set("hideHashFolders", it) }
                 if (preferences.has("safePercent")) TvSettingSlider("安全边距", preferences.optInt("safePercent"), 0..8, "%") { set("safePercent", it) }
             }
         }
@@ -57,12 +60,16 @@ import kotlin.math.roundToInt
                     2..8, format = { (it * .25).toString() + " 秒" }) { set("detailsHoldMillis", it * 250) }
             }
         }
-        if (listOf("controlsTimeoutSeconds", "clockAlways", "speedAlways", "pauseInfoMode", "decoder").any(preferences::has)) item {
+        if (hud.modern) item(key = "playback-readouts") {
+            TvRemoteHudSettings(model, snapshot, hud, busy)
+        }
+        if (hud.clockAlways != null || hud.speedAlways != null ||
+            listOf("controlsTimeoutSeconds", "pauseInfoMode", "decoder").any(preferences::has)) item {
             SettingsGroup("播放") {
                 if (preferences.has("controlsTimeoutSeconds")) TvSettingSlider("播放控件自动隐藏",
                     preferences.optInt("controlsTimeoutSeconds"), 2..30, " 秒") { set("controlsTimeoutSeconds", it) }
-                if (preferences.has("clockAlways")) TvSettingSwitch("常驻北京时间", preferences.optBoolean("clockAlways")) { set("clockAlways", it) }
-                if (preferences.has("speedAlways")) TvSettingSwitch("常驻缓冲速度", preferences.optBoolean("speedAlways")) { set("speedAlways", it) }
+                hud.clockAlways?.let { TvSettingSwitch("常驻北京时间", it) { value -> set("clockAlways", value) } }
+                hud.speedAlways?.let { TvSettingSwitch("常驻缓冲速度", it) { value -> set("speedAlways", value) } }
                 if (preferences.has("pauseInfoMode")) TvRemoteChoices("暂停时显示", preferences.optString("pauseInfoMode"),
                     listOf("FULL" to "完整资料", "COMPACT" to "简要信息", "ICON_ONLY" to "仅图标"),
                     busy) { set("pauseInfoMode", it) }

@@ -9,6 +9,13 @@ enum class TvDirectoryOrder(val label: String) {
     DEFAULT("默认顺序"), ASC("名称升序"), DESC("名称降序"), MODIFIED("最近修改"), SIZE("大小降序")
 }
 
+/** Presentation only. Keep raw server rows and opaque paths for explicit opens. */
+internal fun ResourceRef.visibleInTvBrowser(hideHashFolders: Boolean) =
+    !hideHashFolders || !directory || !name.startsWith('#')
+
+internal fun List<ResourceRef>.tvFolderVisibility(hideHashFolders: Boolean): List<ResourceRef> =
+    if (hideHashFolders) filter { it.visibleInTvBrowser(true) } else this
+
 internal fun orderedTvDirectory(visible: List<ResourceRef>, order: TvDirectoryOrder): List<ResourceRef> {
     val folders = compareBy<ResourceRef> { !it.directory }
     // Keep the existing stable default. Explicit name sorting also collates Chinese with Latin titles.

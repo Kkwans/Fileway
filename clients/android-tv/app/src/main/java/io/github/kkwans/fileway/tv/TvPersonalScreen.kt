@@ -30,12 +30,10 @@ internal fun TvPersonalScreen(
 ) {
     val layout = LocalTvLayout.current
     val ribbon = LocalTvRibbon.current
-    val photos = state.route == TvRoute.IMAGES
     val music = state.route == TvRoute.MUSIC
     val favorites = state.route == TvRoute.FAVORITES
-    val directory = photos || music
+    val directory = music
     val nested = directory && state.path != "/"
-    var gallery by remember { mutableStateOf(false) }
     val interactive = LocalTvInteractive.current
     val active = interactive && ribbon.bodyActive && LocalWindowInfo.current.isWindowFocused
     val header = remember { FocusRequester() }
@@ -43,7 +41,6 @@ internal fun TvPersonalScreen(
     val cold = files.isEmpty() && loading && failure == null && state.health == null
     if (cold) {
         TvLoadingSkeleton(when {
-            photos -> TvSkeleton.PHOTOS
             favorites -> TvSkeleton.FAVORITES
             music -> TvSkeleton.FILES
             else -> TvSkeleton.HISTORY
@@ -63,7 +60,6 @@ internal fun TvPersonalScreen(
             if (nested) TvToolbarAction("上一级", Art.drawable.fileway_ic_arrow_back, { model.backDirectory() })
             Text(when {
                 nested -> state.path
-                photos -> "相册"
                 favorites -> "文件收藏"
                 else -> state.route.title
             }, Modifier.weight(1f), style = tvTextStyle(24, 32), maxLines = 1, overflow = TextOverflow.StartEllipsis)
@@ -77,9 +73,6 @@ internal fun TvPersonalScreen(
             }
             if (directory) TvButton(if (state.sortAscending) "名称升序" else "名称降序", model::toggleOrder,
                 icon = Art.drawable.fileway_ic_sort)
-            if (photos) TvToolbarAction(if (gallery) "显示大图" else "切换网格",
-                if (gallery) Art.drawable.fileway_ic_layout_list else Art.drawable.fileway_ic_layout_cover,
-                { gallery = !gallery })
             TvToolbarAction("刷新", Art.drawable.fileway_ic_refresh, onRetry, enabled = !loading)
         }
         if (cold) return@Column
@@ -101,7 +94,6 @@ internal fun TvPersonalScreen(
             if (error == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(when {
-                        photos -> "此目录暂无图片"
                         music -> "此目录暂无音乐"
                         favorites -> "暂无可打开的文件收藏"
                         else -> "暂无${state.route.title}记录"
@@ -110,11 +102,11 @@ internal fun TvPersonalScreen(
                     else TvButton("浏览文件", { model.openTab(TvRoute.FILES) })
                 }
             }
-        } else key(model.anchorKey(), gallery) {
+        } else key(model.anchorKey()) {
             val page = model.anchorKey()
             val columns = when {
                 music -> 1
-                (photos && !gallery) || favorites -> 3
+                favorites -> 3
                 else -> 4
             }
             val anchor = remember(restoreRequest, ribbon.enterRevision, active, state.sortAscending, returnToItem, files) { model.anchor() }
@@ -159,7 +151,7 @@ internal fun TvPersonalScreen(
                 if (columns < 4) {
                     val file = files[current]
                     val track = progress[file.mediaKey]
-                    Column(Modifier.weight(if (photos) 1.23f else .78f).fillMaxHeight()
+                    Column(Modifier.weight(.78f).fillMaxHeight()
                         .background(LocalTvSurfaces.current.chrome, RoundedCornerShape(18.dp)).padding(11.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -174,7 +166,7 @@ internal fun TvPersonalScreen(
                             MediaProgress(track.positionMs.toFloat() / track.durationMs, Modifier.fillMaxWidth())
                             Text("${tvTime(track.positionMs)} / ${tvTime(track.durationMs)}", style = tvTextStyle(13, 18))
                         }
-                        if (!photos) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             val prev = if (music) (current - 1 downTo 0).firstOrNull { !files[it].directory } else null
                             val next = if (music) (current + 1..files.lastIndex).firstOrNull { !files[it].directory } else null
                             if (music) TvToolbarAction("上一首", Art.drawable.fileway_ic_skip_previous, { prev?.let(::open) }, enabled = prev != null)
@@ -184,7 +176,7 @@ internal fun TvPersonalScreen(
                         }
                     }
                 }
-                val gap = when { music -> 3.dp; photos && !gallery -> 12.dp; else -> 15.dp }
+                val gap = if (music) 3.dp else 15.dp
                 LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.weight(1f).fillMaxHeight()
                     .background(if (music) LocalTvSurfaces.current.chrome else Color.Transparent, RoundedCornerShape(18.dp)),
                     contentPadding = PaddingValues(if (music) 9.dp else 5.dp), horizontalArrangement = Arrangement.spacedBy(gap),
@@ -212,7 +204,6 @@ internal fun TvPersonalScreen(
                                 Text(tail, style = tvTextStyle(14, 20))
                             } else Column {
                                 Box(Modifier.fillMaxWidth().aspectRatio(when {
-                                    photos -> if (gallery) 1.6f else 1.56f
                                     favorites -> .8f
                                     else -> 16f / 9f
                                 })) {
@@ -220,7 +211,7 @@ internal fun TvPersonalScreen(
                                     if (state.route == TvRoute.RECENT && track != null && track.durationMs > 0)
                                         MediaProgress(track.positionMs.toFloat() / track.durationMs, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                                 }
-                                if (!photos || gallery || file.directory) Text(file.name, Modifier.padding(4.dp),
+                                Text(file.name, Modifier.padding(4.dp),
                                     style = tvTextStyle(15, 21), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (state.route == TvRoute.RECENT && track != null)
                                     Text(tvTime(track.positionMs) + if (track.durationMs > 0) " / ${tvTime(track.durationMs)}" else "",

@@ -4,6 +4,21 @@ Protocol 1 is a direct, foreground-only phone-to-TV control channel. The TV owns
 its media player and independently authenticated NAS session. Closing the phone
 connection never logs out or stops the TV.
 
+The optional `content.preferences.clockDisplay` and `speedDisplay` settings
+independently accept `OFF`, `CONTROLS`, `TOP_LEFT` or `TOP_RIGHT`. The two
+corner modes remain visible while controls are hidden. Defaults are top left
+for the clock and top right for the live buffering rate. The optional shared
+`hudTextSize` accepts 14, 16, 18, 20, 22 or 24 sp and defaults to 16 sp.
+Send each advertised key and its value through `app.setPreference`. For a
+missing display field, use the corresponding legacy `clockAlways` or
+`speedAlways` switch if present. The TV snapshot confirms the resulting modes.
+
+The optional `content.preferences.hideHashFolders` defaults to true on supporting
+TVs. It hides directory entries beginning with `#` and leaves files and explicit
+resource access unchanged. Each `browse.list` response echoes the applied filter
+as `hideHashFolders`. When it changes, restart pagination at offset zero on the
+same directory token before appending any more rows.
+
 The TV advertises `_fileway-tv._tcp.`; NAS discovery uses `_fileway._tcp.`. TXT
 identity hints are untrusted. A short-lived TV QR (`fileway://tv/pair?v=1&data=…`)
 binds the phone to one installation SPKI fingerprint and invitation secret.

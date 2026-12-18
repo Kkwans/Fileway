@@ -107,8 +107,9 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     var searchOpen by remember { mutableStateOf(false) }
     var details by remember(model.anchorKey(), state.search) { mutableStateOf<ResourceRef?>(null) }
     var detailCandidates by remember(model.anchorKey(), state.search) { mutableStateOf<List<ResourceRef>>(emptyList()) }
-    val personal = !state.search && state.route in setOf(TvRoute.IMAGES, TvRoute.MUSIC, TvRoute.FAVORITES, TvRoute.RECENT, TvRoute.RECENT_ACCESS)
-    val fullPage = personal || (!state.search && state.route in setOf(TvRoute.SETTINGS, TvRoute.DOWNLOADS))
+    val photos = !state.search && state.route == TvRoute.IMAGES
+    val personal = !state.search && state.route in setOf(TvRoute.MUSIC, TvRoute.FAVORITES, TvRoute.RECENT, TvRoute.RECENT_ACCESS)
+    val fullPage = photos || personal || (!state.search && state.route in setOf(TvRoute.SETTINGS, TvRoute.DOWNLOADS))
     var locationOpen by remember { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
     var restoreRequest by remember { mutableIntStateOf(0) }
@@ -129,7 +130,9 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
         state.route == TvRoute.RECENT -> remember(state.recentPlayback) {
             state.recentPlayback.distinctBy { it.resourceKey }.map { it.resource() }
         }
-        state.route == TvRoute.RECENT_ACCESS -> remember(recent.items) { tvRecentAccessResources(recent.items) }
+        state.route == TvRoute.RECENT_ACCESS -> remember(recent.items, state.hideHashFolders) {
+            tvRecentAccessResources(recent.items).tvFolderVisibility(state.hideHashFolders)
+        }
         else -> emptyList()
     }
     val loading = state.busy || (!state.search && state.route == TvRoute.FAVORITES && favorites.loading) ||
@@ -287,10 +290,13 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                             )
                             inSettings -> TvSettingsScreen(model, onBack = { if (!backFromPage()) onExit() })
                             state.route == TvRoute.DOWNLOADS && !state.search -> TvDownloadsScreen(model)
+                            photos -> TvPhotoScreen(model, state, files, recent, loading, failure, restoreRequest,
+                                onRetry = { if (failure != null) retry() else refresh() },
+                                onDetails = { file, candidates -> details = file; detailCandidates = candidates })
                             personal -> TvPersonalScreen(model, state, files, loading, failure, restoreRequest,
                                 { if (failure != null) retry() else refresh() },
                                 { file, candidates -> details = file; detailCandidates = candidates }, onMediaPersonal)
-                            else -> key(model.anchorKey(), state.search, state.grid, state.gridColumns, order) {
+                            else -> key(model.anchorKey(), state.search, state.grid, state.gridColumns, order, state.hideHashFolders) {
                                 TvFiles(model, state, files,
                                     busy = loading,
                                     enabled = ready,
@@ -350,6 +356,10 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
         }
         if (active && optionsOpen) TvPanel("浏览选项", closeOptions) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item(key = "hideHashFolders") {
+                    TvOptionRow("隐藏以 # 开头的文件夹", { model.setHideHashFolders(!state.hideHashFolders) },
+                        selected = state.hideHashFolders, value = if (state.hideHashFolders) "开启" else "关闭")
+                }
                 if (!state.search) {
                     items(listOf(TvRoute.VIDEO, TvRoute.MUSIC, TvRoute.RECENT_ACCESS, TvRoute.DOWNLOADS),
                         key = { it.name }, contentType = { "destination" }) { route ->
@@ -459,10 +469,12 @@ private fun TvHome(
     val playback = remember(state.recentPlayback) {
         state.recentPlayback.distinctBy { it.resourceKey }.take(12).map { TvHomeTile(it.resource(), it) }
     }
-    val access = remember(recent) {
-        tvRecentAccessResources(recent).take(12).map { TvHomeTile(it) }
+    val access = remember(recent, state.hideHashFolders) {
+        tvRecentAccessResources(recent).tvFolderVisibility(state.hideHashFolders).take(12).map { TvHomeTile(it) }
     }
-    val roots = remember(state.rootEntries) { state.rootEntries.take(12).map { TvHomeTile(it) } }
+    val roots = remember(state.rootEntries, state.hideHashFolders) {
+        state.rootEntries.tvFolderVisibility(state.hideHashFolders).take(12).map { TvHomeTile(it) }
+    }
     val shelves = remember(playback, access, roots) {
         listOf(TvHomeShelf.PLAYBACK to playback, TvHomeShelf.ACCESS to access, TvHomeShelf.ROOTS to roots)
             .filter { it.second.isNotEmpty() }
@@ -1111,7 +1123,7 @@ internal fun TvBrowseAction(
 @Composable
 fun TvThumbnail(
     model: TvModel, file: ResourceRef, modifier: Modifier = Modifier, sourceIdentity: String = file.modified,
-    shape: Shape = TvShape, large: Boolean = false,
+    shape: Shape = TvShape, large: Boolean = false, contentScale: ContentScale = ContentScale.Fit,
 ) {
     val owner = model.context
     val kind = file.mediaKind()
@@ -1159,7 +1171,7 @@ fun TvThumbnail(
                         .build()
                 }
                 AsyncImage(model = request, imageLoader = model.imageLoader, contentDescription = null,
-                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                    contentScale = contentScale, modifier = Modifier.fillMaxSize(),
                     onSuccess = { if (lease === resource) ready = true },
                     onError = {
                         if (lease === resource) {

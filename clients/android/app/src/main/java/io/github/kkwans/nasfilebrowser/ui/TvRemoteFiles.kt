@@ -33,6 +33,7 @@ import io.github.kkwans.nasfilebrowser.data.CompactGridSize
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
@@ -42,7 +43,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
-internal data class TvBrowsePage(val id: String, val title: String, val total: Int, val rows: List<ResourceRef>) {
+internal data class TvBrowsePage(
+    val id: String, val title: String, val total: Int, val rows: List<ResourceRef>, val hideHashFolders: Boolean?,
+) {
     companion object {
         fun decode(value: JSONObject): TvBrowsePage {
             val entries = value.getJSONArray("files")
@@ -54,7 +57,8 @@ internal data class TvBrowsePage(val id: String, val title: String, val total: I
                     row.optLong("size"), row.optString("modified"), previewWidth = row.optInt("width"),
                     previewHeight = row.optInt("height"))
             }
-            return TvBrowsePage(value.getString("browseId"), value.getString("title"), value.getInt("total"), rows)
+            return TvBrowsePage(value.getString("browseId"), value.getString("title"), value.getInt("total"), rows,
+                value.opt("hideHashFolders") as? Boolean)
         }
     }
 }
@@ -91,8 +95,10 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
     var compact by remember { mutableStateOf(CompactGridSize.entries.firstOrNull {
         it.name == preferences.getString("compact", null)
     } ?: CompactGridSize.MEDIUM) }
-    var details by remember { mutableStateOf<ResourceRef?>(null) }
-    val page = state.pages.lastOrNull()
+    val hideHashFolders = snapshot.content.optJSONObject("preferences")?.opt("hideHashFolders") as? Boolean
+    var details by remember(hideHashFolders) { mutableStateOf<ResourceRef?>(null) }
+    val current = state.pages.lastOrNull()
+    val page = current?.takeIf { it.hideHashFolders == hideHashFolders }
 
     suspend fun request(operation: String = "browse.list", payload: JSONObject, accept: suspend (JSONObject) -> Unit) {
         if (state.busy) return
@@ -110,9 +116,18 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
             state.category = category
         }
     }
-    LaunchedEffect(state.category, state.pages.isEmpty()) {
-        if (state.pages.isEmpty() && state.error == null) {
+    LaunchedEffect(state.category, current?.id, hideHashFolders, page == null) {
+        if (current == null && state.error == null) {
             request(payload = JSONObject().put("category", state.category)) { state.pages = listOf(TvBrowsePage.decode(it)) }
+        } else if (current != null && page == null) {
+            // Retain the current directory and the back stack. A changed filter
+            // invalidates page offsets, including those of parents revisited later.
+            snapshotFlow { state.busy }.first { !it }
+            if (state.pages.lastOrNull()?.id == current.id) {
+                request(payload = JSONObject().put("browseId", current.id)) {
+                    state.pages = state.pages.dropLast(1) + TvBrowsePage.decode(it)
+                }
+            }
         }
     }
     BackHandler(state.pages.size > 1 && !state.busy) { state.pages = state.pages.dropLast(1); state.error = null }
@@ -149,7 +164,7 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
                     scope.launch {
                         request(payload = JSONObject().put("browseId", page.id).put("offset", page.rows.size)) {
                             val next = TvBrowsePage.decode(it)
-                            check(next.id == page.id && next.rows.isNotEmpty())
+                            check(next.id == page.id && next.hideHashFolders == page.hideHashFolders && next.rows.isNotEmpty())
                             state.pages = state.pages.dropLast(1) + page.copy(rows = page.rows + next.rows)
                         }
                     }

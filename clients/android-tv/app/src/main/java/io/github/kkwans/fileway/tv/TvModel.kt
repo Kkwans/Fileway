@@ -39,7 +39,10 @@ data class TvState(
     val connected: Boolean = false, val restoring: Boolean = true, val busy: Boolean = false, val savedLogin: Boolean = false,
     val route: TvRoute = TvRoute.HOME, val path: String = "/", val wirePath: String = "/", val files: List<ResourceRef> = emptyList(),
     val error: String? = null, val notice: String? = null, val health: SessionHealth? = null,
-    val dark: Boolean = true, val safePercent: Int = 5, val grid: Boolean = true, val gridColumns:Int=4, val clockAlways:Boolean=true, val speedAlways:Boolean=true, val sortAscending: Boolean = true,
+    val dark: Boolean = true, val safePercent: Int = 5, val grid: Boolean = true, val gridColumns:Int=4, val sortAscending: Boolean = true,
+    val clockDisplay: TvReadoutMode = TvReadoutMode.TOP_LEFT,
+    val speedDisplay: TvReadoutMode = TvReadoutMode.TOP_RIGHT,
+    val hudTextSize: Int = 16,
     val search: Boolean = false, val searchQuery: String = "", val searchDone: Boolean = false, val searchScope: SearchScope = SearchScope.CURRENT, val searchBasePath: String = "/",
     val rootEntries:List<ResourceRef> = emptyList(),val recentPlayback: List<PlaybackSnapshot> = emptyList(), val profile: ServerProfile? = null,
     val seekStepSeconds:Int=10, val controlsTimeoutSeconds:Int=5, val detailsHoldMillis:Int=1000,
@@ -47,7 +50,11 @@ data class TvState(
     val openingRoute: TvRoute? = null,
     val directoryOrder: TvDirectoryOrder = TvDirectoryOrder.DEFAULT,
     val pauseInfoMode: TvPauseInfoMode = TvPauseInfoMode.FULL,
-)
+    val hideHashFolders: Boolean = true,
+) {
+    val clockAlways get() = clockDisplay.persistent
+    val speedAlways get() = speedDisplay.persistent
+}
 
 class TvModel(application: Application) : AndroidViewModel(application) {
     private val database = TvDatabase.get(application)
@@ -59,7 +66,10 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         display = TvDisplayPreferences.restore(preferences.all),
         dark=preferences.getBoolean("dark",true),safePercent=preferences.getInt("safe_percent",5).coerceIn(0,8),
         grid=preferences.getBoolean("grid",true),gridColumns=preferences.getInt("grid_columns",4).coerceIn(2,6),
-        clockAlways=preferences.getBoolean("clock_always",true),speedAlways=preferences.getBoolean("speed_always",true),
+        hideHashFolders = preferences.getBoolean("hide_hash_folders", true),
+        clockDisplay = TvReadoutMode.restore(preferences.all["clock_display"], preferences.all["clock_always"], true),
+        speedDisplay = TvReadoutMode.restore(preferences.all["speed_display"], preferences.all["speed_always"], false),
+        hudTextSize = tvHudSize(preferences.all["hud_text_size"]),
         pauseInfoMode = TvPauseInfoMode.fromStored(preferences.all[TvPauseInfoMode.PREFERENCE_KEY] as? String),
         seekStepSeconds=preferences.getInt("seek_step_seconds",10).coerceIn(3,30),
         controlsTimeoutSeconds=preferences.getInt("controls_timeout_seconds",5).coerceIn(2,30),
@@ -93,7 +103,9 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     private var visibleSource: List<ResourceRef>? = null
     private var visibleRoute: TvRoute? = null
     private var visibleOrder = TvDirectoryOrder.DEFAULT
+    private var visibleHideHashFolders = true
     private var visibleCache = emptyList<ResourceRef>()
+    internal val photoCovers = TvPhotoCovers()
     private var navigationJob: Job? = null
     private var navigationRevision = 0L
     private enum class DirectoryTransition { ENTER, BACK, SWITCH_ROUTE, FROM_SOURCE, REFRESH }
@@ -247,6 +259,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         cancelNavigation()
         shell.reset()
         tabDirectories.clear()
+        photoCovers.clear()
         openRequest++
         mutable.update { it.copy(connected = false, restoring = true, files = emptyList(), rootEntries = emptyList(),
             recentPlayback = emptyList(), health = null, notice = null) }
@@ -445,15 +458,18 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             val path: String
             val wire: String
             val name: String
+            val cover: ResourceRef?
             try {
                 // Parsing and materializing thousands of entries must not block D-pad or Back.
                 // The child context retains the navigation job and its JNI cancellation.
-                val (response, entries) = withContext(Dispatchers.Default) {
+                val (response, entries, photo) = withContext(Dispatchers.Default) {
                     val listing = bound.api.browseDirectory(request.wire.ifEmpty { SearchResult.encodePath(request.path) })
                     ensureActive()
-                    listing to directoryFiles(listing)
+                    val rows = directoryFiles(listing)
+                    Triple(listing, rows, rows.firstOrNull { !it.directory && it.mediaKind() == MediaKind.IMAGE })
                 }
                 files = entries
+                cover = photo
                 path = response.getString("path")
                 wire = response.getString("wirePath")
                 name = if (request.path != "/") response.getString("name").ifEmpty { "/" } else "/"
@@ -462,7 +478,14 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 if (context === bound && navigationRevision == expected) {
                     loadingDirectory = null; failedDirectory = request
                     val target = if (request.transition == DirectoryTransition.SWITCH_ROUTE) "“${request.route.title}”" else "目录“${request.path}”"
-                    mutable.update { it.copy(busy = false, openingRoute = null, error = "无法打开$target：${error.message ?: "请重试"}") }
+                    val invalid = error is ServiceException && error.status in setOf(401, 403, 404)
+                    if (invalid) photoCovers.record(request.wire, null)
+                    mutable.update { previous ->
+                        val clear = invalid && previous.route == TvRoute.IMAGES && !previous.search &&
+                            request.wire == previous.wirePath
+                        previous.copy(busy = false, openingRoute = null, files = if (clear) emptyList() else previous.files,
+                            error = "无法打开$target：${error.message ?: "请重试"}")
+                    }
                 }
                 return@launch
             }
@@ -480,6 +503,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 DirectoryTransition.REFRESH -> Unit
             }
             loadingDirectory = null; failedDirectory = null
+            photoCovers.record(wire, cover)
             mutable.update { it.copy(route = request.route, path = path, wirePath = wire, files = files, openingRoute = null,
                 search = false, searchQuery = "", searchDone = false, busy = false, error = null,
                 notice = if (it.search) null else it.notice) }
@@ -682,11 +706,15 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         val order = if (value.route in setOf(TvRoute.IMAGES, TvRoute.MUSIC) && !value.search) {
             if (value.sortAscending) TvDirectoryOrder.DEFAULT else TvDirectoryOrder.DESC
         } else value.directoryOrder
-        if (visibleSource === value.files && visibleRoute == value.route && visibleOrder == order) return visibleCache
+        if (visibleSource === value.files && visibleRoute == value.route && visibleOrder == order &&
+            visibleHideHashFolders == value.hideHashFolders) return visibleCache
         val kind = when (value.route) { TvRoute.VIDEO -> MediaKind.VIDEO; TvRoute.MUSIC -> MediaKind.AUDIO; TvRoute.IMAGES -> MediaKind.IMAGE; else -> null }
-        val filtered = value.files.filter { it.directory || kind == null || it.mediaKind() == kind }
+        val filtered = value.files.filter {
+            it.visibleInTvBrowser(value.hideHashFolders) && (it.directory || kind == null || it.mediaKind() == kind)
+        }
         visibleCache = orderedTvDirectory(filtered, order)
         visibleSource = value.files; visibleRoute = value.route; visibleOrder = order
+        visibleHideHashFolders = value.hideHashFolders
         return visibleCache
     }
 
@@ -784,8 +812,25 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     fun setSafePercent(value: Int) { val valid = value.coerceIn(0,8); preferences.edit().putInt("safe_percent", valid).apply(); mutable.update { it.copy(safePercent = valid) } }
     fun toggleLayout() { val grid = !state.value.grid; preferences.edit().putBoolean("grid", grid).apply(); mutable.update { it.copy(grid = grid) } }
     fun setColumns(value:Int) {val columns=value.coerceIn(2,6);preferences.edit().putInt("grid_columns",columns).apply();mutable.update{it.copy(gridColumns=columns)} }
-    fun setClockAlways(value:Boolean) {preferences.edit().putBoolean("clock_always",value).apply();mutable.update{it.copy(clockAlways=value)} }
-    fun setSpeedAlways(value:Boolean) {preferences.edit().putBoolean("speed_always",value).apply();mutable.update{it.copy(speedAlways=value)} }
+    fun setHideHashFolders(value: Boolean) {
+        preferences.edit().putBoolean("hide_hash_folders", value).apply()
+        mutable.update { it.copy(hideHashFolders = value) }
+    }
+    fun setClockDisplay(mode: TvReadoutMode) {
+        preferences.edit().putString("clock_display", mode.name).putBoolean("clock_always", mode.persistent).apply()
+        mutable.update { it.copy(clockDisplay = mode) }
+    }
+    fun setSpeedDisplay(mode: TvReadoutMode) {
+        preferences.edit().putString("speed_display", mode.name).putBoolean("speed_always", mode.persistent).apply()
+        mutable.update { it.copy(speedDisplay = mode) }
+    }
+    fun setClockAlways(value: Boolean) = setClockDisplay(if (value) TvReadoutMode.TOP_LEFT else TvReadoutMode.CONTROLS)
+    fun setSpeedAlways(value: Boolean) = setSpeedDisplay(if (value) TvReadoutMode.TOP_RIGHT else TvReadoutMode.CONTROLS)
+    fun setHudTextSize(value: Int) {
+        require(value in tvHudSizes) { "读数字号超出范围" }
+        preferences.edit().putInt("hud_text_size", value).apply()
+        mutable.update { it.copy(hudTextSize = value) }
+    }
     fun setPauseInfoMode(mode: TvPauseInfoMode) {
         preferences.edit().putString(TvPauseInfoMode.PREFERENCE_KEY, mode.name).apply()
         mutable.update { it.copy(pauseInfoMode = mode) }
@@ -805,6 +850,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() {
         shell.reset()
         tabDirectories.clear()
+        photoCovers.clear()
         openRequest++
         authenticationJob?.cancel(); cancelNavigation(); failedDirectory = null; sessionJob?.cancel(); recentJob?.cancel();sessionRecoveryJob?.cancel(); generation++
         stack.clear(); directoryOrigin = null; settingsOrigin = null; anchors.clear()
@@ -817,8 +863,9 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         mutable.update {
             TvState(
                 restoring = false, dark = it.dark, safePercent = it.safePercent, display = it.display,
-                grid = it.grid, gridColumns = it.gridColumns, clockAlways = it.clockAlways,
-                speedAlways = it.speedAlways, seekStepSeconds = it.seekStepSeconds,
+                grid = it.grid, gridColumns = it.gridColumns, hideHashFolders = it.hideHashFolders,
+                clockDisplay = it.clockDisplay, speedDisplay = it.speedDisplay, hudTextSize = it.hudTextSize,
+                seekStepSeconds = it.seekStepSeconds,
                 pauseInfoMode = it.pauseInfoMode,
                 controlsTimeoutSeconds = it.controlsTimeoutSeconds, detailsHoldMillis = it.detailsHoldMillis,
             )

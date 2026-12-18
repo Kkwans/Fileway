@@ -32,7 +32,10 @@ internal fun TvMediaState.remotePreviewFile(id: String): ResourceRef? {
  * never supplies a filesystem path, credential or preview URL. */
 internal class TvRemoteBrowse(private val model: TvModel) {
     private data class Scope(val owner: SessionContext, val connection: String, val session: Long)
-    private data class Page(val title: String, val files: List<ResourceRef>, val category: String)
+    private class Page(val title: String, val files: List<ResourceRef>, val category: String) {
+        private val filtered by lazy(LazyThreadSafetyMode.NONE) { files.tvFolderVisibility(true) }
+        fun visible(hideHashFolders: Boolean) = if (hideHashFolders) filtered else files
+    }
     private data class Preview(val bytes: ByteArray, val width: Int, val height: Int,
         val media: Long?, val browse: String?, val expires: Long)
 
@@ -97,7 +100,9 @@ internal class TvRemoteBrowse(private val model: TvModel) {
                     rememberPage(Page(directory?.name?.take(240) ?: "/", sorted, category))
                 } else payload.getString("browseId")
                 val selected = pages[id] ?: error("目录已变化，请刷新")
-                remoteBrowsePage(selected.files, payload.optInt("offset"), 32).put("browseId", id).put("title", selected.title)
+                val hidden = model.state.value.hideHashFolders
+                remoteBrowsePage(selected.visible(hidden), payload.optInt("offset"), 32)
+                    .put("browseId", id).put("title", selected.title).put("hideHashFolders", hidden)
             }
             "browse.open" -> {
                 val directory = page()
