@@ -350,11 +350,15 @@ public sealed partial class CinemaWindow
         void Present(int index)
         {
             var card = featured[index];
-            active = BuildHero(card, token);
+            var content = BuildHero(card, token);
+            active = content;
             Resize(ContentWidth);
             hero.Children.Clear();
-            hero.Children.Add(active.Panel);
-            _ = ShowHeroExtrasAsync(card, active, extras, token);
+            hero.Children.Add(content.Panel);
+            bool OwnsSlide() => !_closed && !token.IsCancellationRequested && card.Ref.Scope == _scope &&
+                ReferenceEquals(active, content) && ReferenceEquals(VisualTreeHelper.GetParent(content.Panel), hero) &&
+                ReferenceEquals(VisualTreeHelper.GetParent(box), Sections);
+            _ = ShowHeroExtrasAsync(card, content, extras, OwnsSlide, token);
             current = index;
             for (int i = 0; i < dots.Children.Count; i++)
             {
