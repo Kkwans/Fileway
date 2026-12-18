@@ -80,7 +80,7 @@ data class PlayerState(
 /** Main-thread session facade. Track/rate/subtitle commands never reopen the media or rebind video. */
 @androidx.annotation.OptIn(UnstableApi::class)
 class NativePlayer(context: Context, private val resources: MediaResourcePolicy = MediaResourcePolicy.Phone,
-    private val enableTvVolumeBoost: Boolean = false) {
+    private val enableTvVolumeBoost: Boolean = false, private val initialTrackPreferences: InitialTrackPreferences? = null) {
     private val context = context.applicationContext
     private val session = PlaybackSession()
     private val trace = PlaybackTrace(SystemClock::elapsedRealtime, enabled = BuildConfig.DEBUG)
@@ -964,6 +964,12 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         val audio = mutableListOf(NativeTrack(-1, "关闭")); val text = mutableListOf(NativeTrack(-1, "关闭"))
         choices.clear()
         val audioCandidates = mutableListOf<AudioSelectionCandidate>()
+        val initialText = initialTrackPreferences?.takeIf {
+            pendingRestore == null && !subtitleExplicitlyChosen && selectedExternal == null &&
+                externalCompletion == null && automaticSubtitleId == null
+        }
+        var preferredText: NativeTrack? = null
+        var textPriority = 0
         var selectedAudio = -1; var selectedText = -1; var actualText = -1; var selectedFormat: Format? = null
         for (group in player.currentTracks.groups) {
             if (group.type != C.TRACK_TYPE_AUDIO && group.type != C.TRACK_TYPE_TEXT) continue
@@ -983,10 +989,18 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                     audioCandidates += AudioSelectionCandidate(id, item.language,
                         default = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
                         role = declared.copy(commentary = declared.commentary || format.roleFlags and C.ROLE_FLAG_COMMENTARY != 0),
-                        supported = group.isTrackSupported(index))
+                        supported = group.isTrackSupported(index), label = format.label.orEmpty())
                 }
                 else {
                     text.add(item)
+                    if (initialText != null && group.isTrackSupported(index)) {
+                        val priority = initialText.subtitlePriority(item.language, item.title,
+                            format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0)
+                        if (priority > textPriority) {
+                            textPriority = priority
+                            preferredText = item
+                        }
+                    }
                     if (group.isTrackSelected(index)) {
                         actualText = id
                         if (!subtitleDisabled) { selectedText = id; selectedFormat = format }
@@ -996,7 +1010,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         }
         if (pendingRestore == null) {
             val policy = audioSelection
-            policy.initialChoice(audioCandidates)?.takeIf { it != selectedAudio }?.let { preferred ->
+            policy.initialChoice(audioCandidates, initialTrackPreferences)?.takeIf { it != selectedAudio }?.let { preferred ->
                 val epoch = session.generation
                 handler.post {
                     if (session.accepts(epoch) && engine === player && audioSelection === policy &&
@@ -1005,14 +1019,17 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 }
             }
         }
-        // Prefer declared Chinese/Chinese-English tracks without overriding a user's choice.
+        // Opt-in preferences decide once per generation. Other clients retain their existing ranking.
         if (pendingRestore == null && !subtitleExplicitlyChosen && selectedExternal == null) {
-            val preferred = text.filter { it.id >= 0 }.maxByOrNull { subtitlePreference(it) }
-            if (preferred != null && subtitlePreference(preferred) > 0 && automaticSubtitleId != preferred.id) {
+            val preferred = if (initialTrackPreferences != null) preferredText else
+                text.filter { it.id >= 0 }.maxByOrNull { subtitlePreference(it) }?.takeIf { subtitlePreference(it) > 0 }
+            if (initialText != null && preferred == null && selectedText >= 0) automaticSubtitleId = selectedText
+            if (preferred != null && automaticSubtitleId != preferred.id) {
                 automaticSubtitleId = preferred.id
                 val epoch = session.generation
-                handler.post {
+                if (initialTrackPreferences == null || preferred.id != selectedText) handler.post {
                     if (session.accepts(epoch) && engine === player && pendingRestore == null && !subtitleExplicitlyChosen &&
+                        (initialTrackPreferences == null || externalCompletion == null && selectedExternal == null) &&
                         preferred.id in choices) subtitle(preferred.id, automatic = true)
                 }
             }
