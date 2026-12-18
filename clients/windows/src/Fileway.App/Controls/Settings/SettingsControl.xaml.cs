@@ -400,7 +400,7 @@ public sealed partial class SettingsControl : UserControl
         Setting(2, PlayerSizeRow, $"{PlayerHeading.Text} 再次打开视频保留上次窗口大小 记住上次窗口大小"),
         Setting(2, PlaybackTimeoutRow, PlayerHeading.Text),
         Setting(2, ThumbnailRow, ImageHeading.Text),
-        Action(3, LocalCache, "缓存占用 磁盘缓存 默认下载目录"),
+        Action(3, LocalCache, "缓存占用 磁盘缓存 默认下载目录 连接后自动继续未完成的下载 自动续传"),
         Action(3, Gallery, "本机缩略图", restricted: true),
         new(4, ConnectionCard, $"{OpenConnection.Content} 连接服务器", OpenConnection),
         Action(4, ServerToolsButton, "容量分析 重复文件 服务器存储", restricted: true),
