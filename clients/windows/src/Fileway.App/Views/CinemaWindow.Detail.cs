@@ -394,7 +394,7 @@ public sealed partial class CinemaWindow
         List<CinemaCard>? episodes = null;
         CancellationTokenSource? load = null;
         CinemaEpisodeSequence? queue = null;
-        CinemaCard? currentEpisode = null;
+        CinemaCard? lastWatchedEpisode = null;
         CancellationToken episodeToken = token;
         int shown = previewCount;
         var grid = new Grid { ColumnSpacing = 12, RowSpacing = 16 };
@@ -463,23 +463,23 @@ public sealed partial class CinemaWindow
             if (existingMore is not null) content.Children.Remove(existingMore);
             foreach (var episode in episodes.Take(shown))
             {
-                bool playing = ReferenceEquals(episode, currentEpisode);
+                bool resume = ReferenceEquals(episode, lastWatchedEpisode);
                 if (!_preferences.Numbers)
                 {
-                    bool resume = playing && episode.ContinueVersion is not null;
                     var tile = Tile(episode, true, activeToken, activeQueue, resume);
-                    AutomationProperties.SetItemStatus(tile, EpisodeStatus(episode, playing));
-                    if (noEpisodeArtwork && tile is Button button)
+                    AutomationProperties.SetItemStatus(tile, EpisodeStatus(episode, resume));
+                    if (tile is Button button) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
+                    if (noEpisodeArtwork && tile is Button compactButton)
                     {
-                        var standard = button.Content;
+                        var standard = compactButton.Content;
                         var text = BuildTextEpisode(episode, resume);
-                        var normalAlignment = button.VerticalAlignment;
-                        var normalContentAlignment = button.VerticalContentAlignment;
+                        var normalAlignment = compactButton.VerticalAlignment;
+                        var normalContentAlignment = compactButton.VerticalContentAlignment;
                         episodePresentations.Add(useText =>
                         {
-                            button.Content = useText ? text : standard;
-                            button.VerticalAlignment = useText ? VerticalAlignment.Stretch : normalAlignment;
-                            button.VerticalContentAlignment = useText ? VerticalAlignment.Stretch : normalContentAlignment;
+                            compactButton.Content = useText ? text : standard;
+                            compactButton.VerticalAlignment = useText ? VerticalAlignment.Stretch : normalAlignment;
+                            compactButton.VerticalContentAlignment = useText ? VerticalAlignment.Stretch : normalContentAlignment;
                         });
                     }
                     grid.Children.Add(tile);
@@ -488,14 +488,40 @@ public sealed partial class CinemaWindow
 
                 var label = episode.EpisodeNumber?.ToString(CultureInfo.CurrentCulture) ?? episode.Title;
                 var number = Command(label, () => _ = PlayCardAsync(episode, activeToken, queue: activeQueue));
+                number.Style = (Style)Root.Resources["CinemaNavigationButtonStyle"];
                 number.IsEnabled = episode.CanPlay;
-                number.HorizontalContentAlignment = HorizontalAlignment.Center;
                 number.Padding = new Thickness(8, 0, 8, 0);
                 number.MinHeight = 38;
                 number.Height = double.NaN;
-                Hint(number, episode.EpisodeNumber is { } episodeNumber ? $"第 {episodeNumber} 集 · {episode.Title}" : episode.Title);
-                AutomationProperties.SetItemStatus(number, EpisodeStatus(episode, playing));
-                if (playing && !_access.HighContrast) number.Background = HeroSurfaceBrush;
+                var name = episode.EpisodeNumber is { } episodeNumber
+                    ? english ? $"Episode {episodeNumber} · {episode.Title}" : $"第 {episodeNumber} 集 · {episode.Title}"
+                    : episode.Title;
+                Hint(number, name);
+                var status = EpisodeStatus(episode, resume);
+                AutomationProperties.SetItemStatus(number, status);
+                if (resume) ToolTipService.SetToolTip(number, name + " · " + status);
+                var numberLabel = Label(label, 14, resume);
+                numberLabel.TextAlignment = TextAlignment.Center;
+                var numberBody = new Grid { ColumnSpacing = resume ? 4 : 0, HorizontalAlignment = HorizontalAlignment.Center };
+                if (resume)
+                {
+                    var mark = new LucideIcon { IconName = "clock", Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+                    // A clock is distinct from the mode's check mark. The spoken status above is explicit.
+                    AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
+                    numberBody.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    numberBody.ColumnDefinitions.Add(new ColumnDefinition());
+                    numberBody.Children.Add(mark);
+                    Grid.SetColumn(numberLabel, 1);
+                    if (!_access.HighContrast)
+                    {
+                        number.Background = CinemaNavSelectedSurface;
+                        number.BorderBrush = CinemaNavSelectedStroke;
+                        number.BorderThickness = new Thickness(1);
+                    }
+                }
+                numberBody.Children.Add(numberLabel);
+                number.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                number.Content = numberBody;
                 grid.Children.Add(number);
             }
             if (episodes.Count > shown)
@@ -512,9 +538,12 @@ public sealed partial class CinemaWindow
             Layout(width);
         }
 
-        static string EpisodeStatus(CinemaCard episode, bool resume) => !episode.CanPlay ? "暂无可用片源" :
-            resume && episode.ContinueVersion is not null ? "上次观看" :
-            episode.Progress is >= .99 and <= 1 ? "已看完" : "";
+        string EpisodeStatus(CinemaCard episode, bool resume)
+        {
+            if (!episode.CanPlay) return english ? "No available source" : "暂无可用片源";
+            if (resume) return EpisodeResumeText;
+            return episode.Progress is 1 ? (english ? "Watched" : "已看完") : "";
+        }
 
         void RetireSeason()
         {
@@ -540,6 +569,7 @@ public sealed partial class CinemaWindow
             grid.Children.Clear();
             episodes = null;
             queue = null;
+            lastWatchedEpisode = null;
             episodePresentations.Clear();
             compactCards = null;
             noEpisodeArtwork = false;
@@ -569,7 +599,8 @@ public sealed partial class CinemaWindow
                 queue = activeQueue;
                 // Preserve the same scoped version through episode actions until the season retires.
                 episodeToken = selectedToken;
-                currentEpisode = target;
+                // The first playable fallback is only the primary action's target, not history.
+                lastWatchedEpisode = match;
                 count.Text = pageItems.Count == 0 ? "" : $"共 {pageItems.Count} 集";
                 graphic.IsEnabled = numeric.IsEnabled = pageItems.Count != 0;
                 content.Children.Clear();
@@ -660,8 +691,8 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(row, "CinemaTextEpisode");
         if (!_access.HighContrast)
         {
-            row.Background = HeroSurfaceBrush;
-            row.BorderBrush = resume ? HeroAccentBrush : FilmStrokeBrush;
+            row.Background = resume ? CinemaNavSelectedSurface : HeroSurfaceBrush;
+            row.BorderBrush = resume ? CinemaNavSelectedStroke : FilmStrokeBrush;
             row.BorderThickness = new Thickness(1);
         }
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -675,7 +706,7 @@ public sealed partial class CinemaWindow
         if (marker is TextBlock label)
         {
             label.TextAlignment = TextAlignment.Center;
-            if (resume && !_access.HighContrast) label.Foreground = HeroAccentBrush;
+            if (resume && !_access.HighContrast) label.Foreground = HeroTitleBrush;
         }
         AutomationProperties.SetAccessibilityView(marker, AccessibilityView.Raw);
         row.Children.Add(marker);
@@ -685,8 +716,8 @@ public sealed partial class CinemaWindow
         row.Children.Add(text);
         var heading = Label(episode.Title, 15, true, lines: 2);
         text.Children.Add(heading);
-        var details = EpisodeMetadata(episode);
-        var status = Label(resume ? "上次观看" + (details.Length == 0 ? "" : "  ·  " + details) : details, 12, lines: 2);
+        var details = EpisodeMetadata(episode, resume);
+        var status = Label(resume ? EpisodeResumeText + (details.Length == 0 ? "" : "  ·  " + details) : details, 12, lines: 2);
         status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (!_access.HighContrast) status.Foreground = HeroSecondaryBrush;
         text.Children.Add(status);

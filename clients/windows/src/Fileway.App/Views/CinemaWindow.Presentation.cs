@@ -522,7 +522,8 @@ public sealed partial class CinemaWindow
         }
         if (showResume)
         {
-            var resumeLabel = Label("上次观看", 12, true);
+            var resumeLabel = Label(EpisodeResumeText, 12, true);
+            AutomationProperties.SetAccessibilityView(resumeLabel, AccessibilityView.Raw);
             if (!_access.HighContrast) resumeLabel.Foreground = HeroTitleBrush;
             visual.Children.Add(new Border { Child = resumeLabel, Padding = new Thickness(7, 2, 7, 3),
                 Background = _access.HighContrast
@@ -543,7 +544,7 @@ public sealed partial class CinemaWindow
             ? $"剩余 {Math.Ceiling((duration - position).TotalMinutes)} 分钟" : Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
         if (continuing && (card.ContinueCaption?.Number ?? card.EpisodeNumber) is > 0 and int episode)
             info = $"第 {episode} 集" + (info.Length == 0 ? "" : "  ·  " + info);
-        if (queue != null) info = EpisodeMetadata(card);
+        if (queue != null) info = EpisodeMetadata(card, showResume);
         var secondary = Label(info, 13);
         if (!_access.HighContrast) secondary.Foreground = HeroSecondaryBrush;
         secondary.Margin = new Thickness(1, 0, 1, 0);
@@ -576,13 +577,18 @@ public sealed partial class CinemaWindow
         return button;
     }
 
-    private static string EpisodeMetadata(CinemaCard card)
+    private static string EpisodeResumeText => Localization.IsEnglish ? "Last watched" : "上次观看";
+
+    private static string EpisodeMetadata(CinemaCard card, bool resume)
     {
-        var duration = card.Duration is { TotalMinutes: >= 1 } episodeLength ? $"{(int)episodeLength.TotalMinutes} 分钟" : "";
-        var progress = !card.CanPlay ? "暂无可用片源" : card.Progress is >= .99 and <= 1 ? "已看完" :
+        bool english = Localization.IsEnglish;
+        var duration = card.Duration is { TotalMinutes: >= 1 } episodeLength
+            ? english ? $"{(int)episodeLength.TotalMinutes} min" : $"{(int)episodeLength.TotalMinutes} 分钟" : "";
+        var progress = !card.CanPlay ? english ? "No available source" : "暂无可用片源" :
+            !resume && card.Progress is 1 ? english ? "Watched" : "已看完" :
             card.Position is { TotalSeconds: > 0 } watched && card.Duration is { } length && watched < length
-                ? $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}" :
-            card.Progress is > 0 and <= 1 ? $"进度 {card.Progress:P0}" : "";
+                ? english ? $"Watched {(int)watched.TotalMinutes}:{watched.Seconds:00}" : $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}" :
+            card.Progress is > 0 and < 1 ? english ? $"Progress {card.Progress:P0}" : $"进度 {card.Progress:P0}" : "";
         return string.Join("  ·  ", new[] { duration, progress }.Where(value => value.Length > 0));
     }
 

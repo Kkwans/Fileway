@@ -63,6 +63,13 @@
      </Setter.Value>
     </Setter>
    </Style>
+   <Style x:Key="CinemaEpisodeArtworkButtonStyle" TargetType="Button">
+    <Setter Property="UseSystemFocusVisuals" Value="True"/>
+    <Setter Property="FocusVisualMargin" Value="-2"/>
+    <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaNavFocusBrush}"/>
+    <Setter Property="FocusVisualPrimaryThickness" Value="1"/>
+    <Setter Property="FocusVisualSecondaryThickness" Value="1"/>
+   </Style>
    <!-- Detail mode uses the platform ToggleButton template and semantics. Local brushes
         leave the workspace tabs and all other ToggleButtons untouched. -->
    <DataTemplate x:Key="CinemaEpisodeModeButton">
