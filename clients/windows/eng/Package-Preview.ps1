@@ -59,6 +59,9 @@ foreach ($entry in $payloadFiles) {
 . (Join-Path $PSScriptRoot 'Test-GoPayloadProvenance.ps1')
 $goDigests = Assert-GoPayloadProvenance -Repository $repository -PublishRoot $publish -PayloadFiles $payloadFiles
 
+. (Join-Path $PSScriptRoot 'EditorPayload.ps1')
+$editorDigests = Get-EditorPayloadHashes -PublishRoot $publish -EditorSource (Join-Path $PSScriptRoot '../editor') -PayloadFiles $payloadFiles
+
 # Applies equally to local preview and public inputs; this only attests DLL bytes.
 . (Join-Path $PSScriptRoot 'Test-LockedMediaPayload.ps1')
 $mediaDigests = Assert-LockedMediaPayload -PublishRoot $publish `
@@ -113,6 +116,9 @@ foreach ($source in $sources) {
         }
         if ($goDigests.ContainsKey($relative) -and $before -cne $goDigests[$relative]) {
             throw 'Go build input changed after preflight. Retry against stable inputs.'
+        }
+        if ($editorDigests.ContainsKey($relative) -and $before -cne $editorDigests[$relative]) {
+            throw 'Editor publish input changed after preflight. Retry against stable inputs.'
         }
         Copy-Item -LiteralPath $file.FullName -Destination $destination
         if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -ne $before) { throw 'Package input changed during staging. Retry against stable inputs.' }

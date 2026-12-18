@@ -14,6 +14,7 @@ WINDOWS = Path(__file__).resolve().parents[2]
 ROOT = WINDOWS.parents[1]
 HELPER = WINDOWS / "eng/Restore-CodePreview.ps1"
 BUILD = WINDOWS / "eng/Build-Windows.ps1"
+PAYLOAD = WINDOWS / "eng/EditorPayload.ps1"
 IMPORTER = WINDOWS / "code-preview"
 MANIFEST = json.loads((IMPORTER / "package.json").read_text(encoding="utf-8"))
 LOCK = (IMPORTER / "pnpm-lock.yaml").read_text(encoding="utf-8")
@@ -49,7 +50,8 @@ class CodePreviewContractTests(unittest.TestCase):
         for flag in ("--ignore-workspace", "--verify-store-integrity"):
             self.assertIn(flag, helper)
         self.assertIn("'LICENSE'", helper)
-        self.assertEqual(set(re.findall(r"'(ace|theme-[a-z_]+|mode-[a-z_]+)'", helper)), EXPECTED_MODULES)
+        self.assertIn('$modules = Get-CodePreviewModules', helper)
+        self.assertEqual(set(re.findall(r"'(ace|theme-[a-z_]+|mode-[a-z_]+)'", PAYLOAD.read_text())), EXPECTED_MODULES)
         workflows = []
         for path in (ROOT / ".github/workflows").glob("windows-*.yml"):
             source = path.read_text()

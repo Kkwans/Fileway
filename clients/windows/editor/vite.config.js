@@ -21,6 +21,8 @@ const editorEntries = [
 
 export default defineConfig({
   base: "./",
+  // All editor inputs are explicit; never copy untracked public files from the build workspace.
+  publicDir: false,
   // Resolve the editor entry points through Node before bundling on Windows pnpm junctions.
   resolve: {
     alias: editorEntries.map((name) => ({ find: name, replacement: fileURLToPath(import.meta.resolve(name)) })),

@@ -22,10 +22,8 @@ foreach ($existingPath in @($outputRoot, $destination)) {
         }
     }
 }
-$modules = @('ace', 'theme-github_light_default', 'theme-tomorrow_night',
-    'mode-csharp', 'mode-c_cpp', 'mode-golang', 'mode-json', 'mode-javascript', 'mode-typescript',
-    'mode-python', 'mode-java', 'mode-kotlin', 'mode-rust', 'mode-sh', 'mode-batchfile',
-    'mode-powershell', 'mode-sql', 'mode-html', 'mode-css', 'mode-xml', 'mode-yaml', 'mode-toml', 'mode-ini')
+. (Join-Path $PSScriptRoot 'EditorPayload.ps1')
+$modules = Get-CodePreviewModules
 if (Test-Path -LiteralPath $destination) {
     $owned = @($modules | ForEach-Object { "$_.js" }) + 'LICENSE'
     foreach ($existing in Get-ChildItem -LiteralPath $destination -Force) {

@@ -13,6 +13,14 @@ import unittest
 PACKAGE = Path(__file__).resolve().parents[1] / "Package-Preview.ps1"
 PWSH = shutil.which("pwsh")
 GIT = shutil.which("git")
+EDITOR_INPUTS = ("package.json", "pnpm-lock.yaml", "vite.config.js", "index.html", "editor.js", "editor.css")
+MARKDOWN_FILES = {
+    "index.html": b'inert entry refers to ./assets/index-v23.js and ./assets/index-v23.css',
+    "assets/index-v23.js": b"inert generated script",
+    "assets/index-v23.css": b"inert generated style",
+    "assets/languages/parser-v23.js": b"inert lazy script",
+    "MarkdownEditor-LICENSE.md": b"inert Markdown notice, not legal approval",
+}
 ENGINE = {
     "libmpv-2.dll": b"inert fixture mpv",
     "libstdc++-6.dll": b"inert fixture dependency",
@@ -65,7 +73,7 @@ class MediaPackagePreflightTests(unittest.TestCase):
             path = self.publish / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"inert fixture")
-        for name in ("Test-LockedMediaPayload.ps1", "Test-GoPayloadProvenance.ps1"):
+        for name in ("Test-LockedMediaPayload.ps1", "Test-GoPayloadProvenance.ps1", "EditorPayload.ps1"):
             helper = PACKAGE.with_name(name)
             if helper.is_file():
                 shutil.copyfile(helper, self.eng / helper.name)
@@ -87,8 +95,54 @@ class MediaPackagePreflightTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+        self.editor_src = self.window_src / "editor"
+        self.editor_src.mkdir()
+        for name in EDITOR_INPUTS:
+            (self.editor_src / name).write_bytes(name.encode())
+        self.markdown = self.publish / "Assets/MarkdownEditor"
+        self.snapshot = self.markdown / "editor-build.json"
+        self.ace = self.publish / "Assets/CodePreview"
+        for name in ("preview.html", "preview.css", "preview.js"):
+            self.write_fixture(self.ace / name, b"inert local preview shell")
+        # The production list is independently checked by the locked-restore contract.
+        from test_code_preview_restore_contract import EXPECTED_MODULES
+        for name in EXPECTED_MODULES:
+            self.write_fixture(self.ace / "ace" / (name + ".js"), b"inert Ace asset")
+        self.write_fixture(self.publish / "licenses/Ace-BSD-3-Clause.txt", b"inert Ace notice")
+        self.write_editor_bundle()
         self.git("init", "-q")
         self.commit_fixture("Inert release fixture")
+
+    @staticmethod
+    def write_fixture(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def markdown_path(self, path):
+        if path == "MarkdownEditor-LICENSE.md":
+            return self.publish / "licenses" / path
+        return self.markdown / path
+
+    def write_editor_bundle(self):
+        for name, data in MARKDOWN_FILES.items():
+            self.write_fixture(self.markdown_path(name), data)
+        fingerprint = "\n".join(f"{name}:{sha((self.editor_src / name).read_bytes())}" for name in EDITOR_INPUTS)
+        self.editor_document = {
+            "schema": "fileway-markdown-v1", "inputSha256": sha(fingerprint.encode()),
+            "files": [{"path": name, "sha256": sha(data)} for name, data in MARKDOWN_FILES.items()],
+        }
+        self.snapshot.write_text(json.dumps(self.editor_document), encoding="utf-8")
+
+    def editor_snapshot_producer(self, dist):
+        command = (". $env:FW_EDITOR_HELPER; "
+                   "Write-MarkdownEditorSnapshot -Dist $env:FW_EDITOR_DIST "
+                   "-InputDigest (Get-MarkdownEditorInputDigest $env:FW_EDITOR_SOURCE)")
+        return subprocess.run(
+            [PWSH, "-NoProfile", "-Command", command], capture_output=True, timeout=20,
+            text=True, encoding="utf-8", errors="replace", cwd=self.root,
+            env={**self.git_env, "FW_EDITOR_HELPER": str(PACKAGE.with_name("EditorPayload.ps1")),
+                 "FW_EDITOR_DIST": str(dist), "FW_EDITOR_SOURCE": str(self.editor_src)},
+        )
 
     def git(self, *args):
         return subprocess.run(
@@ -318,6 +372,146 @@ $file = Get-Item -LiteralPath (Join-Path $publish $relative)
                 self.assertIn("Go build input changed after preflight", result.stderr)
                 self.write_go_pair("host")
                 self.write_go_pair("server")
+
+    def test_editor_package_checks_producer_snapshot_without_running_frontend(self):
+        dist = self.root / "dist"
+        for name, data in MARKDOWN_FILES.items():
+            self.write_fixture(dist / name, data)
+        result = self.editor_snapshot_producer(dist)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        generated = dist / "editor-build.json"
+        produced = json.loads(generated.read_text(encoding="utf-8-sig"))
+        self.assertEqual(produced["inputSha256"], self.editor_document["inputSha256"])
+        self.assertEqual({entry["path"]: entry["sha256"] for entry in produced["files"]},
+                         {name: sha(data) for name, data in MARKDOWN_FILES.items()})
+        shutil.copyfile(generated, self.snapshot)
+        self.assertEqual(self.verify().returncode, 0)
+        generated.unlink()
+        (dist / "MarkdownEditor-LICENSE.md").unlink()
+        result = self.editor_snapshot_producer(dist)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(generated.exists())
+
+    def test_editor_missing_entry_lazy_asset_receipt_and_notices(self):
+        for path, message in (
+            (self.markdown / "index.html", "Markdown editor publish input is missing"),
+            (self.markdown / "assets/languages/parser-v23.js", "Markdown editor publish input is missing"),
+            (self.snapshot, "Markdown editor build snapshot is missing"),
+            (self.markdown_path("MarkdownEditor-LICENSE.md"), "Markdown editor publish input is missing"),
+            (self.ace / "preview.html", "Code preview publish input is missing"),
+            (self.ace / "ace/mode-csharp.js", "Code preview publish input is missing"),
+            (self.ace / "ace/theme-tomorrow_night.js", "Code preview publish input is missing"),
+            (self.publish / "licenses/Ace-BSD-3-Clause.txt", "Code preview publish input is missing"),
+        ):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.unlink()
+                self.blocked(message)
+                path.write_bytes(original)
+
+    def test_editor_stale_mixed_or_unlisted_publish_payload_is_rejected(self):
+        original = self.snapshot.read_bytes()
+        altered = self.editor_document | {"inputSha256": "0" * 64}
+        self.snapshot.write_text(json.dumps(altered), encoding="utf-8")
+        self.blocked("Markdown editor build snapshot does not match")
+        self.snapshot.write_bytes(original)
+        changed = self.markdown / "assets/index-v23.css"
+        changed.write_bytes(b"different successful build")
+        self.blocked("Markdown editor asset hash mismatch")
+        changed.write_bytes(MARKDOWN_FILES["assets/index-v23.css"])
+        unwanted = self.markdown / "assets/obsolete-script.js"
+        unwanted.write_bytes(b"inert stale output")
+        self.blocked("Editor publish input contains unlisted assets")
+        unwanted.unlink()
+        wrong = self.ace / "ace/obsolete-mode.js"
+        wrong.write_bytes(b"inert stale output")
+        self.blocked("Editor publish input contains unlisted assets")
+        wrong.unlink()
+        zero = self.publish / "licenses/Ace-BSD-3-Clause.txt"
+        zero.write_bytes(b"")
+        self.blocked("Editor publish input contains an invalid, empty or duplicate asset")
+
+    def test_editor_snapshot_rejects_escapes_case_aliases_and_bad_schema(self):
+        for path in ("../outside.js", "/absolute.js", "C:/outside.js", "assets/../index.html",
+                     "assets/out.js:stream", "assets\\out.js", "assets/NUL.js", "INDEX.HTML",
+                     "assets/item%2fescape.js", "assets/folder./out.js"):
+            with self.subTest(path=path):
+                records = [*self.editor_document["files"], {"path": path, "sha256": "1" * 64}]
+                self.snapshot.write_text(json.dumps(self.editor_document | {"files": records}), encoding="utf-8")
+                self.blocked("invalid or duplicate asset entry")
+        altered = dict(self.editor_document)
+        del altered["files"]
+        self.snapshot.write_text(json.dumps(altered), encoding="utf-8")
+        self.blocked("Markdown editor build snapshot is invalid")
+
+    def test_editor_build_order_has_clean_vite_output_and_no_implicit_assets(self):
+        build = PACKAGE.with_name("Build-Windows.ps1").read_text(encoding="utf-8")
+        checked = build.index("Assert-MarkdownOutputDirectory $editorDist")
+        compiled = build.index("exec vite build --emptyOutDir")
+        failed = build.index("Markdown editor bundle failed.")
+        snapshot = build.index("Write-MarkdownEditorSnapshot -Dist")
+        self.assertLess(checked, compiled)
+        self.assertLess(compiled, failed)
+        self.assertLess(failed, snapshot)
+        self.assertLess(snapshot, build.index("& dotnet build"))
+        self.assertIn("publicDir: false", (PACKAGE.parents[1] / "editor/vite.config.js").read_text(encoding="utf-8"))
+
+    def test_editor_rejects_nested_directory_reparse_points(self):
+        for tree in ("dist", "publish"):
+            with self.subTest(tree=tree):
+                dist = self.root / tree
+                if tree == "dist":
+                    for name, data in MARKDOWN_FILES.items():
+                        self.write_fixture(dist / name, data)
+                    link = dist / "assets/link"
+                else:
+                    link = self.markdown / "assets/link"
+                target = self.root / "external-reserved"
+                target.mkdir(exist_ok=True)
+                preserved = target / "keep.txt"
+                preserved.write_text("must not be touched")
+                # NTFS junction creation needs no developer mode or real user files.
+                command = r"New-Item -ItemType Junction -Path $env:FW_LINK -Target $env:FW_TARGET | Out-Null"
+                make = subprocess.run(
+                    [PWSH, "-NoProfile", "-Command", command], cwd=self.root,
+                    env={**self.git_env, "FW_LINK": str(link), "FW_TARGET": str(target)},
+                    capture_output=True, timeout=15,
+                )
+                self.assertEqual(make.returncode, 0, make.stderr)
+                try:
+                    if tree == "dist":
+                        result = self.editor_snapshot_producer(dist)
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn("output must not contain reparse points", result.stderr)
+                        self.assertFalse((dist / "editor-build.json").exists())
+                    else:
+                        self.blocked("Publish input must not contain reparse points")
+                    self.assertEqual(preserved.read_text(), "must not be touched")
+                finally:
+                    # Remove only this verified fixture junction, not the target.
+                    self.assertEqual(link.resolve(), target.resolve())
+                    link.rmdir()
+
+    def test_editor_digest_rechecked_before_copy(self):
+        script = PACKAGE.read_text(encoding="utf-8")
+        start = script.index("        $before = (Get-FileHash")
+        end = script.index("        Copy-Item", start)
+        guard = script[start:end]
+        assert "Copy-Item" not in guard and "New-Item" not in guard
+        with self.preflight.open("a", encoding="utf-8") as ps:
+            ps.write(r"""
+$relative = 'Assets\MarkdownEditor\assets\index-v23.js'
+$file = Get-Item -LiteralPath (Join-Path $publish $relative)
+[IO.File]::WriteAllText($file.FullName, 'synthetic replacement after validation')
+""")
+            ps.write(guard + "Write-Output 'STAGING_GUARD_OK'\n")
+        self.commit_fixture("Editor staging guard fixture")
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PRE_FLIGHT_OK", result.stdout)
+        self.assertIn("Editor publish input changed after preflight", result.stderr)
+        self.assertNotIn("STAGING_GUARD_OK", result.stdout)
+        self.assertFalse((self.root / "artifacts").exists())
 
     def test_wrong_architecture_rejected(self):
         self.document["architecture"] = "other"

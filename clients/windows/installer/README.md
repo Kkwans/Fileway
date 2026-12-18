@@ -22,6 +22,14 @@ mismatch, rebuild and publish into a fresh external artifacts directory; don't
 edit the receipts to match. This guard catches mixed Go outputs, not independent
 provenance of the managed app or embedded Web assets, and is not a signature.
 
+Packaging also checks both bundled editors before producing output. The
+Markdown snapshot is written only after a successful clean Vite output build;
+the published entry, complete generated asset set, and license notice must
+match its hashes and the current editor inputs. Older publish folders without
+a snapshot must be rebuilt. Code preview must include its local shell, the
+same curated Ace scripts used by the restore, and their license notice. These
+checks do not test WebView2 or certify dependency provenance or redistribution.
+
 NSIS 3.12 is fixed to its [official portable release](https://sourceforge.net/projects/nsis/files/NSIS%203/3.12/).
 When absent, the archive is fetched into the isolated tools directory and checked
 against the recorded SHA-256 from the reviewed official download. This is a local
