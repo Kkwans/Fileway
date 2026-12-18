@@ -1317,7 +1317,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (loading) return BrowserText("正在加载目录…") + " · " + items;
         if (total == 0) return items;
         var selection = selected > 0 ? " · " + string.Format(culture, BrowserText("已选择 {0} 个"), selected) : "";
-        return items + selection + " · " + BrowserText("双击或按 Enter 打开");
+        return items + selection + (selected <= 1 ? " · " + BrowserText("双击或按 Enter 打开") : "");
     }
 
     private void UpdateSelection()
