@@ -435,11 +435,16 @@ public sealed partial class CinemaWindow : Window, IDisposable
             : CinemaTransparent;
         button.BorderThickness = selected ? new Thickness(contrast ? 2 : 1) : new Thickness(0);
         if (button.Content is Grid line && line.Children[1] is TextBlock label)
-        {
-            label.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-            if (!contrast) label.Foreground = selected ? HeroTitleBrush : HeroSecondaryBrush;
-        }
+            ApplyNavigationLabel(label, selected, contrast);
         AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");
+    }
+
+    private static void ApplyNavigationLabel(TextBlock label, bool selected, bool highContrast)
+    {
+        label.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        // Drop the previous ordinary brush so the current system theme can supply the text color.
+        if (highContrast) label.ClearValue(TextBlock.ForegroundProperty);
+        else label.Foreground = selected ? HeroTitleBrush : HeroSecondaryBrush;
     }
 
     private async Task HomeAsync(CancellationToken token)
