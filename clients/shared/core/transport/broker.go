@@ -271,7 +271,7 @@ func (b *Broker) Login(ctx context.Context, sessionID, username, password string
 
 func (b *Broker) Request(ctx context.Context, id, method, endpoint string, body []byte) (Response, error) {
 	return b.request(ctx, id, method, endpoint, body, requestOptions{
-		catalog: method == http.MethodGet && len(body) == 0 && isCatalogItems(endpoint),
+		catalog: isCatalogRead(method, endpoint, body),
 	})
 }
 

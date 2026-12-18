@@ -6,19 +6,30 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-const catalogItems = "/api/media-library/v1/catalog/items"
+const (
+	catalogItems     = "/api/media-library/v1/catalog/items"
+	catalogHome      = "/api/media-library/v1/home"
+	catalogFavorites = catalogHome + "/rows/favorites"
+	ordinaryRow      = catalogHome + "/rows/continue"
+)
 
 func TestCatalogHeaderBudgetAndSessionPool(t *testing.T) {
 	var dials atomic.Int32
 	closed := make(chan struct{}, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.URL.Path != "/nas"+catalogItems && r.URL.Path != "/nas/api/media-library/v1/home") || r.Header.Get("X-Auth") != "owned-token" {
-			t.Error("catalog request lost base path or credentials, or followed a redirect")
+		switch r.URL.Path {
+		case "/nas" + catalogItems, "/nas" + catalogHome, "/nas" + catalogFavorites, "/nas" + ordinaryRow:
+		default:
+			t.Error("catalog request lost base path or followed a redirect")
+		}
+		if r.Header.Get("X-Auth") != "owned-token" {
+			t.Error("catalog request lost credentials")
 		}
 		if r.URL.RawQuery == "cursor=a%2Bb" {
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
@@ -58,9 +69,11 @@ func TestCatalogHeaderBudgetAndSessionPool(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	first, err := b.Request(ctx, id, "GET", catalogItems, nil)
-	if err != nil || first.Status != http.StatusOK || first.Body != `{"items":[]}` {
-		t.Fatalf("cold page failed: %v %d", err, first.Status)
+	for _, endpoint := range []string{catalogHome, catalogFavorites, catalogFavorites + "?cursor=next%2Bpage", catalogItems} {
+		page, err := b.Request(ctx, id, "GET", endpoint, nil)
+		if err != nil || page.Status != http.StatusOK || page.Body != `{"items":[]}` || RequestTimeout("GET", endpoint) != 30*time.Second {
+			t.Fatalf("cold page %s failed: %v %d", endpoint, err, page.Status)
+		}
 	}
 	second, err := b.Request(ctx, id, "GET", catalogItems+"?cursor=a%2Bb", nil)
 	if err != nil || second.Status != http.StatusFound || dials.Load() != 1 {
@@ -72,7 +85,7 @@ func TestCatalogHeaderBudgetAndSessionPool(t *testing.T) {
 		RequestTimeout("GET", catalogItems) != 30*time.Second {
 		t.Fatal("catalog policy changed shared transport or total budget")
 	}
-	if _, err := b.Request(ctx, id, "GET", "/api/media-library/v1/home", nil); err == nil || err.Error() != "cannot connect to service" {
+	if _, err := b.Request(ctx, id, "GET", ordinaryRow, nil); err == nil || err.Error() != "cannot connect to service" {
 		t.Fatalf("ordinary read did not retain its short header timeout: %v", err)
 	}
 	select {
@@ -101,20 +114,31 @@ func TestCatalogKeepsCustomTransport(t *testing.T) {
 }
 
 func TestCatalogPolicyScope(t *testing.T) {
+	for _, endpoint := range []string{catalogItems, catalogHome, catalogFavorites, catalogFavorites + "?cursor=" + strings.Repeat("a", 4096)} {
+		if !isCatalogRead("GET", endpoint, nil) || isCatalogRead("POST", endpoint, nil) ||
+			isCatalogRead("HEAD", endpoint, nil) || isCatalogRead("GET", endpoint, []byte("{}")) {
+			t.Fatal("only bodyless GET may use the cold-read budget")
+		}
+	}
 	for _, endpoint := range []string{
 		catalogItems + "/", catalogItems + "/child", catalogItems + "#x", catalogItems + "?cursor=%xx",
 		"https://example.test" + catalogItems, "//example.test" + catalogItems,
 		"/api/media-library/v1/catalog/%69tems", "/api/media-library/v1/catalog/facets",
-		"/api/media-library/v1/home", "/api/resources/?q=" + catalogItems,
+		"/api/resources/?q=" + catalogItems, ordinaryRow, catalogHome + "/", catalogHome + "?cursor=x",
+		"https://example.test" + catalogHome, "/api/media-library/v1/%68ome", catalogHome + "/rows/Favorites",
+		catalogFavorites + "/", catalogFavorites + "#x", catalogFavorites + "?limit=12",
+		catalogFavorites + "?cursor=", catalogFavorites + "?cursor=%xx", catalogFavorites + "?cursor=a&cursor=b",
+		catalogFavorites + "?cursor=a&limit=12", catalogFavorites + "?cursor=a#x", catalogFavorites + "?cursor=a;b",
+		catalogFavorites + "?cursor=" + strings.Repeat("a", 4097),
 	} {
-		if isCatalogItems(endpoint) {
+		if isCatalogRead("GET", endpoint, nil) {
 			t.Errorf("unexpected catalog policy for %q", endpoint)
 		}
 	}
 }
 
 func TestCatalogRequestCancellation(t *testing.T) {
-	for _, mode := range []string{"caller", "session", "broker"} {
+	for mode, endpoint := range map[string]string{"caller": catalogItems + "?limit=24&sort=newest", "session": catalogHome, "broker": catalogFavorites} {
 		t.Run(mode, func(t *testing.T) {
 			entered := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +159,7 @@ func TestCatalogRequestCancellation(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := b.Request(ctx, id, "GET", catalogItems+"?limit=24&sort=newest", nil)
+				_, err := b.Request(ctx, id, "GET", endpoint, nil)
 				done <- err
 			}()
 			select {

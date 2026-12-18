@@ -56,13 +56,35 @@ func RequestTimeout(method, endpoint string) time.Duration {
 	return 30 * time.Second
 }
 
-func isCatalogItems(endpoint string) bool {
-	path, query, _ := strings.Cut(endpoint, "?")
-	if path != "/api/media-library/v1/catalog/items" || strings.ContainsAny(query, "# \r\n\t") {
+// Match the wire paths before URL decoding. Only the favorites row shares
+// the cold-read budget with home and catalog items.
+func isCatalogRead(method, endpoint string, body []byte) bool {
+	if method != http.MethodGet || len(body) != 0 {
 		return false
 	}
-	_, err := url.ParseQuery(query)
-	return err == nil
+	path, query, hasQuery := strings.Cut(endpoint, "?")
+	if strings.ContainsAny(query, "# \r\n\t") {
+		return false
+	}
+	switch path {
+	case "/api/media-library/v1/catalog/items":
+		_, err := url.ParseQuery(query)
+		return err == nil
+	case "/api/media-library/v1/home":
+		return !hasQuery
+	case "/api/media-library/v1/home/rows/favorites":
+		if !hasQuery {
+			return true
+		}
+		raw, ok := strings.CutPrefix(query, "cursor=")
+		if !ok || strings.ContainsAny(raw, "&;") {
+			return false
+		}
+		cursor, err := url.QueryUnescape(raw)
+		return err == nil && len(cursor) > 0 && len(cursor) <= 4096
+	default:
+		return false
+	}
 }
 
 func (s *Session) requestClient(method, endpoint string, options requestOptions) *http.Client {
