@@ -283,8 +283,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             else if (page.Card is not null) await DetailAsync(page.Card, token);
             else if (page.Library != null || page.Query != null || page.Row != null || page.Filter != null || page.Person != null || page.Collection != null)
             {
-                BuildCatalogHeader(page, token);
-                await AppendPageAsync(page, null, token);
+                await ShowCatalogAsync(page, token);
             }
             else await HomeAsync(token);
             if (token.IsCancellationRequested) return;
@@ -425,8 +424,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
     private void SelectNavigation(Button button, Destination page)
     {
-        bool selected = button.Tag is Destination target && (target == (page with { Offset = 0 }) ||
-            page.Card != null && target.Library?.Id == page.Card.Ref.LibraryId);
+        bool selected = button.Tag is Destination target && MatchesNavigation(target, page);
         bool contrast = _access.HighContrast;
         button.Background = selected && !contrast ? CinemaNavSelectedSurface : CinemaTransparent;
         button.BorderBrush = selected
@@ -436,6 +434,20 @@ public sealed partial class CinemaWindow : Window, IDisposable
         if (button.Content is Grid line && line.Children[1] is TextBlock label)
             ApplyNavigationLabel(label, selected, contrast);
         AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");
+    }
+
+    private static bool MatchesNavigation(Destination target, Destination page)
+    {
+        if (target == (page with { Offset = 0 })) return true;
+        if (page.Card != null)
+            return target.Library?.Id == page.Card.Ref.LibraryId;
+        if (page.Kind != SearchKind.Works || page.Query != null || page.Row != null || page.Person != null || page.Collection != null)
+            return false;
+        if (target.Library is { } library)
+            return page.Library is { } current && current.Id == library.Id && current.Scope == library.Scope &&
+                (page.Filter == null || page.Filter.LibraryId == library.Id && page.Filter.Scope == library.Scope);
+        return target.Filter != null && page.Filter != null && page.Library == null &&
+            target == (page with { Offset = 0, Filter = WithoutFacets(page.Filter) });
     }
 
     private static void ApplyNavigationLabel(TextBlock label, bool selected, bool highContrast)

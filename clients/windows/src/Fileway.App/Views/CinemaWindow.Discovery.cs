@@ -1,6 +1,7 @@
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System.Globalization;
@@ -59,49 +60,84 @@ public sealed partial class CinemaWindow
         await Task.WhenAll(slots.Select(x => FillAsync(x.library, x.slot)));
     }
 
-    private void BuildCatalogHeader(Destination route, CancellationToken token)
+    private sealed record CatalogHeader(TextBlock Count, Button? FilterButton, bool HasFilters = false, bool HasSearchModes = false);
+
+    private CatalogHeader BuildCatalogHeader(Destination route, CancellationToken token)
     {
         var filter = route.Filter;
         var title = route.Library?.Name ?? route.Person?.Name ?? route.Collection?.Name ??
             (route.Row != null ? RowName(route.Row) : route.Query != null ? $"搜索 · {route.Query}" :
                 filter?.FavoritesOnly == true ? "我的收藏" : filter?.StructureKind switch { "movie" => "电影", "series" => "电视剧", _ => "全部作品" });
-        var line = new Grid();
+        var line = new Grid { ColumnSpacing = 12, MinHeight = 42 };
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition());
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.Children.Add(Label(title, 24, true));
-        Sections.Children.Add(line);
+        var heading = Label(title, 28, true, lines: 2);
+        heading.MaxWidth = 360;
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
+        ToolTipService.SetToolTip(heading, title);
+        line.Children.Add(heading);
+        var count = Label("", 13, muted: true);
+        count.Visibility = Visibility.Collapsed;
+        Grid.SetColumn(count, 1);
+        line.Children.Add(count);
+        var header = new StackPanel { Spacing = 8 };
+        header.Children.Add(line);
+        Sections.Children.Add(header);
         if (_service is not ICinemaDiscoveryService discovery || _scope.Source != CinemaSource.Fileway ||
-            route.Row != null || route.Person != null || route.Collection != null) return;
+            route.Row != null || route.Person != null || route.Collection != null)
+            return new(count, null);
         var caps = discovery.GetDiscoveryCapabilities(_scope);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        Grid.SetColumn(buttons, 1);
-        line.Children.Add(buttons);
+        bool searchModes = route.Query != null && (caps.People || caps.Collections);
         if (route.Query != null)
         {
+            var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             void Tab(SearchKind mode, string name)
             {
                 var option = Command(name, () => Go(route with { Kind = mode, Offset = 0 }), primary: mode == route.Kind);
-                buttons.Children.Add(option);
+                tabs.Children.Add(option);
             }
             Tab(SearchKind.Works, "作品");
             if (caps.People) Tab(SearchKind.People, "人物");
             if (caps.Collections) Tab(SearchKind.Collections, "合集");
+            header.Children.Add(tabs);
         }
-        if (route.Kind != SearchKind.Works || !(caps.Year || caps.Facets)) return;
-        var facetButton = Command("筛选", () => _ = EditFiltersAsync(discovery, caps, route, token));
-        buttons.Children.Add(facetButton);
-        if (filter is { Genre: not null } or { Country: not null } or { YearFrom: not null })
+        if (route.Kind != SearchKind.Works || !(caps.Year || caps.Facets)) return new(count, null, HasSearchModes: searchModes);
+        var facetButton = CatalogAction("筛选", () => _ = EditFiltersAsync(discovery, caps, route, token));
+        Grid.SetColumn(facetButton, 2);
+        line.Children.Add(facetButton);
+        if (filter != null && (filter.Genre != null || filter.Country != null || filter.YearFrom.HasValue || filter.YearTo.HasValue))
         {
-            var active = string.Join(" · ", new[] { filter.Genre, filter.Country, filter.YearFrom?.ToString(CultureInfo.CurrentCulture) }
+            var year = filter.YearFrom == filter.YearTo ? filter.YearFrom?.ToString(CultureInfo.CurrentCulture) :
+                string.Join("–", new[] { filter.YearFrom, filter.YearTo }.OfType<int>());
+            var active = string.Join(" · ", new[] { filter.Genre, filter.Country, year }
                 .Where(t => !string.IsNullOrWhiteSpace(t)));
-            var remove = Command(active + "   ×", () => Go(route with
-            {
-                Offset = 0,
-                Filter = filter with { Genre = null, Country = null, YearFrom = null, YearTo = null },
-            }));
-            Hint(remove, "清除筛选 " + active);
-            Sections.Children.Add(remove);
+            void Clear() => Go(route with { Offset = 0, Filter = WithoutFacets(filter) });
+            var status = new Grid { ColumnSpacing = 8 };
+            status.ColumnDefinitions.Add(new ColumnDefinition());
+            status.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var summary = Label("已筛选 · " + active, 13, muted: true, lines: 2);
+            ToolTipService.SetToolTip(summary, summary.Text);
+            status.Children.Add(summary);
+            var remove = CatalogAction("清除筛选", Clear);
+            Hint(remove, "清除筛选");
+            Grid.SetColumn(remove, 1);
+            status.Children.Add(remove);
+            header.Children.Add(status);
+            return new(count, facetButton, HasFilters: true, HasSearchModes: searchModes);
         }
+        return new(count, facetButton, HasSearchModes: searchModes);
+    }
+
+    private static CinemaQuery WithoutFacets(CinemaQuery filter) =>
+        filter with { Genre = null, Country = null, YearFrom = null, YearTo = null };
+
+    private Button CatalogAction(string text, Action action)
+    {
+        var button = Command(text, action);
+        button.Style = (Style)Root.Resources["CinemaDetailActionButtonStyle"];
+        button.MinHeight = 34;
+        return button;
     }
 
     private bool _filterOpen;

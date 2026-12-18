@@ -664,48 +664,143 @@ public sealed partial class CinemaWindow
         return section;
     }
 
-    private async Task AppendPageAsync(Destination route, string? cursor, CancellationToken token)
+    private async Task ShowCatalogAsync(Destination route, CancellationToken token)
     {
+        var header = BuildCatalogHeader(route, token);
         if (route.Kind != SearchKind.Works)
         {
-            await AppendSubjectsAsync(route, cursor, token);
+            await AppendSubjectsAsync(route, null, token);
             return;
         }
-        var result = await CatalogPageAsync(route, cursor, token);
-        token.ThrowIfCancellationRequested();
-        if (result.Items.Count == 0 && cursor == null) ShowMessage("没有匹配的影视", "请尝试其他关键词或媒体库。");
-        var grid = new Grid { RowSpacing = 20, ColumnSpacing = 16 };
-        foreach (var card in result.Items) grid.Children.Add(Tile(card, false, token));
+
+        var grid = new Grid { RowSpacing = 20, ColumnSpacing = 16, Visibility = Visibility.Collapsed };
+        var state = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0) };
+        string? cursor = null;
+        bool loading = false;
+        var more = new Button
+        {
+            Style = (Style)Root.Resources["CinemaDetailActionButtonStyle"],
+            Content = "加载更多", MinHeight = 34, MinWidth = 112, Padding = new Thickness(14, 0, 14, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed,
+        };
+        int loaded = 0;
+        AutomationProperties.SetName(more, "加载更多");
+        more.Click += (_, _) =>
+        {
+            if (cursor is { } next) _ = LoadPageAsync(next);
+        };
+        Sections.Children.Add(grid);
+        Sections.Children.Add(state);
+        Sections.Children.Add(more);
+
         void Arrange(double width)
         {
             var columns = Math.Max(2, (int)((width + 16) / Math.Clamp(_previewPosterWidth ?? _preferences.PosterWidth, 150, 250)));
-            if (columns == grid.ColumnDefinitions.Count) return;
-            grid.ColumnDefinitions.Clear();
-            grid.RowDefinitions.Clear();
-            for (var i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
-            for (var i = 0; i < grid.Children.Count; i++)
+            bool reflow = columns != grid.ColumnDefinitions.Count;
+            if (reflow)
             {
-                if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                grid.ColumnDefinitions.Clear();
+                grid.RowDefinitions.Clear();
+                for (var i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+            }
+            for (var i = reflow ? 0 : loaded; i < grid.Children.Count; i++)
+            {
+                if (i / columns >= grid.RowDefinitions.Count) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Grid.SetRow((FrameworkElement)grid.Children[i], i / columns);
                 Grid.SetColumn((FrameworkElement)grid.Children[i], i % columns);
             }
         }
-        Arrange(ContentWidth);
-        _measure.Add(Arrange);
-        Sections.Children.Add(grid);
-        if (result.NextCursor == null) return;
-        var more = new Button { Content = "加载更多", HorizontalAlignment = HorizontalAlignment.Center };
-        more.Click += async (_, _) =>
+
+        void ShowState(string title, string body, Button? action = null)
         {
-            if (!more.IsEnabled || token.IsCancellationRequested) return;
-            more.IsEnabled = false;
+            state.Children.Clear();
+            var heading = Label(title, 19, true, lines: 2);
+            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+            state.Children.Add(heading);
+            state.Children.Add(Label(body, muted: true, lines: 4));
+            if (action != null)
+            {
+                action.HorizontalAlignment = HorizontalAlignment.Left;
+                state.Children.Add(action);
+            }
+            state.Visibility = Visibility.Visible;
+        }
+
+        static Button? DetailButton(FrameworkElement tile) => tile switch
+        {
+            Button button => button,
+            Grid wrapper => wrapper.Children.OfType<Button>().FirstOrDefault(),
+            _ => null,
+        };
+
+        async Task LoadPageAsync(string? next)
+        {
+            if (loading || token.IsCancellationRequested) return;
+            loading = true;
+            if (next != null)
+            {
+                more.Content = "正在加载…";
+                AutomationProperties.SetItemStatus(more, "正在加载");
+            }
             try
             {
-                await AppendPageAsync(route, result.NextCursor, token);
-                if (!token.IsCancellationRequested) Sections.Children.Remove(more);
+                var page = await CatalogPageAsync(route, next, token);
+                token.ThrowIfCancellationRequested();
+                var cards = page.Items.Select(card => Tile(card, false, token)).ToArray();
+                foreach (var card in cards) grid.Children.Add(card);
+                Arrange(ContentWidth);
+                loaded = grid.Children.Count;
+                cursor = page.NextCursor;
+                grid.Visibility = loaded > 0 ? Visibility.Visible : Visibility.Collapsed;
+                header.Count.Visibility = grid.Visibility;
+                header.Count.Text = $"已加载 {loaded} 部";
+                state.Visibility = Visibility.Collapsed;
+                if (loaded == 0 && cursor != null)
+                    ShowState("暂未加载到作品", "此目录还有内容可继续读取。");
+                else if (loaded == 0 && header.HasFilters)
+                    ShowState("没有匹配的影视", "可用上方的“清除筛选”返回当前目录。");
+                else if (loaded == 0 && route.Query != null)
+                    ShowState("没有匹配的影视", header.HasSearchModes ? "试试其他作品名，或切换搜索类型。" : "试试其他作品名。");
+                else if (loaded == 0 && route.Filter?.FavoritesOnly == true)
+                    ShowState("暂无收藏", "收藏的作品会显示在这里。");
+                else if (loaded == 0)
+                    ShowState("这里还没有作品", "可以切换其他媒体库，或稍后刷新。",
+                        CatalogAction("刷新本页", () => _ = RenderAsync()));
+
+                // Move only a still-focused keyboard footer, and do so before hiding it.
+                if (more.FocusState == FocusState.Keyboard && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), more))
+                {
+                    Control? target = cards.Length > 0 ? DetailButton(cards[0]) : null;
+                    if (target == null && cursor == null)
+                        target = grid.Children.OfType<FrameworkElement>().Select(DetailButton).LastOrDefault(button => button != null)
+                            ?? state.Children.OfType<Button>().FirstOrDefault() ?? header.FilterButton ?? (Control)Search;
+                    target?.Focus(FocusState.Keyboard);
+                }
+                more.Visibility = cursor != null ? Visibility.Visible : Visibility.Collapsed;
             }
-            catch (Exception e) { if (!token.IsCancellationRequested) { Warn(Explain(e)); more.IsEnabled = true; } }
-        };
-        Sections.Children.Add(more);
+            catch (Exception error)
+            {
+                if (token.IsCancellationRequested) return;
+                if (next == null)
+                {
+                    ShowState("暂时无法读取影视内容", Explain(error),
+                        CatalogAction("重新加载", () => _ = RenderAsync()));
+                }
+                else Warn(Explain(error));
+            }
+            finally
+            {
+                loading = false;
+                if (!token.IsCancellationRequested && next != null)
+                {
+                    more.Content = "加载更多";
+                    AutomationProperties.SetItemStatus(more, "");
+                }
+            }
+        }
+
+        Arrange(ContentWidth);
+        _measure.Add(Arrange);
+        await LoadPageAsync(null);
     }
 }
