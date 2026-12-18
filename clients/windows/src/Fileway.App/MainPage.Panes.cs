@@ -37,7 +37,11 @@ public sealed partial class MainPage
             foreach (var notice in _noticeLayouts.Keys)
                 if (Controls.FloatingNotice.IsCompact(notice)) notice.IsOpen = false;
         }
-        if (_currentPane != pane) ++_navigationRevision;
+        if (_currentPane != pane)
+        {
+            ++_navigationRevision;
+            if (_currentPane == MainPane.Browser) EndPathEdit();
+        }
         _currentPane = pane;
         ApplicationCommandHost.Visibility = IsStartupFailure ? Visibility.Collapsed : Visibility.Visible;
         if (pane != MainPane.ServerUsers) RetireServerUsers();

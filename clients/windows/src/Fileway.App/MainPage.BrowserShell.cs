@@ -312,6 +312,7 @@ public sealed partial class MainPage
     }
     private void EndPathEdit()
     {
+        _pathNavigation = null;
         PathBox.Visibility = Visibility.Collapsed; PathBreadcrumb.Visibility = Visibility.Visible;
         EditPathButton.Visibility = Visibility.Visible;
     }
@@ -340,7 +341,6 @@ public sealed partial class MainPage
     {
         // Withdraw just this address entry. A listing that already began
         // remains ordinary folder navigation; do not roll it back or stop it.
-        _pathNavigation = null;
         EndPathEdit();
         ActiveFiles.Focus(FocusState.Keyboard);
     }
