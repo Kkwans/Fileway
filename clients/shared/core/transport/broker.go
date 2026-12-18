@@ -33,6 +33,7 @@ type Response struct {
 type Session struct {
 	base             *url.URL
 	client           *http.Client
+	catalogClient    *http.Client // guarded by mu, owned by this session
 	ctx              context.Context
 	cancel           context.CancelFunc
 	mu               sync.RWMutex
@@ -211,7 +212,11 @@ func (s *Session) doWithOptions(ctx context.Context, method, endpoint string, bo
 	if token := s.currentToken(); token != "" {
 		req.Header.Set("X-Auth", token)
 	}
-	res, err := s.requestClient(method, endpoint, options.headerTimeout).Do(req)
+	client := s.requestClient(method, endpoint, options)
+	if client == nil {
+		return nil, context.Canceled
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -265,7 +270,9 @@ func (b *Broker) Login(ctx context.Context, sessionID, username, password string
 }
 
 func (b *Broker) Request(ctx context.Context, id, method, endpoint string, body []byte) (Response, error) {
-	return b.request(ctx, id, method, endpoint, body, requestOptions{})
+	return b.request(ctx, id, method, endpoint, body, requestOptions{
+		catalog: method == http.MethodGet && len(body) == 0 && isCatalogItems(endpoint),
+	})
 }
 
 // RequestRaw uses the existing selected/authenticated transport for file bytes.
@@ -364,17 +371,26 @@ func (b *Broker) CloseSession(id string) {
 	}
 	b.mu.Unlock()
 	if s != nil {
-		s.cancel()
-		s.client.CloseIdleConnections()
+		s.close()
 	}
+}
+
+func (s *Session) close() {
+	s.cancel()
+	s.mu.RLock()
+	catalog := s.catalogClient
+	s.mu.RUnlock()
+	if catalog != nil {
+		catalog.CloseIdleConnections()
+	}
+	s.client.CloseIdleConnections()
 }
 
 func (b *Broker) Close() error {
 	b.mu.Lock()
 	b.closed = true
 	for _, s := range b.sessions {
-		s.cancel()
-		s.client.CloseIdleConnections()
+		s.close()
 	}
 	for _, l := range b.leases {
 		l.cancel()

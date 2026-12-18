@@ -15,6 +15,7 @@ const DirectoryListingTimeout = 90 * time.Second
 type requestOptions struct {
 	headers       http.Header
 	headerTimeout time.Duration
+	catalog       bool
 }
 
 // RequestDirectory allows extra time for the server to enumerate one directory.
@@ -55,20 +56,48 @@ func RequestTimeout(method, endpoint string) time.Duration {
 	return 30 * time.Second
 }
 
-func (s *Session) requestClient(method, endpoint string, headerTimeout time.Duration) *http.Client {
+func isCatalogItems(endpoint string) bool {
+	path, query, _ := strings.Cut(endpoint, "?")
+	if path != "/api/media-library/v1/catalog/items" || strings.ContainsAny(query, "# \r\n\t") {
+		return false
+	}
+	_, err := url.ParseQuery(query)
+	return err == nil
+}
+
+func (s *Session) requestClient(method, endpoint string, options requestOptions) *http.Client {
+	headerTimeout := options.headerTimeout
 	if headerTimeout == 0 {
 		headerTimeout = RequestTimeout(method, endpoint)
-		if headerTimeout <= 30*time.Second {
+		if !options.catalog && headerTimeout <= 30*time.Second {
 			return s.client
 		}
 	}
-	// Clone the selected transport, retaining its direct/tsnet dialer and TLS
-	// policy. Disable pooling for this isolated long request to avoid orphaned
-	// idle connections. Session cancellation still owns the request context.
 	transport, ok := s.client.Transport.(*http.Transport)
 	if !ok {
 		return s.client
 	}
+	// Cold catalog pages can use the entire existing request budget before
+	// headers arrive. Share one pool across pages without changing other APIs.
+	if options.catalog {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.ctx.Err() != nil {
+			return nil
+		}
+		if transport.ResponseHeaderTimeout == 0 || transport.ResponseHeaderTimeout >= headerTimeout {
+			return s.client
+		}
+		if s.catalogClient == nil {
+			client := *s.client
+			pool := transport.Clone()
+			pool.ResponseHeaderTimeout = headerTimeout
+			client.Transport = pool
+			s.catalogClient = &client
+		}
+		return s.catalogClient
+	}
+	// Isolated directory and checksum requests do not retain idle connections.
 	copyClient := *s.client
 	copyTransport := transport.Clone()
 	copyTransport.ResponseHeaderTimeout = headerTimeout
