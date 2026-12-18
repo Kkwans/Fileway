@@ -350,7 +350,7 @@ private fun CinemaHome(
         Column(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical)
             .padding(top = 45.dp), verticalArrangement = Arrangement.Bottom) {
             Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Bottom) {
-                CinemaSummary(preview, false, compact)
+                CinemaSummary(preview, false, compact, wide = band.wide)
                 Spacer(Modifier.height(if (compact) 4.dp else 15.dp))
                 Row(Modifier.fillMaxWidth().onFocusChanged { actionsFocused = it.hasFocus }.focusGroup()
                     .onPreviewKeyEvent {

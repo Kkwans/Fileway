@@ -103,7 +103,7 @@ internal fun CinemaBackdrop(card: TvMediaCard, loader: ImageLoader, library: Boo
 }
 
 @Composable
-internal fun CinemaSummary(card: TvMediaCard, library: Boolean, compact: Boolean) {
+internal fun CinemaSummary(card: TvMediaCard, library: Boolean, compact: Boolean, wide: Boolean = false) {
     val colors = LocalMediaColors.current
     val enlarged = LocalTvDisplay.current.fontPercent >= 110 || LocalDensity.current.fontScale >= 1.1f
     val line = listOfNotNull(if (library) null else card.kindLabel, card.yearLabel,
@@ -127,16 +127,25 @@ internal fun CinemaSummary(card: TvMediaCard, library: Boolean, compact: Boolean
             rating?.let { it.source.label + " " + it.valueLabel }).joinToString(" · ").ifBlank { null }
     Column(Modifier.fillMaxWidth(if (library) .71f else .58f)) {
         if (!library && !compact) Metadata()
-        Box(Modifier.height(if (compact) 48.dp else if (library) 60.dp else 79.dp),
+        val titleStyle = when {
+            compact || enlarged -> tvTextStyle(30, 39, FontWeight.Medium)
+            !library && card.title.length <= 10 -> tvTextStyle(44, 55, FontWeight.Medium)
+            else -> MediaType.workTitle
+        }
+        Box(Modifier.height(if (compact) 48.dp else if (library) 60.dp else if (wide) 79.dp else 62.dp),
             contentAlignment = Alignment.CenterStart) {
-            Text(card.title, style = if (compact || enlarged) tvTextStyle(30, 39, FontWeight.Medium)
-                else MediaType.workTitle.copy(shadow = androidx.compose.ui.graphics.Shadow(Color(0x5401090D), androidx.compose.ui.geometry.Offset(0f, 2f), 12f)), color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(card.title, style = titleStyle.copy(shadow = androidx.compose.ui.graphics.Shadow(
+                Color(0x5401090D), androidx.compose.ui.geometry.Offset(0f, 2f), 12f)),
+                color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (library) Metadata()
-        if (!compact && !supporting.isNullOrBlank()) {
+        if (!compact) {
+            // Late plot responses must not move the title or the action row.
             Spacer(Modifier.height(7.dp))
-            Text(supporting, style = MediaType.body,
-                color = Color(0xFFD8E2E7), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.height(with(LocalDensity.current) { MediaType.body.lineHeight.toDp() })) {
+                if (!supporting.isNullOrBlank()) Text(supporting, style = MediaType.body,
+                    color = Color(0xFFD8E2E7), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
