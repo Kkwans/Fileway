@@ -163,7 +163,7 @@ public sealed partial class CinemaWindow
     private bool _filterOpen;
     private async Task EditFiltersAsync(ICinemaDiscoveryService discovery, Destination route, Button opener, CancellationToken token)
     {
-        if (_filterOpen || token.IsCancellationRequested) return;
+        if (_filterOpen || token.IsCancellationRequested || !CanVisit(route)) return;
         _filterOpen = true;
         bool applied = false;
         var returnFocus = opener.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
@@ -183,8 +183,8 @@ public sealed partial class CinemaWindow
                 string? cursor = null;
                 do
                 {
-                    var page = await discovery.GetFacetsAsync(WithoutFacets(original), cursor, token);
-                    token.ThrowIfCancellationRequested();
+                    var page = await ReadCatalogFacetsAsync(discovery, route, original, cursor, token);
+                    if (token.IsCancellationRequested || !ReferenceEquals(route, _page) || !CanVisit(route)) return;
                     genres.AddRange(page.Genres);
                     countries.AddRange(page.Countries);
                     cursor = page.NextCursor;
@@ -337,13 +337,27 @@ public sealed partial class CinemaWindow
             GoCatalogFilter(route with { Filter = query, FacetLabels = labels, Offset = 0 },
                 opener, keyboardApply, token);
         }
-        catch (Exception error) { if (!token.IsCancellationRequested) Warn(Explain(error)); }
+        catch (Exception error)
+        {
+            HandleCatalogFacetsFailure(route, error, token);
+        }
         finally
         {
             _filterOpen = false;
             if (!applied && !token.IsCancellationRequested && !_closed && opener.IsLoaded)
                 opener.Focus(returnFocus);
         }
+    }
+
+    private Task<CinemaFacets> ReadCatalogFacetsAsync(ICinemaDiscoveryService discovery, Destination route,
+        CinemaQuery filter, string? cursor, CancellationToken token) => ReadCatalogPageAsync(route,
+            () => discovery.GetFacetsAsync(WithoutFacets(filter), cursor, token), token);
+
+    private void HandleCatalogFacetsFailure(Destination route, Exception error, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !ReferenceEquals(route, _page)) return;
+        if (route.RequiresSearch && !CanVisit(route)) ShowSearchRecovery();
+        else Warn(Explain(error));
     }
 
     private void GoCatalogFilter(Destination next, Button origin, bool keyboard, CancellationToken token)
