@@ -106,9 +106,28 @@ class TvSourcePgsJourneyTest {
             val green = source.single { it.title == "NFB PGS2" }
             val track = tv.media.player.state.value.subtitles.single { it.title.contains("NFB PGS1") }
             stage = "select original PGS track"
-            scenario.onActivity { tv.media.selectPlayerSubtitle(track.id) }
-            waitFor { healthy(); ready() && tv.media.player.state.value.selectedSubtitle == track.id && !tv.media.state.value.subtitleLoading }
-            scenario.onActivity { assertNotNull(tv.media.player.nativeSubtitleIdentity(track.id)) }
+            var hasPrefix = false
+            scenario.onActivity {
+                assertNotNull(tv.media.player.nativeSubtitleIdentity(track.id))
+                hasPrefix = tv.media.player.nativeSubtitleCovered(track.id)
+                tv.media.selectPlayerSubtitle(track.id)
+            }
+            waitFor {
+                healthy()
+                if (!ready() || tv.media.state.value.subtitleLoading) return@waitFor false
+                val selected = tv.media.player.state.value.selectedSubtitle
+                if (selected == track.id) return@waitFor true
+                // A resumed file may start after the event active at the keyframe.
+                // Only accept a verified import of that same original stream.
+                var verified = false
+                if (!hasPrefix && tv.media.state.value.selectedSourceSubtitle == red.index) {
+                    scenario.onActivity {
+                        val key = tv.media.player.importedSubtitleIdentity(selected)?.sourceKey
+                        verified = key != null && key.startsWith("source:") && key.endsWith(":${red.index}")
+                    }
+                }
+                verified
+            }
             capture("native-pgs", red = true)
 
             val originalPosition = tv.media.sourcePosition()
@@ -118,6 +137,19 @@ class TvSourcePgsJourneyTest {
                 ready() && !tv.media.state.value.subtitleLoading && tv.media.state.value.selectedSourceSubtitle == red.index }
             assertTrue(at(originalPosition))
             assertFalse(tv.media.player.wantsPlay)
+            // A progressively rendered prefix is usable before the owner's
+            // final digest is accepted. Only check the trusted identity after
+            // the complete import, retaining the exact source key assertion.
+            stage = "wait for verified source PGS identity"
+            waitFor(20_000) {
+                healthy()
+                var verified = false
+                scenario.onActivity {
+                    val id = tv.media.player.state.value.selectedSubtitle
+                    verified = tv.media.player.importedSubtitleIdentity(id) != null
+                }
+                verified
+            }
             scenario.onActivity {
                 val imported = tv.media.player.importedSubtitleIdentity(tv.media.player.state.value.selectedSubtitle)
                 assertTrue(imported?.sourceKey?.let { it.startsWith("source:") && it.endsWith(":${red.index}") } == true)

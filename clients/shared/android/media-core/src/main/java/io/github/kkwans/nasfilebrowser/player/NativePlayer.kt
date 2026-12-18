@@ -1117,15 +1117,14 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         if (!group.isTrackSupported(choice.index)) return null
         return DecoderTrackIdentity.from(choice.type, choice.group.getFormat(choice.index))
     }
-    /** Exact native format alone cannot prove that a mid-cue start read the
-     * earlier ASS packet. Only use the retained continuous prefix for SSA. */
+    /** A matching native track can still lack the event active at a mid-cue start. */
     fun nativeSubtitleCovered(id: Int): Boolean {
         val choice = choices[id]?.takeIf { it.type == C.TRACK_TYPE_TEXT } ?: return false
         val format = choice.group.getFormat(choice.index)
-        if (format.sampleMimeType != MimeTypes.TEXT_SSA && format.codecs != MimeTypes.TEXT_SSA) return true
+        if (!nativeSubtitleNeedsHistory(format.sampleMimeType, format.codecs)) return true
         val player = engine ?: return false
         layer?.nativeBufferedThrough(player.bufferedPosition.coerceAtLeast(0))
-        return layer?.nativeAssCovered(player.currentPosition) == true
+        return layer?.nativeInputCovered(player.currentPosition) == true
     }
 
     /** Reselect a renderer-accepted single-track source without downloading or

@@ -28,7 +28,7 @@ class MediaSubtitleLayer(context: Context, private val resources: MediaResourceP
     private val nativeCoverage = NativeSubtitleCoverage(startMs)
     fun nativeBufferedThrough(positionMs: Long) = nativeCoverage.buffered(positionMs)
     fun nativeSeek(targetMs: Long) = nativeCoverage.seek(targetMs)
-    fun nativeAssCovered(positionMs: Long) = collecting && nativeCoverage.covers(positionMs)
+    fun nativeInputCovered(positionMs: Long) = collecting && nativeCoverage.covers(positionMs)
     override fun seekInput(timeUs: Long) = nativeCoverage.seek(timeUs / 1000)
     private val retainedBytesLimit get() = resources.subtitleCacheBytes
     private val worker = Executors.newSingleThreadExecutor()
