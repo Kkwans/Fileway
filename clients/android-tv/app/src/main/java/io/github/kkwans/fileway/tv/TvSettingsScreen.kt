@@ -304,10 +304,13 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                             TvSettingsSection.DEVICE -> {
                                 item(key = "device") {
                                     TvSettingsGroup("设备信息") {
-                                        var info by remember { mutableStateOf("正在读取…") }
+                                        var info by remember { mutableStateOf<String?>(null) }
                                         val context = LocalContext.current
                                         LaunchedEffect(interactive) { if (interactive) info = withContext(Dispatchers.IO) { tvDeviceInfo(context) } }
-                                        Text(info, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+                                        val details = info
+                                        if (details != null) {
+                                            Text(details, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+                                        } else if (interactive && delayedBusy(true)) TvLoadingLabel("正在读取设备信息")
                                     }
                                 }
                             }

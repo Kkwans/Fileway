@@ -1,9 +1,5 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.hoverable
@@ -45,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -63,6 +60,7 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import io.github.kkwans.fileway.tv.LocalTvLayout
 import io.github.kkwans.fileway.tv.LocalTvMotion
+import io.github.kkwans.fileway.tv.TvLoadingLabel
 import io.github.kkwans.fileway.tv.TvRibbonAction
 import io.github.kkwans.fileway.tv.TvRibbonColors
 import io.github.kkwans.fileway.tv.TvRibbonEasing
@@ -72,6 +70,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeader
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSpace
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.delayedBusy
+import io.github.kkwans.fileway.tv.rememberTvLoadingPhase
 import io.github.kkwans.fileway.tv.tvTouch
 import kotlinx.coroutines.delay
 import io.github.kkwans.fileway.design.R as Art
@@ -325,8 +324,10 @@ internal fun MediaShelf(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MediaSectionTitle(shelf.title)
         if (shelf.error != null) MediaStatus(shelf.error, onRetry = onRetry?.let { { it(shelf.id) } }, compact = true)
-        if (shelf.loading && shelf.items.isEmpty()) MediaShelfSkeletonRow()
-        else if (shelf.loading) MediaInlineLoading(if (shelf.hasMore) "正在加载更多…" else "正在加载…")
+        if (shelf.loading && shelf.items.isEmpty()) {
+            if (shelf.error == null) MediaSkeletonStatus()
+            MediaShelfSkeletonRow()
+        } else if (shelf.loading) MediaInlineLoading(if (shelf.hasMore) "正在加载更多…" else "正在加载…")
         if (shelf.items.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = mediaCardWidth(maxWidth, 128.dp, 6)
             LazyRow(state = listState, contentPadding = MediaLayout.rowPadding,
@@ -336,6 +337,14 @@ internal fun MediaShelf(
         }
         if (shelf.hasMore && onMore != null) MediaAction(if (shelf.loading) "正在加载…" else "加载更多",
             onMore, Modifier.padding(horizontal = MediaLayout.pageInset), enabled = !shelf.loading)
+    }
+}
+
+/** One status per request, outside the grid so lazy cards never own animation clocks. */
+@Composable
+internal fun MediaSkeletonStatus() {
+    Box(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = MediaLayout.pageInset)) {
+        if (delayedBusy(true)) TvLoadingLabel("正在加载作品")
     }
 }
 
@@ -431,13 +440,10 @@ internal fun MediaLoadingStatus(message: String, compact: Boolean = false) {
 
 @Composable private fun MediaLoadingRing(size: Dp) {
     val colors = LocalMediaColors.current
-    val motion = LocalTvMotion.current
-    val rotation = if (motion.lite) null else rememberInfiniteTransition(label = "media-loading").animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(animation = tween(motion.duration(900), easing = LinearEasing)),
-        label = "media-loading-rotation",
-    )
-    Canvas(Modifier.size(size).graphicsLayer { rotationZ = rotation?.value ?: 0f }) {
+    var visible by remember { mutableStateOf(false) }
+    val phase = rememberTvLoadingPhase(visible, 900)
+    Canvas(Modifier.size(size).onVisibilityChanged { visible = it }
+        .graphicsLayer { rotationZ = phase.floatValue * 360f }) {
         val stroke = 3.dp.toPx()
         val inset = stroke / 2f
         drawArc(color = colors.secondary.copy(alpha = .18f), startAngle = 0f, sweepAngle = 360f,

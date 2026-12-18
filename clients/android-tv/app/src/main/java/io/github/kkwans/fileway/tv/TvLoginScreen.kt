@@ -86,8 +86,9 @@ import io.github.kkwans.nasfilebrowser.data.*
                     Text("欢迎回来", style = MaterialTheme.typography.displaySmall.copy(fontSize = 37.sp, lineHeight = 48.sp))
                     Text("在客厅电视上打开家里的影音、相册和音乐。", style = MaterialTheme.typography.bodyLarge,
                         color = LocalTvSurfaces.current.secondaryText)
-                    if (state.restoring) Text("正在连接…", style = MaterialTheme.typography.bodyLarge)
-                    else {
+                    if (state.restoring) {
+                        if (delayedBusy(true)) TvLoadingLabel("正在连接家庭存储")
+                    } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             TvButton("连接家庭存储", { page = "servers" }, Modifier.focusRequester(connect),
                                 icon = Art.drawable.fileway_ic_server)
@@ -106,7 +107,7 @@ import io.github.kkwans.nasfilebrowser.data.*
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("家庭存储", style = MaterialTheme.typography.titleMedium)
                         val status = when {
-                            state.restoring -> "正在连接…"
+                            state.restoring -> "直接连接"
                             !permitted -> "需要局域网访问权限"
                             results.servers.isNotEmpty() -> "已发现 ${results.servers.size} 台服务器"
                             results.searching -> "正在搜索局域网…"
@@ -121,7 +122,9 @@ import io.github.kkwans.nasfilebrowser.data.*
         Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 580.dp).weight(1f)
             .padding(top = 12.dp).preferencePanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if(state.restoring) {
-                Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("正在连接…",style=MaterialTheme.typography.bodyLarge)}
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (delayedBusy(true)) TvLoadingLabel("正在连接家庭存储")
+                }
             } else LazyColumn(Modifier.weight(1f).fillMaxWidth().focusRequester(form),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(top=8.dp,bottom=12.dp)) {
                 when(page) {
                     "servers" -> {

@@ -199,7 +199,9 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
             if (query.isNotBlank()) MediaAction("搜索", ::submit, Modifier.height(40.dp), enabled = !busy)
         }
         if (busy && empty && issue == null) {
-            TvLoadingSkeleton(TvSkeleton.SEARCH, Modifier.weight(1f))
+            key(mode, query) {
+                TvLoadingSkeleton(TvSkeleton.SEARCH, Modifier.weight(1f), "正在搜索")
+            }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns), state = grid,
@@ -331,6 +333,7 @@ internal fun TvMediaWorksPage(
 ) {
     Column(Modifier.fillMaxSize()) {
         header()
+        if (loading && cards.isEmpty() && error == null) MediaSkeletonStatus()
         TvMediaWorksGrid(
             cards = cards,
             imageLoader = imageLoader,

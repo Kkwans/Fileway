@@ -1,29 +1,59 @@
 package io.github.kkwans.fileway.tv
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import android.os.SystemClock
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlinx.coroutines.isActive
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-internal enum class TvSkeleton { HOME, LIBRARY, DETAIL, EPISODES, FILES, PHOTOS, FAVORITES, HISTORY, SEARCH }
+// One set of design-space coordinates for the static title and its moving light.
+internal enum class TvSkeleton(val title: Rect? = null) {
+    HOME(Rect(Offset(0f, 148f), Size(213.5f, 47f))),
+    LIBRARY(Rect(Offset(0f, 89f), Size(155f, 36f))),
+    DETAIL(Rect(Offset(0f, 78f), Size(199f, 45f))),
+    EPISODES, FILES, PHOTOS, FAVORITES, HISTORY, SEARCH,
+}
+
+private const val CONTENT_WIDTH = 864f
+private const val CONTENT_HEIGHT = 435f
+private const val CONTENT_TOP = 78f
+
+// Keep the label centred on the preview even when the user scales text or removes motion.
+private fun previewCenter(x: Float, y: Float) = Alignment { label, viewport, _ ->
+    IntOffset(
+        (viewport.width * x / CONTENT_WIDTH - label.width / 2f).roundToInt(),
+        (viewport.height * (y - CONTENT_TOP) / CONTENT_HEIGHT - label.height / 2f).roundToInt(),
+    )
+}
 
 /** The last frame of an iteration may be one Float below 1. Avoid inverting a cubic there. */
 internal fun tvSweepPosition(fraction: Float): Float {
@@ -33,40 +63,131 @@ internal fun tvSweepPosition(fraction: Float): Float {
     return if (x <= .5f) eased else 1f - eased
 }
 
+internal fun tvLoadingFrameMillis(motion: TvMotionPolicy, visible: Boolean): Long = when {
+    !visible || motion.reduced -> 0L
+    motion.lite -> 64L
+    else -> 40L
+}
+
+/** Elapsed time keeps a busy device in phase without trying to replay missed frames. */
+internal fun tvLoadingPhase(elapsedMillis: Long, periodMillis: Int): Float =
+    if (periodMillis <= 0) 0f else (elapsedMillis % periodMillis) / periodMillis.toFloat()
+
+/** The app's motion policy also disables animation outside the resumed lifecycle. */
+@Composable
+internal fun rememberTvLoadingPhase(visible: Boolean, periodMillis: Int): FloatState {
+    val motion = LocalTvMotion.current
+    val active = visible && LocalTvInteractive.current && LocalWindowInfo.current.isWindowFocused
+    val frame = tvLoadingFrameMillis(motion, active)
+    val period = motion.duration(periodMillis)
+    val phase = remember { mutableFloatStateOf(0f) }
+    if (frame > 0L && period > 0) LaunchedEffect(frame, period) {
+        val start = SystemClock.uptimeMillis()
+        while (isActive) {
+            delay(frame)
+            phase.floatValue = tvLoadingPhase(SystemClock.uptimeMillis() - start, period)
+        }
+    }
+    return phase
+}
+
+// At each handoff the two neighbouring marks share one highlight. Their
+// combined width stays constant, including when the last hands off to the first.
+internal fun tvLoadingHighlight(phase: Float, index: Int): Float {
+    val distance = abs(phase * 3f - index)
+    return tvSweepPosition(1f - minOf(distance, 3f - distance))
+}
+
+/** A separate draw layer keeps the three changing marks out of the static skeleton. */
+@Composable
+private fun TvLoadingPulse(color: Color, phase: FloatState) {
+    Spacer(Modifier.size(58.dp, 12.dp)
+        .graphicsLayer().drawBehind {
+            val t = phase.floatValue
+            val unit = size.width / 58f
+            val radius = CornerRadius(size.height / 2f)
+            var x = 0f
+            repeat(3) { i ->
+                val light = tvLoadingHighlight(t, i)
+                val width = (10f + 16f * light) * unit
+                val height = (8f + 4f * light) * unit
+                drawRoundRect(color, Offset(x, (size.height - height) / 2f), Size(width, height),
+                    radius, alpha = .34f + .66f * light)
+                x += width + 6f * unit
+            }
+        })
+}
+
+/** Clip and translate a recorded gradient only within the title, never over the poster grid. */
+@Composable
+private fun TvTitleLight(title: Rect, phase: FloatState) {
+    Spacer(Modifier.layout { measurable, constraints ->
+        val sx = constraints.maxWidth / CONTENT_WIDTH
+        val sy = constraints.maxHeight / CONTENT_HEIGHT
+        val light = measurable.measure(Constraints.fixed(
+            (title.width * sx).roundToInt(), (title.height * sy).roundToInt(),
+        ))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            light.place((title.left * sx).roundToInt(), ((title.top - CONTENT_TOP) * sy).roundToInt())
+        }
+    }.graphicsLayer {
+        clip = true
+        shape = RoundedCornerShape(6f * minOf(size.width / title.width, size.height / title.height))
+    }.graphicsLayer {
+        translationX = (2f * phase.floatValue - 1f) * size.width
+    }.drawWithCache {
+        val mint = TvRibbonColors.accent
+        val clear = mint.copy(alpha = 0f)
+        val light = Brush.horizontalGradient(listOf(clear, mint.copy(alpha = .29f), clear))
+        onDrawBehind { drawRect(light) }
+    })
+}
+
+/** Call inside the owning request's delayed busy branch. No focus or input target. */
+@Composable
+internal fun TvLoadingLabel(message: String) {
+    var visible by remember { mutableStateOf(false) }
+    TvLoadingLabel(message, Modifier.onVisibilityChanged { visible = it }, LocalTvRibbonDark.current,
+        rememberTvLoadingPhase(visible, 1500))
+}
+
+@Composable
+private fun TvLoadingLabel(message: String, modifier: Modifier, dark: Boolean, phase: FloatState) {
+    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    Row(modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(message, style = tvTextStyle(17, 24), color = palette.text, maxLines = 1)
+        if (!LocalTvMotion.current.reduced) TvLoadingPulse(palette.accent, phase)
+    }
+}
+
 /** The shell owns the header and focus. SEARCH receives only the result viewport. */
 @Composable
-internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier) {
+internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier, message: String = "正在加载") {
     val safe = LocalTvLayout.current
-    val motion = LocalTvMotion.current
     val search = layout == TvSkeleton.SEARCH
-    val dark = LocalTvRibbonDark.current || layout in setOf(
-        TvSkeleton.HOME, TvSkeleton.LIBRARY, TvSkeleton.DETAIL, TvSkeleton.EPISODES,
-    )
-    val duration = if (motion.lite) 0 else motion.duration(if (search) 1450 else 2150)
-    val time = remember(layout, duration) { Animatable(0f) }
-    LaunchedEffect(time) {
-        if (duration == 0) return@LaunchedEffect
-        delay(300)
-        // Two passes, then leave a static placeholder even on a stalled request.
-        time.animateTo(2f, tween(duration * 2, easing = LinearEasing))
+    val cinema = when (layout) {
+        TvSkeleton.HOME, TvSkeleton.LIBRARY, TvSkeleton.DETAIL, TvSkeleton.EPISODES -> true
+        else -> false
     }
+    val dark = cinema || LocalTvRibbonDark.current
+    val backdrop = if (cinema) Modifier.tvRibbonBackdrop(true) else Modifier
     val inset = if (search) Modifier else Modifier.padding(
         start = safe.horizontal, end = safe.horizontal, top = safe.contentTop - 16.dp, bottom = safe.vertical,
     )
-    Spacer(modifier.fillMaxSize().then(inset).drawWithCache {
+    Box(modifier.fillMaxSize().then(backdrop).then(inset).drawWithCache {
         val copy = Path()
         val tiles = Path()
-        val art = Path()
-        val sx = size.width / 864f
-        val sy = if (search) sx else size.height / 435f
-        val origin = if (search) 0f else 78f
+        val sx = size.width / CONTENT_WIDTH
+        val sy = if (search) sx else size.height / CONTENT_HEIGHT
+        val statusHeight = if (search) 34.dp.toPx() else 0f
+        val origin = if (search) 0f else CONTENT_TOP
         fun block(x: Float, y: Float, w: Float, h: Float, radius: Float = 6f, tile: Boolean = false) {
-            val top = (y - origin) * sy
+            val top = statusHeight + (y - origin) * sy
             if (top >= size.height || top + h * sy <= 0f) return
             val rect = RoundRect(x * sx, top, (x + w) * sx, top + h * sy,
                 CornerRadius(radius * minOf(sx, sy)))
             if (tile) tiles.addRoundRect(rect) else copy.addRoundRect(rect)
-            if (tile && h > 50f) art.addRoundRect(rect)
         }
         fun picture(x: Float, y: Float, w: Float, h: Float) = block(x, y, w, h, 11f, true)
         fun actions(x: Float, y: Float, vararg widths: Int) {
@@ -89,22 +210,20 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             }
         }
         // Reference coordinates inside the calibrated content bounds, in a 960 x 540 viewport.
+        layout.title?.let { block(it.left, it.top, it.width, it.height) }
         when (layout) {
             TvSkeleton.HOME -> {
                 block(0f, 115f, 182.5f, 11.5f)
-                block(0f, 148f, 213.5f, 47f)
                 block(0f, 225f, 293f, 12.5f)
                 actions(0f, 261f, 138, 118, 42)
                 cards(0f, 371f, 864f, 4, 15f, 16f / 9)
             }
             TvSkeleton.LIBRARY -> {
-                block(0f, 89f, 155f, 36f)
                 block(0f, 147f, 245f, 12f)
                 block(0f, 176f, 280f, 11f)
                 cards(0f, 254f, 864f, 6, 16f, 2f / 3, subtitle = true)
             }
             TvSkeleton.DETAIL -> {
-                block(0f, 78f, 199f, 45f)
                 block(0f, 138f, 130f, 8.5f)
                 block(0f, 162f, 279f, 11.5f)
                 block(0f, 187f, 242.5f, 17.5f)
@@ -156,27 +275,37 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             TvSkeleton.HISTORY -> repeat(2) { cards(0f, 155f + 159f * it, 864f, 4, 15f, 16f / 9) }
             TvSkeleton.SEARCH -> repeat(2) { cards(0f, 120f * it, 864f, 6, 13f, 16f / 9, caption = false) }
         }
-        val vein = if (dark) Color(0xFFE5F9F3).copy(alpha = .145f) else Color(0xFF123A3D).copy(alpha = .15f)
-        val ghost = if (dark) Color(0xFFCFEDE6).copy(alpha = .115f) else Color(0xFF173F44).copy(alpha = .125f)
-        val fill = Brush.linearGradient(listOf(vein, ghost))
-        val peak = if (dark) Color(0xFFDCFFF4) else TvRibbonColors.lightAccent
-        val ray = Brush.linearGradient(listOf(peak.copy(alpha = 0f), peak.copy(alpha = .085f), peak.copy(alpha = 0f)),
-            Offset(100f * sx, 0f), Offset(425f * sx, 68f * sx))
+        val vein = if (dark) Color(0xFFE5F9F3) else Color(0xFF123A3D)
+        val ghost = if (dark) Color(0xFFCFEDE6) else Color(0xFF173F44)
+        val fill = Brush.linearGradient(listOf(vein.copy(alpha = .18f), ghost.copy(alpha = .105f)))
+        val edge = Stroke(.75.dp.toPx())
         onDrawBehind {
-            val t = time.value
-            val active = t > 0f && t < 2f
-            val phase = t * (if (search) 1f else 2150f / 1650f)
-            val strength = if (active) .235f * (1f - cos(phase * 2f * PI).toFloat()) *
-                ((2f - t) * 4f).coerceAtMost(1f) else 0f
             clipRect {
-                drawPath(copy, vein, alpha = 1f - strength)
-                drawPath(tiles, fill, alpha = 1f - strength)
-                if (active && !search) clipPath(art) {
-                    translate((-455f + 1500f * tvSweepPosition(t % 1f)) * sx) {
-                        drawRect(ray, size = androidx.compose.ui.geometry.Size(455f * sx, size.height))
-                    }
-                }
+                drawPath(copy, vein, alpha = .17f)
+                drawPath(tiles, fill)
+                drawPath(tiles, vein, alpha = .065f, style = edge)
             }
         }
-    })
+    }) {
+        key(layout) {
+            if (delayedBusy(true)) {
+                // Keep the status in the hero's open space or inside a large preview,
+                // away from the live navigation, detail back action and search keyboard.
+                val anchor = when (layout) {
+                    TvSkeleton.HOME, TvSkeleton.DETAIL -> BiasAlignment(.45f, -.45f)
+                    TvSkeleton.LIBRARY -> BiasAlignment(.45f, -.64f)
+                    TvSkeleton.EPISODES -> BiasAlignment(-.50f, -.31f)
+                    TvSkeleton.FILES -> previewCenter(717f, 227f)
+                    TvSkeleton.PHOTOS -> previewCenter(232f, 300.5f)
+                    TvSkeleton.FAVORITES -> previewCenter(177f, 242f)
+                    TvSkeleton.HISTORY -> Alignment.BottomCenter
+                    TvSkeleton.SEARCH -> Alignment.TopStart
+                }
+                var visible by remember { mutableStateOf(false) }
+                val phase = rememberTvLoadingPhase(visible, 1500)
+                TvLoadingLabel(message, Modifier.align(anchor).onVisibilityChanged { visible = it }, dark, phase)
+                if (!LocalTvMotion.current.reduced) layout.title?.let { TvTitleLight(it, phase) }
+            }
+        }
+    }
 }

@@ -110,11 +110,20 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                         if (model.context === session) model.media.openUGreen(repository, video, file, resumeMs)
                     })
             } else if (media != null && catalog == null) {
-                TvLoadingSkeleton(when (media) {
+                val skeleton = when (media) {
                     TvDestination.LIBRARY -> TvSkeleton.LIBRARY
                     TvDestination.SEARCH -> TvSkeleton.SEARCH
+                    TvDestination.FAVORITES -> TvSkeleton.FAVORITES
+                    TvDestination.HISTORY -> TvSkeleton.HISTORY
                     else -> TvSkeleton.HOME
-                })
+                }
+                // The search results normally inherit these insets from the keyboard page.
+                // During repository startup the shell is still the only owner of the viewport.
+                val viewport = if (skeleton == TvSkeleton.SEARCH) {
+                    val safe = LocalTvLayout.current
+                    Modifier.padding(safe.horizontal, safe.contentTop, safe.horizontal, safe.vertical)
+                } else Modifier
+                TvLoadingSkeleton(skeleton, viewport)
             } else if (media != null) {
                 Column(Modifier.align(Alignment.Center).padding(top = LocalTvLayout.current.contentTop),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
