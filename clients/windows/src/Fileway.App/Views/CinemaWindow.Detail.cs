@@ -117,11 +117,41 @@ public sealed partial class CinemaWindow
     {
         private const double Gap = 8;
         public Button? Synopsis { get; set; }
+        private (Button Button, StackPanel Content, TextBlock Text, string Full, string Short)? _unboundedPrimary;
+
+        public void FitPrimary(Button button, string fallback)
+        {
+            if (button.Content is StackPanel content &&
+                content.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
+                _unboundedPrimary = (button, content, text, text.Text, fallback);
+        }
+
+        public void ClearPrimary() => _unboundedPrimary = null;
+
+        private void FitPrimaryLabel(double width)
+        {
+            if (_unboundedPrimary is not { } primary || !Children.Contains(primary.Button)) return;
+            var label = primary.Text;
+            var button = primary.Button;
+            var extra = button.Padding.Left + button.Padding.Right + button.BorderThickness.Left + button.BorderThickness.Right;
+            foreach (var child in primary.Content.Children)
+            {
+                if (child == label || child.Visibility != Visibility.Visible) continue;
+                child.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                extra += child.DesiredSize.Width + primary.Content.Spacing;
+            }
+            var full = NaturalLabelWidth(label, primary.Full) + extra;
+            // Preserve the stable button Name, tooltip and click target. Only the
+            // arbitrary unnumbered title may yield to a readable action label.
+            var text = full <= width + .01 ? primary.Full : primary.Short;
+            if (label.Text != text) label.Text = text;
+        }
         public string? SynopsisFullLabel { get; set; }
         public string? SynopsisShortLabel { get; set; }
 
         protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
         {
+            FitPrimaryLabel(availableSize.Width);
             var limit = new Windows.Foundation.Size(availableSize.Width, double.PositiveInfinity);
             if (Synopsis is { Visibility: Visibility.Visible } synopsis)
             {
@@ -154,17 +184,32 @@ public sealed partial class CinemaWindow
             return ArrangeRows(availableSize.Width, arrange: false);
         }
 
-        private static double LabelWidth(Button button, string caption)
+        private static double LabelWidth(Button button, string caption) =>
+            Math.Max(button.MinWidth, Math.Ceiling(NaturalLabelWidth(button, caption) + button.Padding.Left +
+                button.Padding.Right + button.BorderThickness.Left + button.BorderThickness.Right));
+
+        private static double NaturalLabelWidth(Control control, string caption)
         {
             var sample = new TextBlock
             {
-                Text = caption, FontFamily = button.FontFamily, FontSize = button.FontSize,
-                FontWeight = button.FontWeight, FontStretch = button.FontStretch, FontStyle = button.FontStyle,
-                IsTextScaleFactorEnabled = button.IsTextScaleFactorEnabled,
+                Text = caption, FontFamily = control.FontFamily, FontSize = control.FontSize, FontWeight = control.FontWeight,
+                FontStretch = control.FontStretch, FontStyle = control.FontStyle,
+                IsTextScaleFactorEnabled = control.IsTextScaleFactorEnabled,
             };
             sample.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            return Math.Max(button.MinWidth, Math.Ceiling(sample.DesiredSize.Width + button.Padding.Left +
-                button.Padding.Right + button.BorderThickness.Left + button.BorderThickness.Right));
+            return sample.DesiredSize.Width;
+        }
+
+        private static double NaturalLabelWidth(TextBlock text, string caption)
+        {
+            var sample = new TextBlock
+            {
+                Text = caption, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight,
+                FontStretch = text.FontStretch, FontStyle = text.FontStyle, CharacterSpacing = text.CharacterSpacing,
+                IsTextScaleFactorEnabled = text.IsTextScaleFactorEnabled, TextWrapping = TextWrapping.NoWrap,
+            };
+            sample.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return sample.DesiredSize.Width;
         }
 
         protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
@@ -481,6 +526,7 @@ public sealed partial class CinemaWindow
             _page = _page with { Season = season.Id, Offset = Scroll.VerticalOffset };
             current = season;
             playback.Children.Clear();
+            if (playback is DetailActionFlow retiring) retiring.ClearPrimary();
             downloads.Content = null;
             content.Children.Clear();
             grid.Children.Clear();
@@ -528,6 +574,8 @@ public sealed partial class CinemaWindow
                         () => _ = match != null && resume != null ? StartAsync(resume, false, selectedToken, activeQueue) : PlayCardAsync(target, selectedToken, queue: activeQueue), "play", true);
                     AutomationProperties.SetAutomationId(primary, "CinemaDetailPrimary");
                     playback.Children.Add(primary);
+                    if (target.EpisodeNumber is null && playback is DetailActionFlow detailPlayback)
+                        detailPlayback.FitPrimary(primary, match != null ? "继续观看" : "播放本集");
                     playback.Children.Add(Command("选择片源", () => _ = PlayCardAsync(target, selectedToken, choose: true, queue: activeQueue)));
                     if (CanDownload) playback.Children.Add(Command("下载本集", () => _ = ChooseDownloadAsync(target, null, selectedToken), "download-simple"));
                 }
