@@ -79,11 +79,10 @@ public sealed partial class ScreenboxTrackPicker : UserControl
             Tracks.Items.Add(off);
             if (!filtered.Any(track => track.Selected)) _confirmed = off;
         }
+        bool english = Localization.IsEnglish;
         foreach (var track in filtered)
         {
-            var name = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : track.Language ?? $"轨道 {track.Id}";
-            var metadata = string.Join(" · ", new[] { track.Language, track.Codec, track.External ? "外挂" : null }
-                .Where(value => !string.IsNullOrWhiteSpace(value) && !string.Equals(value, name, StringComparison.OrdinalIgnoreCase)));
+            var (name, metadata) = PlaybackTrackLabelPolicy.Describe(track, english);
             var item = MakeItem(name, metadata, track.Id);
             Tracks.Items.Add(item);
             if (track.Selected) _confirmed = item;
@@ -111,7 +110,7 @@ public sealed partial class ScreenboxTrackPicker : UserControl
         if (!string.IsNullOrWhiteSpace(detail)) panel.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis });
         var item = new ListViewItem { Content = panel, Tag = id, MinHeight = 48, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         ToolTipService.SetToolTip(item, title + (string.IsNullOrWhiteSpace(detail) ? "" : " · " + detail));
-        AutomationProperties.SetName(item, title + " " + detail);
+        AutomationProperties.SetName(item, string.IsNullOrWhiteSpace(detail) ? title : $"{title}，{detail}");
         return item;
     }
 
