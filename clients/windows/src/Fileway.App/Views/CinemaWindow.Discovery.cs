@@ -166,7 +166,7 @@ public sealed partial class CinemaWindow
         if (_filterOpen || token.IsCancellationRequested) return;
         _filterOpen = true;
         bool applied = false;
-        var focus = opener.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
+        var returnFocus = opener.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
         try
         {
             var original = route.Filter ?? new CinemaQuery(_scope, route.Library?.Id, route.Query);
@@ -303,7 +303,16 @@ public sealed partial class CinemaWindow
                 year.Text = "";
                 UpdateYear();
             };
-            dialog.PrimaryButtonClick += (_, args) => args.Cancel = !ValidYear();
+            bool keyboardApply = false;
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                args.Cancel = !ValidYear();
+                // Sample the native confirm button before WinUI closes the popup and
+                // restores the opener. Its modality can differ from how we opened.
+                keyboardApply = !args.Cancel &&
+                    FocusManager.GetFocusedElement(dialog.XamlRoot) is Button
+                        { Name: "PrimaryButton", FocusState: FocusState.Keyboard };
+            };
             // Native controls release their ContentDialog slot in Closed, after the dismissing transition.
             var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             dialog.Closed += (_, _) => closed.TrySetResult();
@@ -326,14 +335,14 @@ public sealed partial class CinemaWindow
             var labels = new CatalogFacetLabels(selectedGenre, selectedCountry);
             applied = true;
             GoCatalogFilter(route with { Filter = query, FacetLabels = labels, Offset = 0 },
-                opener, focus == FocusState.Keyboard, token);
+                opener, keyboardApply, token);
         }
         catch (Exception error) { if (!token.IsCancellationRequested) Warn(Explain(error)); }
         finally
         {
             _filterOpen = false;
             if (!applied && !token.IsCancellationRequested && !_closed && opener.IsLoaded)
-                opener.Focus(focus);
+                opener.Focus(returnFocus);
         }
     }
 
