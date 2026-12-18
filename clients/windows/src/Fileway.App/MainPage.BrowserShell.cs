@@ -18,7 +18,7 @@ public sealed partial class MainPage
     private bool _sidebarOverlay;
     private bool _sidebarOpen;
     private WeakReference<Control>? _sidebarReturnFocus;
-    private bool _pathNavigating;
+    private PathNavigationRequest? _pathNavigation;
     private long _navigationRevision;
 
     private void SetConnectionView(bool visible) => ShowPane(visible ? MainPane.Connection : MainPane.Browser);
@@ -315,21 +315,55 @@ public sealed partial class MainPage
         PathBox.Visibility = Visibility.Collapsed; PathBreadcrumb.Visibility = Visibility.Visible;
         EditPathButton.Visibility = Visibility.Visible;
     }
-    private void PathBox_LostFocus(object sender, RoutedEventArgs args) { if (!_pathNavigating) EndPathEdit(); }
+    private void PathBox_LostFocus(object sender, RoutedEventArgs args)
+    {
+        if (_pathNavigation is null) EndPathEdit();
+    }
+
     private async void PathBox_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key == VirtualKey.Escape) { args.Handled = true; EndPathEdit(); ActiveFiles.Focus(FocusState.Keyboard); }
-        if (args.Key != VirtualKey.Enter || _pathNavigating) return;
-        args.Handled = true;
-        if (_directory is not { } directory) return;
+        if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            CancelPathEdit();
+        }
+        else if (args.Key == VirtualKey.Enter && _pathNavigation is null)
+        {
+            args.Handled = true;
+            await NavigateEnteredPathAsync();
+        }
+    }
+
+    private sealed class PathNavigationRequest { }
+
+    private void CancelPathEdit()
+    {
+        // Withdraw just this address entry. A listing that already began
+        // remains ordinary folder navigation; do not roll it back or stop it.
+        _pathNavigation = null;
+        EndPathEdit();
+        ActiveFiles.Focus(FocusState.Keyboard);
+    }
+
+    private async Task NavigateEnteredPathAsync()
+    {
+        if (_pathNavigation is not null || _directory is not { } directory) return;
         if (!TryResolveEnteredPath(PathBox.Text, directory, out var target))
         {
             SetNotice("目录路径无效", "请使用以 / 开头的完整目录路径，目录名之间用 / 分隔。", InfoBarSeverity.Warning);
             return;
         }
-        _pathNavigating = true;
-        try { if (await NavigateToResourceAsync(target)) EndPathEdit(); }
-        finally { _pathNavigating = false; }
+        var request = new PathNavigationRequest();
+        _pathNavigation = request;
+        try
+        {
+            if (await NavigateToResourceAsync(target, request) && ReferenceEquals(_pathNavigation, request))
+                EndPathEdit();
+        }
+        finally
+        {
+            if (ReferenceEquals(_pathNavigation, request)) _pathNavigation = null;
+        }
     }
 
     private static bool TryResolveEnteredPath(string displayPath, RemoteResourceRef current, out RemoteResourceRef target)
@@ -357,11 +391,13 @@ public sealed partial class MainPage
         if (args.Item is BreadcrumbEntry entry) await NavigateToResourceAsync(entry.Resource);
     }
 
-    private async Task<bool> NavigateToResourceAsync(RemoteResourceRef requested)
+    private async Task<bool> NavigateToResourceAsync(RemoteResourceRef requested, PathNavigationRequest? pathRequest = null)
     {
         if (_files is null || _root is not { } root || _session is not { } session || _connecting || requested.Account != session.Account) return false;
         var generation = _generation; var navigation = ++_navigationRevision;
-        bool Current() => !_disposed && !_connecting && _generation == generation && _navigationRevision == navigation && _session?.Id == session.Id && _session.Account == session.Account;
+        bool Current() => !_disposed && !_connecting && _generation == generation && _navigationRevision == navigation
+            && _session?.Id == session.Id && _session.Account == session.Account
+            && (pathRequest is null || ReferenceEquals(_pathNavigation, pathRequest));
         try
         {
             if (!IsValidRawPath(requested.WirePath)) throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "目录路径无效。"));
