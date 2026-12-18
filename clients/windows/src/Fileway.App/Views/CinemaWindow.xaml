@@ -245,6 +245,31 @@
      </ComboBox.Resources>
     </ComboBox>
    </DataTemplate>
+   <DataTemplate x:Key="CinemaCatalogYearInput">
+    <TextBox MinHeight="36" Padding="12,5,10,5" CornerRadius="8" MaxLength="4"
+      PlaceholderText="不限"
+      UseSystemFocusVisuals="True" FocusVisualMargin="-2" FocusVisualPrimaryThickness="1"
+      FocusVisualSecondaryThickness="1" FocusVisualPrimaryBrush="{ThemeResource CinemaNavFocusBrush}"
+      FocusVisualSecondaryBrush="{ThemeResource FwCanvasBrush}">
+     <TextBox.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <SolidColorBrush x:Key="TextControlBackground" Color="#79162331"/>
+         <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#A4233546"/>
+         <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#A41B2D3D"/>
+         <SolidColorBrush x:Key="TextControlBorderBrush" Color="#508BA5BB"/>
+         <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#748BA5BB"/>
+         <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF91B5D4"/>
+         <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#FFB6C5D3"/>
+         <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#FFC2CFDA"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast"/>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </TextBox.Resources>
+    </TextBox>
+   </DataTemplate>
    <Style x:Key="CinemaDetailSourceItemStyle" TargetType="ListViewItem">
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="Padding" Value="10,6,10,6"/>

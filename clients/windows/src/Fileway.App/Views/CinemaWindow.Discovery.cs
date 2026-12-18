@@ -1,8 +1,10 @@
+using Fileway.App.Controls;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.Globalization;
 
@@ -60,6 +62,11 @@ public sealed partial class CinemaWindow
         await Task.WhenAll(slots.Select(x => FillAsync(x.library, x.slot)));
     }
 
+    private sealed record CatalogFacetLabels(CinemaFacet? Genre, CinemaFacet? Country);
+
+    private static string? CatalogFacetLabel(string? id, CinemaFacet? display, string missing) =>
+        id == null ? null : display?.Id == id ? display.Label : missing;
+
     private sealed record CatalogHeader(TextBlock Count, Button? FilterButton, bool HasFilters = false, bool HasSearchModes = false);
 
     private CatalogHeader BuildCatalogHeader(Destination route, CancellationToken token)
@@ -103,16 +110,21 @@ public sealed partial class CinemaWindow
             header.Children.Add(tabs);
         }
         if (route.Kind != SearchKind.Works || !(caps.Year || caps.Facets)) return new(count, null, HasSearchModes: searchModes);
-        var facetButton = CatalogAction("筛选", () => _ = EditFiltersAsync(discovery, caps, route, token));
+        var facetButton = CatalogAction("筛选");
+        facetButton.Click += (_, _) => _ = EditFiltersAsync(discovery, caps, route, facetButton, token);
         Grid.SetColumn(facetButton, 2);
         line.Children.Add(facetButton);
         if (filter != null && (filter.Genre != null || filter.Country != null || filter.YearFrom.HasValue || filter.YearTo.HasValue))
         {
             var year = filter.YearFrom == filter.YearTo ? filter.YearFrom?.ToString(CultureInfo.CurrentCulture) :
                 string.Join("–", new[] { filter.YearFrom, filter.YearTo }.OfType<int>());
-            var active = string.Join(" · ", new[] { filter.Genre, filter.Country, year }
-                .Where(t => !string.IsNullOrWhiteSpace(t)));
-            void Clear() => Go(route with { Offset = 0, Filter = WithoutFacets(filter) });
+            var active = string.Join(" · ", new[]
+            {
+                CatalogFacetLabel(filter.Genre, route.FacetLabels?.Genre, "已保留的类型"),
+                CatalogFacetLabel(filter.Country, route.FacetLabels?.Country, "已保留的地区"),
+                year,
+            }.Where(t => !string.IsNullOrWhiteSpace(t)));
+            void Clear() => Go(route with { Offset = 0, Filter = WithoutFacets(filter), FacetLabels = null });
             var status = new Grid { ColumnSpacing = 8 };
             status.ColumnDefinitions.Add(new ColumnDefinition());
             status.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -132,9 +144,9 @@ public sealed partial class CinemaWindow
     private static CinemaQuery WithoutFacets(CinemaQuery filter) =>
         filter with { Genre = null, Country = null, YearFrom = null, YearTo = null };
 
-    private Button CatalogAction(string text, Action action)
+    private Button CatalogAction(string text, Action? action = null)
     {
-        var button = Command(text, action);
+        var button = Command(text, action ?? (() => { }));
         button.Style = (Style)Root.Resources["CinemaDetailActionButtonStyle"];
         button.MinHeight = 34;
         return button;
@@ -142,68 +154,168 @@ public sealed partial class CinemaWindow
 
     private bool _filterOpen;
     private async Task EditFiltersAsync(ICinemaDiscoveryService discovery, CinemaDiscoveryCapabilities caps,
-        Destination route, CancellationToken token)
+        Destination route, Button opener, CancellationToken token)
     {
         if (_filterOpen || token.IsCancellationRequested) return;
         _filterOpen = true;
+        bool applied = false;
+        var focus = opener.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
         try
         {
             var original = route.Filter ?? new CinemaQuery(_scope, route.Library?.Id, route.Query);
-            var fields = new StackPanel { Spacing = 16, MinWidth = 320 };
+            var fields = new StackPanel { Spacing = 12 };
+            var description = Label("仅筛选当前浏览范围。", 13, muted: true, lines: 2);
+            description.Margin = new Thickness(0, 0, 0, 5);
+            fields.Children.Add(description);
             var genres = new List<CinemaFacet>();
             var countries = new List<CinemaFacet>();
             if (caps.Facets)
             {
-                var baseQuery = original with { Genre = null, Country = null, YearFrom = null, YearTo = null };
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 string? cursor = null;
                 do
                 {
-                    var page = await discovery.GetFacetsAsync(baseQuery, cursor, token);
+                    var page = await discovery.GetFacetsAsync(WithoutFacets(original), cursor, token);
                     token.ThrowIfCancellationRequested();
                     genres.AddRange(page.Genres);
                     countries.AddRange(page.Countries);
                     cursor = page.NextCursor;
                 } while (cursor != null && seen.Count < 32 && seen.Add(cursor));
             }
-            ComboBox Facet(string title, List<CinemaFacet> values, string? initial)
+
+            Grid Field(string title, Control input)
             {
-                var choice = new ComboBox { Header = title, HorizontalAlignment = HorizontalAlignment.Stretch };
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                var label = Label(title, lines: 2);
+                AutomationProperties.SetAccessibilityView(label, AccessibilityView.Raw);
+                row.Children.Add(label);
+                AutomationProperties.SetName(input, title);
+                input.HorizontalAlignment = HorizontalAlignment.Stretch;
+                Grid.SetColumn(input, 1);
+                row.Children.Add(input);
+                fields.Children.Add(row);
+                return row;
+            }
+
+            ComboBox? Facet(string title, List<CinemaFacet> values, string? initial, CinemaFacet? previous)
+            {
+                if (initial == null && values.Count == 0) return null;
+                // Use the same native popup and whole-row selection as the season picker.
+                var choice = (ComboBox)((DataTemplate)Root.Resources["CinemaDetailSeasonChooser"]).LoadContent();
+                choice.ClearValue(FrameworkElement.MinWidthProperty);
+                choice.ClearValue(FrameworkElement.MaxWidthProperty);
                 choice.Items.Add(new ComboBoxItem { Content = "全部" });
                 choice.SelectedIndex = 0;
-                foreach (var value in values.DistinctBy(x => x.Id))
+                void Add(CinemaFacet value)
                 {
-                    var option = new ComboBoxItem { Content = value.Label, Tag = value.Id };
-                    choice.Items.Add(option);
-                    if (value.Id == initial) choice.SelectedItem = option;
+                    var item = new ComboBoxItem { Content = value.Label, Tag = value };
+                    ToolTipService.SetToolTip(item, value.Label);
+                    choice.Items.Add(item);
+                    if (value.Id == initial) choice.SelectedItem = item;
                 }
-                if (values.Count > 0) fields.Children.Add(choice);
+                foreach (var value in values.DistinctBy(x => x.Id)) Add(value);
+                if (initial != null && choice.SelectedIndex == 0)
+                    Add(new CinemaFacet(initial, CatalogFacetLabel(initial, previous, "当前已选 · 暂无名称")!));
+                Field(title, choice);
                 return choice;
             }
-            var genre = Facet("类型", genres, original.Genre);
-            var country = Facet("地区", countries, original.Country);
-            var year = new TextBox { Header = "年份", MaxLength = 4, PlaceholderText = "不限",
-                Text = original.YearFrom?.ToString(CultureInfo.InvariantCulture) ?? "" };
-            if (caps.Year) fields.Children.Add(year);
-            if (fields.Children.Count == 0) { Warn("当前目录没有可用的筛选条件。"); return; }
-            var dialog = new ContentDialog { Title = "筛选影视", XamlRoot = Root.XamlRoot, RequestedTheme = ElementTheme.Dark,
-                Content = fields, PrimaryButtonText = "应用", SecondaryButtonText = "重置", CloseButtonText = "取消" };
-            year.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = year.Text.Length == 0 ||
-                int.TryParse(year.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1800 and <= 2199;
+
+            var genre = Facet("类型", caps.Genre ? genres : [], original.Genre, route.FacetLabels?.Genre);
+            var country = Facet("地区", caps.Country ? countries : [], original.Country, route.FacetLabels?.Country);
+            var year = (TextBox)((DataTemplate)Root.Resources["CinemaCatalogYearInput"]).LoadContent();
+            string initialYear = (original.YearFrom ?? original.YearTo)?.ToString(CultureInfo.InvariantCulture) ?? "";
+            year.Text = initialYear;
+            const string yearError = "请输入 1800 到 2199 之间的四位年份，或留空。";
+            var validation = Label(yearError, 12, lines: 3);
+            validation.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetLiveSetting(validation, AutomationLiveSetting.Polite);
+            if (!_access.HighContrast) validation.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 251, 183, 170));
+            if (caps.Year)
+            {
+                var row = Field("年份", year);
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                validation.Margin = new Thickness(0, 5, 0, 0);
+                Grid.SetColumn(validation, 1);
+                Grid.SetRow(validation, 1);
+                row.Children.Add(validation);
+            }
+            if (genre == null && country == null && !caps.Year) { Warn("当前目录没有可用的筛选条件。"); return; }
+
+            var dialog = (ContentDialog)((DataTemplate)Root.Resources["CinemaDetailSourceDialog"]).LoadContent();
+            dialog.XamlRoot = Root.XamlRoot;
+            dialog.Title = "筛选影视";
+            dialog.Content = new ScrollViewer
+            {
+                Content = fields, Width = Math.Clamp(Root.ActualWidth - 96, 200, 320),
+                MaxHeight = DialogOrdering.ContentMaxHeight(Root, 420),
+                HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            };
+            dialog.PrimaryButtonText = "应用";
+            dialog.SecondaryButtonText = "重置";
+            dialog.CloseButtonText = "取消";
+            dialog.DefaultButton = ContentDialogButton.None;
+            bool ValidYear() => !caps.Year || year.Text.Length == 0 ||
+                year.Text.Length == 4 && int.TryParse(year.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1800 and <= 2199;
+            void UpdateYear()
+            {
+                bool valid = ValidYear();
+                dialog.IsPrimaryButtonEnabled = valid;
+                AutomationProperties.SetHelpText(year, valid ? "" : yearError);
+                var visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+                if (validation.Visibility == visibility) return;
+                validation.Visibility = visibility;
+                if (!valid && validation.IsLoaded && FrameworkElementAutomationPeer.CreatePeerForElement(validation) is { } peer)
+                    peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
+            year.TextChanged += (_, _) => UpdateYear();
+            UpdateYear();
+
+            bool reset = false;
+            dialog.SecondaryButtonClick += (_, args) =>
+            {
+                args.Cancel = true;
+                reset = true;
+                if (genre != null) genre.SelectedIndex = 0;
+                if (country != null) country.SelectedIndex = 0;
+                year.Text = "";
+                UpdateYear();
+            };
+            dialog.PrimaryButtonClick += (_, args) => args.Cancel = !ValidYear();
+            // Native controls release their ContentDialog slot in Closed, after the dismissing transition.
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            dialog.Closed += (_, _) => closed.TrySetResult();
             var result = await dialog.ShowAsync().AsTask(token);
-            if (result == ContentDialogResult.None || token.IsCancellationRequested) return;
-            bool apply = result == ContentDialogResult.Primary;
-            int? selectedYear = apply && int.TryParse(year.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int y) ? y : null;
+            await closed.Task.WaitAsync(token);
+            if (result != ContentDialogResult.Primary || token.IsCancellationRequested || !ValidYear()) return;
+
+            static CinemaFacet? Selected(ComboBox? control) => (control?.SelectedItem as ComboBoxItem)?.Tag as CinemaFacet;
+            var selectedGenre = Selected(genre);
+            var selectedCountry = Selected(country);
+            int? selectedYear = caps.Year && int.TryParse(year.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int y) ? y : null;
+            bool preserveYear = !reset && (!caps.Year || year.Text == initialYear);
             var query = original with
             {
-                Genre = apply ? (genre.SelectedItem as ComboBoxItem)?.Tag as string : null,
-                Country = apply ? (country.SelectedItem as ComboBoxItem)?.Tag as string : null,
-                YearFrom = selectedYear, YearTo = selectedYear,
+                Genre = genre == null && !reset ? original.Genre : selectedGenre?.Id,
+                Country = country == null && !reset ? original.Country : selectedCountry?.Id,
+                YearFrom = preserveYear ? original.YearFrom : selectedYear,
+                YearTo = preserveYear ? original.YearTo : selectedYear,
             };
-            Go(route with { Filter = query, Offset = 0 });
+            var labels = new CatalogFacetLabels(genre == null && !reset ? route.FacetLabels?.Genre : selectedGenre,
+                country == null && !reset ? route.FacetLabels?.Country : selectedCountry);
+            applied = true;
+            Go(route with { Filter = query, FacetLabels = labels, Offset = 0 });
         }
         catch (Exception error) { if (!token.IsCancellationRequested) Warn(Explain(error)); }
-        finally { _filterOpen = false; }
+        finally
+        {
+            _filterOpen = false;
+            if (!applied && !token.IsCancellationRequested && !_closed && opener.IsLoaded)
+                opener.Focus(focus);
+        }
     }
 
     private Task<CinemaPage<CinemaCard>> CatalogPageAsync(Destination route, string? cursor, CancellationToken token)

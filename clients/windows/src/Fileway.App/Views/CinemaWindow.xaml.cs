@@ -46,7 +46,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private sealed record Destination(CinemaCard? Card = null, CinemaLibrary? Library = null, string? Query = null,
         string? Row = null, string? Season = null, double Offset = 0,
         CinemaQuery? Filter = null, CinemaPerson? Person = null, CinemaCollectionRef? Collection = null,
-        SearchKind Kind = SearchKind.Works);
+        SearchKind Kind = SearchKind.Works, CatalogFacetLabels? FacetLabels = null);
 
     internal CinemaWindow(ConnectionSession session, ICinemaService service, IPlaybackService player)
     {
@@ -438,7 +438,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
     private static bool MatchesNavigation(Destination target, Destination page)
     {
-        if (target == (page with { Offset = 0 })) return true;
+        if (target == (page with { Offset = 0, FacetLabels = null })) return true;
         if (page.Card != null)
             return target.Library?.Id == page.Card.Ref.LibraryId;
         if (page.Kind != SearchKind.Works || page.Query != null || page.Row != null || page.Person != null || page.Collection != null)
@@ -447,7 +447,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             return page.Library is { } current && current.Id == library.Id && current.Scope == library.Scope &&
                 (page.Filter == null || page.Filter.LibraryId == library.Id && page.Filter.Scope == library.Scope);
         return target.Filter != null && page.Filter != null && page.Library == null &&
-            target == (page with { Offset = 0, Filter = WithoutFacets(page.Filter) });
+            target == (page with { Offset = 0, Filter = WithoutFacets(page.Filter), FacetLabels = null });
     }
 
     private static void ApplyNavigationLabel(TextBlock label, bool selected, bool highContrast)
