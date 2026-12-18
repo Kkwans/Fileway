@@ -182,7 +182,8 @@ private fun RibbonItem(
         },
         contentAlignment = Alignment.Center) {
         if (icon == null) {
-            Text(destination.title, color = foreground, style = tvTextStyle(17f, 24f, FontWeight.Medium), maxLines = 1)
+            Text(destination.title, Modifier.offset(y = (-.75).dp), color = foreground,
+                style = tvTextStyle(17.5f, 24f, FontWeight.Medium), maxLines = 1)
         } else {
             Icon(painterResource(icon), destination.title, tint = foreground, modifier = Modifier.size(21.dp))
             var hint by remember { mutableStateOf(false) }

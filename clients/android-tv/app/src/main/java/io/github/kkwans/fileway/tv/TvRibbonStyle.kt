@@ -45,7 +45,7 @@ internal object TvRibbonColors {
     val accent = Color(0xFFCBF2DF)
     val background = Color(0xFF081114)
     val surface = Color(0xFF172428)
-    val secondary = Color(0xFFBCC9C9)
+    val secondary = Color(0xFFCAD6D6)
     val text = Color(0xFFF7F9F8)
     val lightBackground = Color(0xFFECF3F2)
     val lightText = Color(0xFF102228)

@@ -107,7 +107,7 @@ internal fun TvDirectoryHeader(
 
 @Composable
 private fun DirectoryValue(text: String, date: Boolean, color: Color, header: Boolean = false) {
-    Text(text, Modifier.width(if (date) 92.dp else 71.dp), fontSize = if (header) 12.5.sp else 13.5.sp,
+    Text(text, Modifier.width(if (date) 100.dp else 78.dp), style = if (header) tvTextStyle(13, 18) else tvTextStyle(14, 20),
         textAlign = TextAlign.End, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -116,7 +116,7 @@ internal fun TvDirectoryLabels(count: Int, size: Boolean, date: Boolean, split: 
     val secondary = LocalTvSurfaces.current.secondaryText
     Row(Modifier.fillMaxWidth().height(if (split) 33.dp else 41.dp).padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("名称    $count 项", Modifier.weight(1f), fontSize = 12.5.sp, color = secondary, maxLines = 1)
+        Text("名称    $count 项", Modifier.weight(1f), style = tvTextStyle(14, 20), color = secondary, maxLines = 1)
         if (size) DirectoryValue("大小", false, secondary, true)
         if (date) DirectoryValue("修改日期", true, secondary, true)
         if (!split) TvToolbarAction("详情", Art.drawable.fileway_ic_info, details, Modifier.size(40.dp))
@@ -163,8 +163,8 @@ internal fun TvDirectoryRow(
             }
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
-                Text(file.name, fontSize = 15.sp, color = foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                if (search) Text(file.path.substringBeforeLast('/').ifBlank { "/" }, fontSize = 12.sp,
+                Text(file.name, style = tvTextStyle(15, 22), color = foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                if (search) Text(file.path.substringBeforeLast('/').ifBlank { "/" }, style = tvTextStyle(14, 20),
                     color = secondary, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             }
             if (size) DirectoryValue(if (file.directory) "—" else tvSize(file.size), false, secondary)

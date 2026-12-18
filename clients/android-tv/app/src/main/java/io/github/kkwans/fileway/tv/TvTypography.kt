@@ -13,8 +13,19 @@ private val TvUiFont = FontFamily(
     Font(R.font.fileway_ui_medium,weight=FontWeight.Medium),
 )
 internal fun tvTextStyle(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
-    filewayTextStyle(size, height, if (weight >= FontWeight.Medium) FontWeight.Medium else FontWeight.Normal)
-        .copy(fontFamily = TvUiFont, fontSynthesis = FontSynthesis.None, fontFeatureSettings = "tnum")
+    tvTextStyle(size.toFloat(), height.toFloat(), weight)
 
-internal fun tvTextStyle(size: Float, height: Float, weight: FontWeight = FontWeight.Normal) =
-    tvTextStyle(size.toInt(), height.toInt(), weight).copy(fontSize = size.sp, lineHeight = height.sp)
+internal fun tvTextStyle(size: Float, height: Float, weight: FontWeight = FontWeight.Normal): androidx.compose.ui.text.TextStyle {
+    // Keep small strokes legible on a projected image. For captions use the
+    // real Medium face, without changing the user's chosen system font scale.
+    val opticalSize = when {
+        size < 14f -> 14f
+        size < 16f -> size + .5f
+        else -> size
+    }
+    val face = if (weight >= FontWeight.Medium || size <= 16f) FontWeight.Medium else FontWeight.Normal
+    return filewayTextStyle(opticalSize.toInt(), height.toInt(), face).copy(
+        fontFamily = TvUiFont, fontSynthesis = FontSynthesis.None, fontFeatureSettings = "tnum",
+        fontSize = opticalSize.sp, lineHeight = maxOf(height, opticalSize * 1.25f).sp,
+    )
+}
