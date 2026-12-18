@@ -38,9 +38,14 @@ import kotlin.math.roundToInt
     fun set(key: String, value: Any) = send("app.setPreference", JSONObject().put("key", key).put("value", value))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (listOf("dark", "gridColumns", "safePercent").any(preferences::has)) item {
+        if (listOf("dark", "gridColumns", "safePercent", "fontPercent", "motionMode").any(preferences::has)) item {
             SettingsGroup("显示") {
                 if (preferences.has("dark")) TvSettingSwitch("深色外观", preferences.optBoolean("dark")) { set("dark", it) }
+                if (preferences.has("fontPercent")) TvSettingSlider("界面字号", preferences.optInt("fontPercent", 100) / 5,
+                    18..23, format = { "${it * 5}%" }) { set("fontPercent", it * 5) }
+                if (preferences.has("motionMode")) TvRemoteChoices("动效模式", preferences.optString("motionMode"),
+                    listOf("auto" to "跟随系统", "full" to "完整动效", "smooth" to "流畅优先", "reduced" to "减少动效"),
+                    busy) { set("motionMode", it) }
                 if (preferences.has("gridColumns")) TvSettingSlider("文件列数", preferences.optInt("gridColumns"), 2..6) { set("gridColumns", it) }
                 if (preferences.has("safePercent")) TvSettingSlider("安全边距", preferences.optInt("safePercent"), 0..8, "%") { set("safePercent", it) }
             }
@@ -52,12 +57,15 @@ import kotlin.math.roundToInt
                     2..8, format = { (it * .25).toString() + " 秒" }) { set("detailsHoldMillis", it * 250) }
             }
         }
-        if (listOf("controlsTimeoutSeconds", "clockAlways", "speedAlways", "decoder").any(preferences::has)) item {
+        if (listOf("controlsTimeoutSeconds", "clockAlways", "speedAlways", "pauseInfoMode", "decoder").any(preferences::has)) item {
             SettingsGroup("播放") {
                 if (preferences.has("controlsTimeoutSeconds")) TvSettingSlider("播放控件自动隐藏",
                     preferences.optInt("controlsTimeoutSeconds"), 2..30, " 秒") { set("controlsTimeoutSeconds", it) }
                 if (preferences.has("clockAlways")) TvSettingSwitch("常驻北京时间", preferences.optBoolean("clockAlways")) { set("clockAlways", it) }
                 if (preferences.has("speedAlways")) TvSettingSwitch("常驻缓冲速度", preferences.optBoolean("speedAlways")) { set("speedAlways", it) }
+                if (preferences.has("pauseInfoMode")) TvRemoteChoices("暂停时显示", preferences.optString("pauseInfoMode"),
+                    listOf("FULL" to "完整资料", "COMPACT" to "简要信息", "ICON_ONLY" to "仅图标"),
+                    busy) { set("pauseInfoMode", it) }
                 if (preferences.has("decoder")) Column(Modifier.padding(12.dp)) {
                     Text("视频解码器", style = MaterialTheme.typography.bodyMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -130,6 +138,21 @@ import kotlin.math.roundToInt
     deviceInfo?.let { details ->
         AlertDialog(onDismissRequest = { deviceInfo = null }, title = { Text("TV 设备信息") },
             text = { Text(details) }, confirmButton = { FilewayTextButton(onClick = { deviceInfo = null }) { Text("关闭") } })
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun TvRemoteChoices(
+    label: String, value: String, options: List<Pair<String, String>>, busy: Boolean, change: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (key, text) ->
+                FilterChip(selected = key == value, enabled = !busy, label = { Text(text) },
+                    onClick = { if (key != value) change(key) })
+            }
+        }
     }
 }
 
