@@ -51,6 +51,10 @@ public sealed partial class CinemaWindow
         else
             await BuildSeasonSectionAsync(detail, selection, playback, targetCaption, detail.Credits.Count > 0, token);
 
+        if (!token.IsCancellationRequested && detail.Seasons.Count == 0 && selection.Ref.Kind == "video" &&
+            detail.CanManage && CanManageLibraries && selection.Ref.Scope == _scope && _service is ICinemaManagementService manager)
+            playback.Children.Add(DetailAction("归入新剧集", () => _ = ManageCurrentVideoAsync(manager, selection, token)));
+
         if (!token.IsCancellationRequested && detail.Credits.Count > 0)
             BuildDetailCredits(detail.Credits, token);
     }

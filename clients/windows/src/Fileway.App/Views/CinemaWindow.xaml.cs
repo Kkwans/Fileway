@@ -169,6 +169,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
     {
         if (_closed) return;
         _closed = true;
+        _unlistedManagedLibrary = null;
+        _unlistedManagementReceipts.Clear();
         _retireDetailSeason?.Invoke();
         _retireDetailSeason = _refreshDetailEpisodeMode = null;
         FloatingNotice.Detach(Notice);
@@ -242,7 +244,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
     }
     private void Back_Click(object sender, RoutedEventArgs args) => Traverse(_back, _next);
     private void Forward_Click(object sender, RoutedEventArgs args) => Traverse(_next, _back);
-    private void Refresh_Click(object sender, RoutedEventArgs args) => _ = RenderAsync();
+    private void Refresh_Click(object sender, RoutedEventArgs args)
+    {
+        if (_page.Row == LibraryManagementRow && _managementOperationActive) return;
+        _ = RenderAsync();
+    }
     private void SubmitSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         if (!string.IsNullOrWhiteSpace(args.QueryText)) Go(new(Query: args.QueryText.Trim()));
@@ -279,7 +285,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Scroll.ChangeView(null, 0, null, true);
         try
         {
-            if (page.Row == DownloadsRow && CanDownload) ShowDownloads();
+            if (page.Row == LibraryManagementRow) await ShowLibraryManagementAsync(token);
+            else if (page.Row == DownloadsRow && CanDownload) ShowDownloads();
             else if (page.Card is not null) await DetailAsync(page.Card, token);
             else if (page.Library != null || page.Query != null || page.Row != null || page.Filter != null || page.Person != null || page.Collection != null)
             {
@@ -368,7 +375,6 @@ public sealed partial class CinemaWindow : Window, IDisposable
             var button = Command(name, () =>
             {
                 if (page != null) Go(page);
-                else _ = ShowLibraryManagementAsync();
             });
             button.Style = (Style)Root.Resources["CinemaNavigationButtonStyle"];
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -412,7 +418,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
                 Search.PlaceholderText = capabilities.Collections ? "搜索作品、人物或合集" : "搜索作品或人物";
         }
         if (CanDownload) Add("下载管理", new(Row: DownloadsRow), "download-simple", utility: true);
-        if (CanManageLibraries) Add("媒体库管理", null, "gear", utility: true);
+        if (CanManageLibraries) Add("媒体库管理", new(Row: LibraryManagementRow), "gear", utility: true);
         if (home.Libraries.Count > 0)
         {
             var group = Label("媒体库", 13, muted: true);
