@@ -128,13 +128,14 @@ internal fun TvDirectoryRow(
     TvBrowseAction(open, modifier.onFocusChanged { focused = it.isFocused }, enabled,
         showFocusFill = false, onHold = details, longPressMillis = hold) {
         val fill = when {
-            focused && dark -> Brush.horizontalGradient(listOf(Color(0xFFE2F5ED), Color(0xFFFBFFFD)))
-            else -> {
-                val color = if (focused) palette.play else if (selected) palette.selected else Color.Transparent
-                Brush.horizontalGradient(listOf(color, color))
-            }
+            focused && dark -> Modifier.background(remember {
+                Brush.horizontalGradient(listOf(Color(0xFFE2F5ED), Color(0xFFFBFFFD)))
+            }, CircleShape)
+            focused -> Modifier.background(palette.play, CircleShape)
+            selected -> Modifier.background(palette.selected, CircleShape)
+            else -> Modifier
         }
-        Row(Modifier.fillMaxWidth().background(fill, CircleShape).heightIn(min = 42.dp)
+        Row(Modifier.fillMaxWidth().then(fill).heightIn(min = 42.dp)
             .padding(horizontal = 11.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(28.dp).background(tint.copy(.10f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
                 Icon(painterResource(icon), null, Modifier.size(19.dp), tint = tint)

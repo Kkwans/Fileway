@@ -44,11 +44,9 @@ import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.LocalTvLayout
 import io.github.kkwans.fileway.tv.LocalTvRemoteGateway
 import io.github.kkwans.fileway.tv.LocalTvRibbon
-import io.github.kkwans.fileway.tv.LocalTvRibbonDark
 import io.github.kkwans.fileway.tv.LocalTvSurfaces
 import io.github.kkwans.fileway.tv.TvLoadingSkeleton
 import io.github.kkwans.fileway.tv.TvSkeleton
-import io.github.kkwans.fileway.tv.tvRibbonBackdrop
 import io.github.kkwans.fileway.tv.tvTextStyle
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogPerson
 import kotlinx.coroutines.delay
@@ -169,7 +167,7 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
         !work -> if (layout.contentWidth >= 675.dp) 2 else 1
         else -> (layout.contentWidth / 136.dp).toInt().coerceIn(2, 6)
     }
-    Column(Modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current)
+    Column(Modifier.fillMaxSize()
         .padding(start = layout.horizontal, end = layout.horizontal, top = layout.contentTop, bottom = layout.vertical),
         verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 11.dp)) {
         Row(Modifier.fillMaxWidth().focusProperties { up = ribbon.up },

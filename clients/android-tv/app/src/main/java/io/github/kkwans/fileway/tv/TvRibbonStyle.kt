@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
@@ -23,7 +22,10 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -31,6 +33,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.tv.material3.*
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaPalette
 
@@ -69,19 +74,28 @@ internal object TvRibbonColors {
 internal val LocalTvRibbonDark = staticCompositionLocalOf { true }
 internal val TvRibbonEasing = CubicBezierEasing(.2f, .72f, .17f, 1f)
 
-internal fun Modifier.tvRibbonBackdrop(dark: Boolean): Modifier =
-    if (!dark) background(TvRibbonColors.lightBackground) else drawWithCache {
+// This is a soft light field, with no text, contours or artwork. Rasterize it once
+// at 384 × 216 (324 KiB) instead of recomputing three full-screen gradients for
+// every frame of every focus transition. All destinations share the same pixels.
+private val ribbonLightField by lazy {
+    val bitmap = ImageBitmap(384, 216)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(384f, 216f)) {
         val sky = Brush.radialGradient(listOf(Color(0xFF2E5D63).copy(alpha = .66f), Color.Transparent),
             center = Offset(size.width * .73f, size.height * -.03f), radius = (size.width * .68f).coerceAtLeast(1f))
         val moss = Brush.radialGradient(listOf(Color(0xFF203632).copy(alpha = .56f), Color.Transparent),
             center = Offset(size.width * .15f, size.height * .6f), radius = (size.width * .55f).coerceAtLeast(1f))
         val shade = Brush.linearGradient(listOf(Color(0x66051114), Color.Transparent, Color(0x99061115)))
-        onDrawBehind {
-            drawRect(Color(0xFF081013))
-            drawRect(sky)
-            drawRect(moss)
-            drawRect(shade)
-        }
+        drawRect(Color(0xFF081013))
+        drawRect(sky)
+        drawRect(moss)
+        drawRect(shade)
+    }
+    bitmap
+}
+
+internal fun Modifier.tvRibbonBackdrop(dark: Boolean): Modifier =
+    if (!dark) background(TvRibbonColors.lightBackground) else drawBehind {
+        drawImage(ribbonLightField, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
 
 /** The outer surface owns focus, semantics and touch. Only the visible pill moves. */
