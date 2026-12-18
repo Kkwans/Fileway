@@ -4,8 +4,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.System;
 
 namespace Fileway.App.Views;
 
@@ -15,6 +18,10 @@ public sealed partial class CinemaWindow
     private bool _indexUnreadable;
     private CancellationTokenSource? _download;
     private bool _choosingDownload;
+    private bool _revealingOfflineCopy;
+    private Func<string, Task<(StorageFile File, StorageFolder? Parent)>> _resolveOfflineSelection = ResolveOfflineSelectionAsync;
+    private Func<StorageFolder, FolderLauncherOptions, Task<bool>> _launchOfflineSelection =
+        (folder, options) => Launcher.LaunchFolderAsync(folder, options).AsTask();
     private string _transferStatus = "";
     private string _transferDetail = "";
     private string _transferWork = "";
@@ -29,13 +36,14 @@ public sealed partial class CinemaWindow
     private readonly Dictionary<(string Work, string Title, string? Season), StackPanel> _downloadGroups = [];
     private readonly Dictionary<string, SavedDownloadRow> _shownOfflinePaths = new(StringComparer.OrdinalIgnoreCase);
 
-    private sealed class SavedDownloadRow(OfflineCopy entry, StackPanel group, Border body, TextBlock size, Button play)
+    private sealed class SavedDownloadRow(OfflineCopy entry, StackPanel group, Border body, TextBlock size, Button play, Button reveal)
     {
         internal OfflineCopy Entry { get; set; } = entry;
         internal StackPanel Group { get; set; } = group;
         internal Border Body { get; } = body;
         internal TextBlock Size { get; } = size;
         internal Button Play { get; } = play;
+        internal Button Reveal { get; } = reveal;
     }
 
     private bool CanDownload => _scope.Source == CinemaSource.Fileway && _session.Permissions.Download &&
@@ -367,7 +375,8 @@ public sealed partial class CinemaWindow
                 if (existing.Group != group)
                 {
                     var previousGroup = existing.Group;
-                    var focus = existing.Play.FocusState;
+                    var focus = FocusManager.GetFocusedElement(Root.XamlRoot) as Button;
+                    var modality = focus != null && (focus == existing.Play || focus == existing.Reveal) ? focus.FocusState : FocusState.Unfocused;
                     previousGroup.Children.Remove(existing.Body);
                     existing.Group = group;
                     group.Children.Insert(1, existing.Body);
@@ -377,7 +386,7 @@ public sealed partial class CinemaWindow
                         var surface = _downloadLibrary.Children.OfType<Border>().FirstOrDefault(item => item.Child == previousGroup);
                         if (surface != null) _downloadLibrary.Children.Remove(surface);
                     }
-                    if (focus != FocusState.Unfocused) existing.Play.Focus(focus);
+                    if (modality != FocusState.Unfocused) focus!.Focus(modality);
                 }
                 continue;
             }
@@ -398,18 +407,116 @@ public sealed partial class CinemaWindow
                     _ = PlayLocalAsync(current.Entry);
             });
             AutomationProperties.SetHelpText(play, name);
-            play.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(play, 1);
-            row.Children.Add(play);
+            var revealToken = _current!.Token;
+            var reveal = ManagementAction("在文件夹中显示", () => _ = RevealOfflineCopyAsync(entry.Path, revealToken));
+            AutomationProperties.SetHelpText(reveal, name);
+            var actions = new DetailActionFlow { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            actions.Children.Add(play);
+            actions.Children.Add(reveal);
+            Grid.SetColumn(actions, 1);
+            row.Children.Add(actions);
             var body = new Border
             {
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 BorderBrush = _access.HighContrast ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText)) : FilmStrokeBrush,
                 Child = row,
             };
-            _shownOfflinePaths.Add(entry.Path, new(entry, group, body, size, play));
+            _shownOfflinePaths.Add(entry.Path, new(entry, group, body, size, play, reveal));
             group.Children.Insert(1, body);
+            void Reflow(double w)
+            {
+                bool compact = w < 655;
+                row.ColumnDefinitions[1].Width = compact ? new GridLength(0) : GridLength.Auto;
+                if (compact && row.RowDefinitions.Count == 0)
+                {
+                    row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                }
+                else if (!compact) row.RowDefinitions.Clear();
+                Grid.SetColumn(actions, compact ? 0 : 1);
+                Grid.SetRow(actions, compact ? 1 : 0);
+                Grid.SetColumnSpan(actions, compact ? 2 : 1);
+                row.RowSpacing = compact ? 4 : 0;
+                row.Padding = compact ? new Thickness(0, 7, 0, 5) : new Thickness(0);
+            }
+            Reflow(ContentWidth);
+            _measure.Add(Reflow);
         }
+    }
+
+    private static async Task<(StorageFile File, StorageFolder? Parent)> ResolveOfflineSelectionAsync(string path)
+    {
+        var file = await StorageFile.GetFileFromPathAsync(path);
+        return (file, await file.GetParentAsync());
+    }
+
+    private static bool IsSupportedOfflineLocation(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            path.AsSpan(2).Contains(':') || !FileTypePresentation.VideoExtensions.Contains(Path.GetExtension(path)))
+            return false;
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full);
+        if (!string.Equals(path, full, StringComparison.OrdinalIgnoreCase) || root?.Length != 3 ||
+            new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable))
+            return false;
+        // Inspect ancestors from the drive root before touching their children.
+        // A local-looking mount or symlink must not lead the shell to a different destination.
+        var parents = new Stack<string>();
+        for (string? item = full; item != null && item.Length > root.Length; item = Path.GetDirectoryName(item))
+            parents.Push(item);
+        return parents.All(item => (File.GetAttributes(item) & System.IO.FileAttributes.ReparsePoint) == 0);
+    }
+
+    private async Task RevealOfflineCopyAsync(string path, CancellationToken token)
+    {
+        var scope = _scope;
+        bool Current() => !_closed && !token.IsCancellationRequested && CanDownload &&
+            _page.Row == DownloadsRow && _current?.Token == token && _scope == scope &&
+            scope.SessionId == _session.Id && scope.Account == _session.Account &&
+            _preferencesKey == UiPreferences.CinemaKey(scope.Account);
+        if (!Current() || _revealingOfflineCopy || _indexUnreadable ||
+            !_shownOfflinePaths.TryGetValue(path, out var row)) return;
+        var entry = row.Entry;
+        bool ActiveEntry() => Current() && !_indexUnreadable &&
+            _shownOfflinePaths.TryGetValue(path, out var current) && ReferenceEquals(current, row) && current.Entry == entry;
+        bool Indexed() => UiPreferences.TryGetOfflineCopies(_preferencesKey, out var copies) &&
+            copies.Any(copy => string.Equals(copy.Path, path, StringComparison.OrdinalIgnoreCase) &&
+                copy.Work == entry.Work && copy.Bytes == entry.Bytes && copy.Modified == entry.Modified);
+        bool ExactFile()
+        {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length == entry.Bytes && info.LastWriteTimeUtc.Ticks == entry.Modified;
+        }
+        _revealingOfflineCopy = true;
+        try
+        {
+            if (!Indexed())
+            {
+                Warn("本机下载记录已变化，请刷新后重试。");
+                return;
+            }
+            if (!IsSupportedOfflineLocation(path) || !ExactFile())
+            {
+                Warn("本机文件已移动、被替换或不在可定位的位置。");
+                return;
+            }
+            var (file, folder) = await _resolveOfflineSelection(path);
+            if (!ActiveEntry()) return;
+            if (folder == null || !string.Equals(file.Path, path, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(folder.Path, Path.GetDirectoryName(path), StringComparison.OrdinalIgnoreCase) ||
+                !Indexed() || !IsSupportedOfflineLocation(path) || !ExactFile())
+            {
+                Warn("无法定位本机副本，请核对保存位置。");
+                return;
+            }
+            var options = new FolderLauncherOptions();
+            options.ItemsToSelect.Add(file);
+            if (!await _launchOfflineSelection(folder, options) && ActiveEntry())
+                Warn("无法打开下载文件夹，请核对保存位置。");
+        }
+        catch (Exception) { if (ActiveEntry()) Warn("无法定位本机副本，请核对保存位置。"); }
+        finally { _revealingOfflineCopy = false; }
     }
 
     private async Task PlayLocalAsync(OfflineCopy entry)
