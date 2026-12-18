@@ -30,6 +30,18 @@ import androidx.tv.material3.Text
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.app.*
 
+internal data class TvDirectorySelection(val key: String, val index: Int) {
+    fun resolve(files: List<ResourceRef>, fallback: Int): Int {
+        if (files.getOrNull(index)?.mediaKey == key) return index
+        return files.indexOfFirst { it.mediaKey == key }.takeIf { it >= 0 } ?: fallback
+    }
+}
+
+@Composable
+internal fun TvDirectoryPreviewSlot(files: List<ResourceRef>, current: State<Int>, content: @Composable (ResourceRef) -> Unit) {
+    content(files[current.value])
+}
+
 @Composable
 internal fun Modifier.tvDirectoryPane(): Modifier {
     val dark = LocalTvRibbonDark.current
@@ -135,7 +147,7 @@ internal fun TvDirectoryRow(
         else -> Color(0xFFBFD0DC)
     }
     TvBrowseAction(open, modifier.onFocusChanged { focused = it.isFocused }, enabled,
-        showFocusFill = false, onHold = details, longPressMillis = hold) {
+        showFocusFill = false, onHold = details, longPressMillis = hold, directoryRow = true) {
         val fill = when {
             focused && dark -> Modifier.background(remember {
                 Brush.horizontalGradient(listOf(Color(0xFFE2F5ED), Color(0xFFFBFFFD)))

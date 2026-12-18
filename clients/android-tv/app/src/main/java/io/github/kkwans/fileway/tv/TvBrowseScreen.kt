@@ -2,6 +2,8 @@ package io.github.kkwans.fileway.tv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +11,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
@@ -38,6 +41,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEventType
@@ -55,6 +59,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick as semanticClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -693,10 +699,13 @@ private fun TvFiles(
     val showBusy = delayedBusy(busy)
     val canAct = interactive && enabled && (files.isNotEmpty() || !busy)
     val canFocusContent = canAct && LocalTvRibbon.current.bodyActive
-    var restorePending by remember(canFocusContent, restoreRequest, files.isEmpty()) { mutableStateOf(canFocusContent) }
+    // A second request can arrive while the first is waiting for layout. Key
+    // the effect on the request too, even when both states are still true.
+    val restoreTicket = remember(canFocusContent, restoreRequest, files.isEmpty()) { mutableStateOf(canFocusContent) }
+    var restorePending by restoreTicket
     val mayRestore = canRestore()
     if (files.isEmpty()) {
-        LaunchedEffect(windowFocused, restorePending, mayRestore) {
+        LaunchedEffect(windowFocused, restoreTicket, restorePending, mayRestore) {
             if (windowFocused && restorePending && mayRestore) {
                 withFrameNanos {}
                 if (canRestore() && requester.requestFocus()) restorePending = false
@@ -712,19 +721,26 @@ private fun TvFiles(
     val target = remember(files, anchor) { files.indexOfFirst { it.mediaKey == anchor.key } }
         .takeIf { it >= 0 } ?: restoredIndex
     val targetKey = files[target].mediaKey
-    var selectedKey by remember(anchor) { mutableStateOf(targetKey) }
+    // The directory cursor and first visible row are different identities.
+    // During navigation the grid already knows the item index. Only search by
+    // key again when the list is replaced or reordered.
+    val selection = remember(anchor) { mutableStateOf(TvDirectorySelection(targetKey, target)) }
+    val current = remember(files, selection, target) {
+        derivedStateOf { selection.value.resolve(files, target) }
+    }
+    fun selected() = files[current.value]
     var focusedKey by remember { mutableStateOf<String?>(null) }
     val initialIndex = if (anchor.ascending != state.sortAscending || anchor.grid != state.grid) target else restoredIndex
     fun canUsePage() = canAct && model.media.state.value.file == null && model.anchorKey() == pageKey
     fun recordAnchor(file: ResourceRef, index: Int, offset: Int) {
         model.rememberAnchor(file.mediaKey, index, offset)
     }
-    fun focusFile(file: ResourceRef, focused: Boolean, index: Int, offset: Int) {
-        val isTarget = file.mediaKey == selectedKey
+    fun focusFile(file: ResourceRef, itemIndex: Int, focused: Boolean, index: Int, offset: Int) {
+        val isTarget = itemIndex == current.value
         if (focused) focusedKey = file.mediaKey else if (file.mediaKey == focusedKey) focusedKey = null
         if (focused && canUsePage() && (!restorePending || isTarget)) {
             recordAnchor(file, index, offset)
-            selectedKey = file.mediaKey
+            selection.value = TvDirectorySelection(file.mediaKey, itemIndex)
         }
     }
     fun openFile(file: ResourceRef, index: Int, offset: Int) {
@@ -740,23 +756,21 @@ private fun TvFiles(
         }
     }
     val preview = remember { FocusRequester() }
-    val current = remember(files, selectedKey) { files.indexOfFirst { it.mediaKey == selectedKey } }
-        .takeIf { it >= 0 } ?: target
-    val selected = files[current]
-    LaunchedEffect(selected.mediaKey) {
-        if (selectedKey != selected.mediaKey) {
-            selectedKey = selected.mediaKey
-            if (canRestore() && canUsePage()) restorePending = true
-        }
+    LaunchedEffect(files, selection) {
+        val resolved = current.value
+        val fresh = TvDirectorySelection(files[resolved].mediaKey, resolved)
+        val removed = fresh.key != selection.value.key
+        selection.value = fresh
+        if (removed && canRestore() && canUsePage()) restorePending = true
     }
     val grid = rememberLazyGridState(initialIndex, anchor.offset)
     fun restoreItem() {
         if (!canRestore() || !canUsePage()) return
         // Left is a real directional move. Dispatch it before another repeat can
         // reach the preview, falling back to lazy placement for off-screen rows.
-        if (grid.layoutInfo.visibleItemsInfo.any { it.index == current } &&
+        if (grid.layoutInfo.visibleItemsInfo.any { it.index == current.value } &&
             runCatching { requester.requestFocus() }.getOrDefault(false)) {
-            recordAnchor(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+            recordAnchor(selected(), grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
             restorePending = false
         } else restorePending = true
     }
@@ -770,9 +784,7 @@ private fun TvFiles(
                     val tileWidth = (maxWidth - tileFocusInset * 2 - 6.dp * (columns - 1)) / columns
                     val showDate = !state.grid && maxWidth >= 430.dp
                     val showSize = !state.grid && maxWidth >= 312.dp
-                    val requestIndex = current
-                    val requestKey = files[requestIndex].mediaKey
-                    LaunchedEffect(windowFocused, restorePending, requestKey, previewOwnsFocus, mayRestore) {
+                    LaunchedEffect(windowFocused, restoreTicket, restorePending, files, previewOwnsFocus, mayRestore) {
                         // The preview and the grid must never issue competing focus requests
                         // when the details dialog hands its window back to this activity.
                         if (previewOwnsFocus) {
@@ -780,6 +792,8 @@ private fun TvFiles(
                             return@LaunchedEffect
                         }
                         if (windowFocused && restorePending && mayRestore) {
+                            val requestIndex = current.value
+                            val requestKey = files[requestIndex].mediaKey
                             if (grid.layoutInfo.visibleItemsInfo.none { it.index == requestIndex }) grid.scrollToItem(requestIndex)
                             val result = restoreBrowseFocus(requester, { focusedKey == requestKey }, { canUsePage() && canRestore() }) {
                                 grid.scrollToItem(requestIndex)
@@ -789,7 +803,7 @@ private fun TvFiles(
                     }
                     Column {
                         TvDirectoryLabels(files.size, showSize, showDate, split) {
-                            showDetails(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                            showDetails(selected(), grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
                         }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns), state = grid,
@@ -799,9 +813,10 @@ private fun TvFiles(
                             modifier = Modifier.fillMaxSize().focusGroup(),
                         ) {
                             gridIndexed(files, key = { _, file -> file.mediaKey }) { index, file ->
-                                val focus = if (file.mediaKey == requestKey) Modifier.focusRequester(requester) else Modifier
+                                val picked by remember(index, current) { derivedStateOf { current.value == index } }
+                                val focus = if (picked) Modifier.focusRequester(requester) else Modifier
                                 val action = focus.fillMaxWidth().onFocusChanged {
-                                    focusFile(file, it.isFocused, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                                    focusFile(file, index, it.isFocused, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
                                 }.tvRemoteKeys {
                                     when (it.nativeKeyEvent.keyCode) {
                                         KeyEvent.KEYCODE_DPAD_UP -> index < columns && locationFocus.requestFocus()
@@ -819,10 +834,10 @@ private fun TvFiles(
                                 if (state.grid) {
                                     TvFileCard(model, file, open, action, (tileWidth * .625f).coerceAtMost(164.dp), enabled,
                                         onDetails = details, detailHoldMillis = state.detailsHoldMillis,
-                                        directoryCard = true, selected = file == selected, showPath = state.search,
+                                        directoryCard = true, selected = picked, showPath = state.search,
                                         focusedScale = minOf(1.035f, 1f + (tileFocusInset * 2 / tileWidth)))
                                 } else {
-                                    TvDirectoryRow(file, action, enabled, selected == file, state.search,
+                                    TvDirectoryRow(file, action, enabled, picked, state.search,
                                         showSize, showDate, state.detailsHoldMillis, open, details)
                                 }
                             }
@@ -830,10 +845,12 @@ private fun TvFiles(
                     }
                 }
             }
-            if (split) TvDirectoryPreview(model, selected, Modifier.width(previewWidth), preview, enabled, previewDetails,
-                onOpen = { openFile(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
-                onDetails = { rememberPreview(); showDetails(selected, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
-                onLeft = ::restoreItem)
+            if (split) TvDirectoryPreviewSlot(files, current) { item ->
+                TvDirectoryPreview(model, item, Modifier.width(previewWidth), preview, enabled, previewDetails,
+                    onOpen = { openFile(item, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
+                    onDetails = { rememberPreview(); showDetails(item, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
+                    onLeft = ::restoreItem)
+            }
         }
         if (showBusy) {
             Text(if (state.search) "正在搜索…" else "正在刷新…",
@@ -961,6 +978,7 @@ internal fun TvBrowseAction(
     focusedScale: Float = 1f,
     onHold: (() -> Unit)? = null,
     longPressMillis: Int = 1000,
+    directoryRow: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interactive = LocalTvInteractive.current && enabled
@@ -1046,14 +1064,33 @@ internal fun TvBrowseAction(
                 }
             } else false
         }
-    Surface(
-        onClick = onClick, enabled = interactive, interactionSource = interaction,
-        modifier = modifier.then(detailKeys).tvTouch(onClick, interactive, interaction, onHold)
+    val action = modifier.then(detailKeys).tvTouch(onClick, interactive, interaction, onHold)
             .hoverable(interaction, enabled = interactive)
             .focusProperties { canFocus = interactive }
             .then(if (onHold != null) Modifier.semantics { onLongClick(label = "查看详情") {
                 if (!interactive) false else { hold?.invoke(); true }
-            } } else Modifier),
+            } } else Modifier)
+    if (directoryRow && onHold != null) {
+        // List rows never overlap. Avoid TV Surface's focus z-index animation
+        // while retaining pointer, D-pad hold, TalkBack and pressed feedback.
+        val pressed by interaction.collectIsPressedAsState()
+        val scale = animateFloatAsState(if (pressed && !motion.reduced) .985f else 1f,
+            tween(motion.duration(80)), label = "directory-row-press")
+        Box(action.semantics(mergeDescendants = true) {
+            if (!interactive) disabled()
+            semanticClick {
+                if (interactive) click()
+                interactive
+            }
+        }.focusable(interactive, interaction)
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value; alpha = if (interactive) 1f else .56f }
+            .then(if (hovered) Modifier.background(surfaces.raised, TvShape) else Modifier),
+            content = content)
+        return
+    }
+    Surface(
+        onClick = onClick, enabled = interactive, interactionSource = interaction,
+        modifier = action,
         shape = ClickableSurfaceDefaults.shape(TvShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = minOf(focusedScale, motion.focusScale),
             pressedScale = if (motion.reduced) 1f else .98f),
