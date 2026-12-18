@@ -15,7 +15,11 @@ public sealed partial class CinemaWindow
 {
     private Action? _refreshDetailEpisodeMode;
     private Action? _retireDetailSeason;
-    private sealed class PlaybackNotice { internal bool Visible; }
+    private sealed class PlaybackNotice
+    {
+        internal bool Visible;
+        internal bool WaitingForPrevious;
+    }
     private PlaybackNotice? _playbackNotice;
     private long _playbackRefreshGeneration;
     private CancellationToken? _startingPlaybackRender;
@@ -1061,6 +1065,7 @@ public sealed partial class CinemaWindow
             _current?.Token is { IsCancellationRequested: false } current && current != previous &&
             !_choosingPlaybackSource && !_closePrompt && !_filterOpen && !_managementOperationActive && _download is null && !Notice.IsOpen)
         {
+            _playbackNotice = new PlaybackNotice { Visible = true, WaitingForPrevious = true };
             Notice.Severity = InfoBarSeverity.Informational;
             Notice.Title = Localization.IsEnglish
                 ? "The previous playback request hasn't finished. Try again shortly."
@@ -1072,6 +1077,9 @@ public sealed partial class CinemaWindow
 
     private PlaybackNotice QueuePlaybackNotice(CinemaScope scope, CancellationToken token)
     {
+        // Admission has succeeded. Replace only the owned acknowledgement from a blocked click.
+        if (_playbackNotice is { WaitingForPrevious: true } waiting)
+            CompletePlaybackNotice(waiting);
         var owner = _playbackNotice = new PlaybackNotice();
         // Give already-completed calls a chance to retire their notice before paint.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -1101,7 +1109,7 @@ public sealed partial class CinemaWindow
             !renderToken.IsCancellationRequested && _current?.Token == renderToken &&
             ReferenceEquals(visit, _page) && played.Scope == _scope && generation == _playbackRefreshGeneration &&
             !_managementOperationActive && _download is null && !Busy.IsActive &&
-            (!Notice.IsOpen || _playbackNotice is { Visible: true } && Notice.Severity == InfoBarSeverity.Informational);
+            (!Notice.IsOpen || _playbackNotice is { Visible: true, WaitingForPrevious: false } && Notice.Severity == InfoBarSeverity.Informational);
 
         bool home = (visit with { Offset = 0 }) == new Destination();
         var card = visit.Card;
