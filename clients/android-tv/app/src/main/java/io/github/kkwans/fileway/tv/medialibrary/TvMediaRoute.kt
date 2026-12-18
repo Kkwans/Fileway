@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,7 +96,10 @@ import java.util.Locale
     val art = remember(session, repository, context, route.accessRevision) { TvCatalogArtworkRequests(session, repository, context) }
     val holder = key(route.accessRevision) { rememberSaveableStateHolder() }
     val homeScroll = rememberLazyListState()
-    val libraryScroll = rememberLazyListState()
+    // Retain one adjacent row across a direction reversal. The cache window
+    // belongs to the live list and goes away with its authorized composition.
+    val libraryWindow = remember { LazyLayoutCacheWindow(ahead = 24.dp, behind = 24.dp) }
+    val libraryScroll = rememberLazyListState(cacheWindow = libraryWindow)
     val anchors = remember(route, route.accessRevision) { mutableMapOf<TvDestination, TvMediaFocusTarget>() }
     DisposableEffect(route) { onDispose { route.close() } }
     LaunchedEffect(route) { route.start("all") }

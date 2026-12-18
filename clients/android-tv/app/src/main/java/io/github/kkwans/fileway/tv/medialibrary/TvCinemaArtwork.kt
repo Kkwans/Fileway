@@ -9,9 +9,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -20,6 +26,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -65,6 +74,24 @@ internal fun cinemaPreview(current: TvMediaCard, authorized: List<TvMediaCard>, 
     return if (current.id == id) current else authorized.firstOrNull { it.id == id } ?: current
 }
 
+// Only light and shade are rasterized. Artwork and typography stay at display resolution.
+private fun cinemaShade(library: Boolean): ImageBitmap {
+    val shade = if (library) Brush.verticalGradient(0f to Color(0xC0041316), .21f to Color.Transparent,
+        .35f to Color(0x85071012), .47f to Color(0xDE0B1415), .69f to Color(0xFF0B1415))
+        else Brush.verticalGradient(0f to Color(0xF0050A0B), .17f to Color(0x33080E14),
+            .36f to Color.Transparent, .63f to Color(0x87071012), .94f to Color(0xFF090F11))
+    val side = if (library) Brush.horizontalGradient(0f to Color(0xED071114), .32f to Color(0xA6091316), .69f to Color.Transparent)
+        else Brush.horizontalGradient(0f to Color(0xD0070C10), .64f to Color.Transparent)
+    val bitmap = ImageBitmap(384, 216)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(384f, 216f)) {
+        drawRect(side)
+        drawRect(shade)
+    }
+    return bitmap
+}
+private val libraryShade by lazy { cinemaShade(true) }
+private val homeShade by lazy { cinemaShade(false) }
+
 @Composable
 internal fun CinemaBackdrop(card: TvMediaCard, loader: ImageLoader, library: Boolean) {
     val layout = LocalTvLayout.current
@@ -79,26 +106,26 @@ internal fun CinemaBackdrop(card: TvMediaCard, loader: ImageLoader, library: Boo
             fade.animateTo(1f, tween(motion.duration(if (library) 250 else 305), easing = TvRibbonEasing))
         } else fade.snapTo(1f)
     }
-    val shade = remember(library) {
-        if (library) Brush.verticalGradient(0f to Color(0xC0041316), .21f to Color.Transparent,
-            .35f to Color(0x85071012), .47f to Color(0xDE0B1415), .69f to Color(0xFF0B1415))
-        else Brush.verticalGradient(0f to Color(0xF0050A0B), .17f to Color(0x33080E14),
-            .36f to Color.Transparent, .63f to Color(0x87071012), .94f to Color(0xFF090F11))
-    }
-    val side = remember(library) {
-        if (library) Brush.horizontalGradient(0f to Color(0xED071114), .32f to Color(0xA6091316), .69f to Color.Transparent)
-        else Brush.horizontalGradient(0f to Color(0xD0070C10), .64f to Color.Transparent)
-    }
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF081114), Color(0xFF244247))))) {
+    val shade = if (library) libraryShade else homeShade
+    val backing = if (card.backdrop != null) Modifier else Modifier.background(remember {
+        Brush.linearGradient(listOf(Color(0xFF081114), Color(0xFF244247)))
+    })
+    Box(Modifier.fillMaxSize().then(backing)) {
         key(card.id) {
-            if (card.backdrop != null) MediaArtwork(card.backdrop, loader,
-                Modifier.matchParentSize().offset(y = -layout.height * if (library) .176f else .061f)
-                    .graphicsLayer { alpha = fade.value }, decorative = true)
+            if (card.backdrop != null) Box(Modifier.fillMaxWidth()
+                .fillMaxHeight(if (library) .70f else .94f).clipToBounds()) {
+                MediaArtwork(card.backdrop, loader, Modifier.fillMaxWidth()
+                    .wrapContentHeight(Alignment.Top, unbounded = true).height(layout.height)
+                    .offset(y = -layout.height * if (library) .176f else .061f),
+                    decorative = true, imageAlpha = { fade.value })
+            }
             else if (card.poster != null) MediaArtwork(card.poster, loader,
                 Modifier.align(Alignment.TopEnd).padding(end = layout.horizontal, top = layout.vertical + 55.dp)
                     .width(layout.contentWidth * .2f).aspectRatio(2f / 3f).clip(MediaLayout.shape), decorative = true)
         }
-        Box(Modifier.matchParentSize().background(side).background(shade))
+        Box(Modifier.matchParentSize().drawBehind {
+            drawImage(shade, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        })
     }
 }
 

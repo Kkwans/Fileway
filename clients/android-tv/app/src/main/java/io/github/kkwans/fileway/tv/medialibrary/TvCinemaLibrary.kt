@@ -2,6 +2,7 @@ package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -108,6 +109,7 @@ internal fun Modifier.cinemaKeys(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun CinemaLibrary(
     state: TvMediaHomeState, catalog: TvMediaShelf?, loader: ImageLoader,
@@ -160,9 +162,10 @@ internal fun CinemaLibrary(
             val target = TvMediaFocusTarget(works[next].id, "poster")
             selected = target.id
             input.move(target)
-            if (fullyVisible(next / columns) && requesters[target.id]?.requestFocus() == true) {
-                input.settle(target)
-            } else if (scroll.firstVisibleItemIndex != next / columns) bridge.requestFocus()
+            // Keep the logical target until the new focus is acknowledged.
+            // A second key can arrive before Compose dispatches onFocusChanged.
+            if (fullyVisible(next / columns) && requesters[target.id]?.requestFocus() == true) return
+            if (scroll.firstVisibleItemIndex != next / columns) bridge.requestFocus()
         }
     }
     LaunchedEffect(card?.id, category, columns, requested, pending, active, window.isWindowFocused) {
@@ -180,19 +183,19 @@ internal fun CinemaLibrary(
                 if (input.pending != pending) return@LaunchedEffect
                 // scrollToItem can place the target synchronously. Only wait if
                 // this frame has not attached the new row yet.
-                var acquired = requesters[card.id]?.requestFocus() == true
+                var acquired = focused?.id == card.id || requesters[card.id]?.requestFocus() == true
                 if (!acquired) {
                     withFrameNanos { }
                     if (input.pending != pending || !window.isWindowFocused) return@LaunchedEffect
                     acquired = requesters[card.id]?.requestFocus() == true
                 }
                 if (acquired) {
-                    if (requested != null) binding?.onRestored?.invoke()
+                    if (requested != null) binding.onRestored()
                     binding?.onOpen?.invoke(card.id, "poster")
                 }
             }
         } else if (requested != null && catalog?.loading != true && active && state.categories.isNotEmpty()) {
-            if (tab.requestFocus()) binding?.onRestored?.invoke()
+            if (tab.requestFocus()) binding.onRestored()
         }
         if (pending != null) input.settle(pending)
     }
@@ -275,37 +278,44 @@ internal fun CinemaLibrary(
             }
             if (card == null) {
                 if (catalog?.loading == true) MediaLoadingStatus("正在加载片库…") else empty()
-            } else LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(bottom = (layout.vertical - 9.dp).coerceAtLeast(0.dp)), state = scroll,
-                contentPadding = PaddingValues(start = layout.horizontal, end = layout.horizontal,
-                    top = 10.dp, bottom = 9.dp), verticalArrangement = Arrangement.spacedBy(19.dp)) {
-                items((works.size + columns - 1) / columns, key = { works[it * columns].id }, contentType = { "film-row" }) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        for (i in row * columns until minOf(works.size, (row + 1) * columns)) key(works[i].id) {
-                            val work = works[i]
-                            val requester = remember(work.id) { FocusRequester() }
-                            DisposableEffect(requesters, work.id, requester) {
-                                requesters[work.id] = requester
-                                onDispose { if (requesters[work.id] === requester) requesters.remove(work.id) }
-                            }
-                            CinemaTile(work, loader, width, null, true, false,
-                                Modifier.focusRequester(requester)
-                                    .onFocusChanged {
-                                        val target = TvMediaFocusTarget(work.id, "poster")
-                                        if (it.isFocused && (input.pending == null || input.pending == target)) {
-                                            focused = target
-                                            selected = work.id
-                                            binding?.onOpen?.invoke(work.id, "poster")
-                                        } else if (!it.isFocused && focused == target) focused = null
-                                    }) {
-                                input.cancel()
-                                binding?.onOpen?.invoke(work.id, "poster")
-                                onItem(work.id)
+            } else CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
+                // This screen scrolls by whole rows. A second TV pivot on the
+                // poster alone can push the title and status below the screen.
+                val rowHeight = width * 1.5f + 9.dp + 41.6.dp * scale
+                val viewportHeight = layout.height - layout.vertical * 2 - previewHeight - 85.dp
+                val bottom = (viewportHeight - rowHeight - 10.dp).coerceIn(9.dp, 48.dp)
+                LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(bottom = (layout.vertical - 9.dp).coerceAtLeast(0.dp)), state = scroll,
+                    contentPadding = PaddingValues(start = layout.horizontal, end = layout.horizontal,
+                        top = 10.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(19.dp)) {
+                    items((works.size + columns - 1) / columns, key = { works[it * columns].id }, contentType = { "film-row" }) { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            for (i in row * columns until minOf(works.size, (row + 1) * columns)) key(works[i].id) {
+                                val work = works[i]
+                                val requester = remember(work.id) { FocusRequester() }
+                                DisposableEffect(requesters, work.id, requester) {
+                                    requesters[work.id] = requester
+                                    onDispose { if (requesters[work.id] === requester) requesters.remove(work.id) }
+                                }
+                                CinemaTile(work, loader, width, null, true, false,
+                                    Modifier.focusRequester(requester)
+                                        .onFocusChanged {
+                                            val target = TvMediaFocusTarget(work.id, "poster")
+                                            if (it.isFocused && (input.pending == null || input.pending == target)) {
+                                                focused = target
+                                                selected = work.id
+                                                binding?.onOpen?.invoke(work.id, "poster")
+                                            } else if (!it.isFocused && focused == target) focused = null
+                                        }) {
+                                    input.cancel()
+                                    binding?.onOpen?.invoke(work.id, "poster")
+                                    onItem(work.id)
+                                }
                             }
                         }
                     }
+                    catalog?.error?.let { error -> item { MediaStatus(error, onRetry?.let { { it(catalog.id) } }) } }
+                    if (catalog?.loading == true) item { MediaLoadingStatus("正在加载更多…", compact = true) }
                 }
-                catalog?.error?.let { error -> item { MediaStatus(error, onRetry?.let { { it(catalog.id) } }) } }
-                if (catalog?.loading == true) item { MediaLoadingStatus("正在加载更多…", compact = true) }
             }
         }
     }

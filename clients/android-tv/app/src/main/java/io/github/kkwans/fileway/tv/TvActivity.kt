@@ -80,7 +80,8 @@ class TvActivity : ComponentActivity() {
                         LocalTvSubtitlePicker provides subtitlePicker,
                         LocalTvConfirmKeyGuard provides confirmKeyGuard,
                     ) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        Box(Modifier.fillMaxSize().then(if (state.connected && session != null) Modifier
+                            else Modifier.background(MaterialTheme.colorScheme.background))) {
                             if (!state.connected || session == null) {
                                 TvLoginScreen(model)
                             } else {

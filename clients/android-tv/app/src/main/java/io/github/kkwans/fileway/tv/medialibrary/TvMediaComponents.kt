@@ -212,6 +212,7 @@ internal fun MediaArtwork(
     fallbackIcon: Int = Art.drawable.fileway_ic_video,
     decorative: Boolean = false,
     fallbackTitle: String? = null,
+    imageAlpha: (() -> Float)? = null,
 ) {
     val colors = LocalMediaColors.current
     BoxWithConstraints(modifier.background(if (decorative) colors.canvas else colors.surface), contentAlignment = Alignment.Center) {
@@ -236,7 +237,11 @@ internal fun MediaArtwork(
             }
         } else if (!ready && !decorative) Icon(painterResource(fallbackIcon), null, Modifier.size(32.dp), tint = colors.secondary)
         if (request != null) AsyncImage(model = request, imageLoader = imageLoader,
-            contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            contentDescription = null, modifier = Modifier.fillMaxSize().then(
+                if (imageAlpha == null) Modifier else Modifier.graphicsLayer {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    alpha = imageAlpha()
+                }), contentScale = ContentScale.Crop,
             onSuccess = { ready = true; failed = false }, onError = { ready = false; failed = true })
     }
 }
