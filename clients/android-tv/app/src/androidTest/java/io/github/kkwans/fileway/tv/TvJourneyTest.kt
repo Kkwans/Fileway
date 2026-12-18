@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
@@ -31,7 +32,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
-/** Real API28 TV rendering and input against an isolated real Fileway backend.
+/** TV emulator rendering and input against an isolated real Fileway backend.
  * Software video diagnostics, generated media and no host audio: never HDR,
  * physical-device, high-resolution performance or audible-output acceptance. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -43,13 +44,15 @@ class TvJourneyTest {
     private lateinit var model: TvModel
     private lateinit var evidence: File
     private val movieName = "Fileway owned 150s +%# fixture.mp4"
+    private val previousIdle = Configurator.getInstance().waitForIdleTimeout
 
     @Before fun connectOwnedService() {
-        Configurator.getInstance().waitForIdleTimeout = 0
         val args = InstrumentationRegistry.getArguments()
         val url = requireNotNull(args.getString("fixture_url")) { "Owned real backend is required" }
         val username = requireNotNull(args.getString("fixture_username"))
         val password = requireNotNull(args.getString("fixture_password"))
+        checkOwnedTvFixture(url, username, api28Backend = true)
+        Configurator.getInstance().waitForIdleTimeout = 0
         scenario = ActivityScenario.launch(TvActivity::class.java)
         scenario.onActivity { model = ViewModelProvider(it)[TvModel::class.java] }
         evidence = File(instrumentation.targetContext.getExternalFilesDir(null), "tv-acceptance").apply { mkdirs() }
@@ -66,16 +69,21 @@ class TvJourneyTest {
     }
 
     @After fun releaseOwnedActivity() {
-        if (::scenario.isInitialized) {
-            scenario.onActivity { model.media.close() }
-            waitFor("media releases", 15_000) { model.media.state.value.file == null }
-            scenario.close()
-        }
+        try {
+            if (::scenario.isInitialized) {
+                scenario.onActivity { model.media.close() }
+                waitFor("media releases", 15_000) { model.media.state.value.file == null }
+                scenario.close()
+            }
+        } finally { Configurator.getInstance().waitForIdleTimeout = previousIdle }
     }
 
     @Test fun remoteBrowsePlaybackFocusThemeAndPictures() {
+        waitFor("login opens the cinema home") {
+            model.shell.mediaDestination == TvDestination.HOME && focusable("影视", ribbon = true)?.isSelected == true
+        }
         capture("home-dark.png")
-        activate("文件", sidebar = true)
+        selectTab(TvDestination.FILES)
         waitFor("root files") { model.state.value.route == TvRoute.FILES && !model.state.value.busy && model.state.value.files.isNotEmpty() }
         activate("Cinema")
         waitFor("cinema folder") { model.state.value.path == "/Cinema" && !model.state.value.busy }
@@ -97,23 +105,38 @@ class TvJourneyTest {
         val saved = runBlocking { TvDatabase.get(instrumentation.targetContext).playback().snapshot(owner.account.key, file.wirePath, identity) }
         assertNotNull("original-media checkpoint persisted", saved)
         assertTrue("confirmed position is saved", requireNotNull(saved).positionMs > 0)
-        activate("详情")
+        assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_INFO))
+        waitFor("selected movie details") { device.hasObject(By.text("详情")) && device.hasObject(By.text(file.path)) }
         if (model.favorites.favorite(file) == null) activate("加入收藏")
         waitFor("server acknowledges favorite") { model.favorites.favorite(file) != null && !model.favorites.state.value.changing }
         capture("details-favorite.png")
-        device.pressBack()
-        activate("设置", sidebar = true)
-        activate("浅色")
+        assertTrue(device.pressBack())
+        waitFor("details return to the same movie") { focusable(movieName)?.isFocused == true }
+        selectTab(TvDestination.SETTINGS)
+        waitFor("display settings category") { focusable("显示与布局")?.isFocused == true }
+        assertTrue(device.pressDPadRight())
+        if (!model.state.value.dark) {
+            activate("深色外观")
+            waitFor("initial dark theme") { model.state.value.dark }
+        }
+        activate("深色外观")
         waitFor("light theme selected") { !model.state.value.dark }
         capture("settings-light.png")
-        activate("深色")
-        activate("图片", sidebar = true)
+        activate("深色外观")
+        waitFor("dark theme restored") { model.state.value.dark }
+        assertTrue(device.pressBack())
+        waitFor("settings return to category") { focusable("显示与布局")?.isFocused == true }
+        selectTab(TvDestination.PHOTOS)
         waitFor("image root") { model.state.value.route == TvRoute.IMAGES && !model.state.value.busy }
         activate("Photos")
         waitFor("photo folder") { model.state.value.path == "/Photos" && !model.state.value.busy }
-        activate("Fileway owned color blocks.png")
-        waitFor("authenticated photo") { model.media.state.value.imageUrl != null && !model.media.state.value.busy }
-        SystemClock.sleep(500)
+        val photo = InstrumentationRegistry.getArguments().getString("fixture_photo")?.takeIf(String::isNotBlank)
+            ?: "Fileway owned color blocks.png"
+        activate(photo)
+        waitFor("authenticated photo") {
+            val image = model.media.state.value
+            image.file?.name == photo && image.imageUrl != null && image.imageReady && !image.busy
+        }
         capture("photo-fit.png")
         device.pressDPadCenter()
         activate("放大")
@@ -167,18 +190,47 @@ class TvJourneyTest {
         capture("restored-login-home.png")
     }
 
-    private fun activate(label: String, sidebar: Boolean = false) {
+    private fun selectTab(destination: TvDestination) {
+        val previous = model.shell.selected
+        val label = destination.title
         val end = SystemClock.elapsedRealtime() + 15_000
         while (SystemClock.elapsedRealtime() < end) {
-            val target = focusable(label, sidebar)
+            val target = focusable(label, ribbon = true)
+            assertEquals("Moving the D-pad must not switch tabs", previous, model.shell.selected)
+            if (target?.isFocused == true && model.shell.ribbonFocused) {
+                assertTrue(device.pressDPadCenter())
+                waitFor("top bar selects $label without entering its body") {
+                    model.shell.selected == destination && model.shell.ribbonFocused &&
+                        focusable(label, ribbon = true)?.let { it.isSelected && it.isFocused } == true
+                }
+                assertTrue(device.pressDPadDown())
+                waitFor("down enters $label") { !model.shell.ribbonFocused }
+                return
+            }
+            val current = device.findObject(By.focused(true))
+            when {
+                target == null || current == null || !model.shell.ribbonFocused -> device.pressDPadUp()
+                current.visibleBounds.centerX() < target.visibleBounds.centerX() -> device.pressDPadRight()
+                else -> device.pressDPadLeft()
+            }
+            SystemClock.sleep(100)
+        }
+        capture("failure-ribbon.png")
+        error("D-pad could not reach $label on the top bar")
+    }
+
+    private fun activate(label: String) {
+        val end = SystemClock.elapsedRealtime() + 15_000
+        while (SystemClock.elapsedRealtime() < end) {
+            val target = focusable(label)
             if (target == null) { device.pressDPadDown(); SystemClock.sleep(120); continue }
             if (target.isFocused) { device.pressDPadCenter(); SystemClock.sleep(150); return }
             val selected = device.findObject(By.focused(true))
             if (selected == null) device.pressDPadRight() else {
                 val from = selected.visibleBounds; val to = target.visibleBounds
                 val dx = to.centerX() - from.centerX(); val dy = to.centerY() - from.centerY()
-                when { !sidebar && to.bottom <= from.top -> device.pressDPadUp()
-                    !sidebar && to.top >= from.bottom -> device.pressDPadDown()
+                when { to.bottom <= from.top -> device.pressDPadUp()
+                    to.top >= from.bottom -> device.pressDPadDown()
                     abs(dx) > abs(dy) -> if (dx < 0) device.pressDPadLeft() else device.pressDPadRight()
                     dy < 0 -> device.pressDPadUp()
                     else -> device.pressDPadDown() }
@@ -189,7 +241,7 @@ class TvJourneyTest {
         error("Remote target could not be reached: $label")
     }
 
-    private fun focusable(label: String, sidebar: Boolean = false): UiObject2? {
+    private fun focusable(label: String, ribbon: Boolean = false): UiObject2? {
         val nodes = (device.findObjects(By.desc(label))+device.findObjects(By.text(label))).filter { !it.visibleBounds.isEmpty }
         val candidates=nodes.mapNotNull { node ->
             var current:UiObject2?=node
@@ -197,7 +249,8 @@ class TvJourneyTest {
             repeat(8){if(found==null){if(current?.isFocusable==true)found=current else current=current?.parent}}
             found
         }
-        return candidates.firstOrNull{it.isFocused} ?: if(sidebar)candidates.minByOrNull{it.visibleBounds.centerX()} else candidates.firstOrNull()
+        return if (ribbon) candidates.minByOrNull { it.visibleBounds.top }
+            else candidates.firstOrNull { it.isFocused } ?: candidates.firstOrNull()
     }
 
     private fun capture(name: String) { device.waitForIdle(2000); assertTrue("native screenshot saved", device.takeScreenshot(File(evidence, name))) }

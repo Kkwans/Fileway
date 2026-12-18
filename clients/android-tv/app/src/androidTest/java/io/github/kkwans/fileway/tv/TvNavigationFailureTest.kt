@@ -80,6 +80,7 @@ class TvNavigationFailureTest {
             check(!model.state.value.connected) { "Unexpected existing TV session" }
             activity.onActivity { model.login(fixtureA.url, "nav-fixture", "fixture-only", profiles[0]) }
             waitFor("fixture A login") { model.state.value.connected && !model.state.value.busy && model.context?.profile?.id == profiles[0].id }
+            cinemaHome(model)
 
             fun action(block: TvModel.() -> Unit) = activity.onActivity { model.block() }
             fun directory(path: String) = waitFor("directory $path") { !model.state.value.busy && model.state.value.path == path && !model.state.value.search }
@@ -102,6 +103,8 @@ class TvNavigationFailureTest {
                     val root = tvWindowRoot()
                     val matches = focusTargets(root, label).joinToString(limit = 6) { it.summary() }
                     "route=${state.route}, path=${state.path}, busy=${state.busy}, $window; " +
+                        "selected=${model.shell.selected}, ribbonFocused=${model.shell.ribbonFocused}, " +
+                        "enterRevision=${model.shell.enterRevision}, openingRoute=${state.openingRoute}; " +
                         "target=$label [$matches]; inputFocus=${root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.summary()}"
                 }) { focusTargets(tvWindowRoot(), label).any { it.isClickable && it.isFocused } }
             }
@@ -113,27 +116,53 @@ class TvNavigationFailureTest {
                     }
                 }
             }
-            fun remoteSettings() = remote("app.navigate", JSONObject().put("route", "SETTINGS"))
+            fun settingsCategory() = waitFor("settings category owns focus", diagnostics = {
+                val root = tvWindowRoot()
+                val items = focusTargets(root, "显示与布局").joinToString(limit = 3) { it.summary() }
+                var touch = false
+                activity.onActivity { touch = it.window.decorView.isInTouchMode }
+                "route=${model.state.value.route}, search=${model.state.value.search}, tab=${model.shell.selected}, " +
+                    "ribbon=${model.shell.ribbonFocused}, entry=${model.shell.enterRevision}, touch=$touch, " +
+                    "items=$items, focus=${root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.summary()}"
+            }) {
+                model.state.value.route == TvRoute.SETTINGS && !model.state.value.search &&
+                    model.shell.selected == TvDestination.SETTINGS && !model.shell.ribbonFocused &&
+                    focusTargets(tvWindowRoot(), "显示与布局").any { it.isClickable && it.isFocused }
+            }
+            fun remoteSettings() {
+                remote("app.navigate", JSONObject().put("route", "SETTINGS"))
+                settingsCategory()
+            }
+            fun enterSettingsFromRibbon(touch: Boolean) {
+                waitFor("settings selected on the ribbon") {
+                    model.state.value.route == TvRoute.SETTINGS && !model.state.value.search &&
+                        model.shell.selected == TvDestination.SETTINGS && model.shell.ribbonFocused &&
+                        focusTargets(tvWindowRoot(), "设置").any { it.isFocusable && it.isSelected && (touch || it.isFocused) }
+                }
+                // Touch may select the tab without assigning hardware key focus.
+                assertTrue(if (touch) device.pressDPadDown() else device.pressBack())
+                settingsCategory()
+            }
             fun touchSettings() {
                 waitFor("settings touch target") { focusTargets(tvWindowRoot(), "设置").any { it.isClickable && it.isFocusable } }
                 val node = focusTargets(tvWindowRoot(), "设置").first { it.isClickable && it.isFocusable }
                 val bounds = Rect().also(node::getBoundsInScreen)
                 assertFalse(bounds.isEmpty)
                 assertTrue(device.click(bounds.centerX(), bounds.centerY()))
-                waitFor("settings opened by touch") { model.state.value.route == TvRoute.SETTINGS && !model.state.value.search }
+                enterSettingsFromRibbon(touch = true)
             }
             fun dpadSettings() {
                 val until = SystemClock.elapsedRealtime() + 15_000
                 while (SystemClock.elapsedRealtime() < until) {
                     val root = tvWindowRoot()
                     val target = focusTargets(root, "设置").firstOrNull { it.isClickable && it.isFocusable }
-                    if (target?.isFocused == true) {
+                    if (model.shell.ribbonFocused && target?.isFocused == true) {
                         assertTrue(device.pressDPadCenter())
-                        waitFor("settings opened by D-pad") { model.state.value.route == TvRoute.SETTINGS && !model.state.value.search }
+                        enterSettingsFromRibbon(touch = false)
                         return
                     }
                     val current = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                    if (target == null) device.pressDPadDown()
+                    if (!model.shell.ribbonFocused || target == null) device.pressDPadUp()
                     else if (current == null) device.pressDPadRight()
                     else {
                         val from = Rect().also(current::getBoundsInScreen)
@@ -153,6 +182,7 @@ class TvNavigationFailureTest {
             }
 
             action { navigate(TvRoute.FILES) }; directory("/")
+            assertEquals(TvDestination.FILES, model.shell.selected)
             open("Folder A"); directory("/A")
             open("Inner"); directory("/A/Inner")
             val deep = model.state.value.files.single()
@@ -262,6 +292,7 @@ class TvNavigationFailureTest {
             assertTrue(superseded.finished.await(5, TimeUnit.SECONDS))
             SystemClock.sleep(200)
             assertEquals(TvRoute.MUSIC, model.state.value.route)
+            assertNull("a late file response must not select a ribbon destination", model.shell.selected)
             assertEquals("/", model.state.value.path)
 
             action { navigate(TvRoute.FILES) }; directory("/")
@@ -292,6 +323,8 @@ class TvNavigationFailureTest {
             action { assertTrue(backDirectory()) }; directory("/SearchDir")
             action { assertTrue(backDirectory()) }
             waitFor("return to original search") { model.state.value.search && model.state.value.route == TvRoute.FILES }
+            assertEquals(TvDestination.SEARCH, model.shell.selected)
+            assertNull("a directory search must not open the catalog search", model.shell.mediaDestination)
             assertEquals("Fixture", model.state.value.searchQuery)
             assertEquals(SearchScope.CURRENT, model.state.value.searchScope)
             assertEquals(listOf(searchResult), model.state.value.files)
@@ -441,9 +474,11 @@ class TvNavigationFailureTest {
             assertEquals("/", model.state.value.path)
             assertTrue(model.state.value.rootEntries.any { it.name == "Source B" })
             assertFalse(model.state.value.search)
+            cinemaHome(model)
             action { assertFalse(backDirectory()) }
             remoteSettings(); remote("app.back")
             waitFor("settings returns to new account") { model.state.value.route == TvRoute.HOME && !model.state.value.search }
+            cinemaHome(model)
             assertEquals("/", model.state.value.path)
             assertTrue(model.state.value.rootEntries.any { it.name == "Source B" })
         } finally {
@@ -489,6 +524,7 @@ class TvNavigationFailureTest {
             assertEquals(1, fixture.loginRequests.get())
             assertEquals(savedAccount.key, model.context?.account?.key)
             assertEquals(TvRoute.HOME, model.state.value.route)
+            cinemaHome(model)
             assertNull(model.state.value.error)
 
             reopened.close()
@@ -505,6 +541,7 @@ class TvNavigationFailureTest {
 
             unavailable.onActivity { model.reconnect() }
             waitFor("manual reconnect after service recovery") { model.state.value.connected && !model.state.value.restoring }
+            cinemaHome(model)
             assertEquals(savedAccount.key, model.context?.account?.key)
             assertEquals(beforeOutage + 4, fixture.count("/"))
             assertEquals(1, fixture.loginRequests.get())
@@ -551,6 +588,9 @@ class TvNavigationFailureTest {
             waitFor("fixture login") { tv.state.value.connected && !tv.state.value.busy }
             waitFor("recent access loaded") { tv.recentAccess.state.value.items.size == 3 && !tv.recentAccess.state.value.loading }
             assertEquals(listOf("Folder A", posterName), tvRecentAccessResources(tv.recentAccess.state.value.items).map { it.name })
+            cinemaHome(tv)
+            activity.onActivity { tv.navigate(TvRoute.HOME) }
+            fileHome(tv)
             waitFor("recent access shelf") { focusTargets(tvWindowRoot(), "最近访问").isNotEmpty() }
             assertTrue("videos are not shown in recent access", focusTargets(tvWindowRoot(), "movie.MKV").isEmpty())
             assertTrue("home has no detached details button", focusTargets(tvWindowRoot(), "详情").isEmpty())
@@ -562,6 +602,10 @@ class TvNavigationFailureTest {
                 val bounds = Rect().also(target::getBoundsInScreen)
                 assertTrue(device.click(bounds.centerX(), bounds.centerY()))
                 waitFor("all recent access") { tv.state.value.route == TvRoute.RECENT_ACCESS }
+                waitFor("history shows recent access") {
+                    tv.shell.selected == TvDestination.HISTORY &&
+                        focusTargets(tvWindowRoot(), "Folder A").any { it.isClickable }
+                }
             }
             openRecentAccess()
             assertTrue("records use the file's hold action instead of a details button", focusTargets(tvWindowRoot(), "详情").isEmpty())
@@ -580,6 +624,7 @@ class TvNavigationFailureTest {
             }
             assertTrue(device.pressBack())
             waitFor("records return home") { tv.state.value.route == TvRoute.HOME }
+            fileHome(tv)
             openRecentAccess()
             fun folderFocus() = waitFor("folder focus") {
                 focusTargets(tvWindowRoot(), "Folder A").any { it.isClickable && it.isFocused }
@@ -732,6 +777,9 @@ class TvNavigationFailureTest {
             check(!model.state.value.connected)
             activity.onActivity { model.login(fixture.url, "nav-fixture", "fixture-only", profile) }
             waitFor("fixture login") { model.state.value.connected && !model.state.value.busy }
+            cinemaHome(model)
+            activity.onActivity { model.navigate(TvRoute.HOME) }
+            fileHome(model)
             waitFor("initial root focus", diagnostics = {
                 "focus=${tvWindowRoot()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.summary()}"
             }) { focusTargets(tvWindowRoot(), "Folder A").any { it.isClickable && it.isFocused } }
@@ -739,6 +787,8 @@ class TvNavigationFailureTest {
             waitFor("user moves to second root") { focusTargets(tvWindowRoot(), "Source A").any { it.isClickable && it.isFocused } }
             assertTrue(device.pressDPadLeft())
             waitFor("user returns to first root") { focusTargets(tvWindowRoot(), "Folder A").any { it.isClickable && it.isFocused } }
+            val selectedRoot = model.state.value.rootEntries.single { it.wirePath == "/A" && it.name == "Folder A" }
+            assertEquals("the user's root anchor before history arrives", selectedRoot.mediaKey, model.anchor().key)
             val account = requireNotNull(model.context).account
             accountKey = account.key
             val snapshot = PlaybackSnapshot(account.key, "/owned-home-test.mp4", "home-test-identity",
@@ -751,9 +801,14 @@ class TvNavigationFailureTest {
             instrumentation.waitForIdleSync()
             val stableUntil = SystemClock.elapsedRealtime() + 1_000
             while (SystemClock.elapsedRealtime() < stableUntil) {
-                assertTrue("Focus disappeared after the earlier shelf arrived: " +
-                    tvWindowRoot()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.summary(),
-                    focusTargets(tvWindowRoot(), "Folder A").any { it.isClickable && it.isFocused })
+                // Match the label inside this exact focused subtree. Reading two
+                // separate window roots can straddle a lazy-list layout change.
+                val focused = tvWindowRoot()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                val matches = focusTargets(focused, selectedRoot.name)
+                assertTrue("Focus disappeared after the earlier shelf arrived: ${focused?.summary()}, " +
+                    "matched=${matches.joinToString { it.summary() }}, anchor=${model.anchor().key}",
+                    focused != null && focused.isClickable && focused.isFocused && focused in matches)
+                assertEquals("a late shelf must not replace the focused resource", selectedRoot.mediaKey, model.anchor().key)
                 SystemClock.sleep(50)
             }
             waitFor("focused root after earlier shelf arrives", diagnostics = {
@@ -767,6 +822,17 @@ class TvNavigationFailureTest {
             }
             fixture.close()
         }
+    }
+
+    private fun cinemaHome(model: TvModel) = waitFor("login selects the cinema home") {
+        model.shell.selected == TvDestination.HOME && model.shell.mediaDestination == TvDestination.HOME &&
+            focusTargets(tvWindowRoot(), "影视").any { it.isFocusable && it.isSelected }
+    }
+
+    private fun fileHome(model: TvModel) = waitFor("legacy file home opens under the files tab") {
+        model.state.value.route == TvRoute.HOME && model.shell.mediaDestination == null &&
+            model.shell.selected == TvDestination.FILES &&
+            focusTargets(tvWindowRoot(), "文件").any { it.isFocusable && it.isSelected }
     }
 
     private fun waitFor(
@@ -797,7 +863,9 @@ class TvNavigationFailureTest {
             if (node.text?.toString() == label || node.contentDescription?.toString() == label) {
                 matches += node
                 generateSequence(node.parent) { it.parent }.take(8)
-                    .filter { it.isFocusable && it.isClickable }
+                    // Compose exposes the current Role.Tab as selected/focusable,
+                    // with the label on a child and no accessibility click action.
+                    .filter { it.isFocusable && (it.isClickable || it.isSelected) }
                     .forEach { matches += it }
             }
             for (index in 0 until node.childCount) visit(node.getChild(index))

@@ -22,8 +22,8 @@ class TvMediaBusyDetailTest {
         val intent = Intent(context, TvMediaScrollTestActivity::class.java).putExtra("screen", "detail-busy")
         ActivityScenario.launch<TvMediaScrollTestActivity>(intent).use {
             val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-            await("favorite control", 10_000) { device.findObject(By.text("收藏")) != null }
-            await("watched control", 10_000) { device.findObject(By.text("标记已看")) != null }
+            await("favorite control", 10_000) { clickableNode(device, "收藏") != null }
+            await("watched control", 10_000) { clickableNode(device, "标记已看") != null }
             val favorite = clickableNode(device, "收藏")
             val watched = clickableNode(device, "标记已看")
             assertNotNull(favorite)
@@ -34,7 +34,7 @@ class TvMediaBusyDetailTest {
     }
 
     private fun clickableNode(device: UiDevice, text: String): UiObject2? {
-        var node = device.findObject(By.text(text))
+        var node = device.findObject(By.desc(text)) ?: device.findObject(By.text(text))
         while (node != null && !node.isClickable) node = node.parent
         return node
     }
