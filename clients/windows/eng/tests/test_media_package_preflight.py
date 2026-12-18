@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "Package-Preview.ps1"
 PWSH = shutil.which("pwsh")
+GIT = shutil.which("git")
 ENGINE = {
     "libmpv-2.dll": b"inert fixture mpv",
     "libstdc++-6.dll": b"inert fixture dependency",
@@ -21,7 +23,15 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-@unittest.skipUnless(sys.platform == "win32" and PWSH, "native PowerShell preflight")
+def inert_pe(machine=0x8664, magic=0x20B):
+    data = bytearray(88 + 240)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 64)
+    struct.pack_into("<4sH14xHHH", data, 64, b"PE\0\0", machine, 240, 2, magic)
+    return bytes(data)
+
+
+@unittest.skipUnless(sys.platform == "win32" and PWSH and GIT, "native PowerShell and Git preflight")
 class MediaPackagePreflightTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="fileway-media-preflight-")
@@ -31,7 +41,12 @@ class MediaPackagePreflightTests(unittest.TestCase):
         self.media = self.publish / "media"
         (self.media / "licenses/local").mkdir(parents=True)
         (self.media / "licenses/local/LICENSE.txt").write_text("inert license fixture")
-        self.window_src = self.root / "clients/windows"
+        self.repo = self.root / "source"
+        self.git_env = {**os.environ, "PATH": str(Path(GIT).parent), "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+            self.git_env.pop(name, None)
+        self.window_src = self.repo / "clients/windows"
         self.eng = self.window_src / "eng"
         self.eng.mkdir(parents=True)
         self.lock = self.window_src / "vendor/mpv/runtime-packages.lock.json"
@@ -46,14 +61,14 @@ class MediaPackagePreflightTests(unittest.TestCase):
         for name, data in ENGINE.items():
             (self.media / name).write_bytes(data)
         for name in ("Fileway.App.exe", "coreclr.dll", "Microsoft.UI.Xaml.dll", "App.xbf", "MainPage.xbf",
-                     "MainWindow.xbf", "Fileway.App.pri", "Assets/AppIcon.ico", "fileway-host.exe",
-                     "host-build.json", "fileway-server.exe", "server-build.json"):
+                     "MainWindow.xbf", "Fileway.App.pri", "Assets/AppIcon.ico"):
             path = self.publish / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"inert fixture")
-        helper = PACKAGE.with_name("Test-LockedMediaPayload.ps1")
-        if helper.is_file():
-            shutil.copyfile(helper, self.eng / helper.name)
+        for name in ("Test-LockedMediaPayload.ps1", "Test-GoPayloadProvenance.ps1"):
+            helper = PACKAGE.with_name(name)
+            if helper.is_file():
+                shutil.copyfile(helper, self.eng / helper.name)
 
         # Extract the real script's read-only validations. Deliberately never
         # execute the entrypoint nor any code after its first output write.
@@ -67,22 +82,53 @@ class MediaPackagePreflightTests(unittest.TestCase):
         self.preflight.write_text(
             "param([string]$publish,[bool]$public = $false)\n"
             "$ErrorActionPreference = 'Stop'\nSet-StrictMode -Version Latest\n"
+            "$repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))\n"
             + prefix + "Write-Output 'PRE_FLIGHT_OK'\n",
             encoding="utf-8",
         )
+
+        self.git("init", "-q")
+        self.commit_fixture("Inert release fixture")
+
+    def git(self, *args):
+        return subprocess.run(
+            [GIT, "-C", str(self.repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            check=True, capture_output=True, text=True, env=self.git_env,
+        ).stdout
+
+    def commit_fixture(self, title):
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", title)
+        self.commit = self.git("rev-parse", "HEAD").strip()
+        self.write_go_pair("host")
+        self.write_go_pair("server")
+
+    def write_go_pair(self, kind, changes=None, *, omit=(), data=None):
+        if data is None:
+            data = inert_pe() + kind.encode()
+        (self.publish / f"fileway-{kind}.exe").write_bytes(data)
+        receipt = {"buildCommit": self.commit, "workingTreeDirty": False,
+                   "architecture": "win-x64", "sha256": sha(data), f"{kind}Version": "1.2.3"}
+        receipt.update(changes or {})
+        for name in omit:
+            receipt.pop(name)
+        # Accept the BOM from supported PowerShell-generated manifests as well as plain UTF-8.
+        (self.publish / f"{kind}-build.json").write_text(json.dumps(receipt), encoding="utf-8-sig" if kind == "server" else "utf-8")
 
     def write_lock(self):
         data = json.dumps(self.document, sort_keys=True).encode() + b"\n"
         self.lock.write_bytes(data)
         (self.media / "runtime-lock.json").write_bytes(data)
 
-    def verify(self, public=False):
+    def verify(self, public=False, preflight=None, extra_env=None, cwd=None, trailing_slash=False):
         return subprocess.run(
             [PWSH, "-NoProfile", "-Command",
              "& $env:FILEWAY_PREFLIGHT_SCRIPT $env:FILEWAY_PREFLIGHT_PUBLISH " + ("$true" if public else "$false")],
             capture_output=True, timeout=20, text=True, encoding="utf-8", errors="replace",
-            cwd=self.root, env={**os.environ, "PATH": "", "FILEWAY_PREFLIGHT_SCRIPT": str(self.preflight),
-                                "FILEWAY_PREFLIGHT_PUBLISH": str(self.publish)},
+            cwd=cwd or self.root, env={**self.git_env, **(extra_env or {}),
+                                "FILEWAY_PREFLIGHT_SCRIPT": str(preflight or self.preflight),
+                                "FILEWAY_PREFLIGHT_PUBLISH": str(self.publish) + (os.sep if trailing_slash else "")},
         )
 
     def blocked(self, message, public=False):
@@ -152,6 +198,7 @@ class MediaPackagePreflightTests(unittest.TestCase):
                 original = self.document["runtimeFiles"]
                 self.document["runtimeFiles"] = [*original, entry]
                 self.write_lock()
+                self.commit_fixture("Inert invalid lock fixture")
                 self.blocked("Reviewed media lock has an invalid or duplicate DLL entry")
                 self.document["runtimeFiles"] = original
 
@@ -168,6 +215,7 @@ $file = Get-Item -LiteralPath (Join-Path $publish $relative)
 [IO.File]::WriteAllText($file.FullName, 'synthetic replacement after validation')
 """)
             ps.write(guard + "Write-Output 'STAGING_GUARD_OK'\n")
+        self.commit_fixture("Media staging guard fixture")
         result = self.verify()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PRE_FLIGHT_OK", result.stdout)
@@ -175,9 +223,106 @@ $file = Get-Item -LiteralPath (Join-Path $publish $relative)
         self.assertIn("Locked media input changed after preflight", result.stderr)
         self.assertFalse((self.root / "artifacts").exists())
 
+    def test_each_binary_must_belong_to_checkout_not_merely_to_its_receipt(self):
+        old_head = self.commit
+        self.git("commit", "--allow-empty", "-q", "-m", "Current packager source")
+        self.commit = self.git("rev-parse", "HEAD").strip()
+        self.write_go_pair("host")
+        self.blocked("Server build receipt commit does not match")
+        self.write_go_pair("server")
+        self.write_go_pair("host", {"buildCommit": old_head})
+        self.blocked("Host build receipt commit does not match", public=True)
+        self.write_go_pair("host")
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_each_go_binary_must_match_its_build_receipt(self):
+        for kind in ("host", "server"):
+            with self.subTest(kind=kind):
+                (self.publish / f"fileway-{kind}.exe").write_bytes(inert_pe() + b"other")
+                self.blocked(f"{kind.capitalize()} executable hash mismatch")
+                self.write_go_pair(kind)
+
+    def test_go_receipts_require_full_typed_fields(self):
+        for name in ("buildCommit", "workingTreeDirty", "architecture", "sha256"):
+            with self.subTest(missing=name):
+                self.write_go_pair("server", omit=(name,))
+                self.blocked("Server build receipt is invalid")
+        for change in ({"workingTreeDirty": "false"}, {"sha256": "0" * 63},
+                       {"architecture": "WIN-X64"}, {"buildCommit": self.commit[:8]}):
+            with self.subTest(change=change):
+                self.write_go_pair("server", change)
+                self.blocked("Server build receipt is invalid")
+        self.write_go_pair("server", {"workingTreeDirty": True})
+        self.blocked("Server build receipt marks a dirty source")
+
+    def test_go_receipts_reject_ambiguous_and_invalid_json(self):
+        receipt = self.publish / "host-build.json"
+        original = receipt.read_text(encoding="utf-8")
+        cases = (b"{", b"[]", b'{"bad": "\xff"}', b"{" + b" " * 65536 + b"}",
+                 original.replace('"buildCommit"', '"BuildCommit"').encode(),
+                 (original[:-1] + ', "BuildCommit":"' + self.commit + '"}').encode())
+        for payload in cases:
+            with self.subTest(case=payload[:100]):
+                receipt.write_bytes(payload)
+                self.blocked("Host build receipt is invalid")
+
+    def test_go_target_checks_executable_header_not_just_receipt(self):
+        for data in (inert_pe(0xAA64), inert_pe(0x014C, 0x10B), inert_pe(magic=0x10B),
+                     b"MZ", b"", inert_pe()[:60] + struct.pack("<I", 2**31) + inert_pe()[64:]):
+            with self.subTest(data=data[:64]):
+                self.write_go_pair("host", data=data)
+                self.blocked("Host executable is not Windows x64")
+
+    def test_package_checkout_must_be_clean(self):
+        dirty = self.repo / "tracked-dirty-check.txt"
+        dirty.write_text("tracked")
+        self.commit_fixture("Tracked fixture")
+        dirty.write_text("unstaged")
+        self.blocked("Packaging checkout must be clean")
+        self.git("restore", dirty.name)
+        dirty.with_suffix(".new").write_text("untracked")
+        self.blocked("Packaging checkout must be clean")
+
+    def test_script_checkout_wins_over_outer_checkout_and_supports_linked_worktrees(self):
+        linked = self.root / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(linked), self.commit)
+        self.git("commit", "--allow-empty", "-q", "-m", "Different primary worktree revision")
+        linked_script = linked / self.preflight.relative_to(self.repo)
+        self.assertNotEqual(self.verify().returncode, 0)
+        result = self.verify(preflight=linked_script, cwd=self.repo, trailing_slash=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.verify(preflight=linked_script, extra_env={"GIT_DIR": str(self.repo / ".git")})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Clear Git repository overrides", result.stderr)
+
+    def test_preflight_binds_verified_receipts_and_binaries_until_staging(self):
+        script = PACKAGE.read_text(encoding="utf-8")
+        start = script.index("        $before = (Get-FileHash")
+        end = script.index("        Copy-Item", start)
+        guard = script[start:end]
+        assert "Copy-Item" not in guard and "New-Item" not in guard
+        with self.preflight.open("a", encoding="utf-8") as ps:
+            ps.write("""
+$relative = $env:FW_CHANGED_BUILD_INPUT
+$file = Get-Item -LiteralPath (Join-Path $publish $relative)
+[IO.File]::WriteAllText($file.FullName, 'synthetic replacement after validation')
+""")
+            ps.write(guard + "Write-Output 'STAGING_GUARD_OK'\n")
+        self.commit_fixture("Staging guard fixture")
+        for filename in ("fileway-host.exe", "fileway-server.exe", "host-build.json", "server-build.json"):
+            with self.subTest(filename=filename):
+                result = self.verify(extra_env={"FW_CHANGED_BUILD_INPUT": filename})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("PRE_FLIGHT_OK", result.stdout)
+                self.assertNotIn("STAGING_GUARD_OK", result.stdout)
+                self.assertIn("Go build input changed after preflight", result.stderr)
+                self.write_go_pair("host")
+                self.write_go_pair("server")
+
     def test_wrong_architecture_rejected(self):
         self.document["architecture"] = "other"
         self.write_lock()
+        self.commit_fixture("Inert wrong lock architecture fixture")
         self.blocked("Reviewed media lock is not UCRT64 x64")
 
 

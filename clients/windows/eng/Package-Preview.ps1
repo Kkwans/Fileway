@@ -55,6 +55,10 @@ foreach ($entry in $payloadFiles) {
     if ($entry.Extension -in @('.db', '.sqlite', '.sqlite3', '.pfx', '.key', '.pem') -or $entry.Name -in @('.env', 'credentials.json')) { throw 'Publish input contains data or signing material; remove it through the publishing workflow.' }
     if ($entry.Name -in @('PREVIEW-PACKAGE.json', 'PREVIEW-README.txt', 'RELEASE-PACKAGE.json', 'RELEASE-README.txt', 'uninstall.exe', 'product-language.txt')) { throw 'Publish input contains reserved packaging or installation files; use the original publish directory.' }
 }
+# Applies to both local preview and public packaging, before staging or getting NSIS.
+. (Join-Path $PSScriptRoot 'Test-GoPayloadProvenance.ps1')
+$goDigests = Assert-GoPayloadProvenance -Repository $repository -PublishRoot $publish -PayloadFiles $payloadFiles
+
 # Applies equally to local preview and public inputs; this only attests DLL bytes.
 . (Join-Path $PSScriptRoot 'Test-LockedMediaPayload.ps1')
 $mediaDigests = Assert-LockedMediaPayload -PublishRoot $publish `
@@ -106,6 +110,9 @@ foreach ($source in $sources) {
         $before = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($mediaDigests.ContainsKey($relative) -and $before -cne $mediaDigests[$relative]) {
             throw 'Locked media input changed after preflight. Retry against stable inputs.'
+        }
+        if ($goDigests.ContainsKey($relative) -and $before -cne $goDigests[$relative]) {
+            throw 'Go build input changed after preflight. Retry against stable inputs.'
         }
         Copy-Item -LiteralPath $file.FullName -Destination $destination
         if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -ne $before) { throw 'Package input changed during staging. Retry against stable inputs.' }

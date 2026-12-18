@@ -12,8 +12,15 @@ it does not build, publish, sign, install or launch the application.
 
 Outputs are an unsigned ZIP, a current-user NSIS installer, and a SHA-256 receipt
 under the external `dist` directory. Existing delivery files are never replaced.
-The script requires the app, Go Host, media runtime lock, libmpv, and nonempty media
-license evidence. It rejects reparse points and common data/signing files.
+The script requires the app, bundled Go Host and Server, media runtime lock,
+libmpv, and nonempty media license evidence. It rejects reparse points and common
+data/signing files. Run it from the same clean committed checkout that built the
+Host and Server (a linked worktree is supported). Before staging or fetching
+NSIS it checks both receipts against that Git commit, rejects dirty build
+receipts, and checks each executable's Windows x64 header and SHA-256. On a
+mismatch, rebuild and publish into a fresh external artifacts directory; don't
+edit the receipts to match. This guard catches mixed Go outputs, not independent
+provenance of the managed app or embedded Web assets, and is not a signature.
 
 NSIS 3.12 is fixed to its [official portable release](https://sourceforge.net/projects/nsis/files/NSIS%203/3.12/).
 When absent, the archive is fetched into the isolated tools directory and checked
