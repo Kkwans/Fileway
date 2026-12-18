@@ -492,6 +492,43 @@ $file = Get-Item -LiteralPath (Join-Path $publish $relative)
                     self.assertEqual(link.resolve(), target.resolve())
                     link.rmdir()
 
+    def test_editor_input_staging_rejects_before_any_copy(self):
+        work = self.root / "markdown-editor-work"
+        work.mkdir()
+        early = work / EDITOR_INPUTS[0]
+        early.write_bytes(b"previous value must not be overwritten")
+        late = work / EDITOR_INPUTS[-1]
+        target = self.root / "other-fixture"
+        target.mkdir()
+        preserved = target / "keep.txt"
+        preserved.write_text("must not be touched")
+        env = {**self.git_env, "FW_EDITOR_HELPER": str(PACKAGE.with_name("EditorPayload.ps1")),
+               "FW_EDITOR_SOURCE": str(self.editor_src), "FW_EDITOR_WORK": str(work),
+               "FW_LINK": str(late), "FW_TARGET": str(target)}
+
+        def run(command):
+            return subprocess.run([PWSH, "-NoProfile", "-Command", command],
+                                  capture_output=True, timeout=20, text=True, cwd=self.root,
+                                  encoding="utf-8", errors="replace", env=env)
+
+        link = run("New-Item -ItemType Junction -Path $env:FW_LINK -Target $env:FW_TARGET | Out-Null")
+        self.assertEqual(link.returncode, 0, link.stderr)
+        command = (". $env:FW_EDITOR_HELPER; Copy-MarkdownEditorInputs "
+                   "-EditorSource $env:FW_EDITOR_SOURCE -WorkDirectory $env:FW_EDITOR_WORK")
+        try:
+            result = run(command)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("editor.css must be an ordinary file", result.stderr)
+            self.assertEqual(early.read_bytes(), b"previous value must not be overwritten")
+            self.assertEqual(preserved.read_text(), "must not be touched")
+        finally:
+            self.assertEqual(late.resolve(), target.resolve())
+            late.rmdir()
+        result = run(command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({item.name: item.read_bytes() for item in work.iterdir()},
+                         {name: (self.editor_src / name).read_bytes() for name in EDITOR_INPUTS})
+
     def test_editor_digest_rechecked_before_copy(self):
         script = PACKAGE.read_text(encoding="utf-8")
         start = script.index("        $before = (Get-FileHash")

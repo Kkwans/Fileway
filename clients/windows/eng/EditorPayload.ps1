@@ -10,6 +10,24 @@ function Get-MarkdownEditorInputs {
     @('package.json', 'pnpm-lock.yaml', 'vite.config.js', 'index.html', 'editor.js', 'editor.css')
 }
 
+function Copy-MarkdownEditorInputs([string] $EditorSource, [string] $WorkDirectory) {
+    $work = Get-Item -LiteralPath $WorkDirectory -Force -ErrorAction SilentlyContinue
+    if ($work -and (-not $work.PSIsContainer -or ($work.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw 'Markdown editor work area must be an ordinary directory.'
+    }
+    $names = Get-MarkdownEditorInputs
+    foreach ($name in $names) {
+        $item = Get-Item -LiteralPath (Join-Path $WorkDirectory $name) -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Markdown editor build input $name must be an ordinary file."
+        }
+    }
+    New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
+    foreach ($name in $names) {
+        Copy-Item -LiteralPath (Join-Path $EditorSource $name) -Destination (Join-Path $WorkDirectory $name) -Force
+    }
+}
+
 function Get-MarkdownEditorInputDigest([string] $EditorSource) {
     $lines = foreach ($name in Get-MarkdownEditorInputs) {
         $hash = (Get-FileHash -LiteralPath (Join-Path $EditorSource $name) -Algorithm SHA256).Hash.ToLowerInvariant()
