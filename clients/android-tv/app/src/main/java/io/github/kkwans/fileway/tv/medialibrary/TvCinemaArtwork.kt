@@ -1,8 +1,7 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,10 +17,14 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,28 +36,32 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.ImageLoader
+import coil3.compose.AsyncImage
+import coil3.compose.asPainter
+import coil3.request.crossfade
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
-internal val LocalTvSynopsis = compositionLocalOf<(suspend (String) -> String?)?> { null }
+internal data class TvCinemaPreviewDetails(val plot: String?, val titleArtwork: TvMediaArtwork?)
+internal val LocalTvSynopsis = compositionLocalOf<(suspend (String) -> TvCinemaPreviewDetails?)?> { null }
 
-/** Only the settled, visible hero requests a plot. Changing focus cancels the request. */
+/** The plot and optional title image share one authorized detail lookup. */
 @Composable
-private fun plotFor(card: TvMediaCard): String? {
+private fun previewDetails(card: TvMediaCard): TvCinemaPreviewDetails? {
     val lookup = LocalTvSynopsis.current
     val interactive = LocalTvInteractive.current
-    var value by remember(card.id, card.overview) { mutableStateOf(card.overview) }
+    var value by remember(card.id, card.poster, card.backdrop) { mutableStateOf<TvCinemaPreviewDetails?>(null) }
     val latest by rememberUpdatedState(lookup)
-    LaunchedEffect(card.id, card.overview, interactive, lookup != null) {
-        if (!interactive || !value.isNullOrBlank() || lookup == null) return@LaunchedEffect
+    LaunchedEffect(card.id, card.poster, card.backdrop, interactive, lookup != null) {
+        if (!interactive || value != null || lookup == null) return@LaunchedEffect
         delay(380)
         try {
-            val plot = latest?.invoke(card.id)
+            val details = latest?.invoke(card.id)
             ensureActive()
-            value = plot
+            value = details
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -62,6 +69,29 @@ private fun plotFor(card: TvMediaCard): String? {
         }
     }
     return value
+}
+
+/** A decoded title image may replace the text without changing the heading slot or its label. */
+@Composable
+internal fun CinemaTitleArtwork(
+    artwork: TvMediaArtwork?, title: String, loader: ImageLoader, modifier: Modifier, fallback: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val density = LocalDensity.current
+        val width = with(density) { maxWidth.roundToPx() }.coerceIn(1, 1280)
+        val height = with(density) { maxHeight.roundToPx() }.coerceIn(1, 320)
+        val request = remember(artwork, width, height) {
+            artwork?.request?.newBuilder()?.size(width, height)?.crossfade(false)?.build()
+        }
+        var ready by remember(request, loader) { mutableStateOf(false) }
+        if (!ready) fallback()
+        if (request != null) key(request, loader) {
+            AsyncImage(model = request, imageLoader = loader, contentDescription = title.takeIf { ready },
+                alignment = Alignment.CenterStart, contentScale = ContentScale.Fit,
+                modifier = Modifier.matchParentSize().then(if (ready) Modifier.semantics { heading() } else Modifier.alpha(0f)),
+                onSuccess = { ready = true }, onError = { ready = false })
+        }
+    }
 }
 
 /** A delayed identity, never a retained payload. Revoked cards disappear immediately. */
@@ -92,36 +122,51 @@ private fun cinemaShade(library: Boolean): ImageBitmap {
 private val libraryShade by lazy { cinemaShade(true) }
 private val homeShade by lazy { cinemaShade(false) }
 
+private data class CinemaImage(val artwork: TvMediaArtwork, val painter: Painter)
+
+/** Never bridge a load with an image from a removed card or a previous authorization scope. */
 @Composable
-internal fun CinemaBackdrop(card: TvMediaCard, loader: ImageLoader, library: Boolean) {
+internal fun CinemaBackdrop(
+    card: TvMediaCard, loader: ImageLoader, library: Boolean, authorized: Set<TvMediaArtwork> = emptySet(),
+) {
     val layout = LocalTvLayout.current
     val motion = LocalTvMotion.current
-    val fade = remember { Animatable(1f) }
-    var displayed by remember { mutableStateOf(card.id) }
-    LaunchedEffect(card.id, motion.fade) {
-        val changed = displayed != card.id
-        displayed = card.id
-        if (motion.fade && changed) {
-            fade.snapTo(.5f)
-            fade.animateTo(1f, tween(motion.duration(if (library) 250 else 305), easing = TvRibbonEasing))
-        } else fade.snapTo(1f)
-    }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val width = with(density) { layout.width.roundToPx() }.coerceIn(1, if (motion.lite) 1280 else 1920)
+    val height = with(density) { layout.height.roundToPx() }.coerceIn(1, if (motion.lite) 720 else 1080)
+    val duration = if (motion.fade) motion.duration(if (library) 190 else 220) else 0
     val shade = if (library) libraryShade else homeShade
-    val backing = if (card.backdrop != null) Modifier else Modifier.background(remember {
-        Brush.linearGradient(listOf(Color(0xFF081114), Color(0xFF244247)))
-    })
-    Box(Modifier.fillMaxSize().then(backing)) {
-        key(card.id) {
-            if (card.backdrop != null) Box(Modifier.fillMaxWidth()
-                .fillMaxHeight(if (library) .70f else .94f).clipToBounds()) {
-                MediaArtwork(card.backdrop, loader, Modifier.fillMaxWidth()
-                    .wrapContentHeight(Alignment.Top, unbounded = true).height(layout.height)
-                    .offset(y = -layout.height * if (library) .176f else .061f),
-                    decorative = true, imageAlpha = { fade.value })
+    val artwork = card.backdrop
+    val request = remember(artwork, width, height, duration) {
+        artwork?.request?.newBuilder()?.size(width, height)?.crossfade(duration)?.build()
+    }
+    var previous by remember(loader) { mutableStateOf<CinemaImage?>(null) }
+    var failed by remember(request) { mutableStateOf(false) }
+    val placeholder = previous?.takeIf { it.artwork != artwork && it.artwork in authorized }?.painter
+    if (previous != null && (artwork == null || previous?.artwork !in authorized)) {
+        SideEffect { previous = null }
+    }
+    val background = remember { Brush.linearGradient(listOf(Color(0xFF081114), Color(0xFF244247))) }
+    Box(Modifier.fillMaxSize().background(background)) {
+        if (artwork != null && request != null && !failed) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(if (library) .70f else .94f).clipToBounds()) {
+                key(request) {
+                    AsyncImage(model = request, imageLoader = loader, contentDescription = null,
+                        placeholder = placeholder, contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
+                            .height(layout.height).offset(y = -layout.height * if (library) .176f else .061f),
+                        onSuccess = {
+                            if (!library) previous = CinemaImage(artwork, it.result.image.asPainter(context))
+                        },
+                        onError = { previous = null; failed = true })
+                }
             }
-            else if (card.poster != null) MediaArtwork(card.poster, loader,
+        } else if (card.poster != null) {
+            MediaArtwork(card.poster, loader,
                 Modifier.align(Alignment.TopEnd).padding(end = layout.horizontal, top = layout.vertical + 55.dp)
-                    .width(layout.contentWidth * .2f).aspectRatio(2f / 3f).clip(MediaLayout.shape), decorative = true)
+                    .width(minOf(layout.contentWidth * .2f, layout.height * .25f))
+                    .aspectRatio(2f / 3f).clip(MediaLayout.shape), decorative = true)
         }
         Box(Modifier.matchParentSize().drawBehind {
             drawImage(shade, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
@@ -130,7 +175,10 @@ internal fun CinemaBackdrop(card: TvMediaCard, loader: ImageLoader, library: Boo
 }
 
 @Composable
-internal fun CinemaSummary(card: TvMediaCard, library: Boolean, compact: Boolean, wide: Boolean = false) {
+internal fun CinemaSummary(
+    card: TvMediaCard, library: Boolean, compact: Boolean, loader: ImageLoader? = null,
+    titleHeight: Dp = if (compact) 48.dp else 60.dp, showMetadata: Boolean = true,
+) {
     val colors = LocalMediaColors.current
     val enlarged = LocalTvDisplay.current.fontPercent >= 110 || LocalDensity.current.fontScale >= 1.1f
     val line = listOfNotNull(if (library) null else card.kindLabel, card.yearLabel,
@@ -147,28 +195,33 @@ internal fun CinemaSummary(card: TvMediaCard, library: Boolean, compact: Boolean
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    val plot = if (compact) null else plotFor(card)
+    val details = if (library && compact) null else previewDetails(card)
+    val plot = card.overview?.takeIf { it.isNotBlank() } ?: details?.plot
     val supporting = plot?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
         ?: card.originalTitle?.takeUnless { it.equals(card.title, ignoreCase = true) }
         ?: if (library) null else listOfNotNull(card.countryLabel, card.extentLabel,
             rating?.let { it.source.label + " " + it.valueLabel }).joinToString(" · ").ifBlank { null }
-    Column(Modifier.fillMaxWidth(if (library) .71f else .58f)) {
-        if (!library && !compact) Metadata()
+    Column(Modifier.fillMaxWidth(if (library) .71f else .62f)) {
+        if (!library && showMetadata) Box(Modifier.height(21.dp * LocalDensity.current.fontScale),
+            contentAlignment = Alignment.CenterStart) { Metadata() }
         val titleStyle = when {
-            compact || enlarged -> tvTextStyle(30, 39, FontWeight.Medium)
-            !library && card.title.length <= 10 -> tvTextStyle(44, 55, FontWeight.Medium)
+            library && (compact || enlarged) -> tvTextStyle(30, 39, FontWeight.Medium)
+            !library && titleHeight < 50.dp * LocalDensity.current.fontScale -> tvTextStyle(30, 38, FontWeight.Medium)
+            !library && card.title.length <= 10 -> tvTextStyle(42, 50, FontWeight.Medium)
             else -> MediaType.workTitle
         }
-        Box(Modifier.height(if (compact) 48.dp else if (library) 60.dp else if (wide) 79.dp else 62.dp),
-            contentAlignment = Alignment.CenterStart) {
-            Text(card.title, style = titleStyle.copy(shadow = androidx.compose.ui.graphics.Shadow(
+        val title: @Composable () -> Unit = {
+            Text(card.title, Modifier.semantics { heading() }, style = titleStyle.copy(shadow = androidx.compose.ui.graphics.Shadow(
                 Color(0x5401090D), androidx.compose.ui.geometry.Offset(0f, 2f), 12f)),
                 color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        val slot = Modifier.fillMaxWidth().height(titleHeight)
+        if (loader != null) CinemaTitleArtwork(details?.titleArtwork, card.title, loader, slot, title)
+        else Box(slot, contentAlignment = Alignment.CenterStart) { title() }
         if (library) Metadata()
         if (!compact) {
             // Late plot responses must not move the title or the action row.
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(if (library) 7.dp else 4.dp))
             Box(Modifier.height(with(LocalDensity.current) { MediaType.body.lineHeight.toDp() })) {
                 if (!supporting.isNullOrBlank()) Text(supporting, style = MediaType.body,
                     color = Color(0xFFD8E2E7), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -179,9 +232,10 @@ internal fun CinemaSummary(card: TvMediaCard, library: Boolean, compact: Boolean
 
 @Composable
 internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resume: TvMediaContinueItem?,
-    library: Boolean, picked: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    library: Boolean, picked: Boolean, modifier: Modifier, home: Boolean = false,
+    onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val colors = LocalMediaColors.current
-    val wide = resume != null
+    val wide = resume != null && !home
     var focused by remember { mutableStateOf(false) }
     val status = when {
         resume?.removing == true -> "正在移出…"
@@ -192,23 +246,39 @@ internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resum
     }
     Column(Modifier.width(width).alpha(if (library || picked || focused) 1f else .8f)) {
         MediaSurface(onClick, modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f)
-            .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "${card.title} $status" },
+            .onFocusChanged { focused = it.isFocused }.semantics {
+                contentDescription = "${card.title} $status"
+                if (onHold != null) onLongClick(if (resume == null) "作品操作" else "更多续播操作") {
+                    onHold(); true
+                }
+            },
             artworkStyle = if (library) MediaArtworkStyle.Library else MediaArtworkStyle.Home,
-            usePosterFrame = library) {
+            usePosterFrame = library, selected = home && picked, selectionContainer = false, onLongClick = onHold) {
             MediaArtwork(if (wide) card.backdrop ?: card.poster else card.poster ?: card.backdrop,
-                loader, Modifier.fillMaxSize(), fallbackTitle = if (wide) null else card.title)
+                loader, Modifier.fillMaxSize(), fallbackTitle = if (wide) null else card.title,
+                fixedWidth = width, fixedHeight = width * if (wide) 9f / 16f else 1.5f)
             if (wide) {
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     .48f to Color.Transparent, 1f to Color(0xDA050A10))))
                 Text(card.title, Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
                     color = colors.text, style = tvTextStyle(16.5f, 23f, FontWeight.Medium), maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
+            } else if (resume != null && status.isNotBlank()) {
+                val caption = if (resume.removing) status else card.availabilityLabel ?:
+                    listOfNotNull(resume.episodeLabel, resume.remainingLabel).joinToString("\n")
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(
+                    listOf(Color.Transparent, Color(0xD7050A10), Color(0xF0050A10))))
+                    .padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 8.dp)) {
+                    Text(caption, style = MediaType.secondary, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
-            MediaProgress(resume?.progress ?: card.progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+            MediaProgress(if (resume != null) resume.progress else card.progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+            if (home && picked && !focused) Box(Modifier.matchParentSize()
+                .border(1.5.dp, colors.accent.copy(alpha = .8f), MediaLayout.shape))
         }
         Spacer(Modifier.height(if (library) 9.dp else 8.dp))
-        if (!wide) Text(card.title, style = tvTextStyle(if (library) 16 else 14, 22, FontWeight.Medium),
-            color = if (focused) colors.accent else colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!wide) Text(card.title, style = tvTextStyle(if (library) 16 else 15, 22, FontWeight.Medium),
+            color = if (focused || home && picked) colors.accent else colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (wide || library) Text(status, style = MediaType.secondary, color = if (focused) colors.text else colors.secondary,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

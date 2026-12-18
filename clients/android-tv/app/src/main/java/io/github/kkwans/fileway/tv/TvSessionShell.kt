@@ -70,7 +70,8 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
     }
 
     val bridge = TvRibbonBridge(targets.getValue(selected), shell.enterRevision, bodyActive,
-        shell::focusRibbon, { openMedia(TvDestination.LIBRARY) }, hide, show)
+        shell::focusRibbon, { openMedia(TvDestination.LIBRARY) }, hide, show,
+        longPressMillis = { model.state.value.detailsHoldMillis })
     val body = remember { FocusRequester() }
     var bodyFocused by remember { mutableStateOf(false) }
     val foreground = rememberUpdatedState(active)
@@ -113,7 +114,7 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                 val skeleton = when (media) {
                     TvDestination.LIBRARY -> TvSkeleton.LIBRARY
                     TvDestination.SEARCH -> TvSkeleton.SEARCH
-                    TvDestination.FAVORITES -> TvSkeleton.FAVORITES
+                    TvDestination.FAVORITES -> TvSkeleton.MEDIA_FAVORITES
                     TvDestination.HISTORY -> TvSkeleton.HISTORY
                     else -> TvSkeleton.HOME
                 }

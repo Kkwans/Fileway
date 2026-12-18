@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -333,13 +334,22 @@ internal fun TvMediaWorksPage(
 ) {
     Column(Modifier.fillMaxSize()) {
         header()
+        if (!loading && cards.isEmpty() && !hasMore) {
+            val colors = LocalMediaColors.current
+            Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = MediaLayout.pageInset),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+                Text(error ?: emptyMessage, style = MediaType.body, color = colors.secondary)
+                if (error != null) MediaAction("重试", onRetry, icon = Art.drawable.fileway_ic_refresh)
+            }
+            return@Column
+        }
         if (loading && cards.isEmpty() && error == null) MediaSkeletonStatus()
         TvMediaWorksGrid(
             cards = cards,
             imageLoader = imageLoader,
             loading = loading,
             error = error,
-            emptyMessage = emptyMessage,
             hasMore = hasMore,
             onItem = onItem,
             onRetry = onRetry,
@@ -356,7 +366,6 @@ private fun TvMediaWorksGrid(
     imageLoader: ImageLoader,
     loading: Boolean,
     error: String?,
-    emptyMessage: String?,
     hasMore: Boolean,
     onItem: (String) -> Unit,
     onRetry: () -> Unit,
@@ -365,29 +374,37 @@ private fun TvMediaWorksGrid(
     moreLabel: String = "加载更多",
 ) {
     val gridState = rememberLazyGridState()
+    val layout = LocalTvLayout.current
+    val minimum = 160.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val columns = ((layout.contentWidth + MediaLayout.itemGap) / (minimum + MediaLayout.itemGap)).toInt().coerceIn(1, 6)
+    val width = (layout.contentWidth - MediaLayout.itemGap * (columns - 1)) / columns
+    val binding = LocalTvMediaFocusBinding.current
+    val target = binding?.targetId?.takeIf { binding.targetOrigin == "poster" }
+    LaunchedEffect(gridState, target, cards.size) {
+        if (target == null) return@LaunchedEffect
+        val index = cards.indexOfFirst { it.id == target }
+        if (index >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+    }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 160.dp),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = modifier,
-        contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset, bottom = 48.dp),
+        contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
+            top = MediaLayout.focusGutter, bottom = layout.vertical + MediaLayout.focusGutter),
         horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (loading && cards.isEmpty()) {
-            items(12, key = { "skeleton-$it" }) { MediaWorksSkeletonCard() }
-        } else if (loading) {
-            item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) { MediaInlineLoading("正在加载更多…") }
+            items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaWorksSkeletonCard() }
         }
-        if (error != null) item(key = "error", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(error, onRetry) }
-        if (!loading && error == null && !hasMore && cards.isEmpty() && emptyMessage != null) {
-            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(emptyMessage) }
+        items(cards, key = { it.id }, contentType = { "work" }) { card ->
+            MediaPoster(card, imageLoader, { onItem(card.id) }, width = width)
         }
-        items(cards, key = { it.id }) { card ->
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                MediaPoster(card, imageLoader, { onItem(card.id) }, width = maxWidth)
-            }
+        if (loading && cards.isNotEmpty()) {
+            item(key = "loading-more", contentType = "loading", span = { GridItemSpan(maxLineSpan) }) { MediaInlineLoading("正在加载更多…") }
         }
-        if (hasMore && !loading) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+        if (error != null) item(key = "error", contentType = "error", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(error, onRetry) }
+        if (hasMore && !loading) item(key = "more", contentType = "more", span = { GridItemSpan(maxLineSpan) }) {
             MediaAction(moreLabel, onMore, modifier = Modifier.padding(horizontal = MediaLayout.pageInset))
         }
     }

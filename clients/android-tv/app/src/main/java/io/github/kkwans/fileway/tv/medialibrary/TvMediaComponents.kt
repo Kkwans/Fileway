@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.tv.material3.*
 import coil3.ImageLoader
+import coil3.request.crossfade
 import coil3.compose.AsyncImage
 import io.github.kkwans.fileway.tv.LocalTvLayout
 import io.github.kkwans.fileway.tv.LocalTvMotion
@@ -150,6 +151,7 @@ internal fun MediaSurface(
     selectionContainer: Boolean = true,
     artworkStyle: MediaArtworkStyle? = null,
     usePosterFrame: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalMediaColors.current
@@ -202,7 +204,7 @@ internal fun MediaSurface(
         return
     }
     Surface(onClick = onClick, enabled = interactive, interactionSource = interaction,
-        modifier = modifier.tvTouch(onClick, interactive, interaction).hoverable(interaction, enabled = interactive)
+        modifier = modifier.tvTouch(onClick, interactive, interaction, onLongClick).hoverable(interaction, enabled = interactive)
             .focusProperties { canFocus = interactive }.semantics { this.selected = selected; role = Role.Button }
             .then(frame),
         shape = ClickableSurfaceDefaults.shape(shape),
@@ -223,36 +225,46 @@ internal fun MediaArtwork(
     decorative: Boolean = false,
     fallbackTitle: String? = null,
     imageAlpha: (() -> Float)? = null,
+    // Film grids know both dimensions before the item enters the viewport.
+    fixedWidth: Dp? = null, fixedHeight: Dp? = null,
 ) {
     val colors = LocalMediaColors.current
-    BoxWithConstraints(modifier.background(if (decorative) colors.canvas else colors.surface), contentAlignment = Alignment.Center) {
-        val density = LocalDensity.current
-        // Bound decoding to the displayed size; never decode the provider's full original.
-        val width = with(density) { maxWidth.roundToPx() }.coerceIn(1, 1920)
-        val height = with(density) { maxHeight.roundToPx() }.coerceIn(1, 1080)
-        val request = remember(artwork?.request, width, height) {
-            artwork?.request?.newBuilder()?.size(width, height)?.build()
+    val density = LocalDensity.current
+    val motion = LocalTvMotion.current
+    val fade = if (decorative || motion.lite || imageAlpha != null) 0 else motion.duration(140)
+    val base = modifier.background(if (decorative) colors.canvas else colors.surface)
+    @Composable fun Cover(w: Dp, h: Dp) {
+        val width = with(density) { w.roundToPx() }.coerceIn(1, 1920)
+        val height = with(density) { h.roundToPx() }.coerceIn(1, 1080)
+        val request = remember(artwork?.request, width, height, fade) {
+            artwork?.request?.newBuilder()?.size(width, height)?.crossfade(fade)?.build()
         }
-        var ready by remember(request) { mutableStateOf(false) }
         var failed by remember(request) { mutableStateOf(false) }
-        if (!ready && !decorative && !fallbackTitle.isNullOrBlank()) {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(colors.raised, colors.surface, colors.canvas))))
-            Column(Modifier.fillMaxSize().padding(start = FilewayMediaSpace.Tv.content, top = FilewayMediaSpace.Tv.content,
-                end = FilewayMediaSpace.Tv.content, bottom = 36.dp)
-                .clearAndSetSemantics {}, verticalArrangement = Arrangement.SpaceBetween) {
-                if (request == null || failed) Text("暂无海报", Modifier.align(Alignment.End),
-                    style = MediaType.secondary, color = colors.secondary)
-                else Spacer(Modifier.height(1.dp))
-                Text(fallbackTitle, style = MediaType.itemTitle, color = colors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-        } else if (!ready && !decorative) Icon(painterResource(fallbackIcon), null, Modifier.size(32.dp), tint = colors.secondary)
+        // Keep the same quiet surface until the first bitmap arrives. Never
+        // flash a "missing" icon or a second title for an in-flight request.
+        if (request == null || failed) {
+            if (!decorative && !fallbackTitle.isNullOrBlank()) {
+                Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(colors.raised, colors.surface, colors.canvas)))
+                    .padding(FilewayMediaSpace.Tv.content).clearAndSetSemantics { },
+                    verticalArrangement = Arrangement.SpaceBetween) {
+                    Text("暂无海报", style = MediaType.secondary, color = colors.secondary)
+                    Text(fallbackTitle, style = MediaType.itemTitle, color = colors.text, maxLines = 3,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            } else if (!decorative) Icon(painterResource(fallbackIcon), null, Modifier.size(32.dp), tint = colors.secondary)
+        }
         if (request != null) AsyncImage(model = request, imageLoader = imageLoader,
             contentDescription = null, modifier = Modifier.fillMaxSize().then(
                 if (imageAlpha == null) Modifier else Modifier.graphicsLayer {
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                     alpha = imageAlpha()
                 }), contentScale = ContentScale.Crop,
-            onSuccess = { ready = true; failed = false }, onError = { ready = false; failed = true })
+            onSuccess = { failed = false }, onError = { failed = true })
+    }
+    if (fixedWidth != null && fixedHeight != null) {
+        Box(base, contentAlignment = Alignment.Center) { Cover(fixedWidth, fixedHeight) }
+    } else {
+        BoxWithConstraints(base, contentAlignment = Alignment.Center) { Cover(maxWidth, maxHeight) }
     }
 }
 

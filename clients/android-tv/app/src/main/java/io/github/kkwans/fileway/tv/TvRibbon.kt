@@ -39,6 +39,7 @@ internal class TvRibbonBridge(
     val showLibrary: () -> Unit = {},
     private val onHide: () -> Unit = {},
     private val onShow: () -> Unit = {},
+    val longPressMillis: () -> Int = { 1_000 },
 ) {
     @Composable
     fun Hide() {

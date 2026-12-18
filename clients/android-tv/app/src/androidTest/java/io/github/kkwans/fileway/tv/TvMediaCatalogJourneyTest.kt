@@ -124,7 +124,19 @@ class TvMediaCatalogJourneyTest {
                     device.hasObject(By.text("新入库")) && focusedCard(device) == card.description
                 }
                 capture(device, "catalog-return.png")
+                assertTrue(device.pressDPadUp())
+                await("newly added keeps the selected title in its action row", 10_000) {
+                    device.hasObject(By.text("新入库")) && focusedAction(device, Pattern.compile("播放"))
+                }
+                assertTrue(device.pressDPadRight())
+                await("details for this film stay reachable", 10_000) {
+                    device.hasObject(By.text("新入库")) && focusedAction(device, Pattern.compile("作品详情"))
+                }
+                assertTrue(device.pressDPadDown())
+                await("down returns to the same cover", 10_000) { focusedCard(device) == card.description }
                 if (hasContinueBand) {
+                    assertTrue(device.pressDPadUp())
+                    await("action row before previous shelf", 10_000) { focusedAction(device, Pattern.compile("播放")) }
                     assertTrue(device.pressDPadUp())
                     await("first band before entering the action row", 10_000) {
                         device.hasObject(By.text("继续观看")) && focusedCard(device) != null

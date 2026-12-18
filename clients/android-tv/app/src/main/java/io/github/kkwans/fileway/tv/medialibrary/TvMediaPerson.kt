@@ -70,16 +70,26 @@ internal fun TvMediaPeopleShelf(people: List<MediaCatalogPerson>, imageLoader: I
 }
 
 @Composable
-internal fun TvMediaPersonWorksHeader(name: String, roles: List<String>, portrait: TvMediaArtwork?, imageLoader: ImageLoader, onBack: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = LocalTvLayout.current.vertical),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+internal fun TvMediaPersonWorksHeader(
+    profile: TvCreditProfile?, portrait: TvMediaArtwork?, imageLoader: ImageLoader, onBack: () -> Unit,
+    localCredit: Boolean,
+) {
+    val colors = LocalMediaColors.current
+    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset - 4.dp, end = MediaLayout.pageInset,
+        top = LocalTvLayout.current.vertical, bottom = 16.dp).heightIn(min = 72.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         MediaIconAction("返回上一页", onBack, Art.drawable.fileway_ic_arrow_back,
             modifier = Modifier.tvMediaReturnFocus("person-back", "search-person"))
-        MediaArtwork(portrait, imageLoader, Modifier.size(72.dp).clip(CircleShape), Art.drawable.fileway_ic_person)
-        Column {
-            Text(name, style = MediaType.pageTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text((roles + "相关作品").filter(String::isNotBlank).joinToString(" · "), style = MediaType.secondary,
-                color = LocalMediaColors.current.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (profile != null && portrait != null) {
+            MediaArtwork(portrait, imageLoader, Modifier.size(72.dp).clip(CircleShape), Art.drawable.fileway_ic_person)
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(profile?.name ?: "演职人员", style = MediaType.pageTitle, color = colors.text,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (profile != null && profile.roles.isNotEmpty()) Text(profile.roles.joinToString(" · "),
+                style = MediaType.itemTitle, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (profile != null) Text(if (localCredit) "仅显示本片" else "本库作品",
+            style = MediaType.itemTitle, color = colors.accent)
     }
 }

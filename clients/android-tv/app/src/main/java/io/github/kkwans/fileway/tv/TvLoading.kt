@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -30,6 +31,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import io.github.kkwans.fileway.tv.medialibrary.CinemaHomeLayout
+import io.github.kkwans.fileway.tv.medialibrary.TvFavoriteGrid
+import io.github.kkwans.fileway.tv.medialibrary.cinemaHomeLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
@@ -37,10 +41,10 @@ import kotlin.math.roundToInt
 
 // One set of design-space coordinates for the static title and its moving light.
 internal enum class TvSkeleton(val title: Rect? = null) {
-    HOME(Rect(Offset(0f, 148f), Size(213.5f, 47f))),
+    HOME,
     LIBRARY(Rect(Offset(0f, 89f), Size(155f, 36f))),
     DETAIL(Rect(Offset(0f, 78f), Size(199f, 45f))),
-    EPISODES, FILES, PHOTOS, FAVORITES, HISTORY, SEARCH,
+    EPISODES, FILES, PHOTOS, FAVORITES, MEDIA_FAVORITES, HISTORY, SEARCH,
 }
 
 private const val CONTENT_WIDTH = 864f
@@ -120,15 +124,15 @@ private fun TvLoadingPulse(color: Color, phase: FloatState) {
 
 /** Clip and translate a recorded gradient only within the title, never over the poster grid. */
 @Composable
-private fun TvTitleLight(title: Rect, phase: FloatState) {
+private fun TvTitleLight(title: Rect, phase: FloatState, measuredTop: Float?) {
     Spacer(Modifier.layout { measurable, constraints ->
-        val sx = constraints.maxWidth / CONTENT_WIDTH
-        val sy = constraints.maxHeight / CONTENT_HEIGHT
+        val sx = if (measuredTop != null) density else constraints.maxWidth / CONTENT_WIDTH
+        val sy = if (measuredTop != null) density else constraints.maxHeight / CONTENT_HEIGHT
         val light = measurable.measure(Constraints.fixed(
             (title.width * sx).roundToInt(), (title.height * sy).roundToInt(),
         ))
         layout(constraints.maxWidth, constraints.maxHeight) {
-            light.place((title.left * sx).roundToInt(), ((title.top - CONTENT_TOP) * sy).roundToInt())
+            light.place((title.left * sx).roundToInt(), ((title.top - (measuredTop ?: CONTENT_TOP)) * sy).roundToInt())
         }
     }.graphicsLayer {
         clip = true
@@ -166,6 +170,22 @@ private fun TvLoadingLabel(message: String, modifier: Modifier, dark: Boolean, p
 internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier, message: String = "正在加载") {
     val safe = LocalTvLayout.current
     val search = layout == TvSkeleton.SEARCH
+    val scale = LocalDensity.current.fontScale
+    // These pages use the live grid metrics in dp. Scaling a 16:9 reference independently on
+    // the two axes would produce a different poster ratio and a visible jump on first load.
+    val measuredTop = (safe.contentTop - 16.dp).value.takeIf {
+        layout == TvSkeleton.HOME || layout == TvSkeleton.MEDIA_FAVORITES
+    }
+    val home = if (layout == TvSkeleton.HOME) cinemaHomeLayout(safe, scale) else null
+    val homePosters = home?.let { safe.height - safe.vertical - 8.dp - 22.dp * scale - it.posterWidth * 1.5f }
+    val heading = homePosters?.let { it - CinemaHomeLayout.headingGap - 27.dp * scale }
+    val actionsTop = if (heading != null && home != null) heading - home.shelfGap - 48.dp else null
+    val title = if (actionsTop != null && home != null) {
+        val bottom = actionsTop - home.actionGap - (if (home.showPlot) 4.dp + 24.dp * scale else 0.dp)
+        val height = minOf(47.dp, home.titleHeight * .7f)
+        Rect(Offset(0f, (bottom - (home.titleHeight + height) / 2).value),
+            Size(minOf(safe.contentWidth.value * .45f, 213.5f), height.value))
+    } else layout.title
     val cinema = when (layout) {
         TvSkeleton.HOME, TvSkeleton.LIBRARY, TvSkeleton.DETAIL, TvSkeleton.EPISODES -> true
         else -> false
@@ -178,10 +198,10 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
     Box(modifier.fillMaxSize().then(backdrop).then(inset).drawWithCache {
         val copy = Path()
         val tiles = Path()
-        val sx = size.width / CONTENT_WIDTH
-        val sy = if (search) sx else size.height / CONTENT_HEIGHT
+        val sx = if (measuredTop != null) density else size.width / CONTENT_WIDTH
+        val sy = if (search || measuredTop != null) sx else size.height / CONTENT_HEIGHT
         val statusHeight = if (search) 34.dp.toPx() else 0f
-        val origin = if (search) 0f else CONTENT_TOP
+        val origin = measuredTop ?: if (search) 0f else CONTENT_TOP
         fun block(x: Float, y: Float, w: Float, h: Float, radius: Float = 6f, tile: Boolean = false) {
             val top = statusHeight + (y - origin) * sy
             if (top >= size.height || top + h * sy <= 0f) return
@@ -210,13 +230,17 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             }
         }
         // Reference coordinates inside the calibrated content bounds, in a 960 x 540 viewport.
-        layout.title?.let { block(it.left, it.top, it.width, it.height) }
+        title?.let { block(it.left, it.top, it.width, it.height) }
         when (layout) {
-            TvSkeleton.HOME -> {
-                block(0f, 115f, 182.5f, 11.5f)
-                block(0f, 225f, 293f, 12.5f)
-                actions(0f, 261f, 138, 118, 42)
-                cards(0f, 371f, 864f, 4, 15f, 16f / 9)
+            TvSkeleton.HOME -> if (home != null && actionsTop != null && homePosters != null && heading != null) {
+                val bottom = (actionsTop - home.actionGap).value
+                if (home.showPlot) block(0f, bottom - 18f * scale, 293f, 12.5f)
+                if (home.showMetadata) block(0f, bottom - home.titleHeight.value -
+                    (if (home.showPlot) 4f + 24f * scale else 0f) - 16f * scale, 182.5f, 11.5f)
+                actions(0f, actionsTop.value + 3f, 138, 118, 42)
+                block(0f, heading.value + 6f * scale, 75f, 15f)
+                val width = home.posterWidth * home.columns + CinemaHomeLayout.posterGap * (home.columns - 1)
+                cards(0f, homePosters.value, width.value, home.columns, CinemaHomeLayout.posterGap.value, 2f / 3f)
             }
             TvSkeleton.LIBRARY -> {
                 block(0f, 147f, 245f, 12f)
@@ -272,6 +296,17 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 actions(16f, 432f, 116, 42)
                 cards(377f, 155f, 487f, 3, 16f, 2f / 3)
             }
+            TvSkeleton.MEDIA_FAVORITES -> {
+                val columns = TvFavoriteGrid.columns(safe, scale)
+                val poster = (safe.contentWidth - TvFavoriteGrid.gap * (columns - 1)) / columns
+                val stride = poster * 1.5f + 9.dp + 42.dp * scale + TvFavoriteGrid.rowGap
+                var top = safe.contentTop + TvFavoriteGrid.header + TvFavoriteGrid.spacing + TvFavoriteGrid.inset
+                while (top < safe.height - safe.vertical) {
+                    cards(0f, top.value, safe.contentWidth.value, columns, TvFavoriteGrid.gap.value,
+                        2f / 3f, subtitle = true)
+                    top += stride
+                }
+            }
             TvSkeleton.HISTORY -> repeat(2) { cards(0f, 155f + 159f * it, 864f, 4, 15f, 16f / 9) }
             TvSkeleton.SEARCH -> repeat(2) { cards(0f, 120f * it, 864f, 6, 13f, 16f / 9, caption = false) }
         }
@@ -298,13 +333,14 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                     TvSkeleton.FILES -> previewCenter(717f, 227f)
                     TvSkeleton.PHOTOS -> previewCenter(232f, 300.5f)
                     TvSkeleton.FAVORITES -> previewCenter(177f, 242f)
+                    TvSkeleton.MEDIA_FAVORITES -> Alignment.Center
                     TvSkeleton.HISTORY -> Alignment.BottomCenter
                     TvSkeleton.SEARCH -> Alignment.TopStart
                 }
                 var visible by remember { mutableStateOf(false) }
                 val phase = rememberTvLoadingPhase(visible, 1500)
                 TvLoadingLabel(message, Modifier.align(anchor).onVisibilityChanged { visible = it }, dark, phase)
-                if (!LocalTvMotion.current.reduced) layout.title?.let { TvTitleLight(it, phase) }
+                if (!LocalTvMotion.current.reduced) title?.let { TvTitleLight(it, phase, measuredTop) }
             }
         }
     }

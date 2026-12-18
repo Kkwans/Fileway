@@ -69,8 +69,8 @@ internal class TvMediaRouteState(
     var collectionWorksLoading by mutableStateOf(false); private set
     var collectionWorksError by mutableStateOf<String?>(null); private set
     var collectionWorksCursor by mutableStateOf<MediaCatalogCursor?>(null); private set
-    var personRef by mutableStateOf<MediaCatalogPersonRef?>(null); private set
-    var personName by mutableStateOf(""); private set
+    private var personPage: TvMediaPage.Person? = null
+    var personProfile by mutableStateOf<TvCreditProfile?>(null); private set
     var personWorks by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
     var personWorksLoading by mutableStateOf(false); private set
     var personWorksError by mutableStateOf<String?>(null); private set
@@ -104,6 +104,8 @@ internal class TvMediaRouteState(
     var sourcesError by mutableStateOf<String?>(null); private set
 
     private var ref: MediaCatalogRef? = null
+    private var entryRef: MediaCatalogRef? = null
+    private var resolveParents = false
     private var detailCursor: MediaCatalogCursor? = null
     private var desiredSeason: String? = null
     private var homeJob: Job? = null
@@ -466,38 +468,100 @@ internal class TvMediaRouteState(
         }
     }
 
-    fun openPerson(ref: MediaCatalogPersonRef, name: String) {
-        personWorksJob?.cancel()
-        personRef = ref; personName = name
-        personWorks = emptyList(); personWorksCursor = null; personWorksError = null
-        loadPersonWorks(true)
+    fun creditPerson(personId: String, allCredits: Boolean): TvMediaPage.Person? {
+        val work = ref ?: return null
+        val item = detail?.detail ?: return null
+        if (work.scope != repository.scope || work.itemId != item.item.id || work.libraryId != item.item.libraryId) return null
+        val rows = if (allCredits) credits else item.credits.items
+        val ids = rows.filter { it.personId == personId }.mapTo(mutableSetOf()) { it.id }
+        if (ids.isEmpty()) return null
+        return TvMediaPage.Person(MediaCatalogPersonRef(work.libraryId, personId),
+            TvPersonOrigin(work, item.item.revision, ids))
+    }
+
+    /** Called before closeDetail so the live, already authorized credit can seed the header. */
+    fun openPerson(page: TvMediaPage.Person) {
+        if (personPage == page) return
+        closePerson()
+        personPage = page
+        val origin = page.origin
+        val profile = if (origin != null && origin.work == ref) {
+            detail?.detail?.let {
+                tvVerifiedProfile(page.ref, it.item, origin.work.itemId, origin.revision, origin.creditIds, it.credits.items + credits)
+            }
+        } else null
+        loadPersonWorks(true, profile)
     }
 
     fun closePerson() {
         personWorksJob?.cancel()
         personWorksLoading = false
-        personRef = null; personName = ""; personWorks = emptyList(); personWorksCursor = null; personWorksError = null
+        personPage = null; personProfile = null
+        personWorks = emptyList(); personWorksCursor = null; personWorksError = null
     }
 
-    fun loadPersonWorks(reset: Boolean) {
-        val item = personRef ?: return
+    fun loadPersonWorks(reset: Boolean, initialProfile: TvCreditProfile? = null) {
+        val target = personPage ?: return
+        val item = target.ref
         if (!reset && (personWorksLoading || personWorksCursor == null)) return
         personWorksJob?.cancel(); val cursor = if (reset) null else personWorksCursor
         if (reset) { personWorks = emptyList(); personWorksCursor = null }
         personWorksLoading = true; personWorksError = null
         personWorksJob = scope.launch {
-            when (val result = repository.personWorks(item, cursor = cursor).currentResult()) {
-                is MediaReadResult.Success -> if (result.scope == repository.scope) {
-                    val page = result.value
-                    personWorks = (if (reset) page.items else personWorks + page.items).distinctBy { tvMediaKey(it.ref) }
-                    personWorksCursor = page.nextCursor; personWorksError = tvPageError(page.state, page.nextCursor != null)
+            fun failed(error: MediaFailure) {
+                if (error.invalidatesTvData()) {
+                    personProfile = null
+                    personWorks = emptyList()
+                    personWorksCursor = null
+                    if (people.any { it.ref == item }) {
+                        peopleJob?.cancel()
+                        peopleLoading = false
+                        people = people.filterNot { it.ref == item }
+                    }
                 }
-                is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesTvData()) { personWorks = emptyList(); personWorksCursor = null }
-                    personWorksError = tvMediaFailure(result.error)
-                }
+                personWorksError = tvPersonError(error.kind) ?: tvMediaFailure(error)
             }
-            coroutineContext.ensureActive(); personWorksLoading = false
+            try {
+                val origin = target.origin
+                val useWorks = tvUsesPersonWorks(item.personId, origin != null)
+                var profile = initialProfile ?: personProfile
+                if (origin == null && profile == null) {
+                    profile = people.firstOrNull { it.ref == item }?.let {
+                        TvCreditProfile(it.ref.personId, it.name, it.roles.distinct(), it.portraitEndpoint)
+                    }
+                }
+                if (origin != null && (!useWorks || profile == null)) {
+                    // A per-work ID is not a provider person ID. Never search by name, scan
+                    // other libraries, or turn a failed personWorks response into a fallback.
+                    when (val proof = repository.verifyTvPersonOrigin(item, origin).currentResult()) {
+                        is MediaReadResult.Failure -> { failed(proof.error); return@launch }
+                        is MediaReadResult.Success -> {
+                            profile = proof.value.profile
+                            if (!useWorks) {
+                                personProfile = profile
+                                personWorks = listOfNotNull(proof.value.card)
+                                return@launch
+                            }
+                        }
+                    }
+                }
+                val result = repository.personWorks(item, cursor = cursor).currentResult()
+                if (result.scope != repository.scope) {
+                    failed(MediaFailure(MediaFailureKind.FORBIDDEN))
+                    return@launch
+                }
+                when (result) {
+                    is MediaReadResult.Success -> {
+                        val page = result.value
+                        personProfile = profile
+                        personWorks = (if (reset) page.items else personWorks + page.items).distinctBy { tvMediaKey(it.ref) }
+                        personWorksCursor = page.nextCursor; personWorksError = tvPageError(page.state, page.nextCursor != null)
+                    }
+                    is MediaReadResult.Failure -> failed(result.error)
+                }
+            } finally {
+                if (isActive && personPage == target) personWorksLoading = false
+            }
         }
     }
 
@@ -580,8 +644,10 @@ internal class TvMediaRouteState(
         return requests
     }
 
-    fun openDetail(item: MediaCatalogRef, savedSeason: String?) {
-        if (ref == item && (detail != null || detailLoading)) return
+    fun openDetail(item: MediaCatalogRef, savedSeason: String?, episode: Boolean = false) {
+        if (entryRef == item && (detail != null || detailLoading)) return
+        entryRef = item
+        resolveParents = episode
         detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits(); resetUserStateWrite()
         ref = item; desiredSeason = savedSeason; detail = null; technical = null; detailCursor = null; detailError = null
         variants = emptyList(); variantsRef = null; sourcesCursor = null
@@ -591,6 +657,8 @@ internal class TvMediaRouteState(
     }
 
     fun closeDetail() {
+        entryRef = null
+        resolveParents = false
         detailJob?.cancel(); technicalJob?.cancel(); seasonsJob?.cancel(); episodesJob?.cancel(); closeSources(); closeCredits(); resetUserStateWrite()
         ref = null; detail = null; technical = null; detailCursor = null; selectedSeason = null
         seasons = emptyList(); episodes = emptyList(); jumpedEpisodeId = null
@@ -601,7 +669,7 @@ internal class TvMediaRouteState(
     fun openCredits() {
         creditsJob?.cancel()
         creditsLoading = false
-        credits = detail?.detail?.credits?.items.orEmpty().distinctBy { it.personId }
+        credits = detail?.detail?.credits?.items.orEmpty().distinctBy { it.id }
         creditsCursor = detail?.detail?.credits?.nextCursor
         creditsError = null
         if (creditsCursor != null) loadCredits(false)
@@ -623,7 +691,7 @@ internal class TvMediaRouteState(
             when (val result = repository.listItemCredits(item.libraryId, item.itemId, revision, limit = 50, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
-                    credits = (if (reset) page.items else credits + page.items).distinctBy { it.personId }
+                    credits = (if (reset) page.items else credits + page.items).distinctBy { it.id }
                     creditsCursor = page.nextCursor
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
@@ -636,10 +704,29 @@ internal class TvMediaRouteState(
     }
 
     fun loadDetail() {
-        val item = ref ?: return
+        val requested = ref ?: return
         detailJob?.cancel(); val cursor = detailCursor
         detailLoading = true; detailError = null
         detailJob = scope.launch {
+            // Keep the exact episode as the resume target, but render the parent
+            // series from the same authorized catalog, without flashing episode details.
+            if (resolveParents) {
+                val context = repository.episodeContext(requested).currentResult()
+                if (ref != requested || context.scope != repository.scope) return@launch
+                when (context) {
+                    is MediaReadResult.Failure -> {
+                        detailLoading = false
+                        detailError = tvMediaFailure(context.error)
+                        return@launch
+                    }
+                    is MediaReadResult.Success -> context.value?.let { parents ->
+                        ref = parents.series
+                        if (desiredSeason == null) desiredSeason = parents.season.itemId
+                    }
+                }
+                resolveParents = false
+            }
+            val item = ref ?: return@launch
             when (val result = repository.catalogDetail(item, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) when (val value = result.value) {
                     is MediaCatalogDetail.Complete -> {

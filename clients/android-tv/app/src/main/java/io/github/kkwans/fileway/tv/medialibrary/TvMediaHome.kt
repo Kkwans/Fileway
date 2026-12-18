@@ -106,13 +106,13 @@ fun TvMediaHome(
                     autoRotate, interactionPaused, failedResume ?: failedRow?.error ?: failedShelf?.error ?: state.error, recover,
                     more = { band ->
                         when {
-                            band.wide -> onMoreContinue?.invoke()
+                            band.continuing -> onMoreContinue?.invoke()
                             band.row != null -> onMoreRow?.invoke(band.row)
                             else -> onMoreShelf?.invoke(band.id)
                         }
                     }, retry = { band ->
                         when {
-                            band.wide -> onRetryContinue?.invoke()
+                            band.continuing -> onRetryContinue?.invoke()
                             band.row != null -> onRetryRow?.invoke(band.row)
                             else -> onRetryShelf?.invoke(band.id)
                         }
@@ -150,10 +150,10 @@ internal data class CinemaBand(
     val resume: List<TvMediaContinueItem> = emptyList(),
 ) {
     val id get() = shelf.id
-    val wide get() = resume.isNotEmpty()
-    val origin get() = if (wide) "continue" else "band:$id"
+    val continuing get() = resume.isNotEmpty()
+    val origin get() = if (continuing) "continue" else "band:$id"
     fun keyAt(index: Int) = resume.getOrNull(index)?.id ?: shelf.items[index].id
-    fun find(id: String?) = if (wide) resume.indexOfFirst { it.id == id } else shelf.items.indexOfFirst { it.id == id }
+    fun find(id: String?) = if (continuing) resume.indexOfFirst { it.id == id } else shelf.items.indexOfFirst { it.id == id }
 }
 
 internal fun cinemaBands(state: TvMediaHomeState): List<CinemaBand> = buildList {
@@ -163,7 +163,7 @@ internal fun cinemaBands(state: TvMediaHomeState): List<CinemaBand> = buildList 
     val recent = state.rows.firstOrNull { it.rowId == MediaCatalogRowId.RECENTLY_ADDED && it.items.isNotEmpty() }
     if (recent != null) add(CinemaBand(TvMediaShelf("recent", "新入库", recent.items, recent.loading,
         recent.error, recent.hasMore), recent.rowId))
-    else if (state.featured.isNotEmpty()) add(CinemaBand(TvMediaShelf("featured", "新入库", state.featured)))
+    else if (state.featured.isNotEmpty()) add(CinemaBand(TvMediaShelf("recent", "新入库", state.featured)))
     state.shelves.filter { it.items.isNotEmpty() && it.id != "catalog" }.forEach { add(CinemaBand(it)) }
     state.rows.firstOrNull { it.rowId == MediaCatalogRowId.FAVORITES && it.items.isNotEmpty() }?.let {
         add(CinemaBand(TvMediaShelf("favorites", "我的收藏", it.items, it.loading, it.error, it.hasMore), it.rowId))
@@ -174,6 +174,8 @@ internal fun cinemaBands(state: TvMediaHomeState): List<CinemaBand> = buildList 
 
 internal fun cinemaWindow(first: Int, index: Int, size: Int, columns: Int): Int =
     first.coerceIn(index - columns + 1, index).coerceIn(0, (size - columns).coerceAtLeast(0))
+
+private data class HomePress(val press: TvConfirmPress, val target: TvMediaFocusTarget, val primary: Boolean)
 
 @Composable
 private fun CinemaHome(
@@ -195,7 +197,11 @@ private fun CinemaHome(
     val windows = rememberSaveable { hashMapOf<String, Int>() }
     val input = remember { CinemaInput() }
     val bridge = remember { FocusRequester() }
+    val mountedCards = remember { mutableMapOf<TvMediaFocusTarget, FocusRequester>() }
     var focused by remember { mutableStateOf<TvMediaFocusTarget?>(null) }
+    var actionsPending by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf<HomePress?>(null) }
+    val guard = LocalTvConfirmKeyGuard.current
     val pending = input.pending
     val moving = bands.firstOrNull { it.origin == pending?.origin }
     val restoring = bands.firstOrNull { it.origin == source }
@@ -211,28 +217,39 @@ private fun CinemaHome(
     val card = shelf.items[index]
     val resume = band.resume.getOrNull(index)
     val count = shelf.items.size
-    val width = layout.contentWidth
-    val columns = if (band.wide) 4 else 7
-    val cardWidth = (width - 15.dp * (columns - 1)) / columns
+    val textScale = LocalDensity.current.fontScale
+    val geometry = remember(layout, textScale) { cinemaHomeLayout(layout, textScale) }
+    val columns = geometry.columns
+    val cardWidth = geometry.posterWidth
     val first = cinemaWindow(windows[band.id] ?: 0, index, count, columns)
     var actionsFocused by remember { mutableStateOf(false) }
     val firstAction = remember { FocusRequester() }
-    val currentCard = remember { FocusRequester() }
+    val current = TvMediaFocusTarget(id, band.origin)
     val active = enabled && ribbon.bodyActive
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     var pointerAt by remember { mutableLongStateOf(0L) }
     val rotate = autoRotate && !ribbon.bodyActive && !LocalTvMotion.current.reduced && enabled &&
         windowFocused && lifecycle == Lifecycle.State.RESUMED && count > 1
-    fun move(destination: CinemaBand, next: Int) {
+    fun cancelHold() {
+        held?.let { guard?.suppress(it.press) }
+        held = null
+    }
+    fun move(destination: CinemaBand, next: Int, actions: Boolean = false) {
         if (next !in destination.shelf.items.indices) return
         val nextId = destination.keyAt(next)
-        input.move(TvMediaFocusTarget(nextId, destination.origin))
+        cancelHold()
+        val target = TvMediaFocusTarget(nextId, destination.origin)
+        actionsPending = actions
+        input.move(target)
         section = destination.id
         savedIds[destination.id] = nextId
         positions[destination.id] = next
         if (destination.id == band.id) selection = nextId
-        if (destination.id != band.id || next !in first until first + columns) bridge.requestFocus()
+        val acquired = if (actions) target == current && firstAction.requestFocus()
+            else mountedCards[target]?.requestFocus() == true
+        if (acquired) input.settle(target)
+        else if (target != current) bridge.requestFocus()
     }
     fun targetBand(): CinemaBand = bands.firstOrNull { it.origin == input.pending?.origin } ?: band
     fun horizontal(step: Int) {
@@ -241,12 +258,24 @@ private fun CinemaHome(
         if (current >= 0) move(from, current + step)
     }
     fun shift(step: Int) {
-        val next = bands.getOrNull(bands.indexOf(targetBand()) + step)
+        val from = targetBand()
+        val next = bands.getOrNull(bands.indexOf(from) + step)
+        val column = ((positions[from.id] ?: index) - (windows[from.id] ?: first)).coerceIn(0, columns - 1)
         when {
-            next != null -> move(next, next.find(savedIds[next.id]).takeIf { it >= 0 }
-                ?: (positions[next.id] ?: 0).coerceIn(next.shelf.items.indices))
+            next != null -> move(next, next.restoreIndex(savedIds[next.id], positions[next.id], column))
             step > 0 -> { input.cancel(); ribbon.showLibrary() }
-            else -> { input.cancel(); firstAction.requestFocus() }
+            else -> { input.cancel(); ribbon.requestTop() }
+        }
+    }
+    fun vertical(up: Boolean) {
+        val from = targetBand()
+        val actions = if (input.pending == null) actionsFocused else actionsPending
+        val at = from.find((input.pending ?: focused ?: current).id)
+        when (cinemaHomeVertical(up, actions, bands.indexOf(from), bands.lastIndex)) {
+            CinemaHomeMove.ACTIONS -> move(from, at, actions = true)
+            CinemaHomeMove.CARD -> move(from, at)
+            CinemaHomeMove.PREVIOUS, CinemaHomeMove.RIBBON -> shift(-1)
+            CinemaHomeMove.NEXT, CinemaHomeMove.LIBRARY -> shift(1)
         }
     }
     fun track() { binding?.onOpen?.invoke(id, band.origin) }
@@ -256,14 +285,20 @@ private fun CinemaHome(
         positions[band.id] = index
         savedIds[band.id] = id
     }
-    LaunchedEffect(band.id, id, pending, requested, active, windowFocused) {
+    LaunchedEffect(band.id, id, pending, actionsPending, requested, active, windowFocused) {
         if (input.pending != pending) return@LaunchedEffect
         section = band.id
         selection = id
         if (active && windowFocused && (pending != null || invalid || requested != null)) {
-            withFrameNanos { }
-            if (input.pending != pending) return@LaunchedEffect
-            if (currentCard.requestFocus()) {
+            fun acquire() = if (pending == current && actionsPending) firstAction.requestFocus()
+                else mountedCards[current]?.requestFocus() == true
+            var acquired = acquire()
+            if (!acquired) {
+                withFrameNanos { }
+                if (input.pending != pending) return@LaunchedEffect
+                acquired = acquire()
+            }
+            if (acquired) {
                 if (requested != null) binding?.onRestored?.invoke()
                 track()
             }
@@ -277,48 +312,127 @@ private fun CinemaHome(
             binding?.onOpen?.invoke(band.keyAt((index + 1) % count), band.origin)
         }
     }
-    LaunchedEffect(band.id, count, first, shelf.hasMore, shelf.loading, shelf.error) {
+    LaunchedEffect(band.id, count, first, columns, shelf.hasMore, shelf.loading, shelf.error) {
         if (first + columns >= count && shelf.hasMore && !shelf.loading && shelf.error == null) more(band)
     }
-    BackHandler(active && (actionsFocused || row > 0)) {
-        if (actionsFocused) move(band, index) else shift(-1)
+    BackHandler(active && (actionsFocused || actionsPending && pending != null || row > 0)) {
+        cancelHold()
+        if (actionsFocused || actionsPending && pending != null) vertical(up = false) else shift(-1)
     }
-    val preview = cinemaPreview(card, shelf.items, 72)
-    val textScale = LocalDensity.current.fontScale
-    val cardHeight = cardWidth * if (band.wide) 9f / 16 else 1.5f
-    val room = layout.height - layout.vertical * 2 - cardHeight - 43.dp
-    val compact = room < 256.dp * textScale
+    val authorized = remember(bands) {
+        buildSet<TvMediaArtwork> { bands.forEach { it.shelf.items.mapNotNullTo(this) { work -> work.backdrop } } }
+    }
+    val preview = cinemaPreview(card, shelf.items, 72).takeIf { card.backdrop != null } ?: card
     val latestShift by rememberUpdatedState<(Int) -> Unit> { shift(it) }
     val latestMove by rememberUpdatedState<(Int) -> Unit> { horizontal(it) }
-    fun activate(target: TvMediaFocusTarget, details: Boolean = false) {
+    fun activate(target: TvMediaFocusTarget, details: Boolean = false, primary: Boolean = false) {
         if (!enabled) return
         val group = bands.firstOrNull { it.origin == target.origin } ?: return
         val at = group.find(target.id)
         val work = group.shelf.items.getOrNull(at) ?: return
         val entry = group.resume.getOrNull(at)
         binding?.onOpen?.invoke(target.id, group.origin)
-        if (!details && entry != null && work.canPlay && !entry.removing) onContinue(entry.id) else onItem(work.id)
-    }
-    Box(Modifier.fillMaxSize().cinemaKeys(input, { focused }, { key, _ ->
-        when (key) {
-            Key.DirectionUp -> { shift(-1); true }
-            Key.DirectionDown -> { shift(1); true }
-            Key.DirectionLeft -> { horizontal(-1); true }
-            Key.DirectionRight -> { horizontal(1); true }
-            else -> false
+        when {
+            !details && entry != null && work.canPlay && !entry.removing -> onContinue(entry.id)
+            primary && entry == null && work.canPlay && onPlay != null -> onPlay(work.id)
+            else -> onItem(work.id)
         }
-    }) { activate(it) }.onPreviewKeyEvent {
-        if (it.nativeKeyEvent.keyCode !in listOf(android.view.KeyEvent.KEYCODE_INFO, android.view.KeyEvent.KEYCODE_I)) false
-        else {
-            if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) activate(input.pending ?: focused ?: TvMediaFocusTarget(id, band.origin), true)
-            true
+    }
+    fun hold(target: TvMediaFocusTarget) {
+        if (!enabled) return
+        val sourceBand = bands.firstOrNull { it.origin == target.origin } ?: return
+        val at = sourceBand.find(target.id)
+        if (at < 0) return
+        val watch = sourceBand.resume.getOrNull(at)
+        if (watch != null && !watch.removing && onOptions != null) {
+            binding?.onOpen?.invoke(target.id, target.origin)
+            onOptions(watch.id)
+        } else move(sourceBand, at, actions = true)
+    }
+    val latestHold by rememberUpdatedState<(TvMediaFocusTarget) -> Unit> { hold(it) }
+    DisposableEffect(guard) { onDispose { cancelHold() } }
+    LaunchedEffect(held, active, windowFocused) {
+        val down = held ?: return@LaunchedEffect
+        if (!active || !windowFocused) { cancelHold(); return@LaunchedEffect }
+        if (down.primary) return@LaunchedEffect
+        delay(ribbon.longPressMillis().toLong())
+        if (held == down) {
+            cancelHold()
+            if ((input.pending ?: focused) == down.target) {
+                input.cancel()
+                latestHold(down.target)
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+        if (!active) return@onPreviewKeyEvent false
+        val native = event.nativeKeyEvent
+        val down = event.type == KeyEventType.KeyDown
+        val target = input.pending ?: focused
+        val actions = if (input.pending == null) actionsFocused else actionsPending
+        when (event.key) {
+            Key.DirectionUp, Key.DirectionDown -> {
+                // A held key must not skip through the actions into the previous band.
+                if (down && native.repeatCount == 0) {
+                    cancelHold()
+                    vertical(up = event.key == Key.DirectionUp)
+                }
+                true
+            }
+            Key.DirectionLeft, Key.DirectionRight -> {
+                if (actions) return@onPreviewKeyEvent false
+                if (down) {
+                    cancelHold()
+                    horizontal(if (event.key == Key.DirectionLeft) -1 else 1)
+                }
+                true
+            }
+            else -> when (native.keyCode) {
+                android.view.KeyEvent.KEYCODE_INFO, android.view.KeyEvent.KEYCODE_I, android.view.KeyEvent.KEYCODE_MENU -> {
+                    if (down && native.repeatCount == 0) {
+                        cancelHold()
+                        if (native.keyCode == android.view.KeyEvent.KEYCODE_MENU) hold(target ?: current)
+                        else activate(target ?: current, details = true)
+                    }
+                    true
+                }
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+                android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+                    val press = TvConfirmPress(native.keyCode, native.downTime, native.deviceId)
+                    val start = held
+                    when {
+                        !down && start?.press == press -> {
+                            held = null
+                            guard?.finish(press)
+                            val confirmed = input.release(target ?: current)
+                            if (!native.isCanceled && confirmed == start.target) activate(start.target, primary = start.primary)
+                            true
+                        }
+                        target == null || actions && input.pending == null -> false
+                        else -> {
+                            if (down && native.repeatCount == 0) {
+                                cancelHold()
+                                guard?.begin(press)
+                                held = HomePress(press, target, actions)
+                                input.press(target)
+                            }
+                            true
+                        }
+                    }
+                }
+                else -> false
+            }
         }
     }.pointerInput(enabled) {
         if (!enabled) return@pointerInput
         var last = 0L
         awaitPointerEventScope {
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press) {
+                    cancelHold()
+                    input.cancel()
+                }
                 if (event.type == PointerEventType.Press || event.type == PointerEventType.Move ||
                     event.type == PointerEventType.Scroll) {
                     val time = event.changes.first().uptimeMillis
@@ -346,20 +460,18 @@ private fun CinemaHome(
             }) { _, amount -> drag += amount }
     }) {
         CinemaFocusBridge(input, bridge)
-        CinemaBackdrop(preview, imageLoader, false)
+        CinemaBackdrop(preview, imageLoader, false, authorized)
         Column(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical)
-            .padding(top = 45.dp), verticalArrangement = Arrangement.Bottom) {
+            .padding(top = CinemaHomeLayout.navigation), verticalArrangement = Arrangement.Bottom) {
             Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Bottom) {
-                CinemaSummary(preview, false, compact, wide = band.wide)
-                Spacer(Modifier.height(if (compact) 4.dp else 15.dp))
-                Row(Modifier.fillMaxWidth().onFocusChanged { actionsFocused = it.hasFocus }.focusGroup()
-                    .onPreviewKeyEvent {
-                        if (it.key != Key.DirectionDown || it.type != KeyEventType.KeyDown) false
-                        else { move(band, index); true }
-                    }.horizontalScroll(rememberScrollState()),
+                CinemaSummary(card, library = false, compact = !geometry.showPlot, loader = imageLoader,
+                    titleHeight = geometry.titleHeight, showMetadata = geometry.showMetadata)
+                Spacer(Modifier.height(geometry.actionGap))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { actionsFocused = it.hasFocus }
+                    .focusGroup().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val canPlay = card.canPlay && resume?.removing != true && (resume != null || onPlay != null)
-                    val top = Modifier.focusProperties { up = ribbon.up }
+                    val top = Modifier.focusProperties { up = FocusRequester.Cancel; down = FocusRequester.Cancel }
                     val start = Modifier.focusRequester(firstAction).then(top)
                     key(band.origin, id) {
                         if (canPlay) MediaAction(resume?.episodeLabel?.takeIf { it.length <= 12 }?.let { "续播$it" }
@@ -384,7 +496,7 @@ private fun CinemaHome(
                     else if (failure != null && onRetry != null) CinemaChip("刷新", onRetry, top)
                 }
             }
-            Spacer(Modifier.height(if (compact) 6.dp else 23.dp))
+            Spacer(Modifier.height(geometry.shelfGap))
             Row(Modifier.fillMaxWidth().height(27.dp * textScale), verticalAlignment = Alignment.CenterVertically) {
                 Text(shelf.title, style = MediaType.sectionTitle, color = colors.text)
                 Spacer(Modifier.width(16.dp))
@@ -401,15 +513,21 @@ private fun CinemaHome(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+            Spacer(Modifier.height(CinemaHomeLayout.headingGap))
+            Row(horizontalArrangement = Arrangement.spacedBy(CinemaHomeLayout.posterGap)) {
                 for (i in first until minOf(first + columns, count)) key(band.origin, band.keyAt(i)) {
                     val entry = band.resume.getOrNull(i)
                     val work = shelf.items[i]
-                    CinemaTile(work, imageLoader, cardWidth, entry, library = false, picked = i == index,
-                        modifier = Modifier.then(if (i == index) Modifier.focusRequester(currentCard) else Modifier)
+                    val target = TvMediaFocusTarget(band.keyAt(i), band.origin)
+                    val requester = remember { FocusRequester() }
+                    DisposableEffect(target, requester) {
+                        mountedCards[target] = requester
+                        onDispose { if (mountedCards[target] === requester) mountedCards.remove(target) }
+                    }
+                    CinemaTile(work, imageLoader, cardWidth, entry, library = false, picked = i == index, home = true,
+                        onHold = { hold(target) },
+                        modifier = Modifier.focusRequester(requester)
                             .onFocusChanged {
-                                val target = TvMediaFocusTarget(band.keyAt(i), band.origin)
                                 if (it.isFocused && (input.pending == null || input.pending == target)) {
                                     focused = target
                                     section = band.id
@@ -418,7 +536,7 @@ private fun CinemaHome(
                                 } else if (!it.isFocused && focused == target) focused = null
                             }) {
                         input.cancel()
-                        activate(TvMediaFocusTarget(band.keyAt(i), band.origin))
+                        activate(target)
                     }
                 }
             }

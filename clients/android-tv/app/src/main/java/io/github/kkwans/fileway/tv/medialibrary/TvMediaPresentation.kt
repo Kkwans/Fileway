@@ -256,7 +256,7 @@ data class TvMediaDetailState(
     val episodes: List<TvMediaEpisode> = emptyList(),
     val episodesLoading: Boolean = false,
     val episodesError: String? = null,
-    val related: List<TvMediaCard> = emptyList(),
+    val titleArtwork: TvMediaArtwork? = null,
     val loading: Boolean = false,
     val error: String? = null,
     val progress: Float? = null,
