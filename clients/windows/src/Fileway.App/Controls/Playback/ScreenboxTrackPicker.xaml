@@ -28,7 +28,46 @@
                   SelectionMode="Single" SingleSelectionFollowsFocus="False" ItemContainerTransitions="{x:Null}"
                   ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                   ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-                  SelectionChanged="Tracks_SelectionChanged"/>
+                  SelectionChanged="Tracks_SelectionChanged">
+            <ListView.Resources>
+                <ResourceDictionary>
+                    <!-- Native selection and keyboard focus are retained; normal themes use
+                         a quiet full-row fill and a trailing check instead of the side bar. -->
+                    <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Default">
+                            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#FF394554"/>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#FF455365"/>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#FF354251"/>
+                            <SolidColorBrush x:Key="TrackSelectionGlyphBrush" Color="#FFADC1D5"/>
+                            <x:Double x:Key="TrackSelectionGlyphOpacity">1</x:Double>
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="Light">
+                            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#FFDBE5F0"/>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#FFCFDDEB"/>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#FFC1D2E4"/>
+                            <SolidColorBrush x:Key="TrackSelectionGlyphBrush" Color="#FF3F5670"/>
+                            <x:Double x:Key="TrackSelectionGlyphOpacity">1</x:Double>
+                        </ResourceDictionary>
+                        <!-- Leave the system highlight, focus outline, and indicator intact
+                             in High Contrast; no decorative second marker. -->
+                        <ResourceDictionary x:Key="HighContrast">
+                            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">True</x:Boolean>
+                            <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="SystemColorHighlightColorBrush"/>
+                            <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="SystemColorHighlightColorBrush"/>
+                            <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="SystemColorHighlightColorBrush"/>
+                            <StaticResource x:Key="TrackSelectionGlyphBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
+                            <x:Double x:Key="TrackSelectionGlyphOpacity">0</x:Double>
+                        </ResourceDictionary>
+                    </ResourceDictionary.ThemeDictionaries>
+                    <Style x:Key="TrackSelectionGlyphStyle" TargetType="FontIcon">
+                        <Setter Property="Foreground" Value="{ThemeResource TrackSelectionGlyphBrush}"/>
+                        <Setter Property="Opacity" Value="{ThemeResource TrackSelectionGlyphOpacity}"/>
+                    </Style>
+                </ResourceDictionary>
+            </ListView.Resources>
+        </ListView>
         <Grid x:Name="SubtitleActions" Grid.Row="2" Margin="8,4,8,0" Padding="0,4,0,0" Visibility="Collapsed"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

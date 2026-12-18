@@ -3,7 +3,9 @@ using Fileway.Core.Contracts;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 
 namespace Fileway.App.Controls.Playback;
 
@@ -103,12 +105,36 @@ public sealed partial class ScreenboxTrackPicker : UserControl
         });
     }
 
-    private static ListViewItem MakeItem(string title, string? detail, long? id, bool english)
+    private ListViewItem MakeItem(string title, string? detail, long? id, bool english)
     {
         var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 6) };
         panel.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14 });
         if (!string.IsNullOrWhiteSpace(detail)) panel.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis });
-        var item = new ListViewItem { Content = panel, Tag = id, MinHeight = 48, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        row.Children.Add(panel);
+        var item = new ListViewItem { Content = row, Tag = id, MinHeight = 48, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var mark = new FontIcon
+        {
+            Glyph = "\uE73E",
+            FontSize = 12,
+            Style = (Style)Tracks.Resources["TrackSelectionGlyphStyle"],
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            IsTabStop = false
+        };
+        mark.SetBinding(UIElement.VisibilityProperty, new Binding
+        {
+            Source = item,
+            Path = new PropertyPath(nameof(ListViewItem.IsSelected)),
+            Mode = BindingMode.OneWay,
+            Converter = new FwBoolToVisibilityConverter()
+        });
+        AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
+        Grid.SetColumn(mark, 1);
+        row.Children.Add(mark);
         ToolTipService.SetToolTip(item, title + (string.IsNullOrWhiteSpace(detail) ? "" : " · " + detail));
         AutomationProperties.SetName(item,
             string.IsNullOrWhiteSpace(detail) ? title : title + (english ? ", " : "，") + detail);
