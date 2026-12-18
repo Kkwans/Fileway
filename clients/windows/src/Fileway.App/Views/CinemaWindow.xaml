@@ -75,6 +75,17 @@
    <Grid Margin="0,0,0,9">
     <Image x:Name="PreviousBackdrop" Stretch="UniformToFill"/>
     <Image x:Name="Backdrop" Stretch="UniformToFill"/>
+    <Grid x:Name="BackdropViewport" Visibility="Collapsed" SizeChanged="BackdropViewportChanged">
+     <Grid.Clip><RectangleGeometry x:Name="BackdropClip"/></Grid.Clip>
+     <Grid x:Name="PreviousHomeFrame">
+      <Image x:Name="PreviousHomeBackdrop" Stretch="UniformToFill"/>
+      <Canvas x:Name="PreviousHomeCrop"/>
+     </Grid>
+     <Grid x:Name="HomeFrame">
+      <Image x:Name="HomeBackdrop" Stretch="UniformToFill"/>
+      <Canvas x:Name="HomeCrop"/>
+     </Grid>
+    </Grid>
     <Image x:Name="Ambient" Stretch="Fill" Opacity="0.08"/>
    </Grid>
    <Rectangle x:Name="StandardReadingShade">

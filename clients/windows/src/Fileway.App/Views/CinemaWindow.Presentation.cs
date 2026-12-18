@@ -112,7 +112,8 @@ public sealed partial class CinemaWindow
                 memory.Seek(0);
             }
             token.ThrowIfCancellationRequested();
-            int targetWidth = (int)Math.Ceiling(target.ActualWidth * (target.XamlRoot?.RasterizationScale ?? 1));
+            var viewport = _homeScene && target == Backdrop ? BackdropViewport : null;
+            int targetWidth = (int)Math.Ceiling((viewport?.ActualWidth ?? target.ActualWidth) * (target.XamlRoot?.RasterizationScale ?? 1));
             // Viewport notifications may precede the first layout pass. A 160px decode
             // never recovers when a landscape rail is laid out or the window grows.
             var source = new BitmapImage
@@ -158,17 +159,64 @@ public sealed partial class CinemaWindow
         bool immersive = home && !_access.HighContrast;
         var homeLayer = immersive ? Visibility.Visible : Visibility.Collapsed;
         var normalLayer = immersive ? Visibility.Collapsed : Visibility.Visible;
+        BackdropViewport.Visibility = homeLayer;
+        PreviousBackdrop.Visibility = Backdrop.Visibility = normalLayer;
+        PreviousHomeBackdrop.Source = HomeBackdrop.Source = null;
+        AutomationProperties.SetAutomationId(HomeBackdrop, "");
         HomeReadingShade.Visibility = HomeBrightReadingShade.Visibility = HomeChromeShade.Visibility = HomeShelfShade.Visibility = homeLayer;
         StandardReadingShade.Visibility = ContrastVeil.Visibility = StandardBottomShade.Visibility = normalLayer;
         NavigationSurface.Background = immersive ? CinemaTransparent : CinemaNavSurface;
         // The backdrop is replaced as a new route starts. Don't carry a bright
         // protection hint into the dark fallback for the next work.
+        _homeBackdropContrast = 0;
         HomeBrightReadingShade.Opacity = 0;
         ContrastVeil.Opacity = 0;
     }
 
     private double FeaturedSceneHeight(double contentHeight) =>
         Math.Ceiling(contentHeight) + (_homeScene && !_access.HighContrast ? 139 : 119);
+
+    private double _homeBackdropContrast;
+
+    private void BackdropViewportChanged(object sender, SizeChangedEventArgs args) =>
+        LayoutBackdrops(args.NewSize.Width, args.NewSize.Height);
+
+    private void LayoutBackdrops(double width, double height)
+    {
+        if (width <= 0 || height <= 0) return;
+        BackdropClip.Rect = new Windows.Foundation.Rect(0, 0, width, height);
+        FrameBackdrop(PreviousHomeBackdrop, PreviousHomeFrame, PreviousHomeCrop, width, height);
+        FrameBackdrop(HomeBackdrop, HomeFrame, HomeCrop, width, height);
+    }
+
+    // A narrow artwork viewport is also the reading/action area. Keep shallow
+    // overflow where the art provider framed it; use more of the vertical surplus
+    // only when enough is available, without putting faces against the title bar.
+    private static double HomeBackdropTop(double height, double overflow)
+    {
+        var strength = Math.Clamp((overflow / height - .36) / .37, 0, 1);
+        return -overflow * .39 * strength;
+    }
+
+    private static void FrameBackdrop(Image image, Grid frame, Canvas crop, double width, double height)
+    {
+        var artworkHeight = image.Source is BitmapImage { PixelWidth: > 0, PixelHeight: > 0 } bitmap
+            ? Math.Max(height, width * bitmap.PixelHeight / bitmap.PixelWidth) : height;
+        var offset = HomeBackdropTop(height, artworkHeight - height);
+        // Native arrangement is the visual baseline when no deliberate crop is needed.
+        // Wrap only the overfilled artwork so WinUI does not clip to its arranged height
+        // before applying the offset. The shared scene viewport applies the single clip.
+        bool cropped = offset != 0;
+        Panel parent = cropped ? crop : frame;
+        if (VisualTreeHelper.GetParent(image) is Panel existing && existing != parent)
+        {
+            existing.Children.Remove(image);
+            parent.Children.Insert(0, image);
+        }
+        image.Width = cropped ? width : double.NaN;
+        image.Height = cropped ? artworkHeight : double.NaN;
+        Canvas.SetTop(image, offset);
+    }
 
     private Storyboard? _backdropTransition;
     private bool _brightBackdrop;
@@ -180,36 +228,43 @@ public sealed partial class CinemaWindow
     {
         _backdropTransition?.Stop();
         _backdropTransition = null;
-        PreviousBackdrop.Source = Backdrop.Source;
         if (_access.HighContrast) frame = null;
+        bool immersive = _homeScene && !_access.HighContrast;
+        var current = immersive ? HomeBackdrop : Backdrop;
+        var previous = immersive ? PreviousHomeBackdrop : PreviousBackdrop;
+        previous.Source = current.Source;
         Ambient.Source = frame?.Ambient;
         _brightBackdrop = (frame?.Contrast ?? 0) >= .30;
         var required = frame?.Contrast ?? 0;
+        bool crossfading = MotionEnabled && (frame != null || immersive && previous.Source is not null);
         ContrastVeil.Opacity = _homeScene ? 0 : required;
-        HomeBrightReadingShade.Opacity = _homeScene ? required : 0;
-        Backdrop.Source = frame?.Image;
-        if (frame == null)
+        // Leave the stronger protection in place until the brighter outgoing frame is gone.
+        HomeBrightReadingShade.Opacity = !immersive ? 0 :
+            crossfading && previous.Source is not null ? Math.Max(_homeBackdropContrast, required) : required;
+        _homeBackdropContrast = immersive ? required : 0;
+        current.Source = frame?.Image;
+        // The two home frames can have different proportions. Lay each out before fading;
+        // the detail scene uses its original two native Grid images and framing.
+        if (immersive) LayoutBackdrops(BackdropViewport.ActualWidth, BackdropViewport.ActualHeight);
+        if (frame == null) AutomationProperties.SetAutomationId(current, "");
+        else MarkReady(current, "CinemaBackdropReady");
+        if (!crossfading)
         {
-            PreviousBackdrop.Source = null;
-            AutomationProperties.SetAutomationId(Backdrop, "");
+            previous.Source = null;
             return;
         }
-
-        MarkReady(Backdrop, "CinemaBackdropReady");
-        if (!MotionEnabled)
-        {
-            PreviousBackdrop.Source = null;
-            return;
-        }
-        var fade = new DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(360), FillBehavior = FillBehavior.Stop };
-        Storyboard.SetTarget(fade, Backdrop);
+        bool fadeOut = frame == null;
+        var fade = new DoubleAnimation { From = fadeOut ? 1 : 0, To = fadeOut ? 0 : 1,
+            Duration = TimeSpan.FromMilliseconds(360), FillBehavior = FillBehavior.Stop };
+        Storyboard.SetTarget(fade, fadeOut ? previous : current);
         Storyboard.SetTargetProperty(fade, "Opacity");
         var storyboard = new Storyboard();
         storyboard.Children.Add(fade);
         storyboard.Completed += (_, _) =>
         {
             if (_backdropTransition != storyboard) return;
-            PreviousBackdrop.Source = null;
+            previous.Source = null;
+            if (immersive) HomeBrightReadingShade.Opacity = _homeBackdropContrast;
             _backdropTransition = null;
         };
         _backdropTransition = storyboard;
