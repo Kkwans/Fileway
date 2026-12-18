@@ -33,6 +33,7 @@ data class TvState(
     val search: Boolean = false, val searchQuery: String = "", val searchDone: Boolean = false, val searchScope: SearchScope = SearchScope.CURRENT, val searchBasePath: String = "/",
     val rootEntries:List<ResourceRef> = emptyList(),val recentPlayback: List<PlaybackSnapshot> = emptyList(), val profile: ServerProfile? = null,
     val seekStepSeconds:Int=10, val controlsTimeoutSeconds:Int=5, val detailsHoldMillis:Int=1000,
+    val display: TvDisplayPreferences = TvDisplayPreferences(),
 )
 
 class TvModel(application: Application) : AndroidViewModel(application) {
@@ -42,6 +43,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     val downloads = TvDownloadController(application, viewModelScope)
     private val preferences = application.getSharedPreferences("tv-interface", 0)
     private val mutable = MutableStateFlow(TvState(
+        display = TvDisplayPreferences.restore(preferences.all),
         dark=preferences.getBoolean("dark",true),safePercent=preferences.getInt("safe_percent",5).coerceIn(0,8),
         grid=preferences.getBoolean("grid",true),gridColumns=preferences.getInt("grid_columns",4).coerceIn(2,6),
         clockAlways=preferences.getBoolean("clock_always",true),speedAlways=preferences.getBoolean("speed_always",true),
@@ -653,6 +655,13 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     fun anchorKey() = "${context?.owner}/${state.value.route}/${state.value.wirePath}/${state.value.searchQuery}"
     fun anchor() = anchors[anchorKey()] ?: TvAnchor()
     fun rememberAnchor(key: String, index: Int, offset: Int) { anchors[anchorKey()] = TvAnchor(key, index, offset, state.value.sortAscending, state.value.grid) }
+    internal fun setDisplayPreferences(value: TvDisplayPreferences) {
+        val next = value.normalized()
+        if (state.value.display == next) return
+        mutable.update { it.copy(display = next) }
+        next.saveTo(preferences)
+    }
+
     fun setDark(value: Boolean) { preferences.edit().putBoolean("dark", value).apply(); mutable.update { it.copy(dark = value) } }
     fun setSafePercent(value: Int) { val valid = value.coerceIn(0,8); preferences.edit().putInt("safe_percent", valid).apply(); mutable.update { it.copy(safePercent = valid) } }
     fun toggleLayout() { val grid = !state.value.grid; preferences.edit().putBoolean("grid", grid).apply(); mutable.update { it.copy(grid = grid) } }
@@ -675,7 +684,14 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         updates.unbind(erase = true)
         favorites.bind(null); recentAccess.bind(null)
         imageLoader.memoryCache?.clear()
-        mutable.update { TvState(restoring = false, dark = it.dark, safePercent = it.safePercent, grid = it.grid,gridColumns=it.gridColumns,clockAlways=it.clockAlways,speedAlways=it.speedAlways,seekStepSeconds=it.seekStepSeconds,controlsTimeoutSeconds=it.controlsTimeoutSeconds,detailsHoldMillis=it.detailsHoldMillis) }
+        mutable.update {
+            TvState(
+                restoring = false, dark = it.dark, safePercent = it.safePercent, display = it.display,
+                grid = it.grid, gridColumns = it.gridColumns, clockAlways = it.clockAlways,
+                speedAlways = it.speedAlways, seekStepSeconds = it.seekStepSeconds,
+                controlsTimeoutSeconds = it.controlsTimeoutSeconds, detailsHoldMillis = it.detailsHoldMillis,
+            )
+        }
         viewModelScope.launch {
             media.closeAndSave()
             if (bound != null) {

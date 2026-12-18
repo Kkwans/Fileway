@@ -1,0 +1,40 @@
+package io.github.kkwans.fileway.tv
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TvDisplayPreferencesTest {
+    @Test fun legacyAndMalformedPreferencesKeepUnrelatedPlaybackValuesOutOfDisplaySettings() {
+        val restored = TvDisplayPreferences.restore(mapOf(
+            "safe_percent" to 8, "seek_step_seconds" to 20, "dark" to false,
+            "ui_font_percent" to "110", "ui_motion_mode" to "future",
+            "ui_motion_speed" to -15L, "ui_focus_scale" to true,
+        ))
+        assertEquals(TvDisplayPreferences(), restored)
+    }
+
+    @Test fun restoredStepsAreValidEvenAtIntegerLimits() {
+        val restored = TvDisplayPreferences.restore(mapOf(
+            "ui_font_percent" to Int.MIN_VALUE, "ui_motion_speed" to Int.MAX_VALUE,
+            "ui_focus_scale" to 92, "ui_background_fade" to false,
+            "ui_home_rotate" to true, "ui_motion_mode" to "smooth", "ui_transparency" to false,
+        ))
+        assertEquals(TvDisplayPreferences(90, TvMotionMode.SMOOTH, 160, 100, false, true, false), restored)
+        val lower = restored.copy(fontPercent = 116, speedPercent = 49, focusPercent = 110).normalized()
+        assertEquals(115, lower.fontPercent)
+        assertEquals(60, lower.speedPercent)
+        assertEquals(105, lower.focusPercent)
+    }
+
+    @Test fun motionDefaultsPreserveTextSizeAndStoredValuesAreNotDeviceDependent() {
+        val saved = TvDisplayPreferences(108, TvMotionMode.REDUCED, 124, 105, false, true).normalized()
+        assertEquals(110, saved.fontPercent)
+        assertEquals(120, saved.speedPercent)
+        assertEquals(105, saved.focusPercent)
+        assertFalse(saved.fadeBackground)
+        assertTrue(saved.rotateHome)
+        assertEquals(TvDisplayPreferences(fontPercent = 110), saved.resetMotion())
+    }
+}
