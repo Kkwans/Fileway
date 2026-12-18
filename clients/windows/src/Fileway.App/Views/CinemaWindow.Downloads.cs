@@ -216,9 +216,9 @@ public sealed partial class CinemaWindow
         catch (Exception error)
         {
             if (_closed) return;
-            bool cleanupUnknown = error is FilewayException { Error.Code: ErrorCode.OutcomeUnknown };
-            _transferStatus = $"{(cleanupUnknown ? "未确认清理" : download.IsCancellationRequested ? "已取消" : "未能完成")} · 已保存 {completed} / {versions.Length}";
-            _transferDetail = cleanupUnknown ? "未能确认临时文件已清理。已保存的文件不受影响，请先核对所选目录。" :
+            bool outcomeUnknown = error is FilewayException { Error.Code: ErrorCode.OutcomeUnknown };
+            _transferStatus = $"{(outcomeUnknown ? "下载结果待核实" : download.IsCancellationRequested ? "已取消" : "未能完成")} · 已保存 {completed} / {versions.Length}";
+            _transferDetail = outcomeUnknown ? "已保存的文件不受影响。请核对所选目录，确认是否留下临时文件。" :
                 download.IsCancellationRequested ? "已保存文件不受影响。" : Explain(error);
         }
         finally
