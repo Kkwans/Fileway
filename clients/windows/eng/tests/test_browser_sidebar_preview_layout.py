@@ -18,8 +18,10 @@ class BrowserSidebarPreviewLayoutTests(unittest.TestCase):
         xname = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
         workspace = next(n for n in self.tree.iter() if n.get(xname) == "Workspace")
         self.assertEqual(workspace.get("Padding"), "16,0,16,0")
-        self.assertIn("Workspace.Padding.Left - Workspace.Padding.Right", self.update)
-        self.assertIn("SidebarWidthFor(widthAvailable, _sidebarCollapsed)", self.update)
+        projection = self.shell.split("private double ProjectedDockedContentWidth(", 1)[1].split("private void UpdateSidebarLayout(", 1)[0]
+        self.assertIn("Workspace.Padding.Left - Workspace.Padding.Right", projection)
+        self.assertIn("SidebarWidthFor(shellWidth, _sidebarCollapsed)", projection)
+        self.assertIn("ProjectedDockedContentWidth(widthAvailable)", self.update)
         self.assertIn("SidebarWidthFor(widthAvailable, rail)", self.update)
         self.assertIn("UpdateSidebarLayout(args.NewSize.Width)", self.shell)
         self.assertNotIn("SaveSidebarCollapsed", self.update)
@@ -31,6 +33,14 @@ class BrowserSidebarPreviewLayoutTests(unittest.TestCase):
         self.assertIn("WorkspacePreviewPanel.Visibility == Visibility.Visible", self.update)
         self.assertNotRegex(self.update, r"\bFocus\(")
         self.assertIn("ShouldOverlaySidebar(widthAvailable, _sidebarOverlay, preservePreview", self.update)
+
+    def test_close_does_not_focus_a_toggle_hidden_by_new_docking(self):
+        close = self.preview.split("private void CloseWorkspacePreview()", 1)[1].split("// Image content", 1)[0]
+        self.assertLess(close.index("var wasOverlay = _sidebarOverlay;"), close.index("UpdateWorkspacePreview();"))
+        self.assertLess(close.index("UpdateWorkspacePreview();"), close.index("wasOverlay && !_sidebarOverlay"))
+        self.assertIn("ProjectedDockedContentWidth(Shell.ActualWidth) < WorkspacePreviewMinWidth", close)
+        self.assertIn("if (!toggleWillCollapse && WorkspacePreviewToggle is { Visibility: Visibility.Visible, IsEnabled: true })", close)
+        self.assertEqual(close.count("WorkspacePreviewToggle.Focus(FocusState.Keyboard)"), 1)
 
     def test_layout_does_not_keep_unauthorized_or_incomplete_preview(self):
         visible = self.preview.index("var visible = ready && fits && _workspacePreviewRequested;")

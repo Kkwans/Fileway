@@ -134,6 +134,9 @@ public sealed partial class MainPage
         return wasOverlay && (modal || preservePreview && projectedContentWidth < WorkspacePreviewMinWidth);
     }
 
+    private double ProjectedDockedContentWidth(double shellWidth) =>
+        shellWidth - Workspace.Padding.Left - Workspace.Padding.Right - SidebarWidthFor(shellWidth, _sidebarCollapsed);
+
     private void UpdateSidebarLayout(double? shellWidth = null)
     {
         if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null ||
@@ -148,8 +151,7 @@ public sealed partial class MainPage
             return;
         }
         var widthAvailable = shellWidth ?? Shell.ActualWidth;
-        var projectedContentWidth = widthAvailable - Workspace.Padding.Left - Workspace.Padding.Right -
-            SidebarWidthFor(widthAvailable, _sidebarCollapsed);
+        var projectedContentWidth = ProjectedDockedContentWidth(widthAvailable);
         var preservePreview = _currentPane == MainPane.Browser && _workspacePreviewRequested &&
             WorkspacePreviewPanel.Visibility == Visibility.Visible;
         var overlay = ShouldOverlaySidebar(widthAvailable, _sidebarOverlay, preservePreview,

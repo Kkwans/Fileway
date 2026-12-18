@@ -260,9 +260,14 @@ public sealed partial class MainPage
 
     private void CloseWorkspacePreview()
     {
+        var wasOverlay = _sidebarOverlay;
         _workspacePreviewRequested = false;
         UpdateWorkspacePreview();
-        if (WorkspacePreviewToggle is { Visibility: Visibility.Visible, IsEnabled: true })
+        // Keep any file-list focus restoration performed by the preview update.
+        // A newly docked sidebar can make the still-measured toggle disappear on the next layout.
+        var toggleWillCollapse = wasOverlay && !_sidebarOverlay &&
+            ProjectedDockedContentWidth(Shell.ActualWidth) < WorkspacePreviewMinWidth;
+        if (!toggleWillCollapse && WorkspacePreviewToggle is { Visibility: Visibility.Visible, IsEnabled: true })
             WorkspacePreviewToggle.Focus(FocusState.Keyboard);
     }
 
