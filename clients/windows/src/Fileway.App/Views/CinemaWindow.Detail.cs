@@ -23,22 +23,13 @@ public sealed partial class CinemaWindow
         var card = detail.Card;
         if (card.Ref.Scope != _scope) return;
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 2) };
-        var playback = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var actions = new DetailActionFlow { Margin = new Thickness(0, 12, 0, 2) };
+        var playback = new DetailActionFlow { HorizontalAlignment = HorizontalAlignment.Left };
         actions.Children.Add(playback);
         var intro = BuildDetailIntro(card, actions, token);
         AddRelationships(card, actions, token);
         intro.Children.Add(actions);
         Sections.Children.Add(intro);
-
-        void SizeActions(double width)
-        {
-            bool wrap = width < 490 || _ui.TextScaleFactor > 1.35;
-            actions.Orientation = playback.Orientation = wrap ? Orientation.Vertical : Orientation.Horizontal;
-            playback.HorizontalAlignment = HorizontalAlignment.Left;
-        }
-        SizeActions(ContentWidth);
-        _measure.Add(SizeActions);
 
         if (detail.Seasons.Count == 0)
         {
@@ -58,11 +49,13 @@ public sealed partial class CinemaWindow
             BuildDetailCredits(detail.Credits, token);
     }
 
-    private StackPanel BuildDetailIntro(CinemaCard card, StackPanel actions, CancellationToken token)
+    private StackPanel BuildDetailIntro(CinemaCard card, Panel actions, CancellationToken token)
     {
         _ = SetDetailBackdropAsync(card, token);
-        var intro = new StackPanel { Spacing = 8, Margin = new Thickness(0, 34, 0, 5), HorizontalAlignment = HorizontalAlignment.Left };
+        var intro = new StackPanel { Spacing = 8, Margin = new Thickness(0, 34, 0, 5) };
         AutomationProperties.SetAutomationId(intro, "CinemaDetailsIntro");
+        var text = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
+        intro.Children.Add(text);
         var title = Label(card.Title, 54, true, lines: 2);
         title.FontFamily = new FontFamily("Georgia, STSong, SimSun, Microsoft YaHei UI");
         title.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
@@ -75,9 +68,9 @@ public sealed partial class CinemaWindow
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
             overline.CharacterSpacing = 160;
             if (!_access.HighContrast) overline.Foreground = HeroAccentBrush;
-            intro.Children.Add(overline);
+            text.Children.Add(overline);
         }
-        intro.Children.Add(title);
+        text.Children.Add(title);
         TextBlock? synopsis = null;
         var metadata = string.Join("  ·  ", new[]
         {
@@ -89,14 +82,14 @@ public sealed partial class CinemaWindow
         {
             var info = Label(metadata, 14, lines: 2);
             if (!_access.HighContrast) info.Foreground = HeroSecondaryBrush;
-            intro.Children.Add(info);
+            text.Children.Add(info);
         }
         if (!string.IsNullOrWhiteSpace(card.Overview))
         {
             var overview = card.Overview.Trim();
             synopsis = Label(overview, 15, lines: 3);
             if (!_access.HighContrast) synopsis.Foreground = HeroSynopsisBrush;
-            intro.Children.Add(synopsis);
+            text.Children.Add(synopsis);
             AddSynopsisReader(actions, synopsis, card.Title, overview, token);
         }
 
@@ -108,7 +101,7 @@ public sealed partial class CinemaWindow
             if (synopsis is not null) synopsis.MaxLines = textFirst ? 2 : 3;
             title.FontSize = compact ? 39 : 54;
             title.MaxLines = _ui.TextScaleFactor > 1.35 ? 3 : 2;
-            intro.MaxWidth = Math.Max(280, Math.Min(width, 650));
+            text.MaxWidth = Math.Max(280, Math.Min(width, 650));
             // End the atmospheric artwork above the later episode rows. The
             // existing contrast veil/picture pipeline is shared and unchanged.
             Scene.Height = Math.Clamp(Root.ActualHeight * .56, 310, 580);
@@ -118,7 +111,107 @@ public sealed partial class CinemaWindow
         return intro;
     }
 
-    private void AddSynopsisReader(StackPanel actions, TextBlock synopsis, string title, string overview, CancellationToken token)
+    // This panel is local to the detail header. A width that fits never changes
+    // the display order, and reflow never recreates a focused native control.
+    private sealed class DetailActionFlow : Panel
+    {
+        private const double Gap = 8;
+        public Button? Synopsis { get; set; }
+        public string? SynopsisFullLabel { get; set; }
+        public string? SynopsisShortLabel { get; set; }
+
+        protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+        {
+            var limit = new Windows.Foundation.Size(availableSize.Width, double.PositiveInfinity);
+            if (Synopsis is { Visibility: Visibility.Visible } synopsis)
+            {
+                // Measure stable, distinct native text with the same typography;
+                // choose the shorter rendered label only when it avoids a wrap.
+                // Keep the in-tree button and its accessible name in either form.
+                var full = SynopsisFullLabel ?? "";
+                var shortLabel = SynopsisShortLabel ?? "";
+                double fullLength = LabelWidth(synopsis, full);
+                double shortLength = LabelWidth(synopsis, shortLabel);
+                foreach (var child in Children)
+                    if (child != synopsis)
+                        child.Measure(limit);
+                double required = 0;
+                int present = 0;
+                foreach (var child in Children)
+                {
+                    if (child == synopsis || child.Visibility != Visibility.Visible || child.DesiredSize.Width <= 0) continue;
+                    required += child.DesiredSize.Width;
+                    present++;
+                }
+                double room = availableSize.Width - required - present * Gap;
+                var caption = room + .5 < fullLength && room + .5 >= shortLength ? shortLabel : full;
+                if (!Equals(synopsis.Content, caption)) synopsis.Content = caption;
+                synopsis.Measure(limit);
+            }
+            else
+                foreach (var child in Children)
+                    child.Measure(limit);
+            return ArrangeRows(availableSize.Width, arrange: false);
+        }
+
+        private static double LabelWidth(Button button, string caption)
+        {
+            var sample = new TextBlock
+            {
+                Text = caption, FontFamily = button.FontFamily, FontSize = button.FontSize,
+                FontWeight = button.FontWeight, FontStretch = button.FontStretch, FontStyle = button.FontStyle,
+                IsTextScaleFactorEnabled = button.IsTextScaleFactorEnabled,
+            };
+            sample.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return Math.Max(button.MinWidth, Math.Ceiling(sample.DesiredSize.Width + button.Padding.Left +
+                button.Padding.Right + button.BorderThickness.Left + button.BorderThickness.Right));
+        }
+
+        protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
+        {
+            ArrangeRows(finalSize.Width, arrange: true);
+            return finalSize;
+        }
+
+        private Windows.Foundation.Size ArrangeRows(double width, bool arrange)
+        {
+            double y = 0, x = 0, height = 0, requiredWidth = 0;
+            var row = new List<UIElement>(4);
+            foreach (var child in Children)
+            {
+                if (child.Visibility != Visibility.Visible || child.DesiredSize.Width <= 0 || child.DesiredSize.Height <= 0) continue;
+                double next = child.DesiredSize.Width;
+                if (row.Count != 0 && x + Gap + next > width + .01) FinishRow();
+                if (row.Count != 0) x += Gap;
+                x += next;
+                height = Math.Max(height, child.DesiredSize.Height);
+                row.Add(child);
+            }
+            if (row.Count != 0) FinishRow();
+            return new Windows.Foundation.Size(requiredWidth, Math.Max(0, y - Gap));
+
+            void FinishRow()
+            {
+                if (arrange)
+                {
+                    double left = 0;
+                    foreach (var child in row)
+                    {
+                        double childWidth = child.DesiredSize.Width;
+                        child.Arrange(new Windows.Foundation.Rect(left, y, childWidth, height));
+                        left += childWidth + Gap;
+                    }
+                }
+                requiredWidth = Math.Max(requiredWidth, x);
+                y += height + Gap;
+                x = height = 0;
+                row.Clear();
+            }
+        }
+    }
+
+
+    private void AddSynopsisReader(Panel actions, TextBlock synopsis, string title, string overview, CancellationToken token)
     {
         var english = Localization.IsEnglish;
         var label = english ? "Read full synopsis" : "阅读完整简介";
@@ -133,6 +226,13 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(button, "CinemaReadSynopsis");
         AutomationProperties.SetName(button, label);
         actions.Children.Add(button);
+        if (actions is DetailActionFlow flow)
+        {
+            flow.Synopsis = button;
+            flow.SynopsisFullLabel = label;
+            flow.SynopsisShortLabel = english ? "Synopsis" : "完整简介";
+            ToolTipService.SetToolTip(button, label);
+        }
 
         void UpdateVisibility()
         {
@@ -201,7 +301,7 @@ public sealed partial class CinemaWindow
         finally { Root.SizeChanged -= Resize; }
     }
 
-    private async Task BuildSeasonSectionAsync(CinemaDetail detail, CinemaCard selection, StackPanel playback, CancellationToken token)
+    private async Task BuildSeasonSectionAsync(CinemaDetail detail, CinemaCard selection, Panel playback, CancellationToken token)
     {
         const int previewCount = 12;
         var card = detail.Card;

@@ -227,7 +227,7 @@ public sealed partial class CinemaWindow
         }
     }
 
-    private void AddRelationships(CinemaCard card, StackPanel actions, CancellationToken token, bool hero = false)
+    private void AddRelationships(CinemaCard card, Panel actions, CancellationToken token, bool hero = false)
     {
         if (_service is not ICinemaDiscoveryService discovery || _scope.Source != CinemaSource.Fileway) return;
         if (discovery.GetFavorite(card) is { } current)
