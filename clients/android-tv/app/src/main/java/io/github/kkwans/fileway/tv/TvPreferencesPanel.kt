@@ -16,6 +16,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import io.github.kkwans.fileway.tv.medialibrary.MediaArtwork
 import androidx.compose.runtime.*
@@ -128,8 +130,26 @@ internal fun TvPreferencesPanel(
             }
         }
         if (!scrollPreview) preview()
+        val scroll = rememberScrollState()
+        val mark = LocalTvSurfaces.current.secondaryText
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 3.dp)
+            .drawWithContent {
+                drawContent()
+                val range = scroll.maxValue
+                if (range in 1 until Int.MAX_VALUE) {
+                    // Stay in the inset, clear of focus surfaces and the rounded corners.
+                    val edge = 18.dp.toPx()
+                    val track = size.height - edge * 2
+                    if (track <= 0f) return@drawWithContent
+                    val x = size.width - 5.dp.toPx()
+                    val thumb = (track * size.height / (size.height + range))
+                        .coerceIn(minOf(track, 24.dp.toPx()), track)
+                    val y = edge + (track - thumb) * scroll.value / range
+                    drawLine(mark.copy(alpha = .19f), Offset(x, edge), Offset(x, edge + track), 1.dp.toPx())
+                    drawLine(mark.copy(alpha = .86f), Offset(x, y), Offset(x, y + thumb), 2.5.dp.toPx(), StrokeCap.Round)
+                }
+            }
+            .verticalScroll(scroll).padding(horizontal = 8.dp, vertical = 3.dp)
             .focusRequester(first).focusRestorer(fallback).focusGroup()) {
             if (scrollPreview) {
                 preview()
