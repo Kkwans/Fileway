@@ -379,8 +379,9 @@ public sealed partial class CinemaWindow
 
         var commands = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 6 };
         toolbar.Children.Add(commands);
-        var graphic = Mode("图文选集", "图文");
-        var numeric = Mode("编号选集", "编号");
+        bool english = Localization.IsEnglish;
+        var (graphic, graphicMark) = Mode("CinemaGraphicEpisodeMode", english ? "Artwork episode view" : "图文选集", english ? "Artwork" : "图文");
+        var (numeric, numericMark) = Mode("CinemaNumericEpisodeMode", english ? "Numbered episode view" : "编号选集", english ? "Numbers" : "编号");
         var layout = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         layout.Children.Add(graphic);
         layout.Children.Add(numeric);
@@ -404,12 +405,19 @@ public sealed partial class CinemaWindow
         bool? compactCards = null;
         var episodePresentations = new List<Action<bool>>();
 
-        ToggleButton Mode(string hint, string caption)
+        (ToggleButton Button, FrameworkElement Mark) Mode(string id, string hint, string caption)
         {
-            var item = new ToggleButton { Content = caption, MinWidth = 48, MinHeight = 34, Padding = new Thickness(8, 0, 8, 0),
-                Style = (Style)Application.Current.Resources["FwWorkspaceTabStyle"], IsEnabled = false };
+            var item = (ToggleButton)((DataTemplate)Root.Resources["CinemaEpisodeModeButton"]).LoadContent();
+            var selected = new FontIcon { Glyph = "\uE73E", FontSize = 10, MinWidth = 10, Opacity = 0 };
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            content.Children.Add(selected);
+            content.Children.Add(Label(caption));
+            item.Content = content;
+            item.IsEnabled = false;
+            AutomationProperties.SetAccessibilityView(selected, AccessibilityView.Raw);
+            AutomationProperties.SetAutomationId(item, id);
             Hint(item, hint);
-            return item;
+            return (item, selected);
         }
 
         void Layout(double actualWidth)
@@ -612,6 +620,8 @@ public sealed partial class CinemaWindow
             {
                 graphic.IsChecked = !_preferences.Numbers;
                 numeric.IsChecked = _preferences.Numbers;
+                graphicMark.Opacity = graphic.IsChecked == true ? 1 : 0;
+                numericMark.Opacity = numeric.IsChecked == true ? 1 : 0;
             }
             finally { syncingMode = false; }
         }

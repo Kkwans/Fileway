@@ -63,6 +63,67 @@
      </Setter.Value>
     </Setter>
    </Style>
+   <!-- Detail mode uses the platform ToggleButton template and semantics. Local brushes
+        leave the workspace tabs and all other ToggleButtons untouched. -->
+   <DataTemplate x:Key="CinemaEpisodeModeButton">
+    <ToggleButton MinWidth="54" MinHeight="34" Padding="7,0" BorderThickness="1" CornerRadius="8"
+      FontSize="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+      UseSystemFocusVisuals="True" FocusVisualMargin="-3"
+      FocusVisualPrimaryBrush="{ThemeResource CinemaNavFocusBrush}" FocusVisualPrimaryThickness="1"
+      FocusVisualSecondaryBrush="{ThemeResource FwCanvasBrush}" FocusVisualSecondaryThickness="1">
+     <ToggleButton.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+        <SolidColorBrush x:Key="ToggleButtonBackground" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushPressed" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundPointerOver" Color="#227D94AE"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundPressed" Color="#1606090D"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#3B7D94AE"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#4B7D94AE"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#527289A1"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#2D99B1C9"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#3999B1C9"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#3999B1C9"/>
+        <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="#F1F5FA"/>
+        <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="#F1F5FA"/>
+        <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#F1F5FA"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+        <SolidColorBrush x:Key="ToggleButtonBackground" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushPressed" Color="Transparent"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundPointerOver" Color="#227D94AE"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundPressed" Color="#1606090D"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#3B7D94AE"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#4B7D94AE"/>
+        <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#527289A1"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#2D99B1C9"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#3999B1C9"/>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#3999B1C9"/>
+        <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="#F1F5FA"/>
+        <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="#F1F5FA"/>
+        <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#F1F5FA"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+        <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SystemColorHighlightColorBrush"/>
+        <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SystemColorHighlightColorBrush"/>
+        <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SystemColorHighlightColorBrush"/>
+        <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="SystemColorHighlightColorBrush"/>
+        <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="SystemColorHighlightColorBrush"/>
+        <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="SystemColorHighlightColorBrush"/>
+        <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="SystemColorHighlightTextColorBrush"/>
+        <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="SystemColorHighlightTextColorBrush"/>
+        <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="SystemColorHighlightTextColorBrush"/>
+        </ResourceDictionary>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </ToggleButton.Resources>
+    </ToggleButton>
+   </DataTemplate>
    <Style x:Key="CinemaTool" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}">
     <Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/>
     <Setter Property="CornerRadius" Value="8"/>
