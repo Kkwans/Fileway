@@ -575,8 +575,13 @@ public sealed partial class CinemaWindow
         var caption = Label(title, 15, true, lines: isEpisode ? 2 : 1);
         caption.Margin = new Thickness(1, 3, 1, 0);
         tile.Children.Add(caption);
-        string info = card.Position is { } position && card.Duration is { } duration && duration > position
-            ? $"剩余 {Math.Ceiling((duration - position).TotalMinutes)} 分钟" : Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
+        TimeSpan? remaining = card.Position is { } position && card.Duration is { } duration && duration > position
+            ? duration - position : null;
+        string info = remaining is { } left ? $"剩余 {Math.Ceiling(left.TotalMinutes)} 分钟" :
+            Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
+        // Preserve the complete button name; supplement the readable metadata
+        // without adding the separately rendered episode prefix.
+        string supplementary = info;
         if (continuing && (card.ContinueCaption?.Number ?? card.EpisodeNumber) is > 0 and int episode)
             info = $"第 {episode} 集" + (info.Length == 0 ? "" : "  ·  " + info);
         if (queue != null) info = EpisodeMetadata(card, showResume);
@@ -589,7 +594,14 @@ public sealed partial class CinemaWindow
             VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10) };
         if (catalog) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
-        Hint(button, (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle);
+        var detailsName = (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle;
+        Hint(button, detailsName);
+        if (homeRail && continuing && !string.IsNullOrWhiteSpace(supplementary)
+            && (remaining is null || card.Position is { Ticks: > 0 }))
+        {
+            AutomationProperties.SetHelpText(button, supplementary);
+            ToolTipService.SetToolTip(button, detailsName + "\n" + supplementary);
+        }
         if (queue != null) button.IsEnabled = card.CanPlay;
         if (queue != null) button.Click += (_, _) => _ = PlayCardAsync(card, token, queue: queue);
         else button.Click += (_, _) => Go(new(Card: card));

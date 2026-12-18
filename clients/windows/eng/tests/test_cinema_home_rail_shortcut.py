@@ -55,7 +55,8 @@ class HomeRailShortcutStateContract(unittest.TestCase):
         tile = section(self.presentation, "private FrameworkElement Tile(", "private static void BindHomeRailShortcut(")
         self.assertIn("else button.Click += (_, _) => Go(new(Card: card));", tile)
         self.assertIn('Command(card.ContinueVersion == null ? "播放" : "继续播放", () => _ = PlayCardAsync(card, token)', tile)
-        self.assertIn('Hint(button, (queue == null ? "查看详情 · "', tile)
+        self.assertIn('var detailsName = (queue == null ? "查看详情 · "', tile)
+        self.assertIn('Hint(button, detailsName);', tile)
         self.assertIn('Hint(play, (card.ContinueVersion == null ? "播放 · " : "继续播放 · ")', tile)
         assert tile.index("region.Children.Add(button);") < tile.index("region.Children.Add(play);")
 
