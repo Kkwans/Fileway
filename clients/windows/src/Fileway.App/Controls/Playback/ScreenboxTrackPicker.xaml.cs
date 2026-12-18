@@ -82,9 +82,11 @@ public sealed partial class ScreenboxTrackPicker : UserControl
             Tracks.Items.Add(off);
             if (!filtered.Any(track => track.Selected)) _confirmed = off;
         }
-        foreach (var track in filtered)
+        var labels = PlaybackTrackLabelPolicy.DescribeMenu(filtered, english);
+        for (int i = 0; i < filtered.Length; i++)
         {
-            var (name, metadata) = PlaybackTrackLabelPolicy.Describe(track, english);
+            var track = filtered[i];
+            var (name, metadata) = labels[i];
             var item = MakeItem(name, metadata, track.Id, english);
             Tracks.Items.Add(item);
             if (track.Selected) _confirmed = item;
@@ -142,9 +144,8 @@ public sealed partial class ScreenboxTrackPicker : UserControl
         AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
         Grid.SetColumn(mark, 1);
         row.Children.Add(mark);
-        ToolTipService.SetToolTip(item, title + (string.IsNullOrWhiteSpace(detail) ? "" : " · " + detail));
-        AutomationProperties.SetName(item,
-            string.IsNullOrWhiteSpace(detail) ? title : title + (english ? ", " : "，") + detail);
+        ToolTipService.SetToolTip(item, PlaybackTrackLabelPolicy.ToolTip(title, detail));
+        AutomationProperties.SetName(item, PlaybackTrackLabelPolicy.AutomationName(title, detail, english));
         return item;
     }
 
