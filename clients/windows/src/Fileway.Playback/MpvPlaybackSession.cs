@@ -462,8 +462,14 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             case "video-out-params":
                 UpdateVideoShape(property.Value as JsonElement?); break;
             case "fullscreen" when property.Value is bool fullscreen:
-                lock (_gate) _nativeFullscreen = fullscreen;
-                if (_hostFullscreen != fullscreen) _ = SetHostFullscreenAsync(fullscreen);
+                bool forwardFullscreen;
+                lock (_gate)
+                {
+                    _nativeFullscreen = fullscreen;
+                    forwardFullscreen = !_closing && _surface is not IHostOwnedPlaybackFullscreen &&
+                        _hostFullscreen != fullscreen;
+                }
+                if (forwardFullscreen) _ = SetHostFullscreenAsync(fullscreen);
                 break;
             case "track-list" when property.Value is JsonElement tracks: UpdateTracks(tracks); break;
             case "video-format" when property.Value is string video: Publish(snapshot => snapshot with { Diagnostics = snapshot.Diagnostics with { VideoCodec = video } }); break;
@@ -502,8 +508,14 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         lock (_gate)
         {
             _hostFullscreen = fullscreen;
-            if (_closing || _nativeFullscreen == fullscreen) return;
-            _nativeFullscreen = fullscreen;
+            if (_closing) return;
+            if (_surface is not IHostOwnedPlaybackFullscreen)
+            {
+                if (_nativeFullscreen == fullscreen) return;
+                _nativeFullscreen = fullscreen;
+            }
+            // A host-owned transition must reach the renderer even if an old
+            // observation matches it: an opposite command may already be queued.
         }
         try { _ = ObserveWindowCommandAsync(QueueAsync([["set", "fullscreen", fullscreen ? "yes" : "no"]], CancellationToken.None)); }
         catch (FilewayException) { }

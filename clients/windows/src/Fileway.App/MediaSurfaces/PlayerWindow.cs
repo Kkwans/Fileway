@@ -17,7 +17,7 @@ using Windows.Storage.Pickers;
 namespace Fileway.App.MediaSurfaces;
 
 /// <summary>Native video owner and lifecycle; a separate owned WinUI window hosts the HUD.</summary>
-internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlaybackWindowControl
+internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IHostOwnedPlaybackFullscreen
 {
     private readonly IPlaybackSession _session;
     private readonly ICinemaEpisodeSession? _cinemaEpisodes;

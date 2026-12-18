@@ -20,3 +20,6 @@ public interface IPlaybackWindowControl
     ValueTask SetFullscreenAsync(bool fullscreen, CancellationToken cancellationToken);
     ValueTask ShowControlsAsync(CancellationToken cancellationToken);
 }
+
+/// <summary>The native host owns fullscreen; renderer state is only an observation.</summary>
+public interface IHostOwnedPlaybackFullscreen : IPlaybackWindowControl { }
