@@ -26,7 +26,6 @@ internal fun subtitleBitmapVisibleRect(bitmap: android.graphics.Bitmap): Rect = 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun subtitleCueBounds(
     cues: List<Cue>, view: SubtitleView, textSize: Float, fontKey: String,
-    measureCenteredText: Boolean = false,
 ): Rect? {
     if (view.width <= 0 || view.height <= 0 || textSize <= 0) return null
     val width = view.width - view.paddingLeft - view.paddingRight
@@ -61,12 +60,7 @@ internal fun subtitleCueBounds(
                 val start = layout.getLineStart(line); val end = layout.getLineEnd(line)
                 paint.getTextBounds(plain, start, end, glyph)
                 val baseline = top + layout.getLineBaseline(line)
-                // Only narrow a default centered text line. Keep authored layout,
-                // outline padding and multi-line spans clear of the popup.
-                val inset = if (measureCenteredText) ((width - maxOf(layout.getLineWidth(line),
-                    glyph.width().toFloat())) * .5f - padding * 2).toInt().coerceAtLeast(0) else 0
-                add(Rect(view.paddingLeft + inset, baseline + glyph.top - 1,
-                    view.paddingLeft + width - inset, baseline + glyph.bottom + 1))
+                add(Rect(view.paddingLeft, baseline + glyph.top - 1, view.paddingLeft + width, baseline + glyph.bottom + 1))
             }
         }
     }

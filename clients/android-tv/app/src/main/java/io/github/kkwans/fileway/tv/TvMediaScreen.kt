@@ -53,7 +53,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
     val player by model.media.player.state.collectAsStateWithLifecycle()
     val interfaceState by model.state.collectAsStateWithLifecycle()
     val cache by model.media.cache.state.collectAsStateWithLifecycle()
-    val textAppearance by model.media.playbackPreferences.textSubtitleAppearance.collectAsStateWithLifecycle()
+    val textAppearance by model.media.subtitleAppearance.collectAsStateWithLifecycle()
     val audio = file.mediaKind() == MediaKind.AUDIO
     val iconOnly = !audio && interfaceState.pauseInfoMode == TvPauseInfoMode.ICON_ONLY
     val mediaEpoch = state.mediaEpoch
@@ -440,14 +440,10 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         delta < 0 -> state.queue?.hasPrevious == true
         else -> state.queue?.hasNext == true
     }
-    val floatingPanel = remember(mediaEpoch, panel, quickPanel) {
-        mutableStateOf<io.github.kkwans.nasfilebrowser.player.SubtitleObstruction?>(null)
-    }
     val bottomInset = with(LocalDensity.current) {
         when {
             side || audio -> 0
             hudVisible -> (controlsHeight + (if (visibleSeek != null || draggingTimeline) 48.dp else 14.dp).toPx()).roundToInt()
-            panel != null -> (layout.playerVertical + if (fontScale >= 1.1f) 311.dp else 293.dp).roundToPx()
             else -> 0
         }
     }
@@ -539,7 +535,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             factory = { context -> PlayerViewport(context).also(model.media.player::attach) },
             modifier = if (side) Modifier.align(Alignment.CenterStart).padding(start = layout.playerHorizontal)
                 .size(layout.stageWidth(), layout.stageHeight()) else Modifier.fillMaxSize(),
-            update = { it.subtitleBottomInset(bottomInset, floatingPanel.value.takeIf { hudVisible && quickPanel }) },
+            update = { it.subtitleBottomInset(bottomInset) },
             onRelease = { model.media.player.detach(it) },
         )
         else Row(Modifier.fillMaxSize().padding(start=48.dp,end=48.dp,top=80.dp,bottom=190.dp),horizontalArrangement=Arrangement.spacedBy(32.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -573,7 +569,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 onSources = { showSheet(TvCatalogSheet.SOURCES, actions.getValue(TvPlayerPage.SOURCES)) },
                 onPanel = ::showPanel,
                 onQuickAnchor = { page, bounds -> if (quickAnchors[page] != bounds) quickAnchors[page] = bounds },
-                activeQuick = panel.takeIf { quickPanel }, interactive = panel == null && recovery == null,
+                interactive = panel == null && recovery == null,
                 modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height.toFloat() },
                 seekStepSeconds = interfaceState.seekStepSeconds,
             )
@@ -582,7 +578,8 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             catalog?.title?.takeIf(String::isNotBlank) ?: file.name, catalog != null, hud, visible = showHeader,
             interactive = hudVisible && panel == null && recovery == null, holdActions = hudVisible && quickPanel,
             side = side, canSeek = model.media.canSeek,
-            showTime = interfaceState.clockAlways || showHeader, showSpeed = !audio && (interfaceState.speedAlways || showHeader),
+            clock = interfaceState.clockDisplay, speed = if (audio) TvReadoutMode.OFF else interfaceState.speedDisplay,
+            textSize = interfaceState.hudTextSize,
             bytesPerSecond = cache.bytesPerSecond, directSpeed = model.media.directSpeed.takeUnless { state.fileSource },
             onExit = model.media::close,
             onDetails = { showSheet(TvCatalogSheet.STORY, hud.story) },
@@ -679,9 +676,10 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 child = pages.size > 1, depth = pages.size, audio = audio,
                 quick = quickPanel, hudHeight = with(LocalDensity.current) { controlsHeight.toDp() },
                 quickAnchor = quickAnchors[page], quickLabels = quickLabels,
-                onQuickBounds = { floatingPanel.value = it },
                 parentPage = pages.firstOrNull() ?: page,
-                initialKey = focusMemory[page], stayOnTab = stayOnTab, onFocused = { key -> focusMemory[page] = key },
+                initialKey = focusMemory[page]?.takeUnless { quickPanel && (it.startsWith("group/") ||
+                    it.startsWith("header/") || it.startsWith("adjust/")) },
+                stayOnTab = stayOnTab, onFocused = { key -> focusMemory[page] = key },
                 onTab = ::switchPanelTab, onSubtitleSection = ::selectSubtitleSection,
                 onBack = ::backPanel, onClose = ::closePanel, feedback = sharedFeedback,
             ) { focus ->
@@ -689,7 +687,6 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                     model, page, state, player, cache, resize, quickPanel, trackRows, focus,
                     onResize = model.media::setRatio,
                     onNavigate = ::navigatePanel, onBack = { backPanel("dialog-choice") }, onClose = ::closePanel,
-                    onExit = { traceBack("settings-exit", "exit-player"); model.media.close() },
                     onBrowserBack = { browserBack = it },
                     operationErrors = panelIssues.map { it.message }.distinct().takeUnless {
                         page == TvPlayerPage.LOCAL_SUBTITLE

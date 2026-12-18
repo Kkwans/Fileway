@@ -10,10 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -26,6 +29,7 @@ import coil3.compose.AsyncImage
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaRating
 import io.github.kkwans.fileway.tv.medialibrary.tvRating
+import io.github.kkwans.fileway.tv.medialibrary.tvCountryLabel
 import io.github.kkwans.nasfilebrowser.data.MediaCredit
 
 private data class PauseInfo(
@@ -52,7 +56,7 @@ private fun rememberPauseInfo(catalog: TvPlayerCatalog): PauseInfo {
                     observation.count, observation.countPrecision)
             }
         }
-        val metadata = listOfNotNull(card?.year?.toString(), card?.countries?.firstOrNull(),
+        val metadata = listOfNotNull(card?.year?.toString(), card?.countries?.let { tvCountryLabel(it.take(1)) },
             detail?.detail?.fields?.get("genre")?.values?.take(2)?.joinToString(" · "))
             .filter(String::isNotBlank).joinToString(" · ")
         val people = detail?.detail?.credits?.items.orEmpty().filter { it.name.isNotBlank() }
@@ -100,27 +104,31 @@ internal fun tvCreditRole(person: MediaCredit): String {
 @Composable
 private fun PauseCredits(model: TvModel, catalog: TvPlayerCatalog, people: List<MediaCredit>, sidebar: Boolean) {
     if (people.isEmpty()) return
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val count = if (maxWidth >= (if (sidebar) 312.dp else 366.dp) * LocalDensity.current.fontScale) 3 else 2
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (sidebar) 8.dp else 14.dp)) {
-            people.take(count).forEach { person ->
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    person.portraitEndpoint?.let { endpoint ->
-                        val request = remember(catalog, endpoint) { catalog.art.forEndpoint(endpoint).request }
-                        AsyncImage(request, contentDescription = null, imageLoader = model.imageLoader,
-                            modifier = Modifier.size(if (sidebar) 34.dp else 40.dp).clip(CircleShape),
-                            contentScale = ContentScale.Crop)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(person.name, color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = tvTextStyle(if (sidebar) 14 else 15, 21, FontWeight.Medium))
-                        val role = tvCreditRole(person)
-                        if (role.isNotBlank()) Text(role, color = TvPlayerDesign.secondary,
-                            style = tvTextStyle(13, 18), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+    @Composable fun Credit(person: MediaCredit, modifier: Modifier) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            person.portraitEndpoint?.let { endpoint ->
+                val request = remember(catalog, endpoint) { catalog.art.forEndpoint(endpoint).request }
+                AsyncImage(request, contentDescription = null, imageLoader = model.imageLoader,
+                    modifier = Modifier.size(38.dp).clip(CircleShape), contentScale = ContentScale.Crop)
             }
+            Column(Modifier.weight(1f)) {
+                Text(person.name, color = TvPlayerDesign.text,
+                    style = tvTextStyle(15, 21, FontWeight.Medium), maxLines = if (sidebar) 2 else 1,
+                    overflow = TextOverflow.Ellipsis)
+                val role = tvCreditRole(person)
+                if (role.isNotBlank()) Text(role, color = TvPlayerDesign.secondary,
+                    style = tvTextStyle(14, 19), maxLines = if (sidebar) 2 else 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (sidebar) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (person in people) Credit(person, Modifier.fillMaxWidth())
+        }
+    } else {
+        val count = if (LocalTvLayout.current.width < 790.dp * LocalDensity.current.fontScale) 1 else 2
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            people.take(count).forEach { Credit(it, Modifier.weight(1f)) }
         }
     }
 }
@@ -137,7 +145,7 @@ internal fun TvPlayerPauseSummary(model: TvModel, catalog: TvPlayerCatalog, mode
     val available = layout.height - top - bottom
     if (available < 30.dp * scale) return
     val full = mode == TvPauseInfoMode.FULL
-    val width = minOf(460.dp, layout.width * .5f - layout.playerHorizontal)
+    val width = minOf(508.dp, layout.width * .54f - layout.playerHorizontal)
     val chapterHeight = if (info.chapter != null) 28.dp * scale + 8.dp else 0.dp
     val metaHeight = if (info.hasScoreLine) 26.dp * scale + 12.dp else 0.dp
     val body = available - chapterHeight - metaHeight
@@ -186,9 +194,16 @@ internal fun TvPlayerStoryArticle(model: TvModel, catalog: TvPlayerCatalog, scro
             }
         }
         .focusable(enabled = scrollable)
-        .drawWithContent {
-            drawContent()
-            if (scrollable) {
+        .drawWithCache {
+            val fade = minOf(18.dp.toPx(), size.height / 4)
+            val shade = Brush.verticalGradient(listOf(Color.Transparent, PanelSurface),
+                startY = size.height - fade, endY = size.height)
+            onDrawWithContent {
+                drawContent()
+                if (scroll.canScrollForward && fade > 0f) {
+                    drawRect(shade, topLeft = Offset(0f, size.height - fade), size = Size(size.width, fade))
+                }
+                if (!scrollable || scroll.maxValue <= 0) return@onDrawWithContent
                 val x = size.width - 2.dp.toPx()
                 val thumb = (size.height * size.height / (size.height + scroll.maxValue))
                     .coerceIn(minOf(size.height, 22.dp.toPx()), size.height)

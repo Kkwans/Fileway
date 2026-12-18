@@ -136,10 +136,11 @@ internal class TvHudFocus {
 @Composable
 internal fun TvHudAction(
     description: String, icon: Int?, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, label: String? = null, selected: Boolean = false,
+    enabled: Boolean = true, label: String? = null,
     primary: Boolean = false, size: Dp = 21.dp, fontSize: Float = 15.5f,
     circle: Boolean = false, glass: Boolean = false, header: Boolean = false,
     valueDescription: String? = null, titleAction: Boolean = false, allowHint: Boolean = true,
+    quickTrigger: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -153,11 +154,13 @@ internal fun TvHudAction(
     }, tween(motion.duration(if (pressed) 80 else 125)), label = "player-button")
     val foreground = when {
         !enabled -> Color.White.copy(alpha = .32f)
+        quickTrigger && (focused || pressed) -> TvPlayerDesign.accent
         focused || pressed -> Color(0xFF0D1917)
-        selected -> TvPlayerDesign.accent
         else -> TvPlayerDesign.text
     }
     val fill = when {
+        !enabled -> if (primary) Color(0x1AE2FFF2) else Color.Transparent
+        quickTrigger && (pressed || focused) -> Color(0xDE193A36)
         pressed -> TvPlayerDesign.accent
         focused -> Color(0xFFEEFAF5)
         hovered && enabled -> Color(0x45E2FFF2)
@@ -172,12 +175,13 @@ internal fun TvHudAction(
                 drawCircle(Color(0xED09221C), radius + 2.5.dp.toPx())
                 drawCircle(Color(0xFFD1FFEB), radius + 3.5.dp.toPx(), style = Stroke(2.dp.toPx()))
             }
-        }.tvTouch(onClick, enabled, interaction)
+        }.tvTouch(onClick, enabled, interaction, requestFocusOnTouch = !quickTrigger)
             .hoverable(interaction, enabled = enabled).focusProperties { canFocus = enabled }
             .semantics {
                 contentDescription = description
                 if (valueDescription != null) stateDescription = valueDescription
                 role = Role.Button
+                if (!enabled) disabled()
             },
         shape = ClickableSurfaceDefaults.shape(RectangleShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
@@ -190,7 +194,11 @@ internal fun TvHudAction(
             else Modifier.fillMaxWidth().height(if (header) 42.dp else 44.dp)
         Row(shell.align(Alignment.Center).graphicsLayer { scaleX = scale; scaleY = scale }
             .background(fill, CircleShape)
-            .then(if (primary || glass) Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape) else Modifier)
+            .then(when {
+                quickTrigger && enabled && focused -> Modifier.border(1.5.dp, TvPlayerDesign.accent, CircleShape)
+                primary || glass -> Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape)
+                else -> Modifier
+            })
             .then(if (titleAction) Modifier.padding(horizontal = 8.dp)
                 else if (header && label != null) Modifier.padding(end = 2.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -232,8 +240,6 @@ internal fun TvHudAction(
                         .padding(horizontal = 12.dp, vertical = 5.dp).clearAndSetSemantics { })
             }
         }
-        if (selected) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
-            .size(8.5.dp, 2.dp).background(foreground, CircleShape))
     }
 }
 
@@ -246,7 +252,7 @@ internal fun TvPlaybackControls(
     onToggle: () -> Unit, onSeek: (Long) -> Unit, onSeekTo: (Long) -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onSources: () -> Unit,
     onPanel: (TvPlayerPage, Boolean, FocusRequester) -> Unit,
-    onQuickAnchor: (TvPlayerPage, Rect) -> Unit, activeQuick: TvPlayerPage?, interactive: Boolean,
+    onQuickAnchor: (TvPlayerPage, Rect) -> Unit, interactive: Boolean,
     seekStepSeconds: Int, cue: TvSeekCue?, onDragging: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
     val layout = LocalTvLayout.current
@@ -254,17 +260,13 @@ internal fun TvPlaybackControls(
     val geo = TvPlayerGeometry(layout.width, layout.playerHorizontal, density.fontScale >= 1.1f)
     val pages = focus.pages
     val queue = pages.getValue(TvPlayerPage.QUEUE)
-    val picture = pages.getValue(when {
-        audio -> TvPlayerPage.VOLUME
-        catalog -> TvPlayerPage.SOURCES
-        else -> TvPlayerPage.RATIO
-    })
+    val picture = pages.getValue(if (catalog) TvPlayerPage.SOURCES else TvPlayerPage.RATIO)
     val settings = pages.getValue(TvPlayerPage.SETTINGS)
     val speed = pages.getValue(TvPlayerPage.SPEED)
     val tracks = pages.getValue(TvPlayerPage.AUDIO)
     val subtitles = pages.getValue(TvPlayerPage.SUBTITLE)
     val top = if (catalog) focus.story else pages.getValue(TvPlayerPage.INFO)
-    val order = listOfNotNull(queue, picture, settings, focus.previous.takeIf { previous },
+    val order = listOfNotNull(queue, picture.takeUnless { audio }, settings, focus.previous.takeIf { previous },
         focus.play.takeIf { enabled }, focus.next.takeIf { next }, speed, tracks, subtitles.takeUnless { audio })
     val resume = focus.lastAction?.takeIf { it in order } ?: if (enabled) focus.play else settings
     fun action(requester: FocusRequester, page: TvPlayerPage): Modifier {
@@ -285,7 +287,7 @@ internal fun TvPlaybackControls(
     }
     @Composable fun RowScope.wing(
         name: String, icon: Int, requester: FocusRequester, page: TvPlayerPage,
-        text: String = name, quick: Boolean = false, detail: String? = null, active: Boolean = false,
+        text: String = name, quick: Boolean = false, detail: String? = null,
         font: Float = 15.5f, size: Dp = 21.dp,
     ) {
         val task = if (page == TvPlayerPage.SPEED || page == TvPlayerPage.RATIO) TvPlayerPage.SETTINGS else page
@@ -295,8 +297,8 @@ internal fun TvPlaybackControls(
         TvHudAction(full, icon, { onPanel(page, quick, requester) },
             action(requester, task).weight(1f).then(if (quick) Modifier.onGloballyPositioned {
                 onQuickAnchor(page, it.boundsInWindow())
-            } else Modifier), interactive, short, active || activeQuick == page, size = size, fontSize = font,
-            allowHint = page != TvPlayerPage.SUBTITLE || !readingSubtitle)
+            } else Modifier), interactive, short, size = size, fontSize = font,
+            allowHint = page != TvPlayerPage.SUBTITLE || !readingSubtitle, quickTrigger = quick)
     }
     Column(modifier.fillMaxWidth().padding(bottom = layout.playerVertical)
         .then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
@@ -309,7 +311,7 @@ internal fun TvPlaybackControls(
             wing(if (series) "选集" else "队列", Art.drawable.fileway_ic_playlist_play,
                 queue, TvPlayerPage.QUEUE, size = 23.dp)
             when {
-                audio -> wing("音量", Art.drawable.fileway_ic_audio, picture, TvPlayerPage.VOLUME)
+                audio -> Unit
                 catalog -> {
                     val label = quality ?: "片源"
                     val measurer = rememberTextMeasurer()
@@ -350,7 +352,7 @@ internal fun TvPlaybackControls(
                 if (rate == 1f) "1.0×" else tvPlaybackRate(rate), quick = true, font = 16.5f)
             wing("音轨", Art.drawable.fileway_ic_audio_track, tracks, TvPlayerPage.AUDIO, quick = true, detail = audioLabel)
             if (!audio) wing("字幕", Art.drawable.fileway_ic_subtitles, subtitles, TvPlayerPage.SUBTITLE,
-                quick = true, detail = if (readingSubtitle) "正在加载" else subtitleLabel ?: "关闭", active = subtitleLabel != null)
+                quick = true, detail = if (readingSubtitle) "正在加载" else subtitleLabel ?: "关闭")
         })
     }
 }

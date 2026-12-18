@@ -52,6 +52,12 @@ internal class TvPlayerCatalog(
     private var sourceJob: Job? = null
     private var retrySwitch: (() -> Unit)? = null
     private var switchTarget: String? = null
+    // Ephemeral per-playback focus anchors. Do not persist private refs or hold artwork here.
+    private val episodeAnchors = mutableMapOf<String, String>()
+    fun episodeAnchor(seasonId: String): String? = episodeAnchors[seasonId]
+    fun rememberEpisode(episode: MediaCatalogEpisode) {
+        if (!revoked && current()) episodeAnchors[episode.seasonId] = episode.ref.itemId
+    }
     private var readJob: Job? = null
     private var switchJob: Job? = null
     private var revoked by mutableStateOf(false)
@@ -104,6 +110,7 @@ internal class TvPlayerCatalog(
                     episodes = emptyList()
                     seasons = emptyList()
                     preview = null
+                    episodeAnchors.clear()
                     sources = emptyList()
                     switching = false
                     switchJob?.cancel()
@@ -322,7 +329,8 @@ internal class TvPlayerCatalog(
     }
 
     fun selectEpisode(target: MediaCatalogEpisode) {
-        if (target.ref != variant.ref && (target in episodes || target in activeEpisodes)) {
+        if (target.ref != variant.ref && target.card.actions.can(MediaCatalogAction.PLAY) &&
+            (target in episodes || target in activeEpisodes)) {
             switchTo("episode/${target.ref.itemId}") { target }
         }
     }

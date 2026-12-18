@@ -25,7 +25,7 @@ import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class TvHdrMode(val title: String) { AUTO("自动"), NATIVE("原生 HDR"), SDR("SDR 兼容") }
+enum class TvHdrMode(val title: String) { AUTO("自动"), NATIVE("原画"), SDR("SDR 兼容") }
 data class TvSourceTrack(val index: Int, val codec: String, val title: String, val language: String, val preferred: Boolean,
     val label: String = "", val forced: Boolean = false)
 data class TvMediaState(

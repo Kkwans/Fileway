@@ -95,8 +95,9 @@ internal fun TvPreferencesPanel(
                 model.setSeekStep(defaults.seekStepSeconds)
                 model.setControlsTimeout(defaults.controlsTimeoutSeconds)
                 model.setDetailsHold(defaults.detailsHoldMillis)
-                model.setClockAlways(defaults.clockAlways)
-                model.setSpeedAlways(defaults.speedAlways)
+                model.setClockDisplay(defaults.clockDisplay)
+                model.setSpeedDisplay(defaults.speedDisplay)
+                model.setHudTextSize(defaults.hudTextSize)
                 if (model.media.playbackPreferences.videoDecodePolicy.value != VideoDecodePolicy.AUTO) {
                     model.media.setVideoDecodePolicy(VideoDecodePolicy.AUTO)
                 }
@@ -189,7 +190,7 @@ internal fun TvPreferencesPanel(
                 TvSettingsSection.PLAYBACK -> {
                     PreferenceChoices(pauseLabels, state.pauseInfoMode, selectedMode, title = "暂停信息",
                         onPreview = { previewMode = it }, onSelect = model::setPauseInfoMode)
-                    PlaybackIndicators(model, state)
+                    PlaybackIndicators(model, state, done)
                     PreferenceSlider("跳转步长", state.seekStepSeconds, 3..30, " 秒", done, model::setSeekStep)
                     PreferenceSlider("控件显示时长", state.controlsTimeoutSeconds, 2..30, " 秒", done, model::setControlsTimeout)
                     PreferenceSlider("详情长按时长", state.detailsHoldMillis, 500..2000 step 250, " ms", done, model::setDetailsHold)
@@ -319,7 +320,14 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
             colors.scrim.copy(alpha = .92f), colors.scrim.copy(alpha = .78f),
             colors.scrim.copy(alpha = .26f), colors.scrim.copy(alpha = .78f),
         ))))
-        Row(Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 20.dp, vertical = 8.dp),
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+            .clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
+            TvPlayerReadout(true, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null)
+            Spacer(Modifier.weight(1f))
+            TvPlayerReadout(false, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null)
+        }
+        Row(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp,
+            top = (state.hudTextSize + 6).dp * LocalDensity.current.fontScale + 12.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = colors.text, style = MaterialTheme.typography.titleMedium)
@@ -330,10 +338,6 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
                     .border(1.dp, Color.White.copy(alpha = .25f), CircleShape), contentAlignment = Alignment.Center) {
                     Icon(painterResource(Art.drawable.fileway_ic_pause_filled), null, Modifier.size(24.dp), tint = colors.text)
                 }
-            }
-            Box(Modifier.align(Alignment.Top).then(if (iconOnly) Modifier.weight(1f) else Modifier)
-                .clearAndSetSemantics { }, contentAlignment = Alignment.TopEnd) {
-                TvPlayerReadout(state.clockAlways, state.speedAlways, bytesPerSecond, directSpeed = null)
             }
         }
     }
@@ -394,37 +398,35 @@ private fun <T : Enum<T>> PreferenceChoices(
     }
 }
 
+private val readoutLabels = mapOf(
+    TvReadoutMode.OFF to "关闭", TvReadoutMode.CONTROLS to "跟随控件",
+    TvReadoutMode.TOP_LEFT to "常驻左上", TvReadoutMode.TOP_RIGHT to "常驻右上",
+)
+
 @Composable
-private fun PlaybackIndicators(model: TvModel, state: TvState) {
-    BoxWithConstraints(Modifier.fillMaxWidth().preferenceRule()) {
-        val columns = if (maxWidth >= 460.dp * LocalDensity.current.fontScale) 2 else 1
-        FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PreferenceSwitch("北京时间", state.clockAlways, Modifier.weight(1f),
-                divider = false, indicator = true, change = model::setClockAlways)
-            PreferenceSwitch("缓冲速度", state.speedAlways, Modifier.weight(1f),
-                divider = false, indicator = true, change = model::setSpeedAlways)
-        }
+private fun PlaybackIndicators(model: TvModel, state: TvState, done: () -> Unit) {
+    Column(Modifier.fillMaxWidth().preferenceRule()) {
+        PreferenceChoices(readoutLabels, state.clockDisplay, remember { FocusRequester() },
+            title = "北京时间", onSelect = model::setClockDisplay)
+        PreferenceChoices(readoutLabels, state.speedDisplay, remember { FocusRequester() },
+            title = "缓冲速度", onSelect = model::setSpeedDisplay)
+        PreferenceSlider("时间与速度字号", state.hudTextSize, tvHudSizes, " sp", done, model::setHudTextSize)
     }
 }
 
 @Composable
 private fun PreferenceSwitch(
     label: String, checked: Boolean, modifier: Modifier = Modifier,
-    divider: Boolean = true, indicator: Boolean = false, change: (Boolean) -> Unit,
+    divider: Boolean = true, change: (Boolean) -> Unit,
 ) {
     val colors = if (LocalTvRibbonDark.current) TvRibbonColors.dark else TvRibbonColors.light
-    val value = if (checked) "常驻显示" else "随控件显示"
     TvRibbonAction({ change(!checked) }, modifier.fillMaxWidth().then(if (divider) Modifier.preferenceRule() else Modifier)
         .semantics {
             role = Role.Switch
             toggleableState = ToggleableState(checked)
-            stateDescription = if (indicator) value else if (checked) "开启" else "关闭"
+            stateDescription = if (checked) "开启" else "关闭"
         }, quiet = true) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        if (indicator) {
-            Text(value, Modifier.padding(horizontal = 8.dp).clearAndSetSemantics { },
-                color = LocalContentColor.current.copy(alpha = .8f), style = MaterialTheme.typography.bodySmall)
-        }
         Box(Modifier.size(38.dp, 21.dp).background(if (checked) colors.accent else colors.secondary, CircleShape)
             .border(1.dp, LocalContentColor.current.copy(alpha = .6f), CircleShape).padding(3.dp),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -445,7 +447,9 @@ private fun PreferenceSlider(
     val requester = remember { FocusRequester() }
     val steps = (range.last - range.first) / range.step
     val latest by rememberUpdatedState(save)
-    val current by rememberUpdatedState(value)
+    // Several D-pad events can be delivered before the next composition.
+    // Accumulate each accepted step and resync on an external preference change.
+    var current by remember(range, value) { mutableIntStateOf(value) }
     val labelStyle = MaterialTheme.typography.labelMedium
     val measurer = rememberTextMeasurer()
     val valueWidth = with(LocalDensity.current) {
@@ -453,7 +457,10 @@ private fun PreferenceSlider(
     }
     fun update(index: Int) {
         val newValue = range.first + index.coerceIn(0, steps) * range.step
-        if (enabled && newValue != current) latest(newValue)
+        if (enabled && newValue != current) {
+            current = newValue
+            latest(newValue)
+        }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).preferenceRule().focusRequester(requester)
         .onFocusChanged { focused = it.isFocused }.hoverable(interaction, enabled)

@@ -1,6 +1,7 @@
 package io.github.kkwans.fileway.tv
 
 import android.graphics.drawable.ColorDrawable
+import android.view.KeyEvent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,13 +12,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -31,11 +32,16 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
-import coil3.compose.AsyncImage
 import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.fileway.tv.medialibrary.MediaArtworkStyle
 import io.github.kkwans.fileway.tv.medialibrary.MediaProgress
-import io.github.kkwans.fileway.tv.medialibrary.tvMediaEpisodeTitle
+import io.github.kkwans.fileway.tv.medialibrary.MediaSurface
+import io.github.kkwans.fileway.tv.medialibrary.TvEpisodeCover
+import io.github.kkwans.fileway.tv.medialibrary.displayTitle
+import io.github.kkwans.fileway.tv.medialibrary.episodeCard
+import io.github.kkwans.fileway.tv.medialibrary.statusLabel
 import io.github.kkwans.fileway.tv.medialibrary.tvVariantKey
 import io.github.kkwans.nasfilebrowser.data.*
 
@@ -72,8 +78,11 @@ internal fun TvPlayerCatalogSheet(
                 val density = LocalDensity.current
                 val scale = density.fontScale
                 val narrow = layout.storyWidth() < 264.dp * scale
+                // Reserve enough reading space above the two landscape cards. At larger fonts
+                // or shorter viewports the same action stays available in the shortcut row.
                 val episodes = catalog.series && catalog.activeEpisodes.isNotEmpty() &&
-                    layout.height - layout.playerVertical * 2 >= 408.dp * scale && catalog.storyError == null
+                    layout.storyWidth() >= 292.dp * scale &&
+                    layout.height - layout.playerVertical * 2 >= 448.dp * scale && catalog.storyError == null
                 Column(Modifier.align(Alignment.CenterEnd)
                     .padding(end = layout.playerHorizontal, top = layout.playerVertical, bottom = layout.playerVertical)
                     .width(layout.storyWidth())
@@ -239,40 +248,64 @@ internal fun ColumnScope.TvPlayerSources(catalog: TvPlayerCatalog, focus: TvPlay
 
 @Composable
 internal fun ColumnScope.TvPlayerEpisodes(model: TvModel, catalog: TvPlayerCatalog, focus: TvPlayerPanelFocus, onBack: () -> Unit) {
-    var numbers by remember { mutableStateOf(false) }
+    var numbers by rememberSaveable { mutableStateOf(false) }
     val seasonFocus = remember { FocusRequester() }
     val season = catalog.preview
-    val emptySeason = !catalog.loading && catalog.episodeError == null && catalog.episodes.none {
-        it.ref == catalog.variant.ref || it.card.actions.can(MediaCatalogAction.PLAY)
+    val episodes = catalog.episodes
+    val hasPlayable = remember(episodes, catalog) {
+        episodes.any { it.ref == catalog.variant.ref || it.card.actions.can(MediaCatalogAction.PLAY) }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val emptySeason = !catalog.loading && catalog.episodeError == null && !hasPlayable
+    val retry = {
+        focus.retarget(null)
+        catalog.retryEpisodes()
+    }
+    fun enterEpisodes() = focus.retarget(season?.ref?.itemId?.let(catalog::episodeAnchor))
+    Row(Modifier.fillMaxWidth().tvRemoteKeys { event ->
+        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && hasPlayable) {
+            enterEpisodes()
+            true
+        } else false
+    }, verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             catalog.seasons.forEach { item ->
                 val current = season == item
+                val key = "season/${item.ref.itemId}"
                 TvPlayerPanelButton(item.label, current, {
-                    if (current && catalog.episodes.isNotEmpty()) focus.retarget(null)
-                    else catalog.previewSeason(item)
-                }, focus.target("season/${item.ref.itemId}", emptySeason && current,
+                    if (current && episodes.isNotEmpty()) {
+                        if (!emptySeason) enterEpisodes()
+                    } else catalog.previewSeason(item)
+                }, focus.target(key, focus.initialKey == key || (emptySeason && current &&
+                    (focus.initialKey != "episode-mode" || episodes.isEmpty()) &&
+                    focus.initialKey?.startsWith("season/") != true && focus.initialKey?.startsWith("header/") != true),
                     if (current) Modifier.focusRequester(seasonFocus) else Modifier)
                     .focusProperties { up = focus.header }, pill = true)
             }
         }
-        if (catalog.episodes.isNotEmpty()) {
-            Text("共 ${catalog.episodes.size} 集", Modifier.padding(horizontal = 8.dp),
-                style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary, maxLines = 1)
-            TvPlayerPanelButton(if (numbers) "剧照选集" else "数字选集", numbers, { numbers = !numbers },
-                Modifier.focusProperties { up = focus.header }, pill = true)
+        if (episodes.isNotEmpty()) {
+            // Keep the artwork and title baselines still during a switch or a recoverable error.
+            if (catalog.episodeError != null) Box(Modifier.weight(1.5f)) {
+                CatalogStatus(catalog.episodeError, false, retry, focus.target("retry", focus.initialKey == "retry"))
+            } else {
+                val status = when {
+                    emptySeason -> "本季暂无可播放分集"
+                    delayedBusy(catalog.switching) -> "正在切换分集…"
+                    else -> "共 ${episodes.size} 集"
+                }
+                Text(status, Modifier.padding(horizontal = 8.dp),
+                    style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary, maxLines = 1)
+            }
+            TvPlayerPanelButton(if (numbers) "剧照选集" else "数字选集", false, { numbers = !numbers },
+                focus.target("episode-mode", focus.initialKey == "episode-mode")
+                    .focusProperties { up = focus.header }, pill = true)
         }
     }
-    CatalogStatus(catalog.episodeError, catalog.loading, {
-        focus.retarget(null)
-        catalog.retryEpisodes()
-    }, focus.target("retry", catalog.episodes.isEmpty()), switching = catalog.switching)
-    if (emptySeason) {
-        Text(if (catalog.episodes.isEmpty()) "本季暂无分集" else "本季暂无可播放分集",
-            style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary)
+    if (episodes.isEmpty()) {
+        CatalogStatus(catalog.episodeError, catalog.loading, retry, focus.target("retry", true), switching = catalog.switching)
+        if (emptySeason) Text("本季暂无分集", style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary)
+    } else key(season?.ref?.itemId, numbers) {
+        EpisodeStrip(model, catalog, episodes, focus, numbers, onBack, seasonFocus)
     }
-    key(season) { EpisodeStrip(model, catalog, catalog.episodes, focus, numbers, onBack, seasonFocus) }
 }
 
 @Composable
@@ -281,65 +314,99 @@ private fun EpisodeStrip(
     focus: TvPlayerPanelFocus?, numbers: Boolean, onBack: () -> Unit, season: FocusRequester? = null,
 ) {
     if (episodes.isEmpty()) return
-    val active = episodes.indexOfFirst { it.ref == catalog.variant.ref }
-    val preferred = episodes.indexOfFirst { it.ref.itemId == focus?.initialKey && it.card.actions.can(MediaCatalogAction.PLAY) }.takeIf { it >= 0 }
-        ?: active.takeIf { it >= 0 } ?: episodes.indexOfFirst { it.card.actions.can(MediaCatalogAction.PLAY) }.coerceAtLeast(0)
-    val list = rememberLazyListState((preferred - 1).coerceAtLeast(0))
-    LaunchedEffect(focus?.pending, preferred) {
-        if (focus?.pending == true && list.layoutInfo.visibleItemsInfo.none { it.index == preferred }) {
-            list.scrollToItem((preferred - 1).coerceAtLeast(0))
+    val compact = focus == null
+    val initialKey = focus?.initialKey
+    val pending = focus?.pending == true
+    val active = remember(episodes, catalog) { episodes.indexOfFirst { it.ref == catalog.variant.ref } }
+    val preferred = remember(episodes, catalog, initialKey, compact, active) {
+        val anchor = if (compact) null else catalog.episodeAnchor(episodes.first().seasonId)
+        fun indexOf(id: String?) = id?.let {
+            episodes.indexOfFirst { it.ref.itemId == id &&
+                (it.ref == catalog.variant.ref || it.card.actions.can(MediaCatalogAction.PLAY)) }.takeIf { it >= 0 }
         }
+        indexOf(anchor) ?: indexOf(initialKey) ?: active.takeIf { it >= 0 }
+            ?: episodes.indexOfFirst { it.card.actions.can(MediaCatalogAction.PLAY) }.coerceAtLeast(0)
     }
+    val enterStrip = initialKey?.startsWith("header/") != true && initialKey?.startsWith("season/") != true &&
+        initialKey != "episode-mode" && !(initialKey == "retry" && catalog.episodeError != null)
+    val start = (preferred - if (compact) 0 else 1).coerceAtLeast(0)
+    val list = rememberLazyListState(start)
+    LaunchedEffect(list, pending, preferred, enterStrip) {
+        if (pending && enterStrip && list.layoutInfo.visibleItemsInfo.none { it.index == preferred }) list.scrollToItem(start)
+    }
+    val motion = LocalTvMotion.current
+    val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = focus == null
-        val gap = if (compact) 7.dp else 13.dp
+        val gap = if (numbers) 12.dp else 15.dp
+        val edge = if (numbers) 8.dp else 11.dp
+        val vertical = 8.dp
         val columns = when {
-            numbers -> 8
-            compact -> 3
-            LocalDensity.current.fontScale >= 1.1f -> 4
-            else -> 5
+            numbers -> (maxWidth / (86.dp * fontScale)).toInt().coerceIn(3, 8)
+            compact -> 2
+            else -> (maxWidth / (178.dp * fontScale)).toInt().coerceIn(2, 4)
         }
-        val width = ((maxWidth - gap * (columns - 1)) / columns).coerceAtLeast(64.dp)
-        LazyRow(Modifier.fillMaxWidth(), state = list, horizontalArrangement = Arrangement.spacedBy(gap)) {
-            itemsIndexed(episodes, key = { _, item -> item.ref.itemId }) { index, episode ->
+        val slot = ((maxWidth - edge * 2 - gap * (columns - 1)) / columns).coerceAtLeast(64.dp)
+        val titleSpace = 6.dp + 23.dp * fontScale
+        val width = if (numbers) slot else minOf(slot, (maxHeight - vertical * 2 - titleSpace).coerceAtLeast(50.dp) * (16f / 9f))
+        LazyRow(Modifier.fillMaxWidth(), state = list,
+            contentPadding = PaddingValues(horizontal = edge, vertical = vertical),
+            horizontalArrangement = Arrangement.spacedBy(gap)) {
+            itemsIndexed(episodes, key = { _, item -> item.ref.itemId },
+                contentType = { _, _ -> if (numbers) "number" else "episode" }) { index, episode ->
                 val current = index == active
-                val playable = current || episode.card.actions.can(MediaCatalogAction.PLAY)
-                val interaction = remember { MutableInteractionSource() }
-                val focused by interaction.collectIsFocusedAsState()
-                val action = { if (current) onBack() else catalog.selectEpisode(episode) }
-                val label = tvMediaEpisodeTitle("第 ${episode.episodeNumber} 集", episode.card.title)
-                val target = focus?.target(episode.ref.itemId, playable && index == preferred) ?: Modifier
-                Button(onClick = action, enabled = playable, interactionSource = interaction,
-                    modifier = target.width(width).tvTouch(action, playable, interaction)
-                        .focusProperties { canFocus = playable; if (season != null) up = season }
-                        .semantics { selected = current; contentDescription = label },
-                    contentPadding = PaddingValues(0.dp), shape = ButtonDefaults.shape(TvShape),
-                    scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
-                    colors = ButtonDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent)) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(Modifier.fillMaxWidth().then(if (numbers) Modifier.height(54.dp) else Modifier.aspectRatio(16f / 9f))
-                            .clip(TvShape).background(if (focused && numbers) PanelFocus else TvPlayerDesign.raised)
-                            .border(2.dp, if (focused) PanelFocus else Color.Transparent, TvShape), contentAlignment = Alignment.Center) {
-                            Text(episode.episodeNumber.toString(),
-                                Modifier.padding(bottom = if (numbers && (current || !playable)) 17.dp else 0.dp),
-                                color = if (focused && numbers) PanelInk else TvPlayerDesign.text,
-                                style = tvTextStyle(17, 24, FontWeight.Medium))
-                            if (!numbers) catalog.art.forArtwork(episode.card.artwork)?.let {
-                                AsyncImage(it.request, contentDescription = null, imageLoader = model.imageLoader,
-                                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                val card = remember(episode, catalog.art, numbers) { catalog.art.episodeCard(episode, withImage = !numbers) }
+                val enabled = current || card.canPlay
+                val title = card.displayTitle()
+                val badge = card.statusLabel(current)
+                val description = listOfNotNull(title, badge, card.extentLabel).joinToString("，")
+                val target = focus?.target(episode.ref.itemId, enterStrip && enabled && index == preferred) ?: Modifier
+                var focused by remember { mutableStateOf(false) }
+                Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MediaSurface({ if (current) onBack() else catalog.selectEpisode(episode) },
+                        target.fillMaxWidth().then(if (numbers) Modifier.heightIn(min = 62.dp) else Modifier.aspectRatio(16f / 9f))
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                if (it.isFocused && !compact && !pending) catalog.rememberEpisode(episode)
                             }
-                            MediaProgress(episode.progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
-                            if (current || !playable) Text(if (current) "正在播放" else "不可播放",
-                                Modifier.align(Alignment.BottomStart).padding(4.dp).background(PanelInk, TvShape).padding(horizontal = 5.dp),
-                                style = tvTextStyle(12, 17), color = TvPlayerDesign.accent, maxLines = 1)
-                        }
-                        if (!numbers) Text(label, Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
-                            style = tvTextStyle(if (compact) 13 else 15, 22, FontWeight.Medium),
-                            color = if (current) TvPlayerDesign.accent else TvPlayerDesign.text,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            .focusProperties { canFocus = enabled; if (season != null) up = season }
+                            .semantics { contentDescription = description },
+                        enabled = enabled, selected = current, artworkStyle = MediaArtworkStyle.Detail, usePosterFrame = true,
+                        container = if (numbers && focused) PanelFocus else TvPlayerDesign.raised,
+                        selectionContainer = !focused) {
+                        if (numbers) {
+                            Column(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text(episode.episodeNumber.toString(), style = tvTextStyle(19, 26, FontWeight.Medium),
+                                    color = if (focused) PanelInk else TvPlayerDesign.text, maxLines = 1)
+                                if (badge != null) Text(badge, style = tvTextStyle(14, 20),
+                                    color = if (focused) PanelInk else TvPlayerDesign.accent,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else TvEpisodeCover(card, model.imageLoader, Modifier.fillMaxSize(), badge = badge,
+                            showNumber = title != card.numberLabel, showExtent = !compact)
+                        val bar = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        if (current) {
+                            if (episode.playback?.mode == MediaCatalogPlaybackMode.SINGLE &&
+                                episode.playback?.independentStart == true) PlayingEpisodeProgress(model, bar)
+                        } else MediaProgress(card.progress, bar)
                     }
+                    if (!numbers) Text(title.removePrefix(card.numberLabel + " · "),
+                        Modifier.fillMaxWidth().then(if (focused && !motion.reduced) Modifier.basicMarquee() else Modifier),
+                        style = tvTextStyle(if (compact) 15 else 16, 22, FontWeight.Medium),
+                        color = if (current || focused) TvPlayerDesign.accent else TvPlayerDesign.text,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayingEpisodeProgress(model: TvModel, modifier: Modifier) {
+    // Observe the original timeline only for the visible playing item. A checkpoint from
+    // another edition must never replace a missing or as-yet unknown duration.
+    val player by model.media.player.state.collectAsStateWithLifecycle()
+    if (player.durationMs > 0 && player.positionMs > 0) {
+        MediaProgress((player.positionMs.toFloat() / player.durationMs).coerceAtMost(1f), modifier)
     }
 }

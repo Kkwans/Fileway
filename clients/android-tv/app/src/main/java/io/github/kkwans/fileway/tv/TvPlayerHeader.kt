@@ -12,9 +12,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,44 +94,35 @@ private fun tvBeijingTime(): String {
 
 @Composable
 internal fun TvPlayerReadout(
-    showTime: Boolean, showSpeed: Boolean, bytesPerSecond: Long, directSpeed: StateFlow<Long>?,
-    overVideo: Boolean = false,
+    left: Boolean, clock: TvReadoutMode, speed: TvReadoutMode, size: Int, controls: Boolean,
+    bytesPerSecond: Long, directSpeed: StateFlow<Long>?, overVideo: Boolean = false,
 ) {
+    val showTime = clock.placed(left, controls, naturalLeft = true)
+    val showSpeed = speed.placed(left, controls, naturalLeft = false)
     if (!showTime && !showSpeed) return
     val density = LocalDensity.current
     val shadow = remember(density) {
         with(density) { Shadow(Color(0xED000000), Offset(0f, 1.dp.toPx()), 2.5.dp.toPx()) }
     }
-    // The time stays on the safe edge. Only the rate's right-aligned text changes as data arrives.
     val backing = if (!overVideo) Modifier else Modifier.drawWithCache {
-        val center = Offset(size.width * .68f, size.height * .35f)
-        val radius = maxOf(size.width * 1.35f, 108.dp.toPx())
+        val center = Offset(this.size.width * (if (left) .25f else .75f), this.size.height / 2f)
+        val radius = maxOf(this.size.width * 1.25f, 110.dp.toPx())
         val shade = Brush.radialGradient(0f to Color(0xA3030A0C), .45f to Color(0x73030A0C),
             1f to Color.Transparent, center = center, radius = radius)
         onDrawBehind { drawCircle(shade, radius, center) }
     }
+    val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(shadow = shadow)
     Row(backing, verticalAlignment = Alignment.CenterVertically) {
+        if (showTime && left) Text(tvBeijingTime(), style = style, color = TvPlayerDesign.text, maxLines = 1)
         if (showSpeed) {
             val rate = directSpeed?.collectAsStateWithLifecycle()?.value ?: bytesPerSecond
-            val unitStyle = tvTextStyle(14, 22, FontWeight.Medium)
-            val formatted = remember(rate, unitStyle.fontSize) {
-                val text = tvSpeed(rate)
-                buildAnnotatedString {
-                    append(text.substringBefore(' '))
-                    withStyle(SpanStyle(color = Color(0xFFD1E1DF), fontSize = unitStyle.fontSize)) {
-                        append(" " + text.substringAfter(' '))
-                    }
-                }
-            }
-            Text(formatted, Modifier.width(105.dp * density.fontScale), textAlign = TextAlign.End,
-                color = Color(0xFFECF5F2), maxLines = 1, softWrap = false,
-                style = tvTextStyle(16, 24, FontWeight.Medium).copy(shadow = shadow))
+            Text(remember(rate) { tvSpeed(rate) },
+                Modifier.then(if (showTime) Modifier.padding(
+                    start = if (left) 14.dp else 0.dp, end = if (left) 0.dp else 14.dp
+                ) else Modifier), textAlign = if (left) TextAlign.Start else TextAlign.End,
+                color = TvPlayerDesign.text, maxLines = 1, softWrap = false, style = style)
         }
-        if (showTime && showSpeed) {
-            Box(Modifier.padding(horizontal = 14.dp).size(1.dp, 13.dp).background(Color.White.copy(alpha = .38f)))
-        }
-        if (showTime) Text(tvBeijingTime(), color = TvPlayerDesign.text, maxLines = 1,
-            style = tvTextStyle(18, 24, FontWeight.Medium).copy(shadow = shadow))
+        if (showTime && !left) Text(tvBeijingTime(), style = style, color = TvPlayerDesign.text, maxLines = 1)
     }
 }
 
@@ -142,10 +130,10 @@ internal fun TvPlayerReadout(
 internal fun BoxScope.TvPlaybackHeader(
     title: String, details: Boolean, focus: TvHudFocus,
     visible: Boolean, interactive: Boolean, holdActions: Boolean, side: Boolean, canSeek: Boolean,
-    showTime: Boolean, showSpeed: Boolean, bytesPerSecond: Long, directSpeed: StateFlow<Long>?,
+    clock: TvReadoutMode, speed: TvReadoutMode, textSize: Int, bytesPerSecond: Long, directSpeed: StateFlow<Long>?,
     onExit: () -> Unit, onDetails: () -> Unit, onInfo: () -> Unit,
 ) {
-    if (!visible && !showTime && !showSpeed) return
+    if (!visible && !clock.persistent && !speed.persistent) return
     val layout = LocalTvLayout.current
     val info = focus.pages.getValue(TvPlayerPage.INFO)
     val destination = if (canSeek) focus.timeline else focus.pages.getValue(TvPlayerPage.SETTINGS)
@@ -157,20 +145,37 @@ internal fun BoxScope.TvPlaybackHeader(
             right = after ?: FocusRequester.Cancel
         }
     val area = if (side) layout.stageWidth() else layout.width - layout.playerHorizontal * 2
+    val scale = LocalDensity.current.fontScale * textSize / 16f
+    fun slot(left: Boolean): Float {
+        val time = clock.placed(left, visible, true)
+        val rate = speed.placed(left, visible, false)
+        return ((if (time) 48f else 0f) + (if (rate) 107f else 0f)) * scale +
+            if (time && rate) 14f else 0f
+    }
+    val reserve = maxOf(slot(true), slot(false)).dp
+    val symmetric = area >= reserve * 2 + 224.dp
+    @Composable fun Side(left: Boolean) {
+        val width = if (symmetric) reserve else slot(left).dp
+        Box(Modifier.width(width), contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd) {
+            TvPlayerReadout(left, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
+        }
+    }
     Row(Modifier.align(Alignment.TopStart).padding(start = layout.playerHorizontal, top = layout.playerVertical)
         .width(area).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        val showActions = visible && (interactive || holdActions)
-        if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
-            nav(focus.back, null, if (details) focus.story else info).width(48.dp),
-            enabled = interactive, circle = true, header = true, size = 23.dp)
+        Side(true)
         if (visible) {
-            Row(Modifier.weight(1f).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val showActions = interactive || holdActions
+            Row(Modifier.weight(1f).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center) {
+                if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
+                    nav(focus.back, null, if (details) focus.story else info).width(48.dp),
+                    enabled = interactive, circle = true, header = true, size = 23.dp)
                 if (showActions && details) {
                     TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
                         nav(focus.story, focus.back, info).weight(1f, fill = false),
                         enabled = interactive, label = title, fontSize = 21f, size = 20.dp, header = true, titleAction = true)
                 } else {
-                    Text(title, Modifier.weight(1f, fill = false).padding(start = if (showActions) 8.dp else 0.dp),
+                    Text(title, Modifier.weight(1f, fill = false).padding(horizontal = if (showActions) 8.dp else 0.dp),
                         style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
                         color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -179,6 +184,6 @@ internal fun BoxScope.TvPlaybackHeader(
                     enabled = interactive, circle = true, size = 21.dp, header = true)
             }
         } else Spacer(Modifier.weight(1f))
-        TvPlayerReadout(showTime, showSpeed, bytesPerSecond, directSpeed, overVideo = !visible)
+        Side(false)
     }
 }

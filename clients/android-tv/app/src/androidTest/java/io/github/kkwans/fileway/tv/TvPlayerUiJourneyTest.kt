@@ -440,7 +440,11 @@ class TvPlayerUiJourneyTest {
             mark("launch and login")
             val launched = ActivityScenario.launch(TvActivity::class.java)
             scenario = launched
-            launched.onActivity { model = ViewModelProvider(it)[TvModel::class.java] }
+            lateinit var activity: TvActivity
+            launched.onActivity {
+                activity = it
+                model = ViewModelProvider(it)[TvModel::class.java]
+            }
             val tv = requireNotNull(model)
             waitFor("restore", 20_000) { !tv.state.value.restoring }
             if (tv.state.value.connected) {
@@ -459,7 +463,13 @@ class TvPlayerUiJourneyTest {
             check(tv.media.state.value.file == null) { "A player is already active; use a dedicated test Activity" }
             originalPolicy = tv.media.playbackPreferences.videoDecodePolicy.value
             originalAppearance = tv.media.playbackPreferences.textSubtitleAppearance.value
-            launched.onActivity { tv.media.setVideoDecodePolicy(VideoDecodePolicy.SOFTWARE); tv.navigate(TvRoute.HOME) }
+            launched.onActivity {
+                tv.media.setVideoDecodePolicy(VideoDecodePolicy.SOFTWARE)
+                // TvRoute.HOME is the legacy file dashboard. Enter Files from the
+                // media ribbon just as a viewer does, without preselecting Files.
+                tv.leaveFiles()
+                tv.shell.showMedia(TvDestination.HOME)
+            }
             waitFor("software decoder preference") { tv.media.playbackPreferences.videoDecodePolicy.value == VideoDecodePolicy.SOFTWARE }
 
             mark("browse fixture using touch and remote")
@@ -476,18 +486,35 @@ class TvPlayerUiJourneyTest {
                 val media = tv.media.state.value
                 val player = tv.media.player.state.value
                 check(media.error == null && player.error == null) { "Playback failed: ${safe(media.error ?: player.error)}" }
-                media.file?.name == movieName && player.firstFrameRendered && player.playing
+                media.file?.name == movieName && player.firstFrameRendered && (player.playing || player.ended)
             }
-            assertNull("HUD must start hidden", node("播放进度"))
+            // The isolated fixture retains its history across repeated runs.
+            // Verify replay from an existing end marker before the pause journey.
+            if (tv.media.player.state.value.ended) {
+                mark("replay from saved end")
+                waitFocus("重播")
+                assertTrue(device.pressDPadCenter())
+                waitFor("replay owned movie from saved end") {
+                    val player = tv.media.player.state.value
+                    player.playing && !player.ended && player.firstFrameRendered && tv.media.sourcePosition() < 10_000L
+                }
+                waitFor("replay HUD auto-hides", tv.state.value.controlsTimeoutSeconds * 1000L + 2_000L) {
+                    tv.media.player.state.value.playing && node("播放进度") == null
+                }
+                checks += "ended playback offers replay and its HUD auto-hides after resuming"
+            } else {
+                assertNull("HUD must start hidden", node("播放进度"))
+            }
+            assertTrue("owned movie is playing", tv.media.player.state.value.playing)
             if (movieName == "FilewayVisual.mp4") {
                 waitFor("visual fixture seekable") { tv.media.canSeek }
-                launched.onActivity { tv.media.pause(); tv.media.seek(15_000) }
+                instrumentation.runOnMainSync { tv.media.pause(); tv.media.seek(15_000) }
                 waitFor("paused visual fixture frame", 30_000) {
                     val player = tv.media.player.state.value
                     !player.playing && !player.seeking && tv.media.sourcePosition() in 14_000L..16_000L
                 }
             }
-            waitFor("owned decoded frame has color variation") { hasDecodedColorVariation(launched) }
+            waitFor("owned decoded frame has color variation") { hasDecodedColorVariation(activity) }
             waitFor("selected owned audio track") {
                 val player = tv.media.player.state.value
                 player.audio.any { it.id >= 0 && it.id == player.selectedAudio }
@@ -496,7 +523,7 @@ class TvPlayerUiJourneyTest {
             val audioTrack = playerWithAudio.audio.single { it.id >= 0 && it.id == playerWithAudio.selectedAudio }
             assertTrue("fixture must expose a real AAC track", audioTrack.codec.equals("audio/mp4a-latm", true) ||
                 audioTrack.codec.equals("aac", true))
-            val audioTitle = audioTrack.title
+            val audioTitle = tvTrackTitle(audioTrack.title, audioTrack.language)
             waitFor("owned external subtitle listing") { tv.media.state.value.sidecars.any { it.name == subtitleName } }
             check(tv.media.state.value.scopedSubtitlePages) { "The fixture server must advertise scoped subtitle resources" }
             val movie = requireNotNull(tv.media.state.value.file)
@@ -514,7 +541,7 @@ class TvPlayerUiJourneyTest {
                 assertEquals("video generation changed", generation, tv.media.player.state.value.mediaGeneration)
                 assertEquals("file identity changed", movie.mediaKey, tv.media.state.value.file?.mediaKey)
                 assertEquals("source identity changed", sourceIdentity, tv.media.state.value.info?.optString("identity"))
-                launched.onActivity {
+                instrumentation.runOnMainSync {
                     assertEquals("browser anchor changed behind the player", movie.mediaKey, tv.anchor().key)
                 }
             }
@@ -543,12 +570,21 @@ class TvPlayerUiJourneyTest {
                 waitFor("remote resumes playback") { tv.media.player.wantsPlay && tv.media.player.state.value.playing }
                 checks += "hidden OK resumes paused or ended playback"
             }
+            // Saved progress and a long emulator journey can exhaust the 150s
+            // cue. Reposition only between tasks, without changing play intent.
             val sourceDuration = tv.media.state.value.sourceDurationMs
-            val endMargin = if (movieName == "FilewayVisual.mp4") 4_000L else 15_000L
-            if (sourceDuration > 0 && sourceDuration - tv.media.sourcePosition() < endMargin) {
-                launched.onActivity { tv.media.seek(0) }
-                waitFor("playback moved away from the end") { tv.media.sourcePosition() < 10_000L }
+            fun keepFixtureInCue() {
+                assertTrue("fixture must still be playing before positioning", tv.media.player.wantsPlay)
+                val end = minOf(150_000L, sourceDuration)
+                if (end > 0 && tv.media.sourcePosition() > end / 3) {
+                    instrumentation.runOnMainSync { tv.media.seek(0) }
+                    waitFor("playing inside fixture cue") {
+                        val player = tv.media.player.state.value
+                        player.playing && !player.seeking && tv.media.sourcePosition() < 10_000L
+                    }
+                }
             }
+            keepFixtureInCue()
             waitFor("playing before remote pause") { tv.media.player.wantsPlay && tv.media.player.state.value.playing }
             if (node("播放进度") != null) {
                 assertTrue(device.pressBack())
@@ -588,8 +624,20 @@ class TvPlayerUiJourneyTest {
                         abs(left.width() - right.width()) <= 1)
             }
             if (queue.items.size > 1) {
-                assertEquals(queue.hasPrevious, waitVisible(previous).isEnabled)
-                assertEquals(queue.hasNext, waitVisible(next).isEnabled)
+                fun checkTransport(label: String, enabled: Boolean) {
+                    // Compose can expose the description on a virtual child of the
+                    // button. Read availability on the control owning this slot.
+                    val description = waitVisible(label)
+                    val slot = Rect().also(description::getBoundsInScreen)
+                    val control = generateSequence(description) { it.parent }
+                        .takeWhile { Rect().also(it::getBoundsInScreen) == slot }
+                        .firstOrNull { it.className == "android.widget.Button" || it.isClickable || !it.isEnabled }
+                        ?: description
+                    assertEquals("$label enabled state on ${control.className}, clickable=${control.isClickable}",
+                        enabled, control.isEnabled)
+                }
+                checkTransport(previous, queue.hasPrevious)
+                checkTransport(next, queue.hasNext)
             }
             fun expectedTime(ms: Long): String {
                 val seconds = ms / 1_000L
@@ -660,8 +708,9 @@ class TvPlayerUiJourneyTest {
             waitFocus("关闭字幕")
             val subtitlePopup = Rect().also { waitVisible("字幕快捷菜单").getBoundsInScreen(it) }
             val popupGap = subtitleTrigger.top - subtitlePopup.bottom
-            val maxGap = (instrumentation.targetContext.resources.displayMetrics.density * 24).toInt()
-            assertTrue("quick popup stays near its trigger: $popupGap px", popupGap in 0..maxGap)
+            assertTrue("quick popup clears timeline and stays aligned to the controls", popupGap >= 0 &&
+                subtitlePopup.bottom <= timeline.top + tolerance && abs(subtitlePopup.bottom - timeline.top) <= tolerance)
+            assertTrue("quick popup width must not exceed half the display", subtitlePopup.width() <= device.displayWidth / 2 + 1)
             waitVisible("字幕设置", actionable = true)
             assertNull("adding subtitles belongs to full settings", node("添加字幕"))
             assertNull("appearance belongs to full settings", node("字幕调整"))
@@ -709,8 +758,11 @@ class TvPlayerUiJourneyTest {
             assertFalse("a missing replacement must fail", failedImport)
             assertEquals("failed replacement keeps the previous subtitle", selectedBeforeFailure, tv.media.player.state.value.selectedSubtitle)
             assertTrue("failed replacement keeps the previous source track", tv.media.player.state.value.subtitles.any { it.id == selectedBeforeFailure })
-            tv.media.player.state.value.operationError?.let { error -> launched.onActivity { tv.media.player.clearOperationError(error) } }
+            tv.media.player.state.value.operationError?.let { error ->
+                instrumentation.runOnMainSync { tv.media.player.clearOperationError(error) }
+            }
             checks += "a failed replacement retains the previously accepted subtitle"
+            mark("quick audio selection")
             touch("音轨")
             waitVisible("音轨")
             waitVisible("关闭音轨", actionable = true)
@@ -722,7 +774,7 @@ class TvPlayerUiJourneyTest {
             waitVisible("音轨选择")
             waitFocus(audioTitle)
             checkSheet("full audio from quick menu")
-            waitVisible("音量", actionable = true)
+            assertNull("TV volume is adjusted with system keys", node("音量", actionable = true))
             assertTrue(device.pressBack())
             waitVisible("音轨快捷菜单")
             waitFocus(audioTitle)
@@ -731,6 +783,8 @@ class TvPlayerUiJourneyTest {
                 tv.media.player.state.value.selectedAudio)
             sameSource()
             checks += "subtitle and audio quick layers enter full settings and return via Back to the selected track"
+            mark("quick speed selection")
+            keepFixtureInCue()
             touch("倍速，1.0×")
             waitVisible("播放速度")
             waitFocus("1.0×")
@@ -746,12 +800,14 @@ class TvPlayerUiJourneyTest {
             waitFor("playback rate restored") { abs(tv.media.player.state.value.rate - 1f) < .001f }
             waitFocus("倍速，1.0×")
             checks += "compact speed choice changes and restores the actual player rate"
+            mark("speed editor")
             touch("设置")
-            waitVisible("倍速预设")
-            waitFocus("1.0×")
+            waitFocus("播放速度")
+            assertNull("no duplicate speed presets in the settings root", node("倍速预设"))
+            assertNull("application volume belongs to phone remote", node("应用音量"))
             checkSheet("settings")
             capture("settings-preview.png")
-            assertFocusFillVisible("1.0×", "settings-preview.png")
+            assertFocusFillVisible("播放速度", "settings-preview.png")
             touch("播放速度")
             waitVisible("当前倍速")
             waitFocus("1.0×")
@@ -771,7 +827,7 @@ class TvPlayerUiJourneyTest {
             capture("full-speed.png")
             assertTrue(device.pressBack())
             waitFocus("播放速度")
-            waitVisible("倍速预设")
+            waitVisible("播放速度", actionable = true)
             assertNull("Back leaves the child editor", node("微调倍速"))
             checkSheet("settings restored from speed editor")
             assertTrue(device.pressBack()); waitFocus("设置")
@@ -791,23 +847,37 @@ class TvPlayerUiJourneyTest {
                 assertTrue(device.pressDPadRight())
             }
             waitFocus("倍速，1.0×")
-            assertTrue(device.pressDPadDown()); waitVisible("倍速预设")
-            waitFocus("1.0×"); checkSheet("speed action down opens settings")
+            assertTrue(device.pressDPadDown()); waitVisible("播放速度", actionable = true)
+            waitFocus("播放速度"); checkSheet("speed action down opens settings")
             assertTrue(device.pressBack()); waitFocus("倍速，1.0×")
-            moveUntil("暂停播放", "left", 2)
+            mark("return from speed to transport")
+            // Observe each intermediate stop before sending another key. A
+            // disabled last-item slot must be skipped in both directions.
+            assertTrue(device.pressDPadLeft())
+            if (queue.items.size == 1 || queue.hasNext) {
+                waitFocus(next)
+                assertTrue(device.pressDPadLeft())
+            }
+            waitFocus("暂停播放")
             sameSource()
 
             mark("HUD spatial navigation")
             assertTrue(device.pressDPadUp()); waitFocus("播放进度")
             assertTrue(device.pressDPadDown()); waitFocus("暂停播放")
-            moveUntil("字幕", "right", 8)
+            if (queue.items.size == 1 || queue.hasNext) {
+                assertTrue(device.pressDPadRight()); waitFocus(next)
+            }
+            assertTrue(device.pressDPadRight()); waitFocus("倍速，1.0×")
+            assertTrue(device.pressDPadRight()); waitFocus("音轨")
+            assertTrue(device.pressDPadRight()); waitFocus("字幕")
             assertTrue(device.pressDPadUp()); waitFocus("播放进度")
             assertTrue(device.pressDPadDown()); waitFocus("字幕")
             checks += "HUD vertical navigation preserves transport alignment and returns from the timeline to the originating action"
 
             mark("subtitle track")
+            keepFixtureInCue()
             assertTrue(device.pressDPadDown())
-            waitVisible("字幕语言")
+            waitVisible("关闭字幕", actionable = true)
             checkSheet("subtitle task directly from HUD")
             waitVisible("字幕调整", actionable = true)
             waitVisible("添加字幕", actionable = true)
@@ -815,10 +885,8 @@ class TvPlayerUiJourneyTest {
             assertNull("HUD semantics must not appear in the panel window", node("播放进度"))
             val group = bounds("选择字幕")
             val firstTrack = bounds("关闭字幕")
-            val language = Rect().also { waitVisible("字幕语言").getBoundsInScreen(it) }
             val selectedTrack = bounds(subtitleName)
-            assertTrue("the subtitle group starts beside the language heading",
-                abs(language.top - group.top) <= tolerance && language.bottom <= firstTrack.top)
+            assertTrue("the first track and group share a baseline", abs(firstTrack.centerY() - group.centerY()) <= tolerance)
             assertTrue("track grid and subtitle groups have a 12dp gutter",
                 abs(firstTrack.left - group.right - density * 12) <= tolerance)
             assertTrue("the off action and owned sidecar are distinct grid choices", !Rect.intersects(firstTrack, selectedTrack))
@@ -840,8 +908,9 @@ class TvPlayerUiJourneyTest {
             checkSheet("audio")
             val audioOff = bounds("关闭音轨")
             val activeTrack = bounds(audioTitle)
-            assertEquals("two audio choices share one row on the wide TV", audioOff.centerY(), activeTrack.centerY())
-            assertTrue("audio choices occupy separate columns", audioOff.right < activeTrack.left)
+            assertEquals("short audio lists share a single content axis", audioOff.left, activeTrack.left)
+            assertTrue("short audio list stays compact and ordered", audioOff.bottom <= activeTrack.top &&
+                audioOff.width() <= device.displayWidth * .65f)
             capture("full-audio.png")
             touch("播放列表")
             waitVisible("播放列表")
@@ -861,8 +930,8 @@ class TvPlayerUiJourneyTest {
             moveUntil(firstQueueLabel, "left", queue.items.size + 1)
             val tabTouchBounds = bounds("播放列表")
             val firstCardBounds = bounds(firstQueueLabel)
-            assertTrue("queue cards are inset 6dp from the extended tab hit target",
-                abs(firstCardBounds.left - tabTouchBounds.left - density * 6) <= tolerance)
+            assertTrue("queue cards are inset 10dp from the extended tab hit target",
+                abs(firstCardBounds.left - tabTouchBounds.left - density * 10) <= tolerance)
             capture("full-queue-first.png")
             assertTrue(device.pressDPadUp()); waitFocus("播放列表")
             capture("full-queue-tab-focused.png")
@@ -878,8 +947,8 @@ class TvPlayerUiJourneyTest {
             moveTo("关闭字幕")
             assertTrue(device.pressDPadUp()); waitFocus("字幕")
             assertTrue(device.pressDPadRight()); waitFocus("播放设置")
-            waitVisible("倍速预设"); checkSheet("remote settings tab")
-            assertTrue(device.pressDPadDown()); waitFocus("1.0×")
+            waitVisible("播放速度", actionable = true); checkSheet("remote settings tab")
+            assertTrue(device.pressDPadDown()); waitFocus("播放速度")
             assertTrue(device.pressDPadUp()); waitFocus("播放设置")
             assertTrue(device.pressDPadRight()); waitFocus("播放信息")
             waitVisible("片源与播放"); checkSheet("remote information tab")
@@ -895,7 +964,7 @@ class TvPlayerUiJourneyTest {
                 focused != null && marker != null && focusBounds.contains(markerBounds.centerX(), markerBounds.centerY())
             }
             assertTrue(device.pressDPadUp()); waitFocus("播放信息")
-            assertTrue(device.pressDPadLeft()); waitFocus("播放设置"); waitVisible("倍速预设")
+            assertTrue(device.pressDPadLeft()); waitFocus("播放设置"); waitVisible("播放速度", actionable = true)
             assertTrue(device.pressDPadLeft()); waitFocus("字幕"); waitVisible("选择字幕", actionable = true)
             assertTrue(device.pressDPadLeft()); waitFocus("音轨"); waitVisible("关闭音轨", actionable = true)
             assertTrue(device.pressDPadLeft()); waitFocus("播放列表"); waitVisible(firstQueueLabel, actionable = true)
@@ -979,6 +1048,7 @@ class TvPlayerUiJourneyTest {
             checks += "TV server browser selected a versioned scoped subtitle without reopening video"
             assertTrue(device.pressBack()); waitFocus("当前服务器")
             mark("TV local subtitle")
+            keepFixtureInCue()
             activate("本机字幕")
             waitVisible("授权文件夹")
             activate("应用专属目录")
@@ -991,7 +1061,7 @@ class TvPlayerUiJourneyTest {
                     tv.media.player.importedSubtitleIdentity(player.selectedSubtitle)?.sourceKey?.startsWith("external:local:") == true
             }
             waitFocus("本机字幕")
-            waitFor("local SRT reaches the actual viewport") { containsCue(launched, "Fileway local subtitle fixture") }
+            waitFor("local SRT reaches the actual viewport") { containsCue(activity, "Fileway local subtitle fixture") }
             sameSource()
             checks += "owned local SRT selected with D-pad and delivered to the actual viewport without reopening video"
             assertTrue(device.pressBack()); waitFocus("添加字幕")
@@ -1018,7 +1088,7 @@ class TvPlayerUiJourneyTest {
             capture("browse-restored.png")
             checks += "HUD hides first; two hidden-state backs exit and restore the file focus"
 
-            mark("settings exit by touch")
+            mark("exit from the HUD after returning from settings")
             activate(movieName)
             waitFor("reopened owned movie", 30_000) {
                 tv.media.state.value.file?.mediaKey == movie.mediaKey && tv.media.player.state.value.firstFrameRendered
@@ -1027,10 +1097,10 @@ class TvPlayerUiJourneyTest {
             assertTrue(device.pressDPadUp()); waitFocus("播放进度")
             assertTrue(device.pressDPadDown()); waitFocus("暂停播放")
             touch("设置")
-            waitVisible("倍速预设")
-            waitFocus("1.0×")
-            moveUntil("播放信息", "down", 5)
-            moveUntil("退出播放", "right", 4)
+            waitFocus("播放速度")
+            assertNull("settings must not duplicate the HUD exit", node("退出播放", actionable = true))
+            assertTrue(device.pressBack())
+            waitFocus("设置")
             touch("退出播放")
             waitFor("one touch exits to the original directory", 20_000) {
                 tv.media.state.value.file == null && tv.state.value.path == "/Cinema"
@@ -1066,7 +1136,7 @@ class TvPlayerUiJourneyTest {
                 }
                 cleanup("preferences") {
                     runBlocking {
-                        originalAppearance?.let { tv.media.playbackPreferences.saveTextSubtitleAppearance(it) }
+                        originalAppearance?.let { tv.media.updateSubtitleAppearanceConfirmed(it) }
                         originalPolicy?.let { tv.media.playbackPreferences.saveVideoDecodePolicy(it) }
                     }
                 }
@@ -1138,7 +1208,11 @@ class TvPlayerUiJourneyTest {
         fun visit(value: AccessibilityNodeInfo?) {
             if (value == null) return
             val description = value.contentDescription?.toString()
-            val trackAction = (label == "字幕" || label == "音轨") && description?.substringBefore('，') == label
+            // On API 28 the accessible description and the styled one-line track
+            // text can belong to separate virtual children. Resolve the exact
+            // title at either separator, then walk to the actual button below.
+            val trackAction = description?.startsWith("$label，") == true ||
+                value.text?.toString()?.startsWith("$label\u2002\u2002") == true
             if (value.isVisibleToUser && (value.text?.toString() == label || description == label || trackAction)) {
                 var target: AccessibilityNodeInfo? = value
                 if (actionable) while (target != null && !target.isClickable && target.rangeInfo == null) target = target.parent
@@ -1309,7 +1383,7 @@ class TvPlayerUiJourneyTest {
                     if (x !in 0 until bitmap.width || y !in 0 until bitmap.height) false else {
                         val pixel = bitmap.getPixel(x, y)
                         val red = Color.red(pixel); val green = Color.green(pixel); val blue = Color.blue(pixel)
-                        minOf(red, green, blue) >= 175 && maxOf(red, green, blue) - minOf(red, green, blue) < 35
+                        minOf(red, green, blue) >= 175 && green >= red && green - red < 55 && blue >= red
                     }
                 } >= 2
             }
@@ -1319,14 +1393,20 @@ class TvPlayerUiJourneyTest {
     }
 
     private fun containsCue(scenario: ActivityScenario<TvActivity>, expected: String): Boolean {
+        lateinit var current: TvActivity
+        scenario.onActivity { current = it }
+        return containsCue(current, expected)
+    }
+
+    private fun containsCue(activity: TvActivity, expected: String): Boolean {
         var found = false
-        scenario.onActivity { activity ->
+        instrumentation.runOnMainSync {
             fun viewport(view: View): PlayerViewport? {
                 if (view is PlayerViewport) return view
                 if (view is ViewGroup) for (index in 0 until view.childCount) viewport(view.getChildAt(index))?.let { return it }
                 return null
             }
-            val view = viewport(activity.window.decorView) ?: return@onActivity
+            val view = viewport(activity.window.decorView) ?: return@runOnMainSync
             val field = PlayerViewport::class.java.getDeclaredField("cues").apply { isAccessible = true }
             found = (field.get(view) as? List<*>)?.any {
                 (it as? androidx.media3.common.text.Cue)?.text?.toString()?.contains(expected) == true
@@ -1335,12 +1415,15 @@ class TvPlayerUiJourneyTest {
         return found
     }
 
-    private fun hasDecodedColorVariation(scenario: ActivityScenario<TvActivity>): Boolean {
+    private fun hasDecodedColorVariation(activity: TvActivity): Boolean {
         val complete = CountDownLatch(1)
         val bitmap = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
         var status = -1
         try {
-            scenario.onActivity { activity ->
+            // ActivityScenario waits for main-queue idleness, which can remain
+            // pending during continuous video on API 28. PixelCopy has its own fence.
+            instrumentation.runOnMainSync {
+                check(!activity.isDestroyed && !activity.isFinishing)
                 fun viewport(view: View): PlayerViewport? {
                     if (view is PlayerViewport) return view
                     if (view is ViewGroup) for (index in 0 until view.childCount) viewport(view.getChildAt(index))?.let { return it }
