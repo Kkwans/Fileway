@@ -26,9 +26,15 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
+/** Omit missing probe values from the compact header. Never infer SDR or HDR. */
+internal fun tvKnownSpec(raw: String?): String? = raw?.trim()?.takeUnless {
+    it.isEmpty() || it == "未知" || it.equals("unknown", true) || it.equals("null", true) ||
+        it.equals("n/a", true) || it.equals("unspecified", true)
+}
+
 /** Describe only codecs we can identify. The information panel retains the raw track format. */
 internal fun tvCodecLabel(raw: String?): String? {
-    val codec = raw?.trim()?.takeIf { it.isNotBlank() && it != "未知" } ?: return null
+    val codec = tvKnownSpec(raw) ?: return null
     return when (codec.lowercase(java.util.Locale.ROOT).substringAfter('/').substringBefore('.')) {
         "avc", "avc1", "avc3", "h264" -> "H.264"
         "hevc", "hvc1", "hev1", "h265" -> "HEVC"
@@ -185,8 +191,7 @@ internal fun BoxScope.TvPlaybackHeader(
                 when { state.ugreenSource -> "绿联影视"; state.catalogSource -> "片库"; state.downloadSource -> "本机下载"; else -> "文件" },
                 catalog?.takeIf { it.accessible }?.variant?.editionName?.takeIf { it.isNotBlank() },
                 catalog?.quality ?: if (player.width > 0 && player.height > 0) "${player.width} × ${player.height}" else null,
-                state.info?.optString("dynamicRange")?.takeIf { it.isNotBlank() }
-                    ?: player.sourceDynamicRange.takeUnless { it.isBlank() || it == "未知" },
+                tvKnownSpec(state.info?.optString("dynamicRange")) ?: tvKnownSpec(player.sourceDynamicRange),
                 tvCodecLabel(state.info?.optString("videoCodec")) ?: tvCodecLabel(player.sourceVideoCodec),
                 if (state.compatible) "SDR 兼容" else null,
                 tvCodecLabel(player.audio.firstOrNull { it.id >= 0 && it.id == player.selectedAudio }?.codec),

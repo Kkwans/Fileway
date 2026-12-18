@@ -16,6 +16,10 @@ class TvPlayerPolicyTest {
         org.junit.Assert.assertEquals("HEVC", tvCodecLabel("hvc1.1.6.L120"))
         org.junit.Assert.assertEquals("custom", tvCodecLabel("custom"))
         org.junit.Assert.assertNull(tvCodecLabel("未知"))
+        org.junit.Assert.assertNull(tvCodecLabel(" UNKNOWN "))
+        org.junit.Assert.assertNull(tvKnownSpec("unknown"))
+        org.junit.Assert.assertNull(tvKnownSpec("null"))
+        org.junit.Assert.assertEquals("HDR10+", tvKnownSpec(" HDR10+ "))
     }
 
     @Test fun displayOnlyResourcesAreNeverFileSources() {
