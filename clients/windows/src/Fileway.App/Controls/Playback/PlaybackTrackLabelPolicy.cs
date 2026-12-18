@@ -26,14 +26,62 @@ internal static class PlaybackTrackLabelPolicy
         ["und"] = ("语言未标注", "Language unspecified"),
     };
 
-    internal static (string Title, string Detail) Describe(MediaTrack track, bool english)
+    internal static (string Title, string Detail) Describe(MediaTrack track, bool english) =>
+        Describe(track, english, localizeDuplicate: true);
+
+    internal static (string Title, string Detail)[] DescribeMenu(IReadOnlyList<MediaTrack> tracks, bool english)
+    {
+        var labels = tracks.Select(track => Describe(track, english)).ToArray();
+        if (english || labels.Length < 2) return labels;
+
+        // Only the menu can tell whether a translated title merges previously
+        // distinct sibling rows. Keep both legacy strings for affected rows.
+        var previous = tracks.Select(track => Describe(track, english, localizeDuplicate: false)).ToArray();
+        if (labels.SequenceEqual(previous)) return labels;
+        var toolTips = NewCollisions(previous, labels, static label => ToolTip(label.Title, label.Detail));
+        var names = NewCollisions(previous, labels, static label => AutomationName(label.Title, label.Detail, english: false));
+        for (int i = 0; i < labels.Length; i++)
+        {
+            var label = labels[i];
+            if (label != previous[i] && (toolTips.Contains(ToolTip(label.Title, label.Detail)) ||
+                names.Contains(AutomationName(label.Title, label.Detail, english: false))))
+                labels[i] = previous[i];
+        }
+        return labels;
+    }
+
+    private static HashSet<string> NewCollisions((string Title, string Detail)[] previous,
+        (string Title, string Detail)[] labels, Func<(string Title, string Detail), string> format)
+    {
+        var firstPreviousByLabel = new Dictionary<string, string>(StringComparer.Ordinal);
+        var collisions = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < labels.Length; i++)
+        {
+            var label = format(labels[i]);
+            var preceding = format(previous[i]);
+            if (firstPreviousByLabel.TryGetValue(label, out var firstPrevious))
+            {
+                if (!StringComparer.Ordinal.Equals(firstPrevious, preceding)) collisions.Add(label);
+            }
+            else firstPreviousByLabel.Add(label, preceding);
+        }
+        return collisions;
+    }
+
+    internal static string ToolTip(string title, string? detail) =>
+        title + (string.IsNullOrWhiteSpace(detail) ? "" : " · " + detail);
+
+    internal static string AutomationName(string title, string? detail, bool english) =>
+        string.IsNullOrWhiteSpace(detail) ? title : title + (english ? ", " : "，") + detail;
+
+    private static (string Title, string Detail) Describe(MediaTrack track, bool english, bool localizeDuplicate)
     {
         string? language = LanguageLabel(track.Language, english);
         var title = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : language ?? (english ? $"Track {track.Id}" : $"轨道 {track.Id}");
         static bool Same(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
         // In Chinese, an exact duplicate of a known, unqualified language is a
         // label. Authored titles, qualified tags and unknown/unspecified labels stay verbatim.
-        if (!english && language is not null && !Same(track.Language, "und") &&
+        if (localizeDuplicate && !english && language is not null && !Same(track.Language, "und") &&
             Names.TryGetValue(track.Language?.Trim() ?? "", out var known) &&
             (Same(title, track.Language) || Same(title, known.English)))
             title = language;
