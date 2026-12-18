@@ -137,6 +137,30 @@ public sealed partial class CinemaWindow
         catch (Exception) { /* The tile keeps its local placeholder if artwork is unavailable. */ }
     }
 
+    private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(51, 217, 225, 235));
+    private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(44, 224, 231, 239));
+    private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
+    private static readonly SolidColorBrush CinemaTransparent = new(Microsoft.UI.Colors.Transparent);
+    private bool _homeScene;
+
+    private void SetHomeScene(bool home)
+    {
+        _homeScene = home;
+        bool immersive = home && !_access.HighContrast;
+        var homeLayer = immersive ? Visibility.Visible : Visibility.Collapsed;
+        var normalLayer = immersive ? Visibility.Collapsed : Visibility.Visible;
+        HomeReadingShade.Visibility = HomeBrightReadingShade.Visibility = HomeChromeShade.Visibility = HomeShelfShade.Visibility = homeLayer;
+        StandardReadingShade.Visibility = ContrastVeil.Visibility = StandardBottomShade.Visibility = normalLayer;
+        NavigationSurface.Background = immersive ? CinemaTransparent : CinemaNavSurface;
+        // The backdrop is replaced as a new route starts. Don't carry a bright
+        // protection hint into the dark fallback for the next work.
+        HomeBrightReadingShade.Opacity = 0;
+        ContrastVeil.Opacity = 0;
+    }
+
+    private double FeaturedSceneHeight(double contentHeight) =>
+        Math.Ceiling(contentHeight) + (_homeScene && !_access.HighContrast ? 139 : 119);
+
     private Storyboard? _backdropTransition;
     private bool _brightBackdrop;
     private CancellationTokenSource? _slideRequest;
@@ -151,7 +175,9 @@ public sealed partial class CinemaWindow
         if (_access.HighContrast) frame = null;
         Ambient.Source = frame?.Ambient;
         _brightBackdrop = (frame?.Contrast ?? 0) >= .30;
-        ContrastVeil.Opacity = frame?.Contrast ?? 0;
+        var required = frame?.Contrast ?? 0;
+        ContrastVeil.Opacity = _homeScene ? 0 : required;
+        HomeBrightReadingShade.Opacity = _homeScene ? required : 0;
         Backdrop.Source = frame?.Image;
         if (frame == null)
         {
@@ -301,7 +327,7 @@ public sealed partial class CinemaWindow
             hero.MinWidth = 0;
             dots.RenderTransform = wrapSelectors ? new TranslateTransform { Y = 30 } : null;
             dots.Margin = new Thickness(0, 0, 0, compact ? 15 : 20);
-            Scene.Height = Math.Ceiling(box.MinHeight) + 119;
+            Scene.Height = FeaturedSceneHeight(box.MinHeight);
             if (active is not { } content) return;
             var contentMax = Math.Clamp(width * .54, 410, 672);
             var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
@@ -320,7 +346,7 @@ public sealed partial class CinemaWindow
             // Text-size changes and two-line content can exceed the design floor.
             // Extend the fade to the actual measured hero instead of cutting across it.
             if (box.Parent is not null && !token.IsCancellationRequested && args.NewSize.Height > 0)
-                Scene.Height = Math.Ceiling(args.NewSize.Height) + 119;
+                Scene.Height = FeaturedSceneHeight(args.NewSize.Height);
         };
         Resize(ContentWidth);
         _measure.Add(Resize);

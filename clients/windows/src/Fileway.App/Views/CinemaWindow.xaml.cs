@@ -263,6 +263,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         var token = _current.Token;
         var page = _page;
         StopCarousel();
+        SetHomeScene((page with { Offset = 0 }) == new Destination());
         _measure.Clear();
         Sections.Children.Clear();
         Ambient.Source = PreviousBackdrop.Source = Backdrop.Source = null;
@@ -373,20 +374,13 @@ public sealed partial class CinemaWindow : Window, IDisposable
             });
             button.Style = (Style)Application.Current.Resources["FwNavigationButtonStyle"];
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.Padding = new Thickness(0);
+            button.Padding = new Thickness(16, 0, 6, 0);
             button.CornerRadius = new CornerRadius(7);
             button.MinHeight = button.Height = 37;
             button.Tag = page;
             var line = new Grid { ColumnSpacing = 12 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
             line.ColumnDefinitions.Add(new ColumnDefinition());
-            line.Children.Add(new Border
-            {
-                Height = 32, CornerRadius = new CornerRadius(3),
-                Background = _access.HighContrast
-                    ? new SolidColorBrush(_ui.UIElementColor(UIElementType.WindowText)) : Accent,
-            });
             FrameworkElement glyph = icon switch
             {
                 "home" => new SymbolIcon(Symbol.Home),
@@ -394,11 +388,10 @@ public sealed partial class CinemaWindow : Window, IDisposable
                 _ => new LucideIcon { IconName = icon, Width = 18, Height = 18 },
             };
             glyph.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(glyph, 1);
             line.Children.Add(glyph);
             var text = Label(name, 15);
             text.Margin = new Thickness(0, 0, 8, 0);
-            Grid.SetColumn(text, 2);
+            Grid.SetColumn(text, 1);
             line.Children.Add(text);
             button.Content = line;
             SelectNavigation(button, _page);
@@ -435,9 +428,17 @@ public sealed partial class CinemaWindow : Window, IDisposable
     {
         bool selected = button.Tag is Destination target && (target == (page with { Offset = 0 }) ||
             page.Card != null && target.Library?.Id == page.Card.Ref.LibraryId);
-        if (button.Content is Grid line) line.Children[0].Opacity = selected ? 1 : 0;
-        button.Background = new SolidColorBrush(selected && !_access.HighContrast
-            ? Windows.UI.Color.FromArgb(34, 181, 212, 255) : Microsoft.UI.Colors.Transparent);
+        bool contrast = _access.HighContrast;
+        button.Background = selected && !contrast ? CinemaNavSelectedSurface : CinemaTransparent;
+        button.BorderBrush = selected
+            ? contrast ? new SolidColorBrush(_ui.UIElementColor(UIElementType.WindowText)) : CinemaNavSelectedStroke
+            : CinemaTransparent;
+        button.BorderThickness = selected ? new Thickness(contrast ? 2 : 1) : new Thickness(0);
+        if (button.Content is Grid line && line.Children[1] is TextBlock label)
+        {
+            label.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            if (!contrast) label.Foreground = selected ? HeroTitleBrush : HeroSecondaryBrush;
+        }
         AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");
     }
 
