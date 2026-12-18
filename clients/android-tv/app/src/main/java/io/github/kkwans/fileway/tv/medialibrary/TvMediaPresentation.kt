@@ -4,6 +4,7 @@ import coil3.request.ImageRequest
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCursor
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogCard
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeRow
+import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogPageState
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogRowId
 import io.github.kkwans.nasfilebrowser.data.MediaItemKind
@@ -86,9 +87,27 @@ data class TvMediaShelf(
     val loading: Boolean = false,
     val error: String? = null,
     val hasMore: Boolean = false,
+    // Catalog only. An empty partial page can advance without changing the item count.
+    val catalogCursor: MediaCatalogCursor? = null,
+    val catalogPaused: Boolean = false,
 )
 
 data class TvMediaCategory(val id: String, val label: String)
+
+/** Only a readable library page may replace a non-blocking home notice with its own status. */
+internal fun tvMediaHomeNotice(state: MediaCatalogHomeState?, failure: String?, library: TvMediaShelf?): String? {
+    if (failure != null) return failure
+    if (library != null && (state == MediaCatalogHomeState.PARTIAL || state == MediaCatalogHomeState.SCANNING) &&
+        (library.loading || library.error != null || library.catalogCursor != null)) return null
+    return when (state) {
+        MediaCatalogHomeState.SOURCE_OFFLINE -> "来源暂时离线，仍可查看已收录的资料。"
+        MediaCatalogHomeState.RESTRICTED -> "当前账号没有可见的影视内容。"
+        MediaCatalogHomeState.SERVICE_UNAVAILABLE -> "影视目录暂不可用。"
+        MediaCatalogHomeState.PARTIAL -> "部分内容尚未读取完成。"
+        MediaCatalogHomeState.SCANNING -> "正在扫描媒体库，已发现的内容会逐步显示。"
+        else -> null
+    }
+}
 
 data class TvMediaHomeRowState<T>(
     val rowId: MediaCatalogRowId,

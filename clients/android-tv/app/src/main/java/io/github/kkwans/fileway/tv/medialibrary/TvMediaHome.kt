@@ -75,13 +75,13 @@ fun TvMediaHome(
         Box(modifier.fillMaxSize().background(LocalMediaColors.current.canvas)) {
             if (cold && (!libraryOnly || state.categories.isEmpty() || state.loading)) TvLoadingSkeleton(skeleton)
             else if (libraryOnly) CinemaLibrary(state, catalog, imageLoader, onItem, onCategory, scrollState,
-                totalCount, sortOptions, selectedSort, onSort, onMoreShelf, onRetryShelf, navigation) {
+                totalCount, sortOptions, selectedSort, onSort, onMoreShelf, onRetryShelf, navigation) { retryShelf ->
                 val category = state.categories.firstOrNull { it.id == state.selectedCategory && it.id != "all" }
                 val description = if (category != null && state.error == null) state.copy(
                     emptyTitle = "这个分类还没有内容。", emptyMessage = "当前分类为“${category.label}”，可切换分类或调整筛选条件。"
                 ) else state
                 CinemaEmpty(description, state.error ?: catalog?.error,
-                    if (catalog == null || state.error != null) onRetry else onRetryShelf?.let { { it("catalog") } } ?: onRetry,
+                    if (catalog == null || state.error != null) onRetry else retryShelf ?: onRetry,
                     onManageLibrary, onFiles)
             } else if (empty) {
                 val row = state.rows.firstOrNull { it.error != null }

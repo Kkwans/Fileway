@@ -32,6 +32,7 @@ import io.github.kkwans.fileway.tv.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -124,12 +125,34 @@ internal class LibraryCursor(private val initial: String?) {
     // Only key dispatch and the focus effect need to know whether it still owns focus.
     private var lastPoster by mutableStateOf<TvMediaFocusTarget?>(null)
     private var ownsFocus = false
+    private data class ClippedColumn(val source: Int, val sourceId: String, val endId: String, val columns: Int)
+    private var clipped: ClippedColumn? = null
     var focused: TvMediaFocusTarget?
         get() = if (ownsFocus) lastPoster else null
         set(value) {
+            if (value == null) {
+                if (input.pending == null) clipped = null
+            } else if (value.id != clipped?.endId) clipped = null
             ownsFocus = value != null
             if (value != null) lastPoster = value
         }
+
+    fun neighbor(works: List<TvMediaCard>, from: Int, columns: Int, step: Int): Int {
+        if (from !in works.indices) return -1
+        // Preserve the original column only for an immediate vertical return from
+        // the short row. A repeated Down at the boundary must not queue a move.
+        val next = cinemaGridNeighbor(from, works.size, columns, step)
+        val saved = clipped
+        if (step == columns && next == from) return from
+        clipped = null
+        if (step == -columns && saved != null && saved.columns == columns &&
+            works[from].id == saved.endId && works.getOrNull(saved.source)?.id == saved.sourceId &&
+            saved.source / columns == from / columns - 1) return saved.source
+        if (step == columns && next != from + columns) {
+            clipped = ClippedColumn(from, works[from].id, works[next].id, columns)
+        }
+        return next
+    }
 
     fun summary(works: List<TvMediaCard>, byId: Map<String, Int>, requested: String?, savedPosition: Int): TvMediaCard? {
         val poster = lastPoster
@@ -182,14 +205,14 @@ internal fun CoroutineScope.tryLibraryRowScroll(
 @Composable
 private fun LibrarySelectionEffects(
     cursor: LibraryCursor, works: List<TvMediaCard>, currentIndex: () -> Int,
-    columns: Int, requested: String?, active: Boolean, loading: Boolean,
+    columns: Int, requested: String?, active: Boolean, awaitingContent: Boolean,
     onTarget: suspend (Int, TvMediaFocusTarget?) -> Unit,
 ) {
     val pending = cursor.input.pending
     val index = currentIndex()
     val id = works.getOrNull(index)?.id
     val window = LocalWindowInfo.current
-    LaunchedEffect(cursor, id, index, columns, requested, pending, active, window.isWindowFocused, id == null && loading) {
+    LaunchedEffect(cursor, id, index, columns, requested, pending, active, window.isWindowFocused, id == null && awaitingContent) {
         if (cursor.reconcile(pending, id)) onTarget(index, pending)
     }
     val currentId by rememberUpdatedState { works.getOrNull(currentIndex())?.id }
@@ -207,6 +230,34 @@ private fun LibraryPreviewSlot(
     content(card())
 }
 
+internal fun libraryCanAppend(
+    foreground: Boolean, hasCursor: Boolean, loading: Boolean, error: String?, paused: Boolean = false,
+    bodyActive: Boolean = true, empty: Boolean = false,
+): Boolean = foreground && (bodyActive || empty) && hasCursor && !loading && error == null && !paused
+
+internal fun libraryAwaitingContent(loading: Boolean, hasCursor: Boolean, error: String?): Boolean =
+    loading || hasCursor && error == null
+
+internal fun libraryNearEnd(count: Int, columns: Int, lastVisible: Int): Boolean =
+    count == 0 || lastVisible >= 0 && lastVisible >= (count - 1) / columns - 1
+
+@Composable
+private fun LibraryPageStatus(scroll: LazyListState, count: Int, columns: Int, failed: Boolean, paused: Boolean) {
+    val showHint by remember(scroll, count, columns, failed, paused) {
+        derivedStateOf {
+            val info = scroll.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
+            val footerVisible = (failed || paused) && last.index == (count + columns - 1) / columns &&
+                last.offset >= info.viewportStartOffset && last.offset + last.size <= info.viewportEndOffset
+            !footerVisible && libraryNearEnd(count, columns, last.index)
+        }
+    }
+    if (!showHint) return
+    if (paused) Text("末行下方可继续加载", style = MediaType.secondary, color = LocalMediaColors.current.text)
+    else if (failed) Text("加载失败，末行下方可重试", style = MediaType.secondary, color = LocalMediaColors.current.text)
+    else if (delayedBusy(true)) Text("正在加载更多…", style = MediaType.secondary, color = LocalMediaColors.current.text)
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun CinemaLibrary(
@@ -214,13 +265,14 @@ internal fun CinemaLibrary(
     onItem: (String) -> Unit, onCategory: ((String) -> Unit)?, scroll: LazyListState,
     totalCount: Int?, sort: List<TvMediaCategory>, selectedSort: String?, onSort: ((String) -> Unit)?,
     onMore: ((String) -> Unit)?, onRetry: ((String) -> Unit)?, navigation: @Composable () -> Unit,
-    empty: @Composable () -> Unit,
+    empty: @Composable (retryShelf: (() -> Unit)?) -> Unit,
 ) {
     val layout = LocalTvLayout.current
     val ribbon = LocalTvRibbon.current
     val binding = LocalTvMediaFocusBinding.current
     var sorting by remember { mutableStateOf(false) }
-    val active = LocalTvInteractive.current && ribbon.bodyActive && !sorting
+    val foreground = LocalTvInteractive.current && !sorting
+    val active = foreground && ribbon.bodyActive
     val colors = LocalMediaColors.current
     val scale = LocalDensity.current.fontScale
     val category = state.selectedCategory ?: "all"
@@ -243,6 +295,10 @@ internal fun CinemaLibrary(
     // the entire library or any poster data when a row is disposed.
     val requesters = remember(category) { mutableMapOf<String, FocusRequester>() }
     val tab = remember { FocusRequester() }
+    val hasTab = state.categories.any { it.id == category }
+    val continueButton = remember { FocusRequester() }
+    val paused = catalog?.catalogPaused == true
+    val awaiting = libraryAwaitingContent(catalog?.loading == true, catalog?.catalogCursor != null, catalog?.error)
     val sortButton = remember { FocusRequester() }
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
@@ -286,7 +342,7 @@ internal fun CinemaLibrary(
             }
         }
     }
-    LibrarySelectionEffects(cursor, works, currentIndex, columns, requested, active, catalog?.loading == true) { index, pending ->
+    LibrarySelectionEffects(cursor, works, currentIndex, columns, requested, active, awaiting) { index, pending ->
         val card = works.getOrNull(index)
         if (card != null) {
             val missing = cursor.selected != null && card.id != cursor.selected
@@ -312,17 +368,20 @@ internal fun CinemaLibrary(
                     binding?.onOpen?.invoke(card.id, "poster")
                 }
             }
-        } else if (requested != null && catalog?.loading != true && active && state.categories.isNotEmpty()) {
+        } else if (requested != null && !awaiting && active && hasTab) {
             if (tab.requestFocus()) binding.onRestored()
         }
         if (pending != null) input.settle(pending)
     }
-    val more by rememberUpdatedState(onMore)
-    LaunchedEffect(category, works.size, columns, catalog?.hasMore, catalog?.loading, catalog?.error) {
-        if (catalog?.hasMore == true && !catalog.loading && catalog.error == null) {
-            snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect {
-                if (works.isEmpty() || it >= 0 && it >= works.lastIndex / columns - 1) more?.invoke(catalog.id)
-            }
+    val more by rememberUpdatedState(onMore.takeUnless { paused })
+    // An empty page has no poster to enter. Continue while its ribbon tab is selected,
+    // without granting focus or prefetching beyond the first visible content.
+    if (catalog != null && onMore != null && libraryCanAppend(foreground && window.isWindowFocused,
+            catalog.catalogCursor != null, catalog.loading, catalog.error, paused, ribbon.bodyActive, works.isEmpty())) {
+        LaunchedEffect(category, scroll, works.size, columns, catalog.catalogCursor) {
+            snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .first { libraryNearEnd(works.size, columns, it) }
+            more?.invoke(catalog.id)
         }
     }
     fun direction(key: Key, target: TvMediaFocusTarget): Boolean {
@@ -330,7 +389,7 @@ internal fun CinemaLibrary(
         if (from < 0) return false
         if (key == Key.DirectionUp && from < columns) {
             input.cancel()
-            if (state.categories.isEmpty()) ribbon.requestTop() else tab.requestFocus()
+            if (hasTab) tab.requestFocus() else ribbon.requestTop()
             return true
         }
         val step = when (key) {
@@ -340,8 +399,8 @@ internal fun CinemaLibrary(
             Key.DirectionDown -> columns
             else -> return false
         }
-        val next = cinemaGridNeighbor(from, works.size, columns, step)
-        if (next == from && step == columns && catalog?.error != null) return false
+        val next = cursor.neighbor(works, from, columns, step)
+        if (next == from && step == columns && (catalog?.error != null || paused)) return false
         if (next != from) move(next, from)
         return true
     }
@@ -362,12 +421,17 @@ internal fun CinemaLibrary(
                     if (shown != null) CinemaSummary(shown, true, previewHeight < 119.dp * scale)
                     else Text("片库", style = MediaType.pageTitle, color = colors.text)
                 }
+                if (works.isNotEmpty() && catalog != null && (catalog.loading || catalog.error != null || paused)) {
+                    Box(Modifier.align(Alignment.CenterEnd).fillMaxWidth(.28f), contentAlignment = Alignment.CenterEnd) {
+                        LibraryPageStatus(scroll, works.size, columns, catalog.error != null, paused)
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = layout.horizontal).focusGroup()
                 .onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown && works.isNotEmpty()) {
-                        move(currentIndex()); true
-                    } else false
+                    if (it.type != KeyEventType.KeyDown || it.key != Key.DirectionDown) false
+                    else if (works.isNotEmpty()) { move(currentIndex()); true }
+                    else paused && onMore != null && continueButton.requestFocus()
                 }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val up = Modifier.focusProperties { up = ribbon.up }
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -398,7 +462,23 @@ internal fun CinemaLibrary(
                     up.tvMediaReturnFocus("density", "navigation"))
             }
             if (works.isEmpty()) {
-                if (catalog?.loading == true) MediaLoadingStatus("正在加载片库…") else empty()
+                if (paused && catalog != null) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+                        Text("片库仍在整理中，可继续加载。", style = MediaType.body, color = colors.secondary)
+                        MediaAction("继续加载", {
+                            // Keep the D-pad on a persistent control when the action disappears.
+                            if (hasTab) tab.requestFocus()
+                            onMore?.invoke(catalog.id)
+                        }, Modifier.focusRequester(continueButton).focusProperties { up = if (hasTab) tab else ribbon.up },
+                            enabled = onMore != null)
+                    }
+                } else if (awaiting) MediaLoadingStatus("正在加载片库…")
+                else empty(onRetry?.let { retry -> {
+                    // Transfer focus before the empty-state action leaves composition.
+                    if (hasTab) tab.requestFocus()
+                    retry("catalog")
+                } })
             } else CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
                 // This screen scrolls by whole rows. A second TV pivot on the
                 // poster alone can push the title and status below the screen.
@@ -434,8 +514,28 @@ internal fun CinemaLibrary(
                             }
                         }
                     }
-                    catalog?.error?.let { error -> item { MediaStatus(error, onRetry?.let { { it(catalog.id) } }) } }
-                    if (catalog?.loading == true) item { MediaLoadingStatus("正在加载更多…", compact = true) }
+                    if (paused && catalog != null) item("continue-catalog", contentType = "continue-catalog") {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            MediaAction("继续加载", {
+                                move(currentIndex())
+                                onMore?.invoke(catalog.id)
+                            }, enabled = onMore != null)
+                        }
+                    }
+                    catalog?.error?.let { error ->
+                        item("catalog-retry", contentType = "catalog-retry") {
+                            // LazyColumn already supplies the same side insets as the posters.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                if (onRetry != null) MediaAction("重试", {
+                                    move(currentIndex())
+                                    onRetry(catalog.id)
+                                }, icon = Art.drawable.fileway_ic_refresh)
+                                Text(error, Modifier.weight(1f), style = MediaType.body,
+                                    color = LocalMediaColors.current.secondary)
+                            }
+                        }
+                    }
                 }
             }
         }

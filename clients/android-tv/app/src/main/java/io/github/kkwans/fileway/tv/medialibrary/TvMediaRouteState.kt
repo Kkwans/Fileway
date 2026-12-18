@@ -44,6 +44,8 @@ internal class TvMediaRouteState(
     var catalogLoading by mutableStateOf(false); private set
     var catalogError by mutableStateOf<String?>(null); private set
     var catalogCursor by mutableStateOf<MediaCatalogCursor?>(null); private set
+    private val catalogBudget = LibraryPageBudget()
+    val catalogPaused get() = catalogBudget.paused
     var searchQuery by mutableStateOf(""); private set
     var searchedQuery by mutableStateOf(""); private set
     var searchResults by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
@@ -159,6 +161,7 @@ internal class TvMediaRouteState(
         catalog = emptyList()
         privateShelf = emptyList()
         catalogCursor = null
+        catalogBudget.reset()
         homeRowJobs.values.forEach { it.cancel() }
         homeRowJobs.clear()
         homeRows = emptyList()
@@ -169,7 +172,18 @@ internal class TvMediaRouteState(
         closeDetail()
     }
 
-    fun refreshHome() {
+    fun refreshHome() = requestHome(scanPoll = false)
+
+    fun pollScanningHome() {
+        if (tvCanPollScan(home?.state, homeRefreshing, catalogLoading)) requestHome(scanPoll = true)
+    }
+
+    private fun requestHome(scanPoll: Boolean) {
+        val previousCatalogJob = catalogJob
+        // A category change or continuation can finish while the home request is in flight.
+        fun preserveCatalog(state: MediaCatalogHomeState?) = tvKeepScanningCatalog(
+            scanPoll, state, catalogCursor != null, catalogPaused, catalogError != null, previousCatalogJob !== catalogJob,
+        )
         homeJob?.cancel(); catalogJob?.cancel()
         homeRowJobs.values.forEach { it.cancel() }; homeRowJobs.clear()
         homeRows = homeRows.map { it.copy(loading = false) }
@@ -195,7 +209,8 @@ internal class TvMediaRouteState(
                         val snapshot = result.value
                         val before = home?.libraries.orEmpty().filterNot { it.archived }.mapTo(mutableSetOf()) { it.id }
                         val visible = snapshot.libraries.filterNot { it.archived }.mapTo(mutableSetOf()) { it.id }
-                        if (tvLibraryAccessChanged(before, visible, snapshot.state)) invalidateVisibleContent()
+                        val accessChanged = tvLibraryAccessChanged(before, visible, snapshot.state)
+                        if (accessChanged) invalidateVisibleContent()
                         val readable = tvHasCatalogContent(snapshot.state)
                         home = if (readable) snapshot else snapshot.copy(hero = null, rows = emptyList())
                         if (readable) {
@@ -204,7 +219,7 @@ internal class TvMediaRouteState(
                         }
                         checking = false
                         supported = true
-                        if (readable && !catalogLoading) loadCatalog(true)
+                        if (readable && !catalogLoading && (accessChanged || !preserveCatalog(snapshot.state))) loadCatalog(true)
                     }
                     is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                         if (result.error.invalidatesTvData()) {
@@ -212,7 +227,7 @@ internal class TvMediaRouteState(
                             supported = false
                         }
                         checking = false; homeError = tvMediaFailure(result.error)
-                        if (supported && !catalogLoading && catalog.isEmpty()) loadCatalog(true)
+                        if (supported && !catalogLoading && catalog.isEmpty() && !preserveCatalog(home?.state)) loadCatalog(true)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -588,11 +603,23 @@ internal class TvMediaRouteState(
         }
     }
 
-    fun retryCatalog() = loadCatalog(!retryCatalogPage)
+    fun retryCatalog() {
+        if (catalogLoading || catalogPaused) return
+        catalogBudget.reset()
+        loadCatalog(!retryCatalogPage)
+    }
+
+    fun continueCatalog(expected: MediaCatalogCursor?, manual: Boolean) {
+        if (expected == null || expected !== catalogCursor || catalogLoading || catalogError != null ||
+            manual != catalogPaused) return
+        if (manual) catalogBudget.reset()
+        loadCatalog(false)
+    }
 
     fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) {
         if (!supported || !tvHasCatalogContent(home?.state) || (!reset && (catalogLoading || catalogCursor == null))) return
         catalogJob?.cancel(); val cursor = if (reset) null else catalogCursor
+        if (reset) catalogBudget.reset()
         if (discardCurrent) { catalog = emptyList(); catalogCursor = null }
         val query = tvLibraryQuery(filter, facetFilter, sort)
         catalogLoading = true; catalogError = null
@@ -600,17 +627,24 @@ internal class TvMediaRouteState(
             when (val result = repository.catalog(query, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
+                    val previousCount = if (reset) 0 else catalog.size
                     catalog = (if (reset) page.items else catalog + page.items).distinctBy { tvMediaKey(it.ref) }
                     if (query == tvLibraryQuery("all", MediaCatalogFacetFilter(), MediaCatalogSort.NEWEST)) {
                         privateShelf = catalog.take(24)
                     }
-                    catalogCursor = page.nextCursor; catalogError = tvPageError(page.state, page.nextCursor != null)
+                    catalogCursor = page.nextCursor
+                    catalogError = tvLibraryPageError(page.state, page.nextCursor != null)
+                    catalogBudget.record(previousCount, catalog.size, catalogCursor != null && catalogError == null)
                     retryCatalogPage = false
                     if (page.items.isNotEmpty()) checking = false
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesTvData()) { catalog = emptyList(); privateShelf = emptyList(); catalogCursor = null }
-                    retryCatalogPage = !reset && catalogCursor != null
+                    val recovery = tvLibraryRecovery(result.error, cursor != null)
+                    if (recovery == LibraryRecovery.Clear) {
+                        catalog = emptyList(); privateShelf = emptyList(); catalogCursor = null
+                        catalogBudget.reset()
+                    }
+                    retryCatalogPage = recovery == LibraryRecovery.RetryPage
                     catalogError = tvMediaFailure(result.error)
                 }
             }
@@ -755,6 +789,7 @@ internal class TvMediaRouteState(
                             watch.clear()
                             confirmedUserStates.remove(item)
                             catalogJob?.cancel(); catalogLoading = false
+                            catalogBudget.reset()
                             homeRowJobs.values.forEach { it.cancel() }
                             homeRowJobs.clear()
                             catalog = catalog.filterNot { it.ref == item }
@@ -1264,6 +1299,45 @@ private fun tvMediaFailure(error: MediaFailure): String = when (error.kind) {
     MediaFailureKind.RATE_LIMITED -> "请求过于频繁，请稍后重试。"
     else -> "服务器暂时无法提供影视内容，请稍后重试。"
 }
+
+internal fun tvCanPollScan(state: MediaCatalogHomeState?, homeRefreshing: Boolean, catalogLoading: Boolean): Boolean =
+    state == MediaCatalogHomeState.SCANNING && !homeRefreshing && !catalogLoading
+
+internal fun tvKeepScanningCatalog(
+    scanPoll: Boolean, state: MediaCatalogHomeState?, hasCursor: Boolean, paused: Boolean, failed: Boolean,
+    changedDuringPoll: Boolean,
+): Boolean = scanPoll && state == MediaCatalogHomeState.SCANNING && (hasCursor || paused || failed || changedDuringPoll)
+
+internal enum class LibraryRecovery { Clear, RetryPage, RetryFirst }
+
+internal fun tvLibraryRecovery(error: MediaFailure, append: Boolean): LibraryRecovery = when {
+    error.invalidatesTvData() -> LibraryRecovery.Clear
+    append -> LibraryRecovery.RetryPage
+    else -> LibraryRecovery.RetryFirst
+}
+
+/** A snapshot can legitimately advance through empty pages. Stop automatic reads
+ * after four consecutive responses without a new authorized item, regardless of token churn. */
+internal class LibraryPageBudget {
+    private var consecutive = 0
+    var paused by mutableStateOf(false)
+        private set
+
+    fun reset() {
+        consecutive = 0
+        paused = false
+    }
+
+    fun record(before: Int, after: Int, canContinue: Boolean) {
+        if (!canContinue || after > before) return reset()
+        consecutive++
+        paused = consecutive >= 4
+    }
+}
+
+internal fun tvLibraryPageError(state: MediaCatalogPageState, hasCursor: Boolean): String? =
+    if (hasCursor && (state == MediaCatalogPageState.PARTIAL || state == MediaCatalogPageState.PREPARING)) null
+    else tvPageError(state, hasCursor)
 
 private fun tvPageError(state: MediaCatalogPageState, canContinue: Boolean): String? = when (state) {
     MediaCatalogPageState.READY -> null

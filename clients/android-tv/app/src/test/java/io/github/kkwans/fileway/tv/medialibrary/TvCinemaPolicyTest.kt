@@ -1,6 +1,10 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogRowId
+import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
+import io.github.kkwans.nasfilebrowser.data.MediaCatalogPageState
+import io.github.kkwans.nasfilebrowser.data.MediaFailure
+import io.github.kkwans.nasfilebrowser.data.MediaFailureKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -11,6 +15,55 @@ import org.junit.Test
 
 class TvCinemaPolicyTest {
     private val film = TvMediaCard("library/work", "影片")
+
+    @Test fun scanPollSkipsSlowCatalogUntilTheNextIdleTick() {
+        val scanning = MediaCatalogHomeState.SCANNING
+        // Two ticks during a 12-second read, then the first tick after completion.
+        assertEquals(listOf(false, false, true), listOf(5, 10, 15).map { second ->
+            tvCanPollScan(scanning, homeRefreshing = false, catalogLoading = second < 12)
+        })
+        assertEquals(false, tvCanPollScan(scanning, homeRefreshing = true, catalogLoading = false))
+        assertEquals(false, tvCanPollScan(MediaCatalogHomeState.READY, false, false))
+        assertEquals(false, tvCanPollScan(null, false, false))
+    }
+
+    @Test fun ongoingScanPreservesProgressButManualRefreshAndScanCompletionReload() {
+        fun keep(cursor: Boolean = false, paused: Boolean = false, error: Boolean = false, changed: Boolean = false) =
+            tvKeepScanningCatalog(true, MediaCatalogHomeState.SCANNING, cursor, paused, error, changed)
+        assertTrue(keep(cursor = true))
+        assertTrue(keep(paused = true))
+        assertTrue(keep(error = true))
+        assertTrue(keep(changed = true))
+        assertEquals(false, keep())
+        assertEquals(false, tvKeepScanningCatalog(false, MediaCatalogHomeState.SCANNING, true, true, true, true))
+        assertEquals(false, tvKeepScanningCatalog(true, MediaCatalogHomeState.READY, true, true, true, true))
+        assertEquals(false, tvKeepScanningCatalog(true, MediaCatalogHomeState.RESTRICTED, true, true, true, true))
+    }
+
+    @Test fun readableLibraryShowsItsOwnLoadAndFailureInsteadOfHomeProgress() {
+        val shelf = TvMediaShelf("catalog", "片库", emptyList())
+        for (state in listOf(MediaCatalogHomeState.PARTIAL, MediaCatalogHomeState.SCANNING)) {
+            val notice = tvMediaHomeNotice(state, null, null)
+            assertTrue(!notice.isNullOrBlank())
+            assertEquals(notice, tvMediaHomeNotice(state, null, shelf))
+            assertNull(tvMediaHomeNotice(state, null, shelf.copy(loading = true)))
+            assertNull(tvMediaHomeNotice(state, null, shelf.copy(error = "连接失败")))
+            assertEquals("登录已失效", tvMediaHomeNotice(state, "登录已失效", shelf.copy(error = "连接失败")))
+        }
+        assertTrue(tvMediaHomeNotice(MediaCatalogHomeState.SCANNING, null, shelf)?.contains("扫描") == true)
+    }
+
+    @Test fun libraryRetryDoesNotOverrideOfflineOrAccessFailures() {
+        val failed = TvMediaShelf("catalog", "片库", emptyList(), error = "连接失败")
+        for (state in listOf(MediaCatalogHomeState.SOURCE_OFFLINE, MediaCatalogHomeState.SERVICE_UNAVAILABLE,
+            MediaCatalogHomeState.RESTRICTED)) {
+            val notice = tvMediaHomeNotice(state, null, null)
+            assertTrue(!notice.isNullOrBlank())
+            assertEquals(notice, tvMediaHomeNotice(state, null, failed))
+        }
+        assertEquals("服务器未启用", tvMediaHomeNotice(null, "服务器未启用", null))
+        assertNull(tvMediaHomeNotice(MediaCatalogHomeState.READY, null, failed))
+    }
 
     @Test fun bandsSeparateResumeIdentityAndSources() {
         val state = TvMediaHomeState("account", continuing = listOf(TvMediaContinueItem("watch", film)),
@@ -44,6 +97,127 @@ class TvCinemaPolicyTest {
         assertEquals(2, cinemaGridNeighbor(8, 9, 6, -6))
         assertEquals(6, cinemaGridNeighbor(5, 9, 6, 1))
         assertEquals(-1, cinemaGridNeighbor(0, 0, 6, 6))
+    }
+
+    @Test fun partialCatalogContinuesAcrossEmptyPagesAndNearTheEndOnly() {
+        val error = tvLibraryPageError(MediaCatalogPageState.PARTIAL, hasCursor = true)
+        assertNull(error)
+        assertTrue(libraryCanAppend(true, true, false, error))
+        assertTrue(libraryNearEnd(0, 6, -1))
+        assertEquals(false, libraryNearEnd(24, 6, 1))
+        assertTrue(libraryNearEnd(24, 6, 2))
+        assertTrue(libraryNearEnd(26, 6, 3))
+        assertEquals(false, libraryNearEnd(48, 6, 3))
+        assertNull(tvLibraryPageError(MediaCatalogPageState.READY, hasCursor = true))
+    }
+
+    @Test fun visibleEmptyLibraryCanContinueBeforeRibbonHandsOffFocus() {
+        fun canRead(foreground: Boolean = true, body: Boolean = false, empty: Boolean = true,
+            paused: Boolean = false, cursor: Boolean = true, busy: Boolean = false, error: String? = null) =
+            libraryCanAppend(foreground, cursor, busy, error, paused, body, empty)
+        assertTrue(canRead())
+        assertEquals(false, canRead(empty = false))
+        assertTrue(canRead(empty = false, body = true))
+        assertEquals(false, canRead(foreground = false))
+        assertEquals(false, canRead(foreground = false, body = true))
+        assertEquals(false, canRead(paused = true))
+        assertEquals(false, canRead(paused = true, body = true))
+        assertEquals(false, canRead(cursor = false))
+        assertEquals(false, canRead(busy = true))
+        assertEquals(false, canRead(error = "读取失败"))
+    }
+
+    @Test fun stoppedOrInvalidContinuationNeverAutomaticallyRetries() {
+        assertEquals(false, libraryCanAppend(false, true, false, null))
+        assertEquals(false, libraryCanAppend(true, true, true, null))
+        assertEquals(false, libraryCanAppend(true, false, false, null))
+        assertTrue(tvLibraryPageError(MediaCatalogPageState.PARTIAL, hasCursor = false) != null)
+        // The shared cursor decoder rejects repeated tokens before the UI receives a page.
+        assertEquals(false, libraryCanAppend(true, true, false, "影视分页没有前进"))
+        assertTrue(tvLibraryPageError(MediaCatalogPageState.PREPARING, hasCursor = false) != null)
+        for (state in listOf(MediaCatalogPageState.DEFERRED,
+            MediaCatalogPageState.UNSUPPORTED, MediaCatalogPageState.ERROR)) {
+            assertEquals(false, libraryCanAppend(true, true, false, tvLibraryPageError(state, true)))
+        }
+    }
+
+    @Test fun preparingAndEmptyPartialPagesPauseWithoutReportingFailureOrLosingTheAnchor() {
+        val budget = LibraryPageBudget()
+        for ((index, state) in listOf(MediaCatalogPageState.PREPARING, MediaCatalogPageState.PARTIAL,
+            MediaCatalogPageState.READY, MediaCatalogPageState.PREPARING).withIndex()) {
+            val error = tvLibraryPageError(state, hasCursor = true)
+            assertNull(error)
+            budget.record(0, 0, canContinue = true)
+            assertEquals(index < 3, libraryCanAppend(true, true, false, error, budget.paused))
+            assertTrue(libraryAwaitingContent(loading = false, hasCursor = true, error = error))
+        }
+        assertTrue(budget.paused)
+        budget.reset()
+        assertTrue(libraryCanAppend(true, true, false, null, budget.paused))
+        assertEquals(false, libraryCanAppend(true, true, true, null, budget.paused))
+        assertEquals(false, libraryAwaitingContent(false, false, null))
+        assertEquals(false, libraryAwaitingContent(false, true, "网络错误"))
+        assertTrue(libraryAwaitingContent(true, false, null))
+    }
+
+    @Test fun budgetCountsDeduplicatedProgressAndResetsForNewResultsOrQuery() {
+        val budget = LibraryPageBudget()
+        repeat(3) { budget.record(24, 24, true) }
+        repeat(20) { budget.record(24 + it, 25 + it, true) }
+        repeat(3) { budget.record(44, 44, true) }
+        assertEquals(false, budget.paused)
+        budget.record(44, 44, true)
+        assertTrue(budget.paused)
+        budget.reset()
+        repeat(3) { budget.record(0, 0, true) }
+        assertEquals(false, budget.paused)
+        budget.record(0, 0, false)
+        budget.record(0, 0, true)
+        assertEquals(false, budget.paused)
+    }
+
+    @Test fun appendRetryRetainsItsCursorUnlessThePageIsNoLongerAuthorizedOrValid() {
+        val network = MediaFailure(MediaFailureKind.NETWORK)
+        assertEquals(LibraryRecovery.RetryPage, tvLibraryRecovery(network, append = true))
+        assertEquals(LibraryRecovery.RetryFirst, tvLibraryRecovery(network, append = false))
+        for (kind in listOf(MediaFailureKind.FORBIDDEN, MediaFailureKind.AUTHENTICATION,
+            MediaFailureKind.NOT_FOUND, MediaFailureKind.CURSOR_STALE, MediaFailureKind.CURSOR_EXPIRED)) {
+            assertEquals(LibraryRecovery.Clear, tvLibraryRecovery(MediaFailure(kind), append = true))
+        }
+    }
+
+    @Test fun clippedThirdColumnSurvivesBridgeAndBoundaryWithoutQueuedDown() {
+        val works = (0..25).map { film.copy(id = "work-$it") }
+        val cursor = LibraryCursor(null)
+        val source = TvMediaFocusTarget(works[20].id, "poster")
+        val end = source.copy(id = works[25].id)
+        cursor.focused = source
+        assertEquals(20, cursor.neighbor(works.take(24), 20, 6, 6))
+        assertNull(cursor.input.pending)
+        assertEquals(25, cursor.neighbor(works, 20, 6, 6))
+        cursor.input.move(end)
+        cursor.focused = null
+        cursor.focused = end
+        cursor.input.settle(end)
+        assertEquals(25, cursor.neighbor(works, 25, 6, 6))
+        assertEquals(20, cursor.neighbor(works, 25, 6, -6))
+        assertEquals(25, cursor.neighbor(works, 20, 6, 6))
+        assertEquals(20, cursor.neighbor(works, 25, 6, -6))
+    }
+
+    @Test fun horizontalMovesManualFocusAndRevocationDiscardTheClippedColumn() {
+        val works = (0..25).map { film.copy(id = "work-$it") }
+        val cursor = LibraryCursor(null)
+        cursor.neighbor(works, 20, 6, 6)
+        cursor.neighbor(works, 25, 6, -1)
+        cursor.neighbor(works, 24, 6, 1)
+        assertEquals(19, cursor.neighbor(works, 25, 6, -6))
+        cursor.neighbor(works, 20, 6, 6)
+        cursor.focused = TvMediaFocusTarget(works[24].id, "poster")
+        assertEquals(19, cursor.neighbor(works, 25, 6, -6))
+        cursor.neighbor(works, 20, 6, 6)
+        val updated = works.toMutableList().apply { this[20] = film.copy(id = "other") }
+        assertEquals(19, cursor.neighbor(updated, 25, 6, -6))
     }
 
     @Test fun onlyFullyVisibleMountedSourceCanJumpBeforeFirstDraw() = runBlocking {

@@ -111,12 +111,14 @@ import java.util.Locale
     SideEffect { onPreview(previews) }
     if (destination == null) return
     val watching by watch.state.collectAsState()
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    LaunchedEffect(route, route.home?.state, playing, lifecycle) {
+    val ownerLifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycle by ownerLifecycle.currentStateFlow.collectAsState()
+    val canPoll by rememberUpdatedState(!playing && LocalTvInteractive.current)
+    LaunchedEffect(route, route.home?.state, playing, ownerLifecycle, lifecycle) {
         if (!playing && lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
             while (isActive) {
                 delay(5_000)
-                if (!route.homeRefreshing) route.refreshHome()
+                if (canPoll && ownerLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) route.pollScanningHome()
             }
         }
     }
@@ -554,14 +556,13 @@ import java.util.Locale
                     } else {
                     val featured = route.home?.hero?.items.orEmpty()
                     val entries = route.catalog.map(::presented)
-                    val homeError = route.homeError ?: when (route.home?.state) {
-                        MediaCatalogHomeState.SOURCE_OFFLINE -> "来源暂时离线，仍可查看已收录的资料。"
-                        MediaCatalogHomeState.RESTRICTED -> "当前账号没有可见的影视内容。"
-                        MediaCatalogHomeState.SERVICE_UNAVAILABLE -> "影视目录暂不可用。"
-                        MediaCatalogHomeState.PARTIAL -> "部分内容尚未读取完成。"
-                        MediaCatalogHomeState.SCANNING -> "正在扫描媒体库，已发现的内容会逐步显示。"
-                        else -> null
-                    }
+                    val libraryCursor = route.catalogCursor.takeIf { libraryOnly }
+                    val libraryPaused = libraryOnly && route.catalogPaused
+                    val catalog = if (route.supported && tvHasCatalogContent(route.home?.state))
+                        TvMediaShelf("catalog", "我的片库", entries, route.catalogLoading, route.catalogError,
+                            hasMore = route.catalogCursor != null, catalogCursor = libraryCursor, catalogPaused = libraryPaused)
+                    else null
+                    val homeError = tvMediaHomeNotice(route.home?.state, route.homeError, catalog.takeIf { libraryOnly })
                     holder.SaveableStateProvider(destination.name) {
                         TvMediaHome(TvMediaHomeState(session.owner,
                             featured = featured.map(::presented),
@@ -576,15 +577,13 @@ import java.util.Locale
                             rows = route.homeRows.map { row -> TvMediaHomeRowState(row.rowId,
                                 items = row.items.map(::presented), cursor = row.cursor, hasMore = row.hasMore,
                                 loading = row.loading, error = row.error, retryAppend = row.retryAppend) },
-                            shelves = if (route.supported && tvHasCatalogContent(route.home?.state))
+                            shelves = if (catalog != null)
                                 listOf(
-                                    TvMediaShelf("catalog", "我的片库", entries, route.catalogLoading, route.catalogError,
-                                        hasMore = route.catalogCursor != null),
+                                    catalog,
                                     TvMediaShelf("private", "私人片库", route.privateShelf.map(::presented),
                                         route.catalogLoading && route.privateShelf.isEmpty()),
                                 ) else emptyList(),
-                            categories = if (route.supported && tvHasCatalogContent(route.home?.state))
-                                tvLibraryCategories else emptyList(),
+                            categories = if (catalog != null) tvLibraryCategories else emptyList(),
                             selectedCategory = route.filter,
                             loading = route.checking, error = homeError,
                             emptyTitle = if (route.home?.state == MediaCatalogHomeState.NO_LIBRARIES) "还没有媒体库" else "片库还没有内容",
@@ -599,7 +598,15 @@ import java.util.Locale
                             onRetryContinue = watch::retry, onMoreContinue = { watch.load(reset = false) }, onPlay = { id ->
                                 byRef[id]?.takeIf { it.actions.can(MediaCatalogAction.PLAY) }?.let { play(it.ref) }
                             }, onRetry = route::refreshHome, onRetryShelf = { route.retryCatalog() },
-                            onMoreShelf = { route.loadCatalog(false) },
+                            // Destination is the committed page. Merely focusing another ribbon tab
+                            // neither changes it nor grants a hidden catalog permission to continue.
+                            onMoreShelf = if (libraryOnly && (catalog == null || page != TvMediaPage.Root ||
+                                    !available || !lifecycle.isAtLeast(Lifecycle.State.RESUMED) ||
+                                    filtersOpen || route.sourceRef != null || activeMenu != null))
+                                null else ({ _ ->
+                                    if (libraryOnly) route.continueCatalog(libraryCursor, manual = libraryPaused)
+                                    else route.loadCatalog(false)
+                                }),
                             onRetryRow = route::retryHomeRow, onMoreRow = { route.loadHomeRow(it, false) },
                             onCategory = { value ->
                                 val target = resolveTvCatalogCategoryFocusTarget(value,
