@@ -372,7 +372,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
                 if (page != null) Go(page);
                 else _ = ShowLibraryManagementAsync();
             });
-            button.Style = (Style)Application.Current.Resources["FwNavigationButtonStyle"];
+            button.Style = (Style)Root.Resources["CinemaNavigationButtonStyle"];
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Padding = new Thickness(16, 0, 6, 0);
             button.CornerRadius = new CornerRadius(7);

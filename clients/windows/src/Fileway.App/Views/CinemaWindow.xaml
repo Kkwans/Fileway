@@ -3,10 +3,71 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="using:Fileway.App.Controls" Title="栖卷影视">
  <Grid x:Name="Root" RequestedTheme="Dark" Background="#0B1017" SizeChanged="WindowLayoutChanged">
   <Grid.Resources>
+   <ResourceDictionary>
+    <ResourceDictionary.ThemeDictionaries>
+     <ResourceDictionary x:Key="Default">
+      <SolidColorBrush x:Key="CinemaNavFocusBrush" Color="#91B5D4"/>
+      <SolidColorBrush x:Key="CinemaNavPointerBrush" Color="#23B7CCE3"/>
+      <SolidColorBrush x:Key="CinemaNavPressedBrush" Color="#3906090D"/>
+     </ResourceDictionary>
+     <ResourceDictionary x:Key="HighContrast">
+      <StaticResource x:Key="CinemaNavFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <StaticResource x:Key="CinemaNavPointerBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaNavPressedBrush" ResourceKey="SystemColorWindowColorBrush"/>
+     </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+   <Style x:Key="CinemaNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource FwNavigationButtonStyle}">
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="Button">
+       <Grid x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+        <VisualStateManager.VisualStateGroups>
+         <VisualStateGroup x:Name="CommonStates">
+          <VisualState x:Name="Normal"/>
+          <VisualState x:Name="PointerOver">
+           <Storyboard><DoubleAnimation Storyboard.TargetName="PointerLayer" Storyboard.TargetProperty="Opacity"
+              To="1" Duration="0"/></Storyboard>
+          </VisualState>
+          <VisualState x:Name="Pressed">
+           <Storyboard><DoubleAnimation Storyboard.TargetName="PressedLayer" Storyboard.TargetProperty="Opacity"
+              To="1" Duration="0"/></Storyboard>
+          </VisualState>
+          <VisualState x:Name="Disabled">
+           <Storyboard><DoubleAnimation Storyboard.TargetName="Surface" Storyboard.TargetProperty="Opacity"
+              To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12"/></Storyboard>
+          </VisualState>
+         </VisualStateGroup>
+         <VisualStateGroup x:Name="FocusStates">
+          <VisualState x:Name="Unfocused"/>
+          <VisualState x:Name="PointerFocused"/>
+          <VisualState x:Name="Focused">
+           <Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="FocusRing" Storyboard.TargetProperty="Visibility">
+            <DiscreteObjectKeyFrame KeyTime="0" Value="Visible"/>
+           </ObjectAnimationUsingKeyFrames></Storyboard>
+          </VisualState>
+         </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Border x:Name="PointerLayer" Background="{ThemeResource CinemaNavPointerBrush}" Opacity="0"
+          CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+        <Border x:Name="PressedLayer" Background="{ThemeResource CinemaNavPressedBrush}" Opacity="0"
+          CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+          Padding="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw"/>
+        <Border BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"
+          CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+        <Border x:Name="FocusRing" BorderBrush="{ThemeResource CinemaNavFocusBrush}" BorderThickness="1"
+          Margin="2" CornerRadius="5" Visibility="Collapsed" IsHitTestVisible="False"/>
+       </Grid>
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
+   </Style>
    <Style x:Key="CinemaTool" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}">
     <Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/>
     <Setter Property="CornerRadius" Value="8"/>
    </Style>
+   </ResourceDictionary>
   </Grid.Resources>
   <Grid x:Name="Scene" VerticalAlignment="Top" Height="420" IsHitTestVisible="False">
    <!-- End the artwork before the final opaque gradient band. If the photographs

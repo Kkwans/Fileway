@@ -144,8 +144,10 @@ public sealed partial class CinemaWindow
         catch (Exception) { /* The tile keeps its local placeholder if artwork is unavailable. */ }
     }
 
-    private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(51, 217, 225, 235));
-    private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(44, 224, 231, 239));
+    private static readonly SolidColorBrush ContinueRailFillBrush = new(Color.FromArgb(255, 21, 129, 255));
+    private static readonly SolidColorBrush ContinueRailTrackBrush = new(Color.FromArgb(88, 230, 234, 242));
+    private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(59, 125, 148, 174));
+    private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201));
     private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
     private static readonly SolidColorBrush CinemaTransparent = new(Microsoft.UI.Colors.Transparent);
     private bool _homeScene;
@@ -386,6 +388,7 @@ public sealed partial class CinemaWindow
     private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
         bool showResume = false)
     {
+        bool continuing = landscape && queue is null && card.ContinueVersion != null;
         var image = new Image { Stretch = Stretch.UniformToFill };
         var visual = new Grid { CornerRadius = new CornerRadius(10), UseLayoutRounding = true };
         if (!_access.HighContrast) visual.Background = FilmPlaceholderBrush;
@@ -418,20 +421,27 @@ public sealed partial class CinemaWindow
             var progress = new ProgressBar
             {
                 Height = 4, Maximum = 1, Value = card.Progress.Value,
-                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 10, 8),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = continuing && !_access.HighContrast ? new Thickness(0) : new Thickness(10, 0, 10, 8),
                 IsHitTestVisible = false,
             };
             AutomationProperties.SetName(progress, card.Title + " · 观看进度");
             if (!_access.HighContrast)
             {
                 progress.Opacity = 0;
-                // Keep the native range for UIA. Use an equal-height two-tone track
-                // for the visible affordance instead of the native hairline rail.
-                var fill = new Grid { Height = 4, CornerRadius = new CornerRadius(2), Background = FilmTrackBrush,
-                    Margin = progress.Margin, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+                // Keep the native UIA value. Resume cards paint to the edge of the
+                // same rounded artwork host, not as a second pill above its bottom.
+                var fill = new Grid
+                {
+                    Height = progress.Height, Margin = progress.Margin,
+                    CornerRadius = continuing ? new CornerRadius(0) : new CornerRadius(2),
+                    Background = continuing ? ContinueRailTrackBrush : FilmTrackBrush,
+                    VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+                };
+                if (continuing) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(card.Progress.Value, GridUnitType.Star) });
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - card.Progress.Value, GridUnitType.Star) });
-                fill.Children.Add(new Border { Background = HeroAccentBrush });
+                fill.Children.Add(new Border { Background = continuing ? ContinueRailFillBrush : HeroAccentBrush });
                 visual.Children.Add(fill);
             }
             visual.Children.Add(progress);
@@ -447,7 +457,6 @@ public sealed partial class CinemaWindow
                 CornerRadius = new CornerRadius(5), Margin = new Thickness(8),
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false });
         }
-        bool continuing = landscape && queue is null && card.ContinueVersion != null;
         var title = continuing ? card.ContinueCaption?.SeriesTitle ?? card.Title :
             card.EpisodeNumber is { } number ? $"第 {number} 集  {card.Title}" : card.Title;
         var accessibleTitle = continuing ? card.Title : title;
