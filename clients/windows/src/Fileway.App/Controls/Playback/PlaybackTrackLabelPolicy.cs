@@ -30,9 +30,16 @@ internal static class PlaybackTrackLabelPolicy
     {
         string? language = LanguageLabel(track.Language, english);
         var title = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : language ?? (english ? $"Track {track.Id}" : $"轨道 {track.Id}");
-        // Keep a provider's title as-is. Suppress the language detail only for an
-        // exact raw tag or exact known presentation, never a substring match.
         static bool Same(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+        // In Chinese, an exact duplicate of a known, unqualified language is a
+        // label. Authored titles, qualified tags and unknown/unspecified labels stay verbatim.
+        if (!english && language is not null && !Same(track.Language, "und") &&
+            Names.TryGetValue(track.Language?.Trim() ?? "", out var known) &&
+            (Same(title, track.Language) || Same(title, known.English)))
+            title = language;
+
+        // Suppress duplicate language detail only for an exact raw tag or exact
+        // known presentation, never a substring match.
         if (language is not null && (Same(title, track.Language) || Same(title, language) ||
             (LanguageLabel(track.Language, !english) is { } alternate && Same(title, alternate))))
             language = null;
