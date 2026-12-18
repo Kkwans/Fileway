@@ -40,6 +40,7 @@
                             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#FF455365"/>
                             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#FF354251"/>
                             <SolidColorBrush x:Key="TrackSelectionGlyphBrush" Color="#FFADC1D5"/>
+                            <x:Double x:Key="TrackMetadataOpacity">0.7</x:Double>
                             <x:Double x:Key="TrackSelectionGlyphOpacity">1</x:Double>
                         </ResourceDictionary>
                         <ResourceDictionary x:Key="Light">
@@ -48,6 +49,7 @@
                             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#FFCFDDEB"/>
                             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#FFC1D2E4"/>
                             <SolidColorBrush x:Key="TrackSelectionGlyphBrush" Color="#FF3F5670"/>
+                            <x:Double x:Key="TrackMetadataOpacity">0.7</x:Double>
                             <x:Double x:Key="TrackSelectionGlyphOpacity">1</x:Double>
                         </ResourceDictionary>
                         <!-- Leave the system highlight, focus outline, and indicator intact
@@ -59,8 +61,13 @@
                             <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="SystemColorHighlightColorBrush"/>
                             <StaticResource x:Key="TrackSelectionGlyphBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
                             <x:Double x:Key="TrackSelectionGlyphOpacity">0</x:Double>
+                            <x:Double x:Key="TrackMetadataOpacity">1</x:Double>
                         </ResourceDictionary>
                     </ResourceDictionary.ThemeDictionaries>
+                    <Style x:Key="TrackMetadataStyle" TargetType="TextBlock">
+                        <!-- Keep platform text at full strength in Contrast themes. -->
+                        <Setter Property="Opacity" Value="{ThemeResource TrackMetadataOpacity}"/>
+                    </Style>
                     <Style x:Key="TrackSelectionGlyphStyle" TargetType="FontIcon">
                         <Setter Property="Foreground" Value="{ThemeResource TrackSelectionGlyphBrush}"/>
                         <Setter Property="Opacity" Value="{ThemeResource TrackSelectionGlyphOpacity}"/>

@@ -209,41 +209,88 @@ class TrackSelectionAppearanceContract(unittest.TestCase):
         self.assertIn('Tracks.SelectedItem = _confirmed', self.code)
         self.assertEqual(self.code.count('TextTrimming = TextTrimming.CharacterEllipsis'), 2)
 
+    def test_track_metadata_style_is_local_and_leaves_platform_foreground_alone(self):
+        key = f"{{{XAML}}}Key"
+        style = unique(node for node in self.resources.findall("p:Style", NS)
+                       if node.get(key) == "TrackMetadataStyle")
+        self.assertEqual(style.get("TargetType"), "TextBlock")
+        self.assertEqual([setter.attrib for setter in style.findall("p:Setter", NS)],
+                         [{"Property": "Opacity", "Value": "{ThemeResource TrackMetadataOpacity}"}])
+        self.assertEqual([float(self.themes[theme]["TrackMetadataOpacity"].text)
+                          for theme in ("Default", "Light", "HighContrast")], [.7, .7, 1.])
+        detail = re.search(r"new TextBlock\s*\{(?P<detail>[^{}]*\bText = detail,[^{}]*)\}", self.code)
+        self.assertIsNotNone(detail)
+        self.assertIn('Style = (Style)Tracks.Resources["TrackMetadataStyle"]', detail["detail"])
+        for property_name in ("Foreground", "Opacity", "HighContrastAdjustment"):
+            self.assertNotIn(property_name, detail["detail"])
+
+    @staticmethod
+    def _over(front, back):
+        opacity, *rgb = front
+        return tuple(opacity * a + (1 - opacity) * b for a, b in zip(rgb, back))
+
+    @staticmethod
+    def _contrast(a, b):
+        def luminance(rgb):
+            def linear(ch):
+                return ch / 12.92 if ch <= 0.04045 else ((ch + .055) / 1.055) ** 2.4
+            return sum(linear(ch) * k for ch, k in zip(rgb, (.2126, .7152, .0722)))
+
+        values = sorted((luminance(a), luminance(b)))
+        return (values[1] + .05) / (values[0] + .05)
+
+    def test_contrast_theme_metadata_keeps_the_system_selected_and_window_text_pairs(self):
+        # sRGB model of Windows 11's four built-in contrast palettes. Each sample
+        # supplies Highlight, HighlightText, Window, ButtonText and WindowText
+        # (RGB255). WinUI's selected presenter supplies HighlightText while
+        # its unselected ListViewItem style uses ButtonText; also check the
+        # system fallback foreground (WindowText). Runtime inheritance and
+        # actual rendered glyphs remain outside this model.
+        themes = {
+            "hc1": ((161, 191, 222), (33, 45, 59), (45, 50, 54), (182, 246, 240), (255, 255, 255)),
+            "hc2": ((214, 180, 253), (43, 43, 43), (0, 0, 0), (255, 238, 50), (255, 255, 255)),
+            "hcblack": ((142, 227, 240), (38, 59, 80), (32, 32, 32), (255, 255, 255), (255, 255, 255)),
+            "hcwhite": ((144, 57, 9), (255, 245, 227), (255, 250, 239), (32, 32, 32), (61, 61, 61)),
+        }
+
+        def unit(rgb):
+            return tuple(channel / 255 for channel in rgb)
+
+        hc_opacity = float(self.themes["HighContrast"]["TrackMetadataOpacity"].text)
+        normal_opacity = float(self.themes["Default"]["TrackMetadataOpacity"].text)
+        for theme, (highlight, highlight_ink, window, button_ink, window_ink) in themes.items():
+            for state, background, foreground in (("selected", highlight, highlight_ink),
+                                                  ("unselected", window, button_ink),
+                                                  ("window text fallback", window, window_ink)):
+                with self.subTest(theme=theme, state=state):
+                    back, ink = unit(background), unit(foreground)
+                    self.assertAlmostEqual(self._contrast(self._over((hc_opacity, *ink), back), back),
+                                           self._contrast(ink, back))
+                    self.assertGreaterEqual(self._contrast(self._over((hc_opacity, *ink), back), back), 4.5)
+                    if state == "selected" or (state == "window text fallback" and theme == "hcwhite"):
+                        self.assertLess(self._contrast(self._over((normal_opacity, *ink), back), back), 4.5)
+
     def test_normal_theme_marker_and_dimmed_metadata_have_contrast_on_fill(self):
         def argb(value):
             if not re.fullmatch(r"#[A-Fa-f0-9]{8}", value):
                 raise ValueError("Expected an ARGB color")
             return tuple(int(value[i:i+2], 16) / 255 for i in (1, 3, 5, 7))
 
-        def over(front, back):
-            opacity, *rgb = front
-            return tuple(opacity * a + (1 - opacity) * b for a, b in zip(rgb, back))
-
-        def luminance(rgb):
-            def linear(ch):
-                return ch / 12.92 if ch <= 0.04045 else ((ch + .055) / 1.055) ** 2.4
-            return sum(linear(ch) * k for ch, k in zip(rgb, (.2126, .7152, .0722)))
-
-        def contrast(a, b):
-            values = sorted((luminance(a), luminance(b)))
-            return (values[1] + .05) / (values[0] + .05)
-
         # Explicit panel fills make contrast independent of the acrylic underlay.
         # These are the pinned WinUI default foregrounds; runtime theme lookup is
         # deliberately outside this source check. Metadata opacity is part of the row.
-        opacity_match = re.search(r"FontSize = 12, Opacity = ([\d.]+), TextTrimming", self.code)
-        self.assertIsNotNone(opacity_match)
-        dim = float(opacity_match.group(1))
         for key, foreground in (("Default", "#FFFFFFFF"), ("Light", "#E4000000")):
             theme = self.themes[key]
+            dim = float(theme["TrackMetadataOpacity"].text)
             alpha, *ink = argb(foreground)
             backgrounds = ("Selected", "SelectedPointerOver", "SelectedPressed")
             for state in backgrounds:
                 with self.subTest(theme=key, state=state):
                     fill_alpha, *fill = argb(theme["ListViewItemBackground" + state].attrib["Color"])
                     self.assertEqual(fill_alpha, 1)
-                    self.assertGreaterEqual(contrast(over(argb(theme["TrackSelectionGlyphBrush"].attrib["Color"]), fill), fill), 3)
-                    self.assertGreaterEqual(contrast(over((alpha * dim, *ink), fill), fill), 4.5)
+                    self.assertGreaterEqual(
+                        self._contrast(self._over(argb(theme["TrackSelectionGlyphBrush"].attrib["Color"]), fill), fill), 3)
+                    self.assertGreaterEqual(self._contrast(self._over((alpha * dim, *ink), fill), fill), 4.5)
 
 
 if __name__ == "__main__":

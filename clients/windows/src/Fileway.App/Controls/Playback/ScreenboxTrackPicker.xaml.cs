@@ -109,7 +109,14 @@ public sealed partial class ScreenboxTrackPicker : UserControl
     {
         var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 6) };
         panel.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14 });
-        if (!string.IsNullOrWhiteSpace(detail)) panel.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (!string.IsNullOrWhiteSpace(detail))
+            panel.Children.Add(new TextBlock
+            {
+                Text = detail,
+                FontSize = 12,
+                Style = (Style)Tracks.Resources["TrackMetadataStyle"],
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
         var row = new Grid { ColumnSpacing = 8 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
