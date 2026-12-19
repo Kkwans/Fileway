@@ -28,7 +28,10 @@ class HomeRailShortcutStateContract(unittest.TestCase):
         self.assertEqual(source("Discovery").count("homeRail: true"), 1)
         self.assertRegex(self.presentation, r"RailSection\([\s\S]+?bool homeRail = false\)")
         self.assertIn("Tile(card, landscape, token, homeRail: homeRail)", self.presentation)
-        self.assertIn("Tile(card, false, token, catalog: true)", self.presentation)
+        gallery = section(self.presentation, "private async Task ShowCatalogAsync(", "Arrange(ContentWidth);")
+        self.assertIn('Tile(card, false, token, catalog: true,\n                    continueGallery: route.Row == "continue")',
+                      gallery)
+        self.assertNotIn("homeRail:", gallery)
         self.assertIn("Tile(episode, true, activeToken, activeQueue, resume)", source("Detail"))
         self.assertIn("if (homeRail) BindHomeRailShortcut(region, button, play, token);", self.presentation)
 

@@ -489,9 +489,10 @@ public sealed partial class CinemaWindow
     }
 
     private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
-        bool showResume = false, bool catalog = false, bool homeRail = false)
+        bool showResume = false, bool catalog = false, bool homeRail = false, bool continueGallery = false)
     {
-        bool continuing = landscape && queue is null && card.ContinueVersion != null;
+        // A full Continue list uses the same watch semantics even with poster-shaped artwork.
+        bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;
         var image = new Image { Stretch = Stretch.UniformToFill };
         var visual = new Grid { CornerRadius = new CornerRadius(10), UseLayoutRounding = true };
         if (!_access.HighContrast) visual.Background = FilmPlaceholderBrush;
@@ -609,7 +610,7 @@ public sealed partial class CinemaWindow
         if (catalog) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
         var detailsName = (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle;
         Hint(button, detailsName);
-        if (homeRail && continuing && !string.IsNullOrWhiteSpace(supplementary)
+        if ((homeRail || continueGallery) && continuing && !string.IsNullOrWhiteSpace(supplementary)
             && (remaining is null || card.Position is { Ticks: > 0 }))
         {
             AutomationProperties.SetHelpText(button, supplementary);
@@ -854,7 +855,8 @@ public sealed partial class CinemaWindow
             {
                 var page = await ReadCatalogPageAsync(route, () => CatalogPageAsync(route, next, token), token);
                 token.ThrowIfCancellationRequested();
-                var cards = page.Items.Select(card => Tile(card, false, token, catalog: true)).ToArray();
+                var cards = page.Items.Select(card => Tile(card, false, token, catalog: true,
+                    continueGallery: route.Row == "continue")).ToArray();
                 foreach (var card in cards) grid.Children.Add(card);
                 Arrange(ContentWidth);
                 loaded = grid.Children.Count;

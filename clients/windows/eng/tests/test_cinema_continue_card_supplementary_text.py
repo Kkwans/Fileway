@@ -12,13 +12,13 @@ class ContinueCardSupplementaryTextContract(unittest.TestCase):
         start = self.presentation.index("    private FrameworkElement Tile(")
         end = self.presentation.index("    private static void BindHomeRailShortcut(", start)
         self.tile = self.presentation[start:end]
-        start = self.tile.index("        if (homeRail && continuing")
+        start = self.tile.index("        if ((homeRail || continueGallery) && continuing")
         end = self.tile.index("        if (queue != null) button.IsEnabled", start)
         self.supplement = self.tile[start:end]
 
     def test_only_valid_cast_resume_with_nonempty_supplement_gets_tooltip(self):
-        self.assertIn("bool continuing = landscape && queue is null && card.ContinueVersion != null;", self.tile)
-        self.assertIn('if (homeRail && continuing && !string.IsNullOrWhiteSpace(supplementary)', self.supplement)
+        self.assertIn("bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;", self.tile)
+        self.assertIn('if ((homeRail || continueGallery) && continuing && !string.IsNullOrWhiteSpace(supplementary)', self.supplement)
         self.assertIn('&& (remaining is null || card.Position is { Ticks: > 0 }))', self.supplement)
         self.assertEqual(self.tile.count("SetHelpText("), 1)
         self.assertEqual(self.tile.count("ToolTipService.SetToolTip("), 1)

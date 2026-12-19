@@ -23,13 +23,16 @@ class CinemaRecentWatchProgressContract(unittest.TestCase):
         start = self.tile.index("bool completedEpisode")
         self.progress = section(self.tile, "if (card.Progress is", "if (showResume || completedEpisode)", start)
 
-    def test_recent_watch_palette_is_reachable_only_from_eligible_home_tiles(self):
-        self.assertIn("bool continuing = landscape && queue is null && card.ContinueVersion != null;", self.tile)
+    def test_recent_watch_palette_is_reachable_from_rail_and_explicit_continue_gallery_only(self):
+        self.assertIn("bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;", self.tile)
         self.assertIn('RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",', read("xaml"))
         self.assertIn("strip.Children.Add(Tile(card, landscape, token, homeRail: homeRail))", self.presentation)
         self.assertIn("Tile(episode, true, activeToken, activeQueue, resume)", read("Detail"))
         self.assertNotIn("Tile(episode, true, activeToken, null", read("Detail"))
-        self.assertIn("Tile(card, false, token, catalog: true)", self.presentation)
+        self.assertIn('Tile(card, false, token, catalog: true,\n                    continueGallery: route.Row == "continue")',
+                      self.presentation)
+        self.assertIn("landscape ? 9d / 16 : 1.5", self.tile)
+        self.assertIn("if (catalog) button.Style", self.tile)
         self.assertIn('RailSection("作品预览", group.Preview, false,', read("Discovery"))
         self.assertIn("RailSection(library.Name, items.Items, false,", read("Discovery"))
 
