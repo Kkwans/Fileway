@@ -15,6 +15,7 @@ public sealed class ResumedDownloadReaderTests
     private static readonly DateTimeOffset Modified = new(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
     private static readonly byte[] Content = [1, 2, 3, 4, 5, 6];
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task RestartCreatesNewReaderOnlyAfterTruncationAndMatchingSourceObservation()
@@ -22,45 +23,45 @@ public sealed class ResumedDownloadReaderTests
         var f = await Fixture.CreateAsync();
         await using (var stopped = f.Start())
         {
-            var previous = await Assert.ThrowsAsync<FilewayException>(() => stopped.AcquireReadLeaseAsync(f.Reference, default));
+            var previous = await Assert.ThrowsAsync<FilewayException>(() => stopped.AcquireReadLeaseAsync(f.Reference, Token));
             Assert.Equal(ErrorCode.SourceChanged, previous.Error.Code);
         }
         await using var runner = f.Start();
-        var resumed = runner.ResumeAsync(f.Reference, default);
+        var resumed = runner.ResumeAsync(f.Reference, Token);
         Task<IDownloadReadLease>? pending = null;
         try
         {
-            await f.MetadataEntered.Task.WaitAsync(Limit);
+            await f.MetadataEntered.Task.WaitAsync(Limit, Token);
             Assert.Equal(new byte[] { 1, 2 }, f.Destination.Bytes);
             var current = await f.ReadAsync();
             Assert.Equal(f.Stopped.Generation + 1, current.Generation);
             Assert.Equal(2, current.Checkpoint.ConfirmedOffset);
             Assert.NotEqual(f.StoppedRun, current.Run);
             pending = RequestReaderAsync(runner, f.Reference);
-            using (var canceled = new CancellationTokenSource())
+            using (var canceled = CancellationTokenSource.CreateLinkedTokenSource(Token))
             {
                 var probe = runner.AcquireReadLeaseAsync(f.Reference, canceled.Token);
                 await canceled.CancelAsync();
-                var error = await Assert.ThrowsAsync<FilewayException>(() => probe.WaitAsync(Limit));
+                var error = await Assert.ThrowsAsync<FilewayException>(() => probe.WaitAsync(Limit, Token));
                 Assert.Equal(ErrorCode.Canceled, error.Error.Code);
             }
             Assert.False(pending.IsCompleted);
             Assert.Empty(f.Destination.Readers);
             f.ReleaseMetadata.TrySetResult();
-            await f.LeaseEntered.Task.WaitAsync(Limit);
-            await using var reader = await pending.WaitAsync(Limit);
+            await f.LeaseEntered.Task.WaitAsync(Limit, Token);
+            await using var reader = await pending.WaitAsync(Limit, Token);
             Assert.Equal(current.Run, reader.Run);
             Assert.Equal(2, reader.ReadablePrefixBytes);
             var buffer = new byte[2];
-            Assert.Equal(2, await reader.ReadAsync(0, buffer, default));
+            Assert.Equal(2, await reader.ReadAsync(0, buffer, Token));
             Assert.Equal(new byte[] { 1, 2 }, buffer);
             f.ReleaseLease.TrySetResult();
-            var final = await resumed.WaitAsync(Limit);
+            var final = await resumed.WaitAsync(Limit, Token);
             Assert.Equal(TransferPhase.Completed, final.Checkpoint.Phase);
             Assert.Equal("bytes=2-5", Assert.Single(f.Http.Ranges));
             Assert.Equal(Content, f.Destination.Bytes);
             Assert.Equal(Content.Length, reader.ReadablePrefixBytes);
-            Assert.Equal(0, await reader.ReadAsync(Content.Length, buffer, default));
+            Assert.Equal(0, await reader.ReadAsync(Content.Length, buffer, Token));
         }
         finally { f.ReleaseMetadata.TrySetResult(); f.ReleaseLease.TrySetResult(); }
     }
@@ -86,15 +87,15 @@ public sealed class ResumedDownloadReaderTests
             _ => throw new InvalidOperationException(),
         };
         await using var runner = f.Start();
-        var resumed = runner.ResumeAsync(f.Reference, default);
+        var resumed = runner.ResumeAsync(f.Reference, Token);
         try
         {
-            await f.MetadataEntered.Task.WaitAsync(Limit);
+            await f.MetadataEntered.Task.WaitAsync(Limit, Token);
             var pending = RequestReaderAsync(runner, f.Reference);
             f.ReleaseMetadata.TrySetResult();
-            var result = await resumed.WaitAsync(Limit);
+            var result = await resumed.WaitAsync(Limit, Token);
             Assert.Equal(expected, Assert.IsType<ErrorInfo>(result.Checkpoint.Error).Code);
-            await Assert.ThrowsAsync<FilewayException>(() => pending.WaitAsync(Limit));
+            await Assert.ThrowsAsync<FilewayException>(() => pending.WaitAsync(Limit, Token));
             Assert.Empty(f.Destination.Readers);
             Assert.Empty(f.Http.Ranges);
             Assert.False(f.LeaseEntered.Task.IsCompleted);
@@ -109,9 +110,9 @@ public sealed class ResumedDownloadReaderTests
         var f = await Fixture.CreateAsync();
         f.Conditional = false;
         await using var runner = f.Start();
-        var resumed = await runner.ResumeAsync(f.Reference, default).WaitAsync(Limit);
+        var resumed = await runner.ResumeAsync(f.Reference, Token).WaitAsync(Limit, Token);
         Assert.Equal(ErrorCode.CapabilityMissing, Assert.IsType<ErrorInfo>(resumed.Checkpoint.Error).Code);
-        await Assert.ThrowsAsync<FilewayException>(() => runner.AcquireReadLeaseAsync(f.Reference, default));
+        await Assert.ThrowsAsync<FilewayException>(() => runner.AcquireReadLeaseAsync(f.Reference, Token));
         Assert.Equal(0, f.Destination.Truncates);
         Assert.Empty(f.Destination.Readers);
         Assert.Empty(f.Http.Ranges);
@@ -122,16 +123,16 @@ public sealed class ResumedDownloadReaderTests
     {
         var f = await Fixture.CreateAsync();
         await using var runner = f.Start();
-        var resumed = runner.ResumeAsync(f.Reference, default);
+        var resumed = runner.ResumeAsync(f.Reference, Token);
         try
         {
-            await f.MetadataEntered.Task.WaitAsync(Limit);
+            await f.MetadataEntered.Task.WaitAsync(Limit, Token);
             var current = await f.ReadAsync();
-            await f.Store.SetTransferIntentAsync(f.Reference, current.Revision, TransferIntent.Cancel, default);
+            await f.Store.SetTransferIntentAsync(f.Reference, current.Revision, TransferIntent.Cancel, Token);
             var pending = RequestReaderAsync(runner, f.Reference);
             f.ReleaseMetadata.TrySetResult();
-            Assert.Equal(TransferPhase.Canceled, (await resumed.WaitAsync(Limit)).Checkpoint.Phase);
-            await Assert.ThrowsAsync<FilewayException>(() => pending.WaitAsync(Limit));
+            Assert.Equal(TransferPhase.Canceled, (await resumed.WaitAsync(Limit, Token)).Checkpoint.Phase);
+            await Assert.ThrowsAsync<FilewayException>(() => pending.WaitAsync(Limit, Token));
             Assert.Empty(f.Destination.Readers);
             Assert.Empty(f.Http.Ranges);
             Assert.False(f.LeaseEntered.Task.IsCompleted);
@@ -149,21 +150,21 @@ public sealed class ResumedDownloadReaderTests
         var releaseAcquire = Signal();
         f.Destination.BeforeAcquire = () => { acquireEntered.TrySetResult(); return releaseAcquire.Task; };
         await using var runner = f.Start();
-        var resumed = runner.ResumeAsync(f.Reference, default);
+        var resumed = runner.ResumeAsync(f.Reference, Token);
         try
         {
-            await f.MetadataEntered.Task.WaitAsync(Limit);
+            await f.MetadataEntered.Task.WaitAsync(Limit, Token);
             f.ReleaseMetadata.TrySetResult();
-            await f.LeaseEntered.Task.WaitAsync(Limit);
+            await f.LeaseEntered.Task.WaitAsync(Limit, Token);
             var acquiring = RequestReaderAsync(runner, f.Reference);
-            await acquireEntered.Task.WaitAsync(Limit);
+            await acquireEntered.Task.WaitAsync(Limit, Token);
             var current = await f.ReadAsync();
             if (changeGeneration)
-                await f.Store.ClaimTransferAsync(f.Reference, current.Revision, Guid.NewGuid(), recovery: true, default);
+                await f.Store.ClaimTransferAsync(f.Reference, current.Revision, Guid.NewGuid(), recovery: true, Token);
             else
-                await f.Store.SetTransferIntentAsync(f.Reference, current.Revision, TransferIntent.Cancel, default);
+                await f.Store.SetTransferIntentAsync(f.Reference, current.Revision, TransferIntent.Cancel, Token);
             releaseAcquire.TrySetResult();
-            var error = await Assert.ThrowsAsync<FilewayException>(() => acquiring.WaitAsync(Limit));
+            var error = await Assert.ThrowsAsync<FilewayException>(() => acquiring.WaitAsync(Limit, Token));
             Assert.Equal(ErrorCode.SourceChanged, error.Error.Code);
             Assert.Equal(1, Assert.Single(f.Destination.Readers).Disposals);
             Assert.Empty(f.Http.Ranges);
@@ -173,7 +174,7 @@ public sealed class ResumedDownloadReaderTests
             releaseAcquire.TrySetResult(); f.ReleaseMetadata.TrySetResult(); f.ReleaseLease.TrySetResult();
             // The simulated external re-claim can leave the intentionally displaced writer
             // with Conflict. This assertion concerns no read handoff, not writer recovery.
-            try { await resumed.WaitAsync(Limit); }
+            try { await resumed.WaitAsync(Limit, Token); }
             catch (FilewayException error) when (changeGeneration && error.Error.Code == ErrorCode.Conflict) { }
         }
     }
@@ -184,15 +185,15 @@ public sealed class ResumedDownloadReaderTests
         var f = await Fixture.CreateAsync();
         f.Destination.ReturnRun = f.StoppedRun;
         await using var runner = f.Start();
-        var resumed = runner.ResumeAsync(f.Reference, default);
+        var resumed = runner.ResumeAsync(f.Reference, Token);
         try
         {
-            await f.MetadataEntered.Task.WaitAsync(Limit);
+            await f.MetadataEntered.Task.WaitAsync(Limit, Token);
             f.ReleaseMetadata.TrySetResult();
-            await f.LeaseEntered.Task.WaitAsync(Limit);
+            await f.LeaseEntered.Task.WaitAsync(Limit, Token);
 
             var error = await Assert.ThrowsAsync<FilewayException>(() =>
-                RequestReaderAsync(runner, f.Reference).WaitAsync(Limit));
+                RequestReaderAsync(runner, f.Reference).WaitAsync(Limit, Token));
             Assert.Equal(ErrorCode.ProtocolMismatch, error.Error.Code);
             var stale = Assert.Single(f.Destination.Readers);
             Assert.Equal(f.StoppedRun, stale.Run);
@@ -200,17 +201,17 @@ public sealed class ResumedDownloadReaderTests
             Assert.Empty(f.Http.Ranges);
 
             f.Destination.ReturnRun = null;
-            await using var fresh = await RequestReaderAsync(runner, f.Reference).WaitAsync(Limit);
+            await using var fresh = await RequestReaderAsync(runner, f.Reference).WaitAsync(Limit, Token);
             Assert.NotEqual(stale.Run, fresh.Run);
             Assert.Equal(f.Stopped.Generation + 1, fresh.Run.Generation);
             f.ReleaseLease.TrySetResult();
-            Assert.Equal(TransferPhase.Completed, (await resumed.WaitAsync(Limit)).Checkpoint.Phase);
+            Assert.Equal(TransferPhase.Completed, (await resumed.WaitAsync(Limit, Token)).Checkpoint.Phase);
         }
         finally { f.ReleaseMetadata.TrySetResult(); f.ReleaseLease.TrySetResult(); }
     }
 
     private static async Task<IDownloadReadLease> RequestReaderAsync(FileDownloadRunner runner, TransferTaskRef task) =>
-        await runner.AcquireReadLeaseAsync(task, default);
+        await runner.AcquireReadLeaseAsync(task, Token);
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -239,22 +240,22 @@ public sealed class ResumedDownloadReaderTests
             var store = new InMemoryProfileStore();
             var saved = new SavedConnection(new(Guid.NewGuid(), Guid.NewGuid(), "fixture profile", new("https://fixture.invalid/"),
                 NetworkMode.SystemNetwork, new(ProxyMode.Direct)), AuthenticationMode.Password, "fixture", "7", false, DateTimeOffset.UtcNow);
-            await store.SaveAsync(saved, default);
+            await store.SaveAsync(saved, Token);
             var plan = new TransferPlan(new(saved.Account, Guid.NewGuid()), TransferDirection.Download,
                 new(saved.Account, "/sample.mp4", "sample.mp4", "/sample.mp4"), @"C:\synthetic-download\sample.mp4");
-            var created = await store.CreateTransferAsync(plan, default);
-            var booked = await store.ClaimTransferAsync(plan.Reference, created.Revision, Guid.NewGuid(), recovery: false, default);
+            var created = await store.CreateTransferAsync(plan, Token);
+            var booked = await store.ClaimTransferAsync(plan.Reference, created.Revision, Guid.NewGuid(), recovery: false, Token);
             var oldRun = booked.Run!.Value;
             var checkpoint = new TransferCheckpoint(TransferPhase.Running, new(Content.Length, Modified, Version), 2,
                 Files: new(plan.LocalPath + ".owned-partial", "fixture:owned-partial"));
-            var running = await store.SaveTransferCheckpointAsync(oldRun, booked.Revision, checkpoint, releaseRun: false, default);
-            var pausing = await store.SetTransferIntentAsync(plan.Reference, running.Revision, TransferIntent.Pause, default);
+            var running = await store.SaveTransferCheckpointAsync(oldRun, booked.Revision, checkpoint, releaseRun: false, Token);
+            var pausing = await store.SetTransferIntentAsync(plan.Reference, running.Revision, TransferIntent.Pause, Token);
             var stopped = await store.SaveTransferCheckpointAsync(oldRun, pausing.Revision, checkpoint with
-            { Phase = TransferPhase.Paused }, releaseRun: true, default);
+            { Phase = TransferPhase.Paused }, releaseRun: true, Token);
             return new Fixture(store, stopped, oldRun);
         }
 
-        internal async Task<TransferTaskRecord> ReadAsync() => Assert.IsType<TransferTaskRecord>(await Store.GetTransferAsync(Reference, default));
+        internal async Task<TransferTaskRecord> ReadAsync() => Assert.IsType<TransferTaskRecord>(await Store.GetTransferAsync(Reference, Token));
         internal FileDownloadRunner Start() => new(Store, this, this, new LockProvider(), Http = new Handler(),
             new FileDownloadRunnerOptions { ControlCallTimeout = Limit, RequestIdleTimeout = Limit, PersistenceTimeout = Limit, BufferSizeBytes = 4 });
 
@@ -263,7 +264,8 @@ public sealed class ResumedDownloadReaderTests
         {
             Assert.Equal(Stopped.Plan.Remote, resource);
             MetadataEntered.TrySetResult();
-            await ReleaseMetadata.Task.WaitAsync(Limit);
+            // Model a metadata provider that only settles when explicitly released.
+            await ReleaseMetadata.Task.WaitAsync(Limit, CancellationToken.None);
             var file = new RemoteFile(resource with { SourceVersion = Version }, false, Content.Length, Modified);
             return AlterMetadata?.Invoke(file) ?? file;
         }
@@ -329,7 +331,8 @@ public sealed class ResumedDownloadReaderTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public async Task<IDownloadReadLease> AcquireReadLeaseAsync(TransferRunToken run, long total, CancellationToken token)
         {
-            if (BeforeAcquire is { } before) await before().WaitAsync(Limit);
+            // A native lease can arrive after cancellation; the runner must release it.
+            if (BeforeAcquire is { } before) await before().WaitAsync(Limit, CancellationToken.None);
             var reader = new Reader(this, ReturnRun ?? run, total);
             Readers.Enqueue(reader);
             return reader;

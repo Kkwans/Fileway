@@ -11,6 +11,7 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
 {
     private static readonly DateTimeOffset Modified = new(2026, 10, 13, 1, 2, 3, TimeSpan.Zero);
     private const string Version = "v1-conditional-fixture";
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task ConditionalCapabilityPinsVersionOnMetadataLeaseAndRangeResponse()
@@ -21,7 +22,7 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
             CancellationToken.None, handler);
 
         byte[] bytes = new byte[32];
-        Assert.Equal(32, await reader.ReadAsync(0, bytes, CancellationToken.None));
+        Assert.Equal(32, await reader.ReadAsync(0, bytes, Token));
         Assert.Equal(Pattern(0, 32), bytes);
         Assert.Equal(Version, sources.Acquired.Single().SourceVersion);
         Assert.Equal("bytes=0-31", Assert.Single(handler.Requests).Range);
@@ -37,7 +38,7 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
             CancellationToken.None, handler);
 
         byte[] bytes = Enumerable.Repeat((byte)0xa5, 32).ToArray();
-        var error = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(0, bytes, CancellationToken.None).AsTask());
+        var error = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(0, bytes, Token).AsTask());
         Assert.Equal(ErrorCode.ProtocolMismatch, error.Error.Code);
         Assert.All(bytes, value => Assert.Equal(0xa5, value));
     }
@@ -47,10 +48,10 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
     {
         var sources = new Sources(32);
         var handler = new Handler(32, includeVersion: true);
-        await using var reader = PinnedReader(sources, handler);
+        await using var reader = PinnedReader(sources, handler, Token);
         byte[] bytes = Sentinel();
 
-        Assert.Equal(8, await reader.ReadAsync(24, bytes, CancellationToken.None));
+        Assert.Equal(8, await reader.ReadAsync(24, bytes, Token));
         Assert.Equal(Pattern(24, 8), bytes);
         Assert.Equal("bytes=24-31", Assert.Single(handler.Requests).Range);
         var request = Assert.Single(sources.Acquired);
@@ -70,17 +71,17 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
     {
         var sources = new Sources(32) { ObserveVersion = count => count == occurrence ? observed : Version };
         var handler = new Handler(32, includeVersion: true);
-        await using var reader = PinnedReader(sources, handler);
+        await using var reader = PinnedReader(sources, handler, Token);
         byte[] bytes = Sentinel();
 
-        var error = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(24, bytes, CancellationToken.None).AsTask());
+        var error = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(24, bytes, Token).AsTask());
         Assert.Equal(expected, error.Error.Code);
         Assert.All(bytes, value => Assert.Equal(0xa5, value));
         Assert.Equal(occurrence, sources.Observations);
         Assert.Equal(occurrence - 1, handler.Requests.Count);
         Assert.Equal(occurrence - 1, sources.Acquired.Count);
         Assert.All(sources.Leases, lease => Assert.Equal(1, lease.Disposals));
-        var repeated = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(24, bytes, CancellationToken.None).AsTask());
+        var repeated = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(24, bytes, Token).AsTask());
         Assert.Equal(expected, repeated.Error.Code);
         Assert.Equal(occurrence - 1, handler.Requests.Count);
         Assert.Equal(0, sources.LegacyCalls);
@@ -114,10 +115,10 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
                 _ => HttpStatusCode.PartialContent,
             },
         };
-        await using var reader = PinnedReader(sources, handler);
+        await using var reader = PinnedReader(sources, handler, Token);
         byte[] bytes = Sentinel();
 
-        var error = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(24, bytes, CancellationToken.None).AsTask());
+        var error = await Assert.ThrowsAsync<FilewayException>(() => reader.ReadAsync(24, bytes, Token).AsTask());
         Assert.Equal(expected, error.Error.Code);
         Assert.All(bytes, value => Assert.Equal(0xa5, value));
         Assert.Equal(1, sources.Observations);
@@ -132,7 +133,7 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
         var sources = new Sources(32) { Conditional = false };
         using var handler = new Handler(32, includeVersion: false);
 
-        var error = Assert.Throws<FilewayException>(() => PinnedReader(sources, handler));
+        var error = Assert.Throws<FilewayException>(() => PinnedReader(sources, handler, Token));
         Assert.Equal(ErrorCode.CapabilityMissing, error.Error.Code);
         Assert.Equal(0, sources.LegacyCalls);
         Assert.Equal(0, sources.Observations);
@@ -162,8 +163,8 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
     [InlineData(true)]
     public async Task CancellationStillOwnsAndReleasesTheLatePinnedLeaseWithoutFallback(bool authority)
     {
-        using var caller = new CancellationTokenSource();
-        using var owner = new CancellationTokenSource();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(Token);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sources = new Sources(32)
@@ -176,13 +177,13 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
         var reading = reader.ReadAsync(24, bytes, caller.Token).AsTask();
         try
         {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
             await (authority ? owner : caller).CancelAsync();
             Assert.False(reading.IsCompleted);
         }
         finally { release.TrySetResult(); }
 
-        var error = await Assert.ThrowsAsync<FilewayException>(() => reading.WaitAsync(TimeSpan.FromSeconds(5)));
+        var error = await Assert.ThrowsAsync<FilewayException>(() => reading.WaitAsync(TimeSpan.FromSeconds(5), Token));
         Assert.Equal(ErrorCode.Canceled, error.Error.Code);
         Assert.All(bytes, value => Assert.Equal(0xa5, value));
         Assert.Equal(Version, Assert.Single(sources.Acquired).SourceVersion);
@@ -192,14 +193,14 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
         reader.RequireReleased();
         if (!authority)
         {
-            Assert.Equal(8, await reader.ReadAsync(24, bytes, CancellationToken.None));
+            Assert.Equal(8, await reader.ReadAsync(24, bytes, Token));
             Assert.Equal(Pattern(24, 8), bytes);
             Assert.All(sources.Acquired, request => Assert.Equal(Version, request.SourceVersion));
         }
         else
         {
             var lateRead = await Assert.ThrowsAsync<FilewayException>(() =>
-                reader.ReadAsync(24, bytes, CancellationToken.None).AsTask());
+                reader.ReadAsync(24, bytes, Token).AsTask());
             Assert.Equal(ErrorCode.Canceled, lateRead.Error.Code);
             Assert.All(bytes, value => Assert.Equal(0xa5, value));
             Assert.Empty(handler.Requests);
@@ -208,7 +209,7 @@ public sealed class DownloadPlaybackConditionalRangeReaderTests
     }
 
     private static DownloadPlaybackRangeReader PinnedReader(Sources sources, Handler handler,
-        CancellationToken authority = default) =>
+        CancellationToken authority) =>
         new(sources, sources.Source, new(32, Modified, Version), () => { }, authority, handler);
 
     private static byte[] Sentinel() => Enumerable.Repeat((byte)0xa5, 8).ToArray();
