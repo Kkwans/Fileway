@@ -445,36 +445,36 @@
    <ContentControl x:Name="BrowserCommands" Grid.Column="1" HorizontalAlignment="Right" Height="44" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" IsTabStop="False">
     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
      <DropDownButton x:Name="SortBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="名称 ↑" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="36" AutomationProperties.Name="文件排序"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Spacing="4"><TextBlock x:Name="SortTitle" Style="{StaticResource FwCaptionTextStyle}" Text="排序" Margin="12,4,0,8"/>
- <ToggleButton Content="名称 ↑" Tag="NameAsc" IsChecked="True" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="名称 ↓" Tag="NameDesc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="修改时间 ↑" Tag="ModifiedAsc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="修改时间 ↓" Tag="ModifiedDesc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="大小 ↑" Tag="SizeAsc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="大小 ↓" Tag="SizeDesc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="类型 ↑" Tag="TypeAsc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
- <ToggleButton Content="类型 ↓" Tag="TypeDesc" Style="{StaticResource LayoutChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="名称 ↑" Tag="NameAsc" IsChecked="True" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="名称 ↓" Tag="NameDesc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="修改时间 ↑" Tag="ModifiedAsc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="修改时间 ↓" Tag="ModifiedDesc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="大小 ↑" Tag="SizeAsc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="大小 ↓" Tag="SizeDesc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="类型 ↑" Tag="TypeAsc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
+ <ToggleButton Content="类型 ↓" Tag="TypeDesc" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="Sort_Click"/>
 </StackPanel></Flyout></DropDownButton.Flyout></DropDownButton>
      <DropDownButton x:Name="TypeFilterBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="全部类型" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="36" AutomationProperties.Name="文件类型筛选，可多选"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4"><TextBlock x:Name="TypeFilterTitle" Style="{StaticResource FwCaptionTextStyle}" Text="此目录 · 可多选" Margin="12,4,12,8"/>
-      <ToggleButton Content="全部类型" Tag="All" IsChecked="True" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="图片" Tag="Image" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="音频" Tag="Audio" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="视频" Tag="Video" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="PDF" Tag="Pdf" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="Markdown" Tag="Markdown" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="配置文件" Tag="Config" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
-      <ToggleButton Content="代码文件" Tag="Code" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="全部类型" Tag="All" IsChecked="True" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="图片" Tag="Image" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="音频" Tag="Audio" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="视频" Tag="Video" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="PDF" Tag="Pdf" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="Markdown" Tag="Markdown" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="配置文件" Tag="Config" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
+      <ToggleButton Content="代码文件" Tag="Code" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
      </StackPanel></Flyout></DropDownButton.Flyout></DropDownButton>
      <DropDownButton x:Name="ViewOptionsButton" Style="{StaticResource FilewaySelectorButtonStyle}" Content="详细网格" Height="36" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" AutomationProperties.Name="文件布局"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4">
-      <ToggleButton x:Name="MosaicViewItem" Content="详细网格" Tag="Mosaic" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
-      <ToggleButton x:Name="CompactGridViewItem" Content="紧凑网格" Tag="CompactGrid" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
-      <ToggleButton x:Name="WindowsIconsViewItem" Content="无界网格" Tag="WindowsIcons" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
-      <ToggleButton x:Name="DetailsViewItem" Content="详细列表" Tag="Details" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
-      <ToggleButton x:Name="CompactListViewItem" Content="紧凑列表" Tag="CompactList" Style="{StaticResource LayoutChoiceStyle}" Click="ViewMode_Click"/>
+      <ToggleButton x:Name="MosaicViewItem" Content="详细网格" Tag="Mosaic" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
+      <ToggleButton x:Name="CompactGridViewItem" Content="紧凑网格" Tag="CompactGrid" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
+      <ToggleButton x:Name="WindowsIconsViewItem" Content="无界网格" Tag="WindowsIcons" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
+      <ToggleButton x:Name="DetailsViewItem" Content="详细列表" Tag="Details" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
+      <ToggleButton x:Name="CompactListViewItem" Content="紧凑列表" Tag="CompactList" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
       <StackPanel x:Name="IconSizesMenu" Spacing="4" Margin="0,12,0,0"><TextBlock x:Name="IconSizeTitle" Style="{StaticResource FwCaptionTextStyle}" Text="图标大小" Margin="12,0,0,4"/>
-       <ToggleButton x:Name="SmallIconItem" Content="小" Tag="Small" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
-       <ToggleButton x:Name="MediumIconItem" Content="中" Tag="Medium" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
-       <ToggleButton x:Name="LargeIconItem" Content="大" Tag="Large" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
-       <ToggleButton x:Name="ExtraLargeIconItem" Content="超大" Tag="ExtraLarge" Style="{StaticResource LayoutChoiceStyle}" Click="IconSize_Click"/>
+       <ToggleButton x:Name="SmallIconItem" Content="小" Tag="Small" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="IconSize_Click"/>
+       <ToggleButton x:Name="MediumIconItem" Content="中" Tag="Medium" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="IconSize_Click"/>
+       <ToggleButton x:Name="LargeIconItem" Content="大" Tag="Large" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="IconSize_Click"/>
+       <ToggleButton x:Name="ExtraLargeIconItem" Content="超大" Tag="ExtraLarge" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="IconSize_Click"/>
       </StackPanel>
      </StackPanel></Flyout></DropDownButton.Flyout></DropDownButton>
      <Border x:Name="WorkspaceViewDivider" Width="1" Height="18" Margin="3,0" VerticalAlignment="Center"

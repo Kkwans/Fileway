@@ -49,6 +49,16 @@
       <SolidColorBrush x:Key="FwStrokeBrush" Color="#1FFFFFFF" />
       <SolidColorBrush x:Key="FwStrokeStrongBrush" Color="#33FFFFFF" />
       <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FFF4F6F8" />
+      <SolidColorBrush x:Key="FwMenuHoverBrush" Color="#FF2A323D"/>
+      <SolidColorBrush x:Key="FwMenuPressBrush" Color="#FF333D4B"/>
+      <SolidColorBrush x:Key="FwMenuChosenBrush" Color="#FF33465D"/>
+      <SolidColorBrush x:Key="FwMenuChosenHoverBrush" Color="#FF3C536D"/>
+      <SolidColorBrush x:Key="FwMenuChosenPressBrush" Color="#FF293C53"/>
+      <SolidColorBrush x:Key="FwMenuMarkBrush" Color="#FFB4D8FF"/>
+      <SolidColorBrush x:Key="FwMenuFocusBrush" Color="#FF8CB6E4"/>
+      <StaticResource x:Key="FwMenuHoverTextBrush" ResourceKey="FwTextPrimaryBrush"/>
+      <StaticResource x:Key="FwMenuChosenTextBrush" ResourceKey="FwTextPrimaryBrush"/>
+      <Thickness x:Key="FwMenuKeyboardFocusThickness">1</Thickness>
       <SolidColorBrush x:Key="FwTextSecondaryBrush" Color="#FFA8AEB8" />
       <SolidColorBrush x:Key="FwTextTertiaryBrush" Color="#FF939BA7" />
       <SolidColorBrush x:Key="FwScrimTextBrush" Color="#FFFFFFFF" />
@@ -120,6 +130,16 @@
       <SolidColorBrush x:Key="FwStrokeBrush" Color="#14000000" />
       <SolidColorBrush x:Key="FwStrokeStrongBrush" Color="#29000000" />
       <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FF1B1F24" />
+      <SolidColorBrush x:Key="FwMenuHoverBrush" Color="#FFEDF1F6"/>
+      <SolidColorBrush x:Key="FwMenuPressBrush" Color="#FFE3EAF3"/>
+      <SolidColorBrush x:Key="FwMenuChosenBrush" Color="#FFDDEBFC"/>
+      <SolidColorBrush x:Key="FwMenuChosenHoverBrush" Color="#FFCDDEF5"/>
+      <SolidColorBrush x:Key="FwMenuChosenPressBrush" Color="#FFC1D5EE"/>
+      <SolidColorBrush x:Key="FwMenuMarkBrush" Color="#FF2D588B"/>
+      <SolidColorBrush x:Key="FwMenuFocusBrush" Color="#FF426D9D"/>
+      <StaticResource x:Key="FwMenuHoverTextBrush" ResourceKey="FwTextPrimaryBrush"/>
+      <StaticResource x:Key="FwMenuChosenTextBrush" ResourceKey="FwTextPrimaryBrush"/>
+      <Thickness x:Key="FwMenuKeyboardFocusThickness">1</Thickness>
       <SolidColorBrush x:Key="FwTextSecondaryBrush" Color="#FF5C6470" />
       <SolidColorBrush x:Key="FwTextTertiaryBrush" Color="#FF606B77" />
       <SolidColorBrush x:Key="FwScrimTextBrush" Color="#FF1B1F24" />
@@ -148,6 +168,16 @@
       <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
     <ResourceDictionary x:Key="HighContrast">
+      <StaticResource x:Key="FwMenuHoverBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="FwMenuPressBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="FwMenuChosenBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="FwMenuChosenHoverBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="FwMenuChosenPressBrush" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="FwMenuHoverTextBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
+      <StaticResource x:Key="FwMenuChosenTextBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
+      <StaticResource x:Key="FwMenuMarkBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
+      <StaticResource x:Key="FwMenuFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <Thickness x:Key="FwMenuKeyboardFocusThickness">2</Thickness>
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FwRailGlazeBrush" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -1338,6 +1368,85 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="TextAlignment" Value="Left" />
+  </Style>
+  <!-- File browser dropdown rows only. Keep the ToggleButton peer, click and
+       keyboard behavior; one paint target makes checked+hover/press composable. -->
+  <Style x:Key="FwBrowserMenuChoiceStyle" TargetType="ToggleButton">
+   <Setter Property="HorizontalAlignment" Value="Stretch"/>
+   <Setter Property="HorizontalContentAlignment" Value="Left"/>
+   <Setter Property="Padding" Value="12,8"/>
+   <Setter Property="MinHeight" Value="34"/>
+   <Setter Property="CornerRadius" Value="7"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="UseSystemFocusVisuals" Value="True"/>
+   <Setter Property="FocusVisualMargin" Value="-2"/>
+   <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource FwMenuFocusBrush}"/>
+   <Setter Property="FocusVisualPrimaryThickness" Value="{ThemeResource FwMenuKeyboardFocusThickness}"/>
+   <Setter Property="FocusVisualSecondaryThickness" Value="0"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ToggleButton">
+      <Grid x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+            Padding="{TemplateBinding Padding}" ColumnSpacing="12" Control.IsTemplateFocusTarget="True">
+       <VisualStateManager.VisualStateGroups>
+        <VisualStateGroup x:Name="CommonStates">
+         <VisualState x:Name="Normal"/>
+         <VisualState x:Name="PointerOver">
+          <VisualState.Setters>
+           <Setter Target="Row.Background" Value="{ThemeResource FwMenuHoverBrush}"/>
+           <Setter Target="Label.Foreground" Value="{ThemeResource FwMenuHoverTextBrush}"/>
+          </VisualState.Setters>
+         </VisualState>
+         <VisualState x:Name="Pressed">
+          <VisualState.Setters>
+           <Setter Target="Row.Background" Value="{ThemeResource FwMenuPressBrush}"/>
+           <Setter Target="Label.Foreground" Value="{ThemeResource FwMenuHoverTextBrush}"/>
+          </VisualState.Setters>
+         </VisualState>
+         <VisualState x:Name="Checked">
+          <VisualState.Setters>
+           <Setter Target="Row.Background" Value="{ThemeResource FwMenuChosenBrush}"/>
+           <Setter Target="Label.Foreground" Value="{ThemeResource FwMenuChosenTextBrush}"/>
+          </VisualState.Setters>
+         </VisualState>
+         <VisualState x:Name="CheckedPointerOver">
+          <VisualState.Setters>
+           <Setter Target="Row.Background" Value="{ThemeResource FwMenuChosenHoverBrush}"/>
+           <Setter Target="Label.Foreground" Value="{ThemeResource FwMenuChosenTextBrush}"/>
+          </VisualState.Setters>
+         </VisualState>
+         <VisualState x:Name="CheckedPressed">
+          <VisualState.Setters>
+           <Setter Target="Row.Background" Value="{ThemeResource FwMenuChosenPressBrush}"/>
+           <Setter Target="Label.Foreground" Value="{ThemeResource FwMenuChosenTextBrush}"/>
+          </VisualState.Setters>
+         </VisualState>
+         <VisualState x:Name="Disabled">
+          <VisualState.Setters><Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}"/></VisualState.Setters>
+         </VisualState>
+         <VisualState x:Name="CheckedDisabled">
+          <VisualState.Setters>
+           <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}"/>
+           <Setter Target="Mark.Stroke" Value="{ThemeResource TextFillColorDisabledBrush}"/>
+          </VisualState.Setters>
+         </VisualState>
+        </VisualStateGroup>
+       </VisualStateManager.VisualStateGroups>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/></Grid.ColumnDefinitions>
+       <ContentPresenter x:Name="Label" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                         Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                         VerticalContentAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+       <Path x:Name="Mark" Grid.Column="1" Width="12" Height="10" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+             Data="M 1,5 L 4.5,8.5 L 11,2" Stroke="{ThemeResource FwMenuMarkBrush}" StrokeThickness="1.5"
+             StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" IsHitTestVisible="False"
+             AutomationProperties.AccessibilityView="Raw"
+             Visibility="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource FwBoolToVisibilityConverter}}"/>
+      </Grid>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
   </Style>
   <Style x:Key="LayoutChoiceStyle" TargetType="ToggleButton">
    <Setter Property="HorizontalAlignment" Value="Stretch"/>
