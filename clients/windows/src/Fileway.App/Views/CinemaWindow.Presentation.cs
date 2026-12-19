@@ -816,7 +816,9 @@ public sealed partial class CinemaWindow
         }
 
         var grid = new Grid { RowSpacing = 20, ColumnSpacing = 16, Visibility = Visibility.Collapsed };
-        var state = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0) };
+        var state = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0), Visibility = Visibility.Collapsed };
+        const int initialStatusDelayMilliseconds = 250;
+        var scope = _scope;
         string? cursor = null;
         bool loading = false;
         var more = new Button
@@ -875,10 +877,17 @@ public sealed partial class CinemaWindow
             _ => null,
         };
 
+        bool OwnsInitialStatus() => !_closed && !token.IsCancellationRequested && ReferenceEquals(route, _page) &&
+            scope == _scope && Sections.Children.Contains(state) && CanVisit(route);
+
         async Task LoadPageAsync(string? next)
         {
             if (loading || token.IsCancellationRequested || !CanVisit(route)) return;
             loading = true;
+            // This synchronous first-page path replaces only the centered visual,
+            // not RenderAsync's window-wide Busy.IsActive or cleanup.
+            bool firstPageStatus = next == null && OwnsInitialStatus();
+            if (firstPageStatus) Busy.Visibility = Visibility.Collapsed;
             if (next != null)
             {
                 more.Content = "正在加载…";
@@ -886,7 +895,22 @@ public sealed partial class CinemaWindow
             }
             try
             {
-                var page = await ReadCatalogPageAsync(route, () => CatalogPageAsync(route, next, token), token);
+                var read = ReadCatalogPageAsync(route, () => CatalogPageAsync(route, next, token), token);
+                if (firstPageStatus && !read.IsCompleted)
+                {
+                    using var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var delay = Task.Delay(initialStatusDelayMilliseconds, delayCancellation.Token);
+                    if (await Task.WhenAny(read, delay) == read) delayCancellation.Cancel();
+                    else if (!read.IsCompleted && OwnsInitialStatus())
+                    {
+                        var pending = Label("正在读取影视内容…", 19, true, lines: 2);
+                        AutomationProperties.SetAutomationId(pending, "CinemaCatalogInitialStatus");
+                        AutomationProperties.SetLiveSetting(pending, AutomationLiveSetting.Polite);
+                        state.Children.Add(pending);
+                        state.Visibility = Visibility.Visible;
+                    }
+                }
+                var page = await read;
                 token.ThrowIfCancellationRequested();
                 var cards = page.Items.Select(card => Tile(card, false, token, catalog: true,
                     continueGallery: route.Row == "continue")).ToArray();
