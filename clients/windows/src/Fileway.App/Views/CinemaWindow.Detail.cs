@@ -639,18 +639,25 @@ public sealed partial class CinemaWindow
             }
         }
 
-        void ShowEpisodes()
+        void ShowEpisodes() => PublishEpisodes(null);
+
+        void PublishEpisodes(Button? retainedMore)
         {
             SyncMode();
             if (episodes is null || queue is null || episodeToken.IsCancellationRequested) return;
             var activeQueue = queue;
             var activeToken = episodeToken;
-            grid.Children.Clear();
-            episodePresentations.Clear();
+            if (retainedMore is null)
+            {
+                grid.Children.Clear();
+                episodePresentations.Clear();
+                if (more is not null) content.Children.Remove(more);
+                more = null;
+            }
             compactCards = null;
-            if (more is not null) content.Children.Remove(more);
-            more = null;
-            foreach (var episode in episodes.Take(shown))
+            // A keyboard paging click keeps the old items and footer attached until
+            // focus has a local destination, even before the new items can take focus.
+            foreach (var episode in episodes.Skip(grid.Children.Count).Take(shown - grid.Children.Count))
             {
                 bool resume = ReferenceEquals(episode, lastWatchedEpisode);
                 if (!_preferences.Numbers)
@@ -714,18 +721,61 @@ public sealed partial class CinemaWindow
                 number.Content = numberBody;
                 grid.Children.Add(number);
             }
-            if (episodes.Count > shown)
+            if (episodes.Count > shown && more is null)
             {
-                more = DetailAction(english ? "More episodes" : "显示更多剧集", () =>
-                {
-                    int firstNew = shown;
-                    shown += previewCount;
-                    ShowEpisodes();
-                    if (firstNew < grid.Children.Count && grid.Children[firstNew] is Control next) next.Focus(FocusState.Keyboard);
-                });
-                content.Children.Add(more);
+                Button? nextPage = null;
+                nextPage = DetailAction(english ? "More episodes" : "显示更多剧集", () => LoadMoreEpisodes(nextPage!));
+                more = nextPage;
+                content.Children.Add(nextPage);
             }
             Layout(width);
+        }
+
+        void LoadMoreEpisodes(Button origin)
+        {
+            if (_closed || token.IsCancellationRequested || episodeToken.IsCancellationRequested ||
+                !ReferenceEquals(more, origin) || episodes is null || shown >= episodes.Count) return;
+            var root = origin.XamlRoot;
+            bool OwnsFocus() => root is not null && ReferenceEquals(Root.XamlRoot, root) &&
+                ReferenceEquals(FocusManager.GetFocusedElement(root), origin);
+            bool keyboard = origin.FocusState == FocusState.Keyboard && OwnsFocus();
+            bool pointer = origin.FocusState == FocusState.Pointer && OwnsFocus();
+            int firstNew = shown;
+            shown += previewCount;
+            PublishEpisodes(keyboard ? origin : null);
+
+            if (!keyboard)
+            {
+                // Retain the existing pointer handoff, but not for an unfocused invocation.
+                if (pointer && firstNew < grid.Children.Count && grid.Children[firstNew] is Control next)
+                    next.Focus(FocusState.Keyboard);
+                return;
+            }
+
+            bool TryFocus(UIElement item) => !_closed && !token.IsCancellationRequested &&
+                !episodeToken.IsCancellationRequested && OwnsFocus() &&
+                item is Control { IsEnabled: true, Visibility: Visibility.Visible, IsTabStop: true } target &&
+                ReferenceEquals(target.XamlRoot, root) && target.Focus(FocusState.Keyboard);
+
+            try
+            {
+                for (int index = firstNew; index < grid.Children.Count; index++)
+                    if (TryFocus(grid.Children[index])) return;
+                // An intermediate page still has the same focused More button. On the
+                // last page it is about to go away; fall back within this episode section.
+                if (shown < episodes.Count) return;
+                for (int index = firstNew - 1; index >= 0; index--)
+                    if (TryFocus(grid.Children[index])) return;
+                TryFocus(_preferences.Numbers ? numeric : graphic);
+            }
+            finally
+            {
+                if (shown >= episodes.Count && ReferenceEquals(more, origin))
+                {
+                    more = null;
+                    content.Children.Remove(origin);
+                }
+            }
         }
 
         void SetDisclosure(Button button, bool open, int total)
