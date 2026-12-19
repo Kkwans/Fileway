@@ -229,14 +229,13 @@ public sealed partial class CinemaWindow
                 await service.DownloadOriginalAsync(version, paths[i], progress, download.Token);
                 completed++;
                 if (_closed) return;
-                var file = new FileInfo(paths[i]);
-                var copy = new OfflineCopy(work, title, season, paths[i], file.Length, file.LastWriteTimeUtc.Ticks);
-                if (!UiPreferences.TryRecordOfflineCopy(_preferencesKey, copy, out var recorded))
+                if (!OfflineCopy.TryReadPublishedFile(work, title, season, paths[i], out var copy) ||
+                    !UiPreferences.TryRecordOfflineCopy(_preferencesKey, copy, out var recorded))
                 {
                     // The file was published. Never describe it as missing, silently claim an
                     // indexed copy, or use a later download to replay this failed update.
                     _transferStatus = $"已保存 {completed} / {versions.Length} 项 · 下载记录未保存";
-                    _transferDetail = "请从所选目录打开已保存的原画。为避免记录遗漏，未继续下载后续文件。";
+                    _transferDetail = "原画已保存，但未能记录本机副本。请核对所选目录。为避免记录遗漏，未继续下载后续文件。";
                     return;
                 }
                 _copies.Clear();
