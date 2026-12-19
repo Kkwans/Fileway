@@ -199,7 +199,7 @@ internal fun TvHudAction(
                 primary || glass -> Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape)
                 else -> Modifier
             })
-            .then(if (titleAction) Modifier.padding(horizontal = 8.dp)
+            .then(if (titleAction) Modifier.padding(horizontal = 14.dp)
                 else if (header && label != null) Modifier.padding(end = 2.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             if (titleAction && label != null && icon != null) {

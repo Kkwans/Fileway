@@ -146,44 +146,57 @@ internal fun BoxScope.TvPlaybackHeader(
         }
     val area = if (side) layout.stageWidth() else layout.width - layout.playerHorizontal * 2
     val scale = LocalDensity.current.fontScale * textSize / 16f
-    fun slot(left: Boolean): Float {
+    val showActions = visible && (interactive || holdActions)
+    fun readoutWidth(left: Boolean): Float {
         val time = clock.placed(left, visible, true)
         val rate = speed.placed(left, visible, false)
         return ((if (time) 48f else 0f) + (if (rate) 107f else 0f)) * scale +
             if (time && rate) 14f else 0f
     }
+    fun slot(left: Boolean): Float {
+        val readout = readoutWidth(left)
+        val action = if (showActions) 48f else 0f
+        return action + readout + if (action > 0f && readout > 0f) 10f else 0f
+    }
     val reserve = maxOf(slot(true), slot(false)).dp
-    val symmetric = area >= reserve * 2 + 224.dp
-    @Composable fun Side(left: Boolean) {
-        val width = if (symmetric) reserve else slot(left).dp
-        Box(Modifier.width(width), contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd) {
-            TvPlayerReadout(left, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
+    val symmetric = area >= reserve * 2 + 220.dp
+    @Composable fun LeftSlot() {
+        val width = if (symmetric) reserve else slot(true).dp
+        Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
+                nav(focus.back, null, if (details) focus.story else info).width(48.dp),
+                enabled = interactive, circle = true, header = true, size = 23.dp)
+            TvPlayerReadout(true, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
+        }
+    }
+    @Composable fun RightSlot() {
+        val width = if (symmetric) reserve else slot(false).dp
+        Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+            TvPlayerReadout(false, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
+            if (showActions) TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
+                nav(info, if (details) focus.story else focus.back, null).width(48.dp),
+                enabled = interactive, circle = true, size = 21.dp, header = true)
         }
     }
     Row(Modifier.align(Alignment.TopStart).padding(start = layout.playerHorizontal, top = layout.playerVertical)
         .width(area).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Side(true)
-        if (visible) {
-            val showActions = interactive || holdActions
-            Row(Modifier.weight(1f).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center) {
-                if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
-                    nav(focus.back, null, if (details) focus.story else info).width(48.dp),
-                    enabled = interactive, circle = true, header = true, size = 23.dp)
+        LeftSlot()
+        Box(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            if (visible) {
                 if (showActions && details) {
                     TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
-                        nav(focus.story, focus.back, info).weight(1f, fill = false),
-                        enabled = interactive, label = title, fontSize = 21f, size = 20.dp, header = true, titleAction = true)
+                        nav(focus.story, focus.back, info).widthIn(max = 560.dp),
+                        enabled = interactive, label = title, fontSize = if (side) 19f else 21f,
+                        size = 20.dp, header = true, titleAction = true)
                 } else {
-                    Text(title, Modifier.weight(1f, fill = false).padding(horizontal = if (showActions) 8.dp else 0.dp),
-                        style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
-                        color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
+                        color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center)
                 }
-                if (showActions) TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
-                    nav(info, if (details) focus.story else focus.back, null).width(48.dp),
-                    enabled = interactive, circle = true, size = 21.dp, header = true)
             }
-        } else Spacer(Modifier.weight(1f))
-        Side(false)
+        }
+        RightSlot()
     }
 }

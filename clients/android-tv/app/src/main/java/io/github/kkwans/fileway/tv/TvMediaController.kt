@@ -372,24 +372,25 @@ class TvMediaController(
                     if (!accepts(owner, expected)) { lease.release(); return@withLock }
                     if (!repo.scope.matchesTvSession(owner)) { lease.release(); error("影视账号已变化") }
                     catalogLease = lease
+                    val dataSource = cache.prepare(
+                        owner.account.key,
+                        "${item.fileRevision}/${item.identityEpoch}/${item.mappingRevision}",
+                        "${item.ref.libraryId}/${item.ref.itemId}/${item.editionId}/${item.variantId}/${item.bindingId}",
+                        lease.url, item.size, null, 0L, 0L,
+                        ready = { accepts(owner, expected) && player.state.value.firstFrameRendered },
+                        playbackPosition = { player.state.value.positionMs },
+                    )
+                    if (!accepts(owner, expected)) return@withLock
                     if (restore == null) player.open(lease.url, lease.startPositionMs,
-                        videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                        videoDecodePolicy = playbackPreferences.videoDecodePolicy.value, dataSourceFactory = dataSource)
                     else player.openRestoring(lease.url, subtitleRestore(restore, subtitleIntent),
-                        autoplay = restore.wantsPlay, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
+                        autoplay = restore.wantsPlay, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value,
+                        dataSourceFactory = dataSource)
                     val generation = player.state.value.mediaGeneration
                     val progress = CatalogWatchReporter(lease, generation)
                     catalogProgress = progress
                     mutable.update { it.copy(busy = false) }
                     watcher = scope.launch {
-                        launch { directMeter.observe(owner.api.id, lease.url) { accepts(owner, expected) && catalogLease === lease } }
-                        launch {
-                            lease.progressSyncFailed.collect { failed ->
-                                if (accepts(owner, expected)) mutable.update {
-                                    val message = "影视断点暂未同步"
-                                    if (failed || it.notice == message) it.copy(notice = message.takeIf { failed }) else it
-                                }
-                            }
-                        }
                         var confirmed = false
                         player.state.collect { snapshot ->
                             if (!accepts(owner, expected) || player.state.value.mediaGeneration != generation ||
@@ -461,15 +462,23 @@ class TvMediaController(
                     if (!accepts(owner, expected)) { lease.release(); return@withLock }
                     if (!repo.scope.matchesTvSession(owner)) { lease.release(); error("影视账号已变化") }
                     playbackLease = lease
+                    val dataSource = cache.prepare(
+                        owner.account.key,
+                        "ugreen:${file.id}:${file.size}:${file.durationMs}",
+                        "/@ugreen/${video.libraryId}/${video.id}/${file.id}",
+                        lease.url, file.size, null, 0L, file.durationMs,
+                        ready = { accepts(owner, expected) && player.state.value.firstFrameRendered },
+                        playbackPosition = { player.state.value.positionMs },
+                    )
+                    if (!accepts(owner, expected)) return@withLock
                     val policy = playbackPreferences.videoDecodePolicy.value
-                    if (restore == null) player.open(lease.url, resumeMs.coerceAtLeast(0), videoDecodePolicy = policy)
+                    if (restore == null) player.open(lease.url, resumeMs.coerceAtLeast(0), videoDecodePolicy = policy, dataSourceFactory = dataSource)
                     else {
-                        player.openRestoring(lease.url, restore, restore.wantsPlay, policy)
+                        player.openRestoring(lease.url, restore, restore.wantsPlay, policy, dataSource)
                         player.finishDecoderRestore(player.state.value.mediaGeneration, emptyList())
                     }
                     mutable.update { it.copy(busy = false) }
                     watcher = scope.launch {
-                        launch { directMeter.observe(owner.api.id, lease.url) { accepts(owner, expected) && playbackLease === lease } }
                         val checkpoint = TvRetryCheckpoint()
                         player.state.collect { snapshot ->
                             if (!accepts(owner, expected) || snapshot.mediaGeneration != player.state.value.mediaGeneration) return@collect
@@ -543,9 +552,9 @@ class TvMediaController(
                     val writer = PlaybackWriter(history, owner.api) { snapshot, failure ->
                         scope.launch {
                             if (accepts(owner, expected)) {
-                                if (failure != null) mutable.update { it.copy(notice = if (snapshot == null) "续播未能保存到本机，请检查存储后重试" else "续播已保存本机，暂未同步") }
+                                if (failure != null && snapshot == null) mutable.update { it.copy(notice = "续播未能保存到本机，请检查存储后重试") }
                                 else if (snapshot?.sync == ProgressSync.SYNCED && lastSaved == (snapshot.positionMs to snapshot.durationMs))
-                                    mutable.update { it.copy(notice = it.notice.takeUnless { message -> message == "续播已保存本机，暂未同步" || message == "续播未能保存到本机，请检查存储后重试" }) }
+                                    mutable.update { it.copy(notice = it.notice.takeUnless { message -> message == "续播未能保存到本机，请检查存储后重试" }) }
                             }
                         }
                     }

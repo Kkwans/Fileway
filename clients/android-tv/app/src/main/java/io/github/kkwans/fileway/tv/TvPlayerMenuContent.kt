@@ -1008,8 +1008,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                     it > player.positionMs && (player.firstFrameRendered || !video && player.audioRenderedBuffers > 0)
                 }?.plus(state.sourceOffsetMs)
                 TvPlayerInfoField("连续缓冲至", bufferEnd?.let(::tvTime) ?: "暂无时间范围")
-                // The shared disk cache is bound only for directory video playback.
-                if (video && state.fileSource) {
+                if (video && !state.downloadSource) {
                     TvPlayerInfoField("磁盘缓存 / 上限", "${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}")
                     val ranges = cache.ranges.firstOrNull()?.let { range ->
                         val first = "${tvTime(range.startMs)}–${tvTime(range.endMs)}"
@@ -1018,9 +1017,6 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                     TvPlayerInfoField("缓存时间范围", ranges ?: "暂无时间范围")
                     TvPlayerInfoField("传输速度", tvSpeed(cache.bytesPerSecond))
                     cache.feedback?.let { Text(it, style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary) }
-                } else if (state.catalogSource || state.ugreenSource) {
-                    val speed by model.media.directSpeed.collectAsStateWithLifecycle()
-                    TvPlayerInfoField("传输速度", tvSpeed(speed))
                 }
             }
         }

@@ -113,9 +113,9 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
     var controlsHeight by remember{mutableFloatStateOf(0f)}
     var pulse by remember { mutableIntStateOf(0) }
     var pointerHeld by remember(mediaEpoch) { mutableStateOf(false) }
-    var seekTarget by remember(mediaEpoch) { mutableStateOf<Long?>(null) }
-    var seekStart by remember(mediaEpoch) { mutableStateOf<Long?>(null) }
-    var seekFeedback by remember(mediaEpoch) { mutableStateOf<TvSeekCue?>(null) }
+    var seekState by remember(mediaEpoch) { mutableStateOf(TvSeekAccumulator()) }
+    val seekTarget = seekState.pendingTargetMs
+    val seekFeedback = seekState.cue
     var draggingTimeline by remember(mediaEpoch) { mutableStateOf(false) }
     var seekPulse by remember { mutableIntStateOf(0) }
     val resize by model.media.ratioIndex.collectAsStateWithLifecycle()
@@ -156,9 +156,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 exitPrompt = false
-                seekTarget = null
-                seekStart = null
-                seekFeedback = null
+                seekState = seekState.cleared()
                 seekPulse++
                 resumePending = false
             }
@@ -387,9 +385,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
     LaunchedEffect(mediaEpoch, model) {
         model.media.remoteSeeks.collect { (epoch, cue) ->
             if (epoch == mediaEpoch && model.media.controlEpoch == mediaEpoch) {
-                seekTarget = null
-                seekStart = null
-                seekFeedback = cue
+                seekState = TvSeekAccumulator(originMs = cue.origin, pendingTargetMs = null, cue = cue)
                 seekPulse++
                 exitPrompt = false
             }
@@ -397,35 +393,38 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
     }
     LaunchedEffect(mediaEpoch, seekPulse) {
         val target = seekTarget ?: return@LaunchedEffect
-        delay(250)
+        delay(480)
         if (model.media.controlEpoch != mediaEpoch) return@LaunchedEffect
         model.media.seek(target, previewed = true)
-        seekTarget = null
-        seekStart = null
+        seekState = seekState.committed()
     }
     LaunchedEffect(mediaEpoch, seekPulse, waitingForSeek, seekTarget != null, player.seekError, playbackError) {
         if (seekFeedback == null) return@LaunchedEffect
         if (player.seekError != null || playbackError != null) {
-            seekFeedback = null
+            seekState = seekState.cleared()
             return@LaunchedEffect
         }
         if (seekTarget != null || waitingForSeek) return@LaunchedEffect
         delay(1_050)
-        seekFeedback = null
+        seekState = seekState.cleared()
     }
-    fun queueSeek(target: Long) {
+    fun seekDirect(target: Long) {
         if (!model.media.canSeek) return
-        val from = seekStart ?: model.media.sourcePosition().also { seekStart = it }
-        val clamped = target.coerceIn(0L, state.sourceDurationMs.coerceAtLeast(0L))
-        seekTarget = clamped
-        seekFeedback = TvSeekCue(from, clamped)
+        val live = model.media.sourcePosition()
+        val next = seekState.jumpTo(target, live, state.sourceDurationMs)
+        seekState = next
+        model.media.seek(next.cue!!.target, previewed = true)
         seekPulse++
         exitPrompt = false
         pulse++
     }
     val requestSeek: (Long) -> Unit = { delta ->
-        val base = seekTarget ?: visibleSeek?.target?.takeIf { waitingForSeek } ?: model.media.sourcePosition()
-        queueSeek(base + delta)
+        if (model.media.canSeek) {
+            seekState = seekState.step(delta, model.media.sourcePosition(), state.sourceDurationMs)
+            seekPulse++
+            exitPrompt = false
+            pulse++
+        }
     }
     fun travel(delta: Int) {
         when {
@@ -553,7 +552,8 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         val showHeader = hudVisible || panel != null || side
         val showSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail != null
         if (showHeader && !side) TvPlayerScrim(hudVisible, showSummary)
-        if (showSummary) TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode)
+        val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
+        if (showSummary) TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve)
         if (hudVisible) {
             TvPlaybackControls(
                 focus = hud, playing = !player.ended && (player.playing || model.media.player.playWhenReady),
@@ -564,7 +564,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 position = model.media.sourcePosition(), duration = state.sourceDurationMs,
                 cue = visibleSeek.takeIf { panel == null }, onDragging = { draggingTimeline = it },
                 buffered = player.bufferedPositionMs + state.sourceOffsetMs, cachedRanges = cache.ranges,
-                onToggle = ::togglePlayback, onSeek = requestSeek, onSeekTo = ::queueSeek,
+                onToggle = ::togglePlayback, onSeek = requestSeek, onSeekTo = ::seekDirect,
                 onPrevious = { travel(-1) }, onNext = { travel(1) },
                 onSources = { showSheet(TvCatalogSheet.SOURCES, actions.getValue(TvPlayerPage.SOURCES)) },
                 onPanel = ::showPanel,
@@ -580,7 +580,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             side = side, canSeek = model.media.canSeek,
             clock = interfaceState.clockDisplay, speed = if (audio) TvReadoutMode.OFF else interfaceState.speedDisplay,
             textSize = interfaceState.hudTextSize,
-            bytesPerSecond = cache.bytesPerSecond, directSpeed = model.media.directSpeed.takeUnless { state.fileSource },
+            bytesPerSecond = cache.bytesPerSecond, directSpeed = null,
             onExit = model.media::close,
             onDetails = { showSheet(TvCatalogSheet.STORY, hud.story) },
             onInfo = { showPanel(TvPlayerPage.INFO, origin = actions.getValue(TvPlayerPage.INFO)) },
@@ -589,7 +589,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             seekTarget ?: model.media.sourcePosition(), state.sourceDurationMs, player.bufferedPositionMs + state.sourceOffsetMs,
             requestSeek, Modifier.align(Alignment.BottomStart)
                 .padding(start = layout.playerHorizontal, bottom = layout.playerVertical + 10.dp).width(layout.stageWidth()),
-            cache.ranges, ::queueSeek, interfaceState.seekStepSeconds, enabled = false, onToggle = ::togglePlayback,
+            cache.ranges, ::seekDirect, interfaceState.seekStepSeconds, enabled = false, onToggle = ::togglePlayback,
         )
         if (sheet == null && panel == null && playbackError != null && !state.busy) Column(
             Modifier.align(Alignment.Center).widthIn(max = 720.dp).background(TvPlayerDesign.surface, TvShape).padding(24.dp),

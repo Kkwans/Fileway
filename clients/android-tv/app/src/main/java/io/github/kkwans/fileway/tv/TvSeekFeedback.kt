@@ -53,6 +53,28 @@ internal data class TvSeekCue(val origin: Long, val target: Long, val waiting: B
     }
 }
 
+internal data class TvSeekAccumulator(
+    val originMs: Long? = null,
+    val pendingTargetMs: Long? = null,
+    val cue: TvSeekCue? = null,
+) {
+    fun step(deltaMs: Long, livePositionMs: Long, durationMs: Long): TvSeekAccumulator {
+        val origin = originMs ?: livePositionMs
+        val base = pendingTargetMs ?: cue?.target ?: livePositionMs
+        val clamped = (base + deltaMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
+        return TvSeekAccumulator(origin, clamped, TvSeekCue(origin, clamped))
+    }
+
+    fun jumpTo(targetMs: Long, livePositionMs: Long, durationMs: Long): TvSeekAccumulator {
+        val clamped = targetMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+        return TvSeekAccumulator(livePositionMs, null, TvSeekCue(livePositionMs, clamped))
+    }
+
+    fun committed(): TvSeekAccumulator = copy(pendingTargetMs = null)
+
+    fun cleared(): TvSeekAccumulator = TvSeekAccumulator()
+}
+
 internal fun tvSeekHintLeft(railPx: Int, hintPx: Int, fraction: Float): Int =
     (railPx * fraction.coerceIn(0f, 1f) - hintPx / 2f).roundToInt().coerceIn(0, (railPx - hintPx).coerceAtLeast(0))
 

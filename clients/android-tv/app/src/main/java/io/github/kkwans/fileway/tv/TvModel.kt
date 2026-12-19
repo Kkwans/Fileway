@@ -329,7 +329,6 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 if (context === bound) mutable.update { it.copy(recentPlayback = (it.recentPlayback.filter { row -> row.sync == ProgressSync.PENDING } + remote).distinctBy { row -> row.resourceKey }.sortedByDescending { row -> row.updatedAt }.take(100)) }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (context === bound) mutable.update { it.copy(notice = "最近播放暂未同步，已保留本机记录") }
             }
         }
     }
