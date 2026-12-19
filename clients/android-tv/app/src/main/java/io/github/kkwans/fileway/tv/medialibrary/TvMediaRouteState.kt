@@ -65,6 +65,11 @@ internal class TvMediaRouteState(
     private var favoriteRestore: FavoriteRestore<MediaCatalogCard>? = null
     var replacingFavorites by mutableStateOf(false); private set
     val catalogPaused get() = catalogBudget.paused
+    private var restartSearch = false
+    var removedSearchTarget by mutableStateOf<String?>(null); private set
+    val searchBudget = LibraryPageBudget()
+    val personBudget = LibraryPageBudget()
+    val collectionBudget = LibraryPageBudget()
     var searchQuery by mutableStateOf(""); private set
     var searchedQuery by mutableStateOf(""); private set
     var searchResults by mutableStateOf<List<MediaCatalogCard>>(emptyList()); private set
@@ -492,15 +497,11 @@ internal class TvMediaRouteState(
 
     fun chooseSearchMode(mode: TvMediaSearchMode) {
         if (searchMode == mode) return
-        searchJob?.cancel(); peopleJob?.cancel(); filesJob?.cancel(); collectionsJob?.cancel()
-        searchLoading = false; peopleLoading = false; filesLoading = false; collectionsLoading = false
+        val submitted = searchedQuery
+        editSearch(searchQuery)
+        searchedQuery = submitted
         searchMode = mode
-        if (searchedQuery.isNotBlank()) when (mode) {
-            TvMediaSearchMode.WORKS -> loadSearch(true, discardCurrent = true)
-            TvMediaSearchMode.PEOPLE -> loadPeople(true, discardCurrent = true)
-            TvMediaSearchMode.FILES -> loadFiles(true, discardCurrent = true)
-            TvMediaSearchMode.COLLECTIONS -> loadCollections(true, discardCurrent = true)
-        }
+        if (submitted.isNotBlank()) readSearchPage(reset = true)
     }
 
     fun editSearch(value: String) {
@@ -509,6 +510,9 @@ internal class TvMediaRouteState(
             return
         }
         searchJob?.cancel(); peopleJob?.cancel(); filesJob?.cancel(); collectionsJob?.cancel()
+        searchBudget.reset()
+        removedSearchTarget = null
+        restartSearch = false
         searchQuery = value; searchedQuery = ""; searchLoading = false; peopleLoading = false; filesLoading = false; collectionsLoading = false
         searchResults = emptyList(); searchCursor = null; searchError = null
         people = emptyList(); peopleCursor = null; peopleError = null
@@ -528,21 +532,48 @@ internal class TvMediaRouteState(
             return
         }
         editSearch(query); searchedQuery = query
-        when (searchMode) {
-            TvMediaSearchMode.WORKS -> loadSearch(true, discardCurrent = true)
-            TvMediaSearchMode.PEOPLE -> loadPeople(true, discardCurrent = true)
-            TvMediaSearchMode.FILES -> loadFiles(true, discardCurrent = true)
-            TvMediaSearchMode.COLLECTIONS -> loadCollections(true, discardCurrent = true)
-        }
+        readSearchPage(reset = true)
     }
 
-    fun retrySearch() {
-        if (searchedQuery.isBlank()) submitSearch(searchQuery)
-        else when (searchMode) {
-            TvMediaSearchMode.WORKS -> loadSearch(reset = !searchLoading && searchCursor == null)
-            TvMediaSearchMode.PEOPLE -> loadPeople(reset = !peopleLoading && peopleCursor == null)
-            TvMediaSearchMode.FILES -> loadFiles(reset = !filesLoading && filesCursor == null)
-            TvMediaSearchMode.COLLECTIONS -> loadCollections(reset = !collectionsLoading && collectionsCursor == null)
+    val activeSearchCursor get() = when (searchMode) {
+        TvMediaSearchMode.WORKS -> searchCursor
+        TvMediaSearchMode.PEOPLE -> peopleCursor
+        TvMediaSearchMode.FILES -> filesCursor
+        TvMediaSearchMode.COLLECTIONS -> collectionsCursor
+    }
+
+    fun leaveSearch() {
+        if (!searchLoading && !peopleLoading && !filesLoading && !collectionsLoading) return
+        restartSearch = activeSearchCursor == null
+        searchJob?.cancel(); peopleJob?.cancel(); filesJob?.cancel(); collectionsJob?.cancel()
+        searchLoading = false; peopleLoading = false; filesLoading = false; collectionsLoading = false
+    }
+
+    fun resumeSearch() {
+        if (!restartSearch || searchedQuery.isBlank()) return
+        restartSearch = false
+        readSearchPage(reset = true)
+    }
+
+    fun requestSearchPage(mode: TvMediaSearchMode, query: String, cursor: MediaCatalogCursor?, retry: Boolean) {
+        if (mode != searchMode || query != searchedQuery || cursor !== activeSearchCursor ||
+            searchLoading || peopleLoading || filesLoading || collectionsLoading) return
+        val error = when (mode) {
+            TvMediaSearchMode.WORKS -> searchError
+            TvMediaSearchMode.PEOPLE -> peopleError
+            TvMediaSearchMode.FILES -> filesError
+            TvMediaSearchMode.COLLECTIONS -> collectionsError
+        }
+        if (retry != (error != null) || !retry && cursor == null) return
+        if (query.isBlank()) submitSearch(searchQuery) else readSearchPage(reset = cursor == null)
+    }
+
+    private fun readSearchPage(reset: Boolean) {
+        when (searchMode) {
+            TvMediaSearchMode.WORKS -> loadSearch(reset)
+            TvMediaSearchMode.PEOPLE -> loadPeople(reset)
+            TvMediaSearchMode.FILES -> loadFiles(reset)
+            TvMediaSearchMode.COLLECTIONS -> loadCollections(reset)
         }
     }
 
@@ -550,14 +581,16 @@ internal class TvMediaRouteState(
         if (!supported || searchedQuery.isBlank() || (!reset && (peopleLoading || peopleCursor == null))) return
         peopleJob?.cancel()
         val cursor = if (reset) null else peopleCursor
+        if (reset || searchBudget.paused) searchBudget.reset()
         if (discardCurrent) { people = emptyList(); peopleCursor = null }
         peopleLoading = true; peopleError = null
         peopleJob = scope.launch {
             when (val result = repository.searchPeople(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
-                    people = (if (reset) page.items else people + page.items).distinctBy { "${it.ref.libraryId}/${it.ref.personId}" }
-                    peopleCursor = page.nextCursor; peopleError = tvPageError(page.state, page.nextCursor != null)
+                    people = tvSearchPage(people, page, reset, searchBudget) { "${it.ref.libraryId}/${it.ref.personId}" }
+                    peopleCursor = page.nextCursor
+                    peopleError = tvLibraryPageError(page.state, page.nextCursor != null)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                     if (result.error.invalidatesTvData()) { people = emptyList(); peopleCursor = null }
@@ -572,14 +605,16 @@ internal class TvMediaRouteState(
         if (!supported || searchedQuery.isBlank() || (!reset && (collectionsLoading || collectionsCursor == null))) return
         collectionsJob?.cancel()
         val cursor = if (reset) null else collectionsCursor
+        if (reset || searchBudget.paused) searchBudget.reset()
         if (discardCurrent) { collections = emptyList(); collectionsCursor = null }
         collectionsLoading = true; collectionsError = null
         collectionsJob = scope.launch {
             when (val result = repository.searchCollections(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
-                    collections = (if (reset) page.items else collections + page.items).distinctBy { "${it.ref.libraryId}/${it.ref.collectionId}" }
-                    collectionsCursor = page.nextCursor; collectionsError = tvPageError(page.state, page.nextCursor != null)
+                    collections = tvSearchPage(collections, page, reset, searchBudget) { "${it.ref.libraryId}/${it.ref.collectionId}" }
+                    collectionsCursor = page.nextCursor
+                    collectionsError = tvLibraryPageError(page.state, page.nextCursor != null)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                     if (result.error.invalidatesTvData()) { collections = emptyList(); collectionsCursor = null }
@@ -597,6 +632,12 @@ internal class TvMediaRouteState(
         loadCollectionWorks(true)
     }
 
+    fun pauseCollectionAppend() {
+        if (!collectionWorksLoading || collectionWorksCursor == null) return
+        collectionWorksJob?.cancel()
+        collectionWorksLoading = false
+    }
+
     fun closeCollection() {
         collectionWorksJob?.cancel()
         collectionWorksLoading = false
@@ -607,17 +648,27 @@ internal class TvMediaRouteState(
         val item = collectionRef ?: return
         if (!reset && (collectionWorksLoading || collectionWorksCursor == null)) return
         collectionWorksJob?.cancel(); val cursor = if (reset) null else collectionWorksCursor
-        if (reset) { collectionWorks = emptyList(); collectionWorksCursor = null }
+        if (reset || collectionBudget.paused) collectionBudget.reset()
         collectionWorksLoading = true; collectionWorksError = null
         collectionWorksJob = scope.launch {
             when (val result = repository.collectionWorks(item, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
-                    collectionWorks = (if (reset) page.items else collectionWorks + page.items).distinctBy { tvMediaKey(it.ref) }
-                    collectionWorksCursor = page.nextCursor; collectionWorksError = tvPageError(page.state, page.nextCursor != null)
+                    collectionWorks = tvSearchPage(collectionWorks, page, reset, collectionBudget) { tvMediaKey(it.ref) }
+                    collectionWorksCursor = page.nextCursor
+                    collectionWorksError = tvLibraryPageError(page.state, page.nextCursor != null)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
-                    if (result.error.invalidatesTvData()) { collectionWorks = emptyList(); collectionWorksCursor = null }
+                    if (result.error.invalidatesTvData()) {
+                        collectionWorks = emptyList(); collectionWorksCursor = null
+                        if (result.error.kind in setOf(MediaFailureKind.FORBIDDEN, MediaFailureKind.NOT_FOUND, MediaFailureKind.AUTHENTICATION)) {
+                            collectionName = ""
+                            if (collections.any { it.ref == item }) {
+                                removedSearchTarget = "collection:${item.libraryId}/${item.collectionId}"
+                                collections = collections.filterNot { it.ref == item }
+                            }
+                        }
+                    }
                     collectionWorksError = tvMediaFailure(result.error)
                 }
             }
@@ -629,14 +680,16 @@ internal class TvMediaRouteState(
         if (!supported || searchedQuery.isBlank() || (!reset && (filesLoading || filesCursor == null))) return
         filesJob?.cancel()
         val cursor = if (reset) null else filesCursor
+        if (reset || searchBudget.paused) searchBudget.reset()
         if (discardCurrent) { files = emptyList(); filesCursor = null }
         filesLoading = true; filesError = null
         filesJob = scope.launch {
             when (val result = repository.searchFiles(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
-                    files = (if (reset) page.items else files + page.items).distinctBy { it.fileId }
-                    filesCursor = page.nextCursor; filesError = tvPageError(page.state, page.nextCursor != null)
+                    files = tvSearchPage(files, page, reset, searchBudget) { it.fileId }
+                    filesCursor = page.nextCursor
+                    filesError = tvLibraryPageError(page.state, page.nextCursor != null)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                     if (result.error.invalidatesTvData()) { files = emptyList(); filesCursor = null }
@@ -684,7 +737,7 @@ internal class TvMediaRouteState(
         val item = target.ref
         if (!reset && (personWorksLoading || personWorksCursor == null)) return
         personWorksJob?.cancel(); val cursor = if (reset) null else personWorksCursor
-        if (reset) { personWorks = emptyList(); personWorksCursor = null }
+        if (reset || personBudget.paused) personBudget.reset()
         personWorksLoading = true; personWorksError = null
         personWorksJob = scope.launch {
             fun failed(error: MediaFailure) {
@@ -692,7 +745,9 @@ internal class TvMediaRouteState(
                     personProfile = null
                     personWorks = emptyList()
                     personWorksCursor = null
-                    if (people.any { it.ref == item }) {
+                    if (people.any { it.ref == item } && error.kind in setOf(
+                            MediaFailureKind.FORBIDDEN, MediaFailureKind.NOT_FOUND, MediaFailureKind.AUTHENTICATION)) {
+                        removedSearchTarget = "person:${item.libraryId}/${item.personId}"
                         peopleJob?.cancel()
                         peopleLoading = false
                         people = people.filterNot { it.ref == item }
@@ -733,8 +788,9 @@ internal class TvMediaRouteState(
                     is MediaReadResult.Success -> {
                         val page = result.value
                         personProfile = profile
-                        personWorks = (if (reset) page.items else personWorks + page.items).distinctBy { tvMediaKey(it.ref) }
-                        personWorksCursor = page.nextCursor; personWorksError = tvPageError(page.state, page.nextCursor != null)
+                        personWorks = tvSearchPage(personWorks, page, reset, personBudget) { tvMediaKey(it.ref) }
+                        personWorksCursor = page.nextCursor
+                        personWorksError = tvLibraryPageError(page.state, page.nextCursor != null)
                     }
                     is MediaReadResult.Failure -> failed(result.error)
                 }
@@ -748,6 +804,7 @@ internal class TvMediaRouteState(
         if (!supported || searchedQuery.isBlank() || (!reset && (searchLoading || searchCursor == null))) return
         searchJob?.cancel()
         val continuation = if (reset) null else searchCursor
+        if (reset || searchBudget.paused) searchBudget.reset()
         if (discardCurrent) { searchResults = emptyList(); searchCursor = null }
         searchLoading = true; searchError = null
         val query = facetFilter.apply(MediaCatalogQuery(query = searchedQuery, sort = MediaCatalogSort.ID, limit = 24))
@@ -755,8 +812,9 @@ internal class TvMediaRouteState(
             when (val result = repository.catalog(query, continuation).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
                     val page = result.value
-                    searchResults = (if (reset) page.items else searchResults + page.items).distinctBy { tvMediaKey(it.ref) }
-                    searchCursor = page.nextCursor; searchError = tvPageError(page.state, page.nextCursor != null)
+                    searchResults = tvSearchPage(searchResults, page, reset, searchBudget) { tvMediaKey(it.ref) }
+                    searchCursor = page.nextCursor
+                    searchError = tvLibraryPageError(page.state, page.nextCursor != null)
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
                     if (result.error.invalidatesTvData()) { searchResults = emptyList(); searchCursor = null }
@@ -1725,12 +1783,40 @@ internal class LibraryPageBudget {
         paused = false
     }
 
+    fun pauseRestore() {
+        paused = true
+    }
+
     fun record(before: Int, after: Int, canContinue: Boolean) {
         pageVersion++
         if (!canContinue || after > before) return reset()
         consecutive++
         paused = consecutive >= 4
     }
+}
+
+/** Count newly visible identities, not wire rows. A deferred response may
+ * include an authorized prefix and a cursor to retry the blocked candidate. */
+internal fun <T> tvSearchPage(
+    current: List<T>, page: MediaCatalogPage<T>, reset: Boolean, budget: LibraryPageBudget, key: (T) -> String,
+): List<T> {
+    return budget.mergeSearchResults(current, page.items, reset, page.state, page.nextCursor != null, key)
+}
+
+internal fun <T> LibraryPageBudget.mergeSearchResults(
+    current: List<T>, incoming: List<T>, reset: Boolean, state: MediaCatalogPageState, hasCursor: Boolean,
+    key: (T) -> String,
+): List<T> {
+    val error = tvLibraryPageError(state, hasCursor)
+    val merged = when {
+        error != null && incoming.isEmpty() -> current
+        state == MediaCatalogPageState.ERROR || state == MediaCatalogPageState.UNSUPPORTED -> current
+        reset -> incoming.distinctBy(key)
+        incoming.isEmpty() -> current
+        else -> (current + incoming).distinctBy(key)
+    }
+    record(if (reset) 0 else current.size, merged.size, hasCursor && error == null)
+    return merged
 }
 
 internal fun tvLibraryPageError(state: MediaCatalogPageState, hasCursor: Boolean): String? =

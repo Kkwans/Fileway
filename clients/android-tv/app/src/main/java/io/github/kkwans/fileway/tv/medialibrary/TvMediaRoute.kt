@@ -193,7 +193,9 @@ import java.util.Locale
         var startFromBeginning by remember { mutableStateOf(false) }
         var downloadBusy by remember(entry.id) { mutableStateOf(false) }
         var downloadError by remember(entry.id) { mutableStateOf<String?>(null) }
-        var restoreTarget by remember(entry.id) { mutableStateOf(entry.focus) }
+        var restoreTarget by remember(entry.id) {
+            mutableStateOf(entry.focus?.takeUnless { it.isRemovedSearchTarget(route.removedSearchTarget) })
+        }
         var entered by remember(entry.id) { mutableStateOf(false) }
         var playbackOrigin by remember(entry.id) { mutableStateOf<TvMediaFocusTarget?>(null) }
         val heroFocusIds = route.home?.hero?.items.orEmpty().map { tvMediaKey(it.ref) }
@@ -244,8 +246,10 @@ import java.util.Locale
             val nextPage = next.page
             // Resolve the selected credit before closing the detail/credits it came from.
             if (nextPage is TvMediaPage.Person) route.openPerson(nextPage) else route.closePerson()
-            if (nextPage is TvMediaPage.Detail) route.openDetail(nextPage.ref, next.season, nextPage.episode)
-            else route.closeDetail()
+            if (nextPage is TvMediaPage.Detail) {
+                route.pauseCollectionAppend()
+                route.openDetail(nextPage.ref, next.season, nextPage.episode)
+            } else route.closeDetail()
             if (nextPage is TvMediaPage.Collection && nextPage.ref != route.collectionRef) {
                 route.openCollection(nextPage.ref, nextPage.name)
             } else if (nextPage !is TvMediaPage.Collection && nextPage !is TvMediaPage.Detail) route.closeCollection()
@@ -338,9 +342,7 @@ import java.util.Locale
                 val previous = entry.focus ?: anchors[destination].takeIf { page == TvMediaPage.Root }
                 restoreTarget = previous?.takeUnless {
                     (it.origin == "navigation" && it.id in setOf("files","retry") && entryFocusTarget.origin != "navigation") ||
-                        (it.origin == "person-result" && route.people.none { person ->
-                            "person:${person.ref.libraryId}/${person.ref.personId}" == it.id
-                        })
+                        it.isRemovedSearchTarget(route.removedSearchTarget)
                 } ?: entryFocusTarget
             }
         }
@@ -429,16 +431,6 @@ import java.util.Locale
         BackHandler(enabled = interactive) { back() }
         val ticket = navigation.inputRevision
         val target = restoreTarget.takeIf { interactive && !filtersOpen && route.sourceRef == null && activeMenu == null }
-        // A popped person page is reauthorized, so its previous poster may be on a later
-        // page or no longer visible. Stop resolving as soon as the user moves.
-        if (personPage != null && target?.origin == "poster") {
-            LaunchedEffect(entry.id, target, route.personWorksLoading, route.personWorksCursor,
-                route.personWorksError, route.personWorks.size) {
-                if (route.personWorksLoading || route.personWorks.any { tvMediaKey(it.ref) == target.id }) return@LaunchedEffect
-                if (route.personWorksCursor != null && route.personWorksError == null) route.loadPersonWorks(false)
-                else restore("person-back", "search-person")
-            }
-        }
         if (creditsPage && target?.origin == "person") {
             LaunchedEffect(entry.id, target, route.creditsLoading, route.creditsCursor, route.creditsError, route.credits.size) {
                 if (!route.creditsLoading && route.creditsCursor != null && route.creditsError == null &&
@@ -503,9 +495,11 @@ import java.util.Locale
                     TvMediaUGreenScreen(session, repository, imageLoader, art, ::back, onUGreenPlayback)
                 } else if (itemId == null || !route.supported) {
                     if (collectionPage != null && route.supported) {
+                        val cursor = route.collectionWorksCursor
+                        val works = route.collectionWorks
                         TvMediaWorksPage(
                             header = { TvMediaCollectionWorksHeader(route.collectionName, ::back) },
-                            cards = route.collectionWorks.map { tvCard(it, art) },
+                            cards = remember(works, art) { works.map { tvCard(it, art) } },
                             imageLoader = imageLoader,
                             loading = route.collectionWorksLoading,
                             error = route.collectionWorksError,
@@ -516,16 +510,26 @@ import java.util.Locale
                                     push(TvMediaPage.Detail(it.ref, it.structureKind == MediaItemKind.EPISODE))
                                 }
                             },
-                            onRetry = { route.loadCollectionWorks(true) },
-                            onMore = { route.loadCollectionWorks(false) },
+                            budget = route.collectionBudget,
+                            onReturn = { restore("collection-back", "search-collection") },
+                            onRetry = {
+                                if (navigation.current === entry && cursor === route.collectionWorksCursor &&
+                                    route.collectionWorksError != null) route.loadCollectionWorks(reset = cursor == null)
+                            },
+                            onMore = {
+                                if (navigation.current === entry && cursor === route.collectionWorksCursor &&
+                                    route.collectionWorksError == null) route.loadCollectionWorks(false)
+                            },
                         )
                     } else if (personPage != null && route.supported) {
                         val profile = route.personProfile
+                        val cursor = route.personWorksCursor
+                        val works = route.personWorks
                         val localCredit = !tvUsesPersonWorks(personPage.ref.personId, personPage.origin != null)
                         TvMediaWorksPage(
                             header = { TvMediaPersonWorksHeader(profile, profile?.portraitEndpoint?.let(art::forEndpoint),
                                 imageLoader, ::back, localCredit) },
-                            cards = route.personWorks.map { tvCard(it, art) },
+                            cards = remember(works, art) { works.map { tvCard(it, art) } },
                             imageLoader = imageLoader,
                             loading = route.personWorksLoading,
                             error = route.personWorksError,
@@ -537,8 +541,16 @@ import java.util.Locale
                                     push(TvMediaPage.Detail(it.ref, it.structureKind == MediaItemKind.EPISODE))
                                 }
                             },
-                            onRetry = { restore("person-back", "search-person"); route.loadPersonWorks(true) },
-                            onMore = { route.loadPersonWorks(false) },
+                            budget = route.personBudget,
+                            onReturn = { restore("person-back", "search-person") },
+                            onRetry = {
+                                if (navigation.current === entry && cursor === route.personWorksCursor &&
+                                    route.personWorksError != null) route.loadPersonWorks(reset = cursor == null)
+                            },
+                            onMore = {
+                                if (navigation.current === entry && cursor === route.personWorksCursor &&
+                                    route.personWorksError == null) route.loadPersonWorks(false)
+                            },
                         )
                     } else if ((favorites || history) && page == TvMediaPage.Root) {
                         val films = savedRow?.items.orEmpty().map(::presented)
@@ -585,13 +597,24 @@ import java.util.Locale
                             } },
                             onResume = { id -> watching.items.firstOrNull { it.id == id }?.let { playContinue(it, false) } })
                     } else if (searching && route.supported) {
-                        TvMediaSearchScreen(route.searchQuery, route.searchedQuery.isNotBlank(), route.searchMode,
-                            route.searchResults.map { tvCard(it, art) }, route.searchLoading, route.searchError, route.searchCursor != null,
+                        DisposableEffect(route) {
+                            route.resumeSearch()
+                            onDispose { route.leaveSearch() }
+                        }
+                        val mode = route.searchMode
+                        val query = route.searchedQuery
+                        val cursor = route.activeSearchCursor
+                        val results = route.searchResults
+                        val files = route.files
+                        val collections = route.collections
+                        TvMediaSearchScreen(route.searchQuery, query.isNotBlank(), mode,
+                            remember(results, art) { results.map { tvCard(it, art) } },
+                            route.searchLoading, route.searchError, route.searchCursor != null,
                             route.people, route.peopleLoading, route.peopleError, route.peopleCursor != null,
-                            route.files.map { TvMediaFileResult(it.fileId, it.fileName, tvCard(it.card, art)) },
+                            remember(files, art) { files.map { TvMediaFileResult(it.fileId, it.fileName, tvCard(it.card, art)) } },
                             route.filesLoading, route.filesError, route.filesCursor != null,
-                            route.collections.map { TvMediaCollectionResult(it.ref.libraryId, it.ref.collectionId, it.name,
-                                tvMediaFirstPreview(it.preview) { card -> tvCard(card, art) }) },
+                            remember(collections, art) { collections.map { TvMediaCollectionResult(it.ref.libraryId, it.ref.collectionId, it.name,
+                                tvMediaFirstPreview(it.preview) { card -> tvCard(card, art) }) } },
                             route.collectionsLoading, route.collectionsError, route.collectionsCursor != null,
                             route.home?.capabilities?.get("fileSearch") == true,
                             route.home?.capabilities?.get("collections") == true, imageLoader,
@@ -610,13 +633,11 @@ import java.util.Locale
                                 route.collections.firstOrNull { it.ref.libraryId == libraryId && it.ref.collectionId == collectionId }?.let {
                                     push(TvMediaPage.Collection(it.ref, it.name))
                                 }
-                            }, onRetry = route::retrySearch, onMore = {
-                                when (route.searchMode) {
-                                    TvMediaSearchMode.WORKS -> route.loadSearch(false)
-                                    TvMediaSearchMode.PEOPLE -> route.loadPeople(false)
-                                    TvMediaSearchMode.FILES -> route.loadFiles(false)
-                                    TvMediaSearchMode.COLLECTIONS -> route.loadCollections(false)
-                                }
+                            }, budget = route.searchBudget,
+                            onReturn = { restore("search-field", "search") }, onRetry = {
+                                if (navigation.current === entry) route.requestSearchPage(mode, query, cursor, retry = true)
+                            }, onMore = {
+                                if (navigation.current === entry) route.requestSearchPage(mode, query, cursor, retry = false)
                             })
                     } else {
                     val featured = route.home?.hero?.items.orEmpty()

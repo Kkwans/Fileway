@@ -44,20 +44,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -435,106 +425,6 @@ fun TvMediaDetail(
     if (jumpOpen && onJumpEpisode != null) TvEpisodeJumpDialog(
         state.jump, onCancelJump, { jumpOpen = false }, onJumpEpisode,
     )
-}
-
-internal fun TvEpisodeJumpState?.failureFor(number: Int?): TvEpisodeJumpState? =
-    this?.takeIf { !it.loading && it.number == number && it.error != null }
-
-/** The same callback can outlive several edits and receive both IME and remote confirmation. */
-internal class EpisodeJumpSubmit(
-    private val text: () -> String,
-    private val edit: () -> Unit,
-    private val send: (Int) -> Unit,
-) : () -> Unit {
-    private var current: TvEpisodeJumpState? = null
-    private var interactive = false
-    private var sent = false
-
-    fun update(state: TvEpisodeJumpState?, enabled: Boolean) {
-        if (state !== current) sent = false
-        current = state
-        interactive = enabled
-    }
-
-    override fun invoke() {
-        val state = current
-        if (!interactive || sent || state?.loading == true || state?.resultId != null) return
-        if (state?.error != null && !state.canEdit && !state.canRetry) return
-        val input = text()
-        if (input.length !in 1..4 || !input.all(Char::isDigit)) return
-        val number = input.toIntOrNull()?.takeIf { it in 1..9999 } ?: return
-        if (state.failureFor(number)?.canEdit == true) return edit()
-        sent = true
-        send(number)
-    }
-}
-
-@Composable
-internal fun TvEpisodeJumpDialog(jump: TvEpisodeJumpState?, onCancelJump: (() -> Unit)?,
-    close: () -> Unit, onSubmit: (Int) -> Unit) {
-    fun dismiss() {
-        close()
-        onCancelJump?.invoke()
-    }
-    if (jump?.resultId != null) {
-        SideEffect { dismiss() }
-        return
-    }
-    val colors = LocalMediaColors.current
-    val interactive = LocalTvInteractive.current
-    val input = rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(jump?.number?.toString().orEmpty()))
-    }
-    var value by input
-    val number = value.text.toIntOrNull()
-    val valid = number != null && number in 1..9999
-    val busy = jump?.loading == true
-    val failure = jump.failureFor(number)
-    val edit = failure?.canEdit == true
-    val blocked = failure != null && !edit && !failure.canRetry
-    val inputFocus = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
-    val latestSend = rememberUpdatedState<(Int) -> Unit> { submitted ->
-        if (onCancelJump == null) close() else inputFocus.requestFocus()
-        onSubmit(submitted)
-    }
-    val submit = remember(input, inputFocus, latestSend) {
-        EpisodeJumpSubmit({ input.value.text }, {
-            input.value = input.value.copy(selection = TextRange(0, input.value.text.length))
-            inputFocus.requestFocus()
-        }, { latestSend.value(it) })
-    }
-    SideEffect { submit.update(jump, interactive) }
-    TvMediaPopup("跳到第几集", 416.dp, ::dismiss, Modifier.imePadding(), initialFocus = inputFocus) {
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            BasicTextField(value, { next -> if (next.text.length <= 4 && next.text.all(Char::isDigit)) value = next },
-                Modifier.fillMaxWidth().focusRequester(inputFocus).onFocusChanged { focused = it.isFocused }
-                    .semantics { contentDescription = "集数" }.clip(MediaLayout.shape).background(colors.raised)
-                    .border(if (focused) 2.dp else 1.dp,
-                        if (focused) colors.focus else colors.secondary.copy(alpha = .25f), MediaLayout.shape)
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                enabled = interactive, readOnly = busy || blocked, singleLine = true,
-                textStyle = MediaType.sectionTitle.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                decorationBox = { field ->
-                    if (value.text.isEmpty()) Text("输入集数", style = MediaType.sectionTitle, color = colors.secondary)
-                    field()
-                })
-            val invalid = value.text.isNotEmpty() && !valid
-            if (delayedBusy(busy)) TvLoadingLabel("正在查找第 ${jump?.number} 集")
-            else Text(failure?.error ?: if (invalid) "请输入 1–9999 之间的集数" else "在当前季内查找",
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MediaType.secondary, color = if (invalid || failure != null) colors.text else colors.secondary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
-                MediaAction(if (blocked) "关闭" else "取消", ::dismiss)
-                if (!blocked) MediaAction(if (edit) "重新输入" else if (failure != null) "重试" else "跳转",
-                    submit, primary = true, enabled = valid && !busy,
-                    icon = if (failure?.canRetry == true) Art.drawable.fileway_ic_refresh else Art.drawable.fileway_ic_arrow_forward)
-            }
-        }
-    }
 }
 
 @Composable

@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +53,7 @@ import io.github.kkwans.fileway.tv.TvSkeleton
 import io.github.kkwans.fileway.tv.tvTextStyle
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogPerson
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 internal enum class TvMediaSearchMode { WORKS, PEOPLE, FILES, COLLECTIONS }
 
@@ -65,6 +68,8 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
     onMode: (TvMediaSearchMode) -> Unit, onBack: () -> Unit, onItem: (String) -> Unit,
     onPerson: (String, String) -> Unit, onCollection: (String, String) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
     suggestions: List<TvMediaCard> = emptyList(),
+    budget: LibraryPageBudget? = null,
+    onReturn: () -> Unit = {},
 ) {
     val layout = LocalTvLayout.current
     val ribbon = LocalTvRibbon.current
@@ -76,8 +81,8 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
     var expanded by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     val local = rememberTvLocalMatches(suggestions, query)
-    val cards = remember(local, entries, error) {
-        if (error != null) entries else (entries + local).distinctBy { it.id }
+    val cards = remember(local, entries, error, hasMore) {
+        if (error != null && !hasMore) entries else (entries + local).distinctBy { it.id }
     }
     val modes = buildList {
         add(TvMediaSearchMode.WORKS to "影视")
@@ -95,9 +100,13 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
         editing = true
         onQuery(value)
     }
-    fun submit() {
-        editing = false
-        if (query.isNotBlank()) onSubmit()
+    val latestSubmit by rememberUpdatedState(onSubmit)
+    val latestQuery by rememberUpdatedState(query)
+    val submit: () -> Unit = remember {
+        {
+            editing = false
+            if (latestQuery.isNotBlank()) latestSubmit()
+        }
     }
     LaunchedEffect(query, editing, interactive, mode, searched) {
         if (interactive && editing && query.isNotBlank() && !searched) {
@@ -137,16 +146,20 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
         TvMediaSearchMode.FILES -> filesHasMore
         TvMediaSearchMode.COLLECTIONS -> collectionsHasMore
     }
-    val ids = when (mode) {
-        TvMediaSearchMode.WORKS -> cards.map { it.id }
-        TvMediaSearchMode.PEOPLE -> people.map { "person:${it.ref.libraryId}/${it.ref.personId}" }
-        TvMediaSearchMode.FILES -> files.map { "file:${it.id}" }
-        TvMediaSearchMode.COLLECTIONS -> collections.map { "collection:${it.id}" }
+    val ids = remember(mode, cards, people, files, collections) {
+        when (mode) {
+            TvMediaSearchMode.WORKS -> cards.map { it.id }
+            TvMediaSearchMode.PEOPLE -> people.map { "person:${it.ref.libraryId}/${it.ref.personId}" }
+            TvMediaSearchMode.FILES -> files.map { "file:${it.id}" }
+            TvMediaSearchMode.COLLECTIONS -> collections.map { "collection:${it.id}" }
+        }
     }
     val empty = ids.isEmpty()
     val compact = layout.height - layout.contentTop - layout.vertical < 386.dp
     val grid = key(mode, query) { rememberLazyGridState() }
     val resultsFocus = remember { FocusRequester() }
+    val selectedTab = remember { FocusRequester() }
+    val mounted = remember(grid) { MediaPageFocus() }
     var enterResults by remember { mutableStateOf(false) }
     LaunchedEffect(enterResults, interactive, empty) {
         if (enterResults && interactive && !empty) {
@@ -155,18 +168,24 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
         }
         enterResults = false
     }
-    val target = binding?.targetId
-    LaunchedEffect(target, interactive, ids, mode, query) {
-        if (!interactive) return@LaunchedEffect
-        val index = ids.indexOfFirst { it == target }
-        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
-    }
+    val target = binding?.targetId?.takeIf { binding.targetOrigin == mode.resultOrigin }
+    val index = remember(target, ids) { if (target == null) -1 else ids.indexOf(target) }
+    val seeking = target != null && index < 0
     val work = mode == TvMediaSearchMode.WORKS
-    val single = work && cards.size == 1 && !more && !busy
+    val single = work && cards.size == 1 && !more && !busy && issue == null
     val columns = when {
         single -> 1
         !work -> if (layout.contentWidth >= 675.dp) 2 else 1
         else -> (layout.contentWidth / 136.dp).toInt().coerceIn(2, 6)
+    }
+    val posterWidth = (layout.contentWidth - 8.dp - 13.dp * (columns - 1)) / columns
+    val tail = remember(grid) { MediaPageFocus() }
+    val paused = restoreResult(grid, tail, target, index, ids.size, busy, more, issue, budget, onReturn)
+    val showSkeleton = empty && issue == null && (busy || more && !paused && budget != null)
+    if (budget != null && more) {
+        MediaPageDemand(grid, budget.pageVersion, busy, issue, paused, onMore) {
+            seeking || empty || work && entries.isEmpty() || grid.nearResultEnd(ids.size, columns)
+        }
     }
     Column(Modifier.fillMaxSize()
         .padding(start = layout.horizontal, end = layout.horizontal, top = layout.contentTop, bottom = layout.vertical),
@@ -180,7 +199,7 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
                 TvMediaSearchMode.FILES -> "媒体文件名"
                 TvMediaSearchMode.COLLECTIONS -> "合集名称"
             }
-            TvSearchInput(prompt, query, ::edit, ::submit, Modifier.weight(1f))
+            TvSearchInput(prompt, query, { edit(it) }, submit, Modifier.weight(1f))
             if (expanded) MediaAction("继续输入", ::showKeys, Modifier.height(41.dp))
             else {
                 MediaAction("退格", { edit(tvEraseCharacter(query)) }, Modifier.height(41.dp),
@@ -194,12 +213,27 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
             modes.forEach { (value, label) ->
                 val selected = value == mode
                 val count = if (selected && !empty) " ${ids.size}" + if (more) "+" else "" else ""
-                MediaAction(label + count, { if (!selected) onMode(value) }, Modifier.height(40.dp), selected = selected)
+                MediaAction(label + count, { if (!selected) onMode(value) },
+                    Modifier.height(40.dp).then(if (selected) Modifier.focusRequester(selectedTab) else Modifier), selected = selected)
             }
             if (!expanded && !empty) MediaAction("展开结果", { expanded = true; enterResults = true }, Modifier.height(40.dp))
-            if (query.isNotBlank()) MediaAction("搜索", ::submit, Modifier.height(40.dp), enabled = !busy)
+            if (query.isNotBlank()) {
+                val label = when {
+                    issue != null -> "重试"
+                    paused && more -> "继续加载"
+                    else -> "搜索"
+                }
+                MediaAction(label, {
+                    selectedTab.requestFocus()
+                    when {
+                        issue != null -> onRetry()
+                        paused && more -> onMore()
+                        else -> submit()
+                    }
+                }, Modifier.height(40.dp), enabled = !busy)
+            }
         }
-        if (busy && empty && issue == null) {
+        if (showSkeleton) {
             key(mode, query) {
                 TvLoadingSkeleton(TvSkeleton.SEARCH, Modifier.weight(1f), "正在搜索")
             }
@@ -211,7 +245,7 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
                 verticalArrangement = Arrangement.spacedBy(15.dp),
             ) {
                 if (empty && !searched && !busy && issue == null && query.isBlank()) {
-                    item(key = "prompt", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "prompt", contentType = "prompt", span = { GridItemSpan(maxLineSpan) }) {
                         Text(when (mode) {
                             TvMediaSearchMode.WORKS -> "按片名或原名查找影视"
                             TvMediaSearchMode.FILES -> "按媒体文件名查找关联作品"
@@ -221,41 +255,42 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
                     }
                 }
                 if (tvMediaSearchShowsEmpty(searched, empty, busy, issue, more)) {
-                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         MediaStatus("没有找到相关${modes.firstOrNull { it.first == mode }?.second.orEmpty()}，试试缩短关键词。")
                     }
                 }
-                items(ids.size, key = { "result:" + ids[it] }) { i ->
-                    when (mode) {
-                        TvMediaSearchMode.WORKS -> {
-                            val card = cards[i]
-                            if (single) TvSearchHit(card.id, "poster", card.title,
-                                listOfNotNull(card.metadataLabel, card.overview).filter { it.isNotBlank() }.joinToString(" · "),
-                                { MediaArtwork(card.backdrop ?: card.poster, imageLoader, Modifier.fillMaxSize()) },
-                                { onItem(card.id) })
-                            else if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                MediaPoster(card, imageLoader, { onItem(card.id) }, width = maxWidth)
-                            } else TvCompactSearchPoster(card, imageLoader, onItem)
-                        }
-                        TvMediaSearchMode.FILES -> TvMediaFileHit(files[i], imageLoader, onItem)
-                        TvMediaSearchMode.PEOPLE -> {
-                            val person = people[i]
-                            TvSearchHit(ids[i], "person-result", person.name, "",
-                                { MediaArtwork(personPortrait(person), imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person) },
-                                { onPerson(person.ref.libraryId, person.ref.personId) })
-                        }
-                        TvMediaSearchMode.COLLECTIONS -> {
-                            val collection = collections[i]
-                            TvSearchHit(ids[i], "collection-result", collection.name, collection.preview?.title.orEmpty(),
-                                { MediaArtwork(collection.preview?.backdrop, imageLoader, Modifier.fillMaxSize()) },
-                                { onCollection(collection.libraryId, collection.collectionId) })
+                items(ids.size, key = { "result:" + ids[it] }, contentType = { mode }) { i ->
+                    Box(mounted.anchor(ids[i])) {
+                        when (mode) {
+                            TvMediaSearchMode.WORKS -> {
+                                val card = cards[i]
+                                if (single) TvSearchHit(card.id, "poster", card.title,
+                                    listOfNotNull(card.metadataLabel, card.overview).filter { it.isNotBlank() }.joinToString(" · "),
+                                    { MediaArtwork(card.backdrop ?: card.poster, imageLoader, Modifier.fillMaxSize()) },
+                                    { onItem(card.id) })
+                                else if (expanded) MediaPoster(card, imageLoader, { onItem(card.id) }, width = posterWidth)
+                                else TvCompactSearchPoster(card, imageLoader, onItem)
+                            }
+                            TvMediaSearchMode.FILES -> TvMediaFileHit(files[i], imageLoader, onItem)
+                            TvMediaSearchMode.PEOPLE -> {
+                                val person = people[i]
+                                TvSearchHit(ids[i], "person-result", person.name, "",
+                                    { MediaArtwork(personPortrait(person), imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person) },
+                                    { onPerson(person.ref.libraryId, person.ref.personId) })
+                            }
+                            TvMediaSearchMode.COLLECTIONS -> {
+                                val collection = collections[i]
+                                TvSearchHit(ids[i], "collection-result", collection.name, collection.preview?.title.orEmpty(),
+                                    { MediaArtwork(collection.preview?.backdrop, imageLoader, Modifier.fillMaxSize()) },
+                                    { onCollection(collection.libraryId, collection.collectionId) })
+                            }
                         }
                     }
                 }
-                if (issue != null) item(key = "issue", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(issue, onRetry) }
-                if (busy) item(key = "busy", span = { GridItemSpan(maxLineSpan) }) { MediaInlineLoading("正在搜索…") }
-                if (more && issue == null) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
-                    MediaAction("加载更多", { if (!busy) onMore() })
+                if (busy || issue != null || more) item(key = "tail", contentType = "tail", span = { GridItemSpan(maxLineSpan) }) {
+                    ResultTail("正在搜索…", "加载更多", busy, issue, more, paused, budget, tail, onRetry, onMore) {
+                        if (!mounted.restore()) selectedTab.requestFocus()
+                    }
                 }
             }
         }
@@ -272,10 +307,20 @@ private fun TvSearchInput(
     val interactive = LocalTvInteractive.current
     var focused by remember { mutableStateOf(false) }
     val latestEdit by rememberUpdatedState(edit)
-    val receive = remember { { text: String -> latestEdit(text) } }
-    DisposableEffect(gateway, focused, interactive) {
-        if (focused && interactive) gateway?.input = receive
-        onDispose { if (gateway?.input === receive) gateway.input = null }
+    val window = LocalWindowInfo.current
+    val latestInteractive by rememberUpdatedState(interactive)
+    if (gateway != null && focused && interactive && window.isWindowFocused) {
+        DisposableEffect(gateway, window) {
+            val receiver = object : (String) -> Unit {
+                override fun invoke(text: String) {
+                    if (tvAcceptSearchInput(focused, latestInteractive, window.isWindowFocused, gateway.input === this)) {
+                        latestEdit(text)
+                    }
+                }
+            }
+            gateway.input = receiver
+            onDispose { if (gateway.input === receiver) gateway.input = null }
+        }
     }
     val style = tvTextStyle(17.5f, 24f)
     BasicTextField(
@@ -319,6 +364,70 @@ private fun TvCompactSearchPoster(card: TvMediaCard, loader: ImageLoader, onItem
     }
 }
 
+internal fun tvAcceptSearchInput(focused: Boolean, interactive: Boolean, windowFocused: Boolean, owner: Boolean) =
+    focused && interactive && windowFocused && owner
+
+private val TvMediaSearchMode.resultOrigin get() = when (this) {
+    TvMediaSearchMode.WORKS -> "poster"
+    TvMediaSearchMode.PEOPLE -> "person-result"
+    TvMediaSearchMode.FILES -> "file-result"
+    TvMediaSearchMode.COLLECTIONS -> "collection-result"
+}
+
+internal fun TvMediaFocusTarget.isRemovedSearchTarget(removed: String?): Boolean =
+    id == removed && (origin == "person-result" || origin == "collection-result")
+
+private fun LazyGridState.nearResultEnd(count: Int, columns: Int): Boolean =
+    tvResultNearEnd(count, columns, layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)
+
+internal fun tvResultNearEnd(count: Int, columns: Int, last: Int): Boolean =
+    count == 0 || last >= 0 && last >= count - columns.coerceAtLeast(1)
+
+internal fun tvStopResultRestore(seeking: Boolean, pages: Int): Boolean = seeking && pages >= 4
+
+/** A directional key cancels the target, but cannot authorize further reads. */
+@Composable
+private fun restoreResult(
+    grid: LazyGridState, tail: MediaPageFocus, target: String?, index: Int, count: Int,
+    loading: Boolean, more: Boolean, error: String?, budget: LibraryPageBudget?, onReturn: () -> Unit,
+): Boolean {
+    val version = budget?.pageVersion ?: 0
+    val start = remember(grid, target) { version }
+    val reachedLimit = more && tvStopResultRestore(target != null && index < 0, version - start)
+    if (reachedLimit && budget != null && !budget.paused) SideEffect { budget.pauseRestore() }
+    val paused = budget?.paused == true || reachedLimit
+    val window = LocalWindowInfo.current
+    val active = LocalTvInteractive.current && LocalTvRibbon.current.bodyActive && window.isWindowFocused
+    if (target != null && active) {
+        LaunchedEffect(grid, target, index, count, loading, more, error, paused) {
+            if (index >= 0) {
+                if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+            } else if (!loading) {
+                if (!more && error == null) onReturn()
+                else if (error != null || paused) {
+                    grid.scrollToItem(count)
+                    snapshotFlow { grid.layoutInfo.visibleItemsInfo.any { it.key == "tail" } }.first { it }
+                    withFrameNanos { }
+                    if (window.isWindowFocused && !tail.focus("tail")) onReturn()
+                }
+            }
+        }
+    }
+    return paused
+}
+
+@Composable
+private fun ResultTail(
+    message: String, label: String, busy: Boolean, error: String?, more: Boolean, paused: Boolean,
+    budget: LibraryPageBudget?, tail: MediaPageFocus, retry: () -> Unit, next: () -> Unit, leave: () -> Unit,
+) {
+    if (budget == null && more && !busy && error == null) {
+        MediaAction(label, { leave(); next() })
+    } else {
+        MediaPageTail(message, error, busy, paused, retry, next.takeIf { more }, leave, tail.anchor("tail"))
+    }
+}
+
 @Composable
 internal fun TvMediaWorksPage(
     header: @Composable () -> Unit,
@@ -331,21 +440,24 @@ internal fun TvMediaWorksPage(
     onItem: (String) -> Unit,
     onRetry: () -> Unit,
     onMore: () -> Unit,
+    budget: LibraryPageBudget? = null,
+    onReturn: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize()) {
         header()
-        if (!loading && cards.isEmpty() && !hasMore) {
+        if (!loading && cards.isEmpty() && !hasMore && error == null) {
+            if (LocalTvMediaFocusBinding.current?.targetOrigin == "poster") SideEffect { onReturn() }
             val colors = LocalMediaColors.current
             Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = MediaLayout.pageInset),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-                Text(error ?: emptyMessage, style = MediaType.body, color = colors.secondary)
-                if (error != null) MediaAction("重试", onRetry, icon = Art.drawable.fileway_ic_refresh)
+                Text(emptyMessage, style = MediaType.body, color = colors.secondary)
             }
             return@Column
         }
-        if (loading && cards.isEmpty() && error == null) MediaSkeletonStatus()
         TvMediaWorksGrid(
+            budget = budget,
+            onReturn = onReturn,
             cards = cards,
             imageLoader = imageLoader,
             loading = loading,
@@ -370,6 +482,8 @@ private fun TvMediaWorksGrid(
     onItem: (String) -> Unit,
     onRetry: () -> Unit,
     onMore: () -> Unit,
+    budget: LibraryPageBudget?,
+    onReturn: () -> Unit,
     modifier: Modifier = Modifier,
     moreLabel: String = "加载更多",
 ) {
@@ -380,10 +494,16 @@ private fun TvMediaWorksGrid(
     val width = (layout.contentWidth - MediaLayout.itemGap * (columns - 1)) / columns
     val binding = LocalTvMediaFocusBinding.current
     val target = binding?.targetId?.takeIf { binding.targetOrigin == "poster" }
-    LaunchedEffect(gridState, target, cards.size) {
-        if (target == null) return@LaunchedEffect
-        val index = cards.indexOfFirst { it.id == target }
-        if (index >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+    val mounted = remember(gridState) { MediaPageFocus() }
+    val index = remember(cards, target) { if (target == null) -1 else cards.indexOfFirst { it.id == target } }
+    val seeking = target != null && index < 0
+    val tail = remember(gridState) { MediaPageFocus() }
+    val paused = restoreResult(gridState, tail, target, index, cards.size, loading, hasMore, error, budget, onReturn)
+    val skeleton = cards.isEmpty() && error == null && (loading || hasMore && budget != null && !paused)
+    if (budget != null && hasMore) {
+        MediaPageDemand(gridState, budget.pageVersion, loading, error, paused, onMore) {
+            seeking || gridState.nearResultEnd(cards.size, columns)
+        }
     }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -394,18 +514,18 @@ private fun TvMediaWorksGrid(
         horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        if (loading && cards.isEmpty()) {
+        if (skeleton) {
             items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaWorksSkeletonCard() }
         }
         items(cards, key = { it.id }, contentType = { "work" }) { card ->
-            MediaPoster(card, imageLoader, { onItem(card.id) }, width = width)
+            MediaPoster(card, imageLoader, { onItem(card.id) }, mounted.anchor(card.id), width = width)
         }
-        if (loading && cards.isNotEmpty()) {
-            item(key = "loading-more", contentType = "loading", span = { GridItemSpan(maxLineSpan) }) { MediaInlineLoading("正在加载更多…") }
-        }
-        if (error != null) item(key = "error", contentType = "error", span = { GridItemSpan(maxLineSpan) }) { MediaStatus(error, onRetry) }
-        if (hasMore && !loading) item(key = "more", contentType = "more", span = { GridItemSpan(maxLineSpan) }) {
-            MediaAction(moreLabel, onMore, modifier = Modifier.padding(horizontal = MediaLayout.pageInset))
+        if (!skeleton && (loading || error != null || hasMore)) {
+            item(key = "tail", contentType = "tail", span = { GridItemSpan(maxLineSpan) }) {
+                ResultTail("正在加载作品…", moreLabel, loading, error, hasMore, paused, budget, tail, onRetry, onMore) {
+                    if (!mounted.restore()) onReturn()
+                }
+            }
         }
     }
 }
