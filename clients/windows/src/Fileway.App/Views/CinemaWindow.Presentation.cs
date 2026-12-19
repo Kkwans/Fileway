@@ -357,7 +357,7 @@ public sealed partial class CinemaWindow
                 Content = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
                     Background = _access.HighContrast
                         ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText)) : HeroAccentBrush },
-                Style = (Style)Application.Current.Resources["FwIconButtonStyle"], Width = 28, Height = 30,
+                Style = (Style)Root.Resources["CinemaHeroDotButtonStyle"], Width = 28, Height = 30,
             };
             Hint(dot, "切换到 " + featured[i].Title);
             if (FeaturedDotDistinctName(featured, count, i) is { } distinctName)

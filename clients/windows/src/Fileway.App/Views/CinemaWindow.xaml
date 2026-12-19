@@ -21,6 +21,8 @@
       <SolidColorBrush x:Key="CinemaHeroPrimaryPressedBrush" Color="#FF2C5286"/>
       <SolidColorBrush x:Key="CinemaHeroPrimaryTextBrush" Color="#FFF5F8FC"/>
       <SolidColorBrush x:Key="CinemaHeroPrimaryFocusBrush" Color="#FFD0E6F9"/>
+      <StaticResource x:Key="CinemaHeroDotFocusBrush" ResourceKey="CinemaHeroPrimaryFocusBrush"/>
+      <SolidColorBrush x:Key="CinemaHeroDotFocusSurfaceBrush" Color="#D00C1520"/>
       <SolidColorBrush x:Key="CinemaDetailLinkBrush" Color="#FFB7D5F0"/>
       <SolidColorBrush x:Key="CinemaDetailLinkSurfaceBrush" Color="#8C0B1017"/>
       <SolidColorBrush x:Key="CinemaDetailDialogBrush" Color="#FF121F2B"/>
@@ -47,6 +49,8 @@
       <StaticResource x:Key="CinemaHeroPrimaryPressedBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <StaticResource x:Key="CinemaHeroPrimaryTextBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaHeroPrimaryFocusBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaHeroDotFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <StaticResource x:Key="CinemaHeroDotFocusSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailLinkBrush" ResourceKey="SystemColorHotlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailLinkSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailDialogBrush" ResourceKey="SystemColorWindowColorBrush"/>
@@ -116,6 +120,42 @@
     <Setter Property="ui:ButtonStateBrushes.Pressed" Value="{ThemeResource CinemaHeroPrimaryPressedBrush}"/>
     <Setter Property="ui:ButtonStateBrushes.FocusCornerRadius" Value="8"/>
     <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaHeroPrimaryFocusBrush}"/>
+   </Style>
+   <Style x:Key="CinemaHeroDotButtonStyle" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}">
+    <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaHeroDotFocusBrush}"/>
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="Button">
+       <Grid x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+        <VisualStateManager.VisualStateGroups>
+         <VisualStateGroup x:Name="CommonStates">
+          <VisualState x:Name="Normal"/>
+          <VisualState x:Name="PointerOver">
+           <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/></VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Pressed">
+           <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/></VisualState.Setters>
+          </VisualState>
+          <VisualState x:Name="Disabled">
+           <VisualState.Setters><Setter Target="Surface.Opacity" Value="{ThemeResource FwDisabledCommandOpacity}"/></VisualState.Setters>
+          </VisualState>
+         </VisualStateGroup>
+         <VisualStateGroup x:Name="FocusStates">
+          <VisualState x:Name="Unfocused"/>
+          <VisualState x:Name="PointerFocused"/>
+          <VisualState x:Name="Focused">
+           <VisualState.Setters><Setter Target="FocusRing.Visibility" Value="Visible"/></VisualState.Setters>
+          </VisualState>
+         </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Border x:Name="FocusRing" IsHitTestVisible="False" Visibility="Collapsed" Margin="2" CornerRadius="8"
+          BorderThickness="1" BorderBrush="{TemplateBinding FocusVisualPrimaryBrush}" Background="{ThemeResource CinemaHeroDotFocusSurfaceBrush}"/>
+        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+          HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+       </Grid>
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
    </Style>
    <Style x:Key="CinemaDetailCoverStyle" TargetType="Image">
     <Setter Property="Opacity" Value="{ThemeResource CinemaDetailCoverOpacity}"/>
