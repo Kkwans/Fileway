@@ -126,9 +126,10 @@ public sealed partial class CinemaWindow
         bool english = Localization.IsEnglish;
         var metadata = string.Join("  ·  ", new[]
         {
-            card.Year?.ToString(CultureInfo.CurrentCulture), card.GenreLabel,
+            card.Year?.ToString(CultureInfo.CurrentCulture),
             card.EpisodeCount is > 0 ? english ? $"{card.EpisodeCount} episodes" : $"共 {card.EpisodeCount} 集" :
                 card.Duration is { TotalMinutes: >= 1 } duration ? english ? $"{(int)duration.TotalMinutes} min" : $"{(int)duration.TotalMinutes} 分钟" : null,
+            card.GenreLabel,
         }.Where(value => !string.IsNullOrWhiteSpace(value)));
         if (metadata.Length > 0 || (_preferences.ShowRatings && card.Rating is > 0))
         {
@@ -145,6 +146,8 @@ public sealed partial class CinemaWindow
             }
             if (metadata.Length != 0) facts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = metadata });
             text.Children.Add(facts);
+            if (card.GenreLabel is { Length: > 0 } genres)
+                AddGenreReader(text, facts, genres, english, token);
         }
         targetCaption = Label("", 12);
         targetCaption.Margin = new Thickness(1, 7, 0, 0);
@@ -398,24 +401,90 @@ public sealed partial class CinemaWindow
         };
     }
 
-    private async Task ShowSynopsisAsync(string title, string overview, bool english, CancellationToken token)
+    private void AddGenreReader(StackPanel column, TextBlock facts, string genres, bool english, CancellationToken token)
     {
-        var heading = Label(title, 15, strong: true, lines: 0);
-        heading.TextTrimming = TextTrimming.None;
-        var text = Label(overview, 15, lines: 0);
+        var caption = english ? "Genres" : "影片分类";
+        var button = new Button
+        {
+            Content = caption, Style = (Style)Root.Resources["CinemaDetailSynopsisLinkButtonStyle"],
+            HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed,
+            MinHeight = 32, Padding = new Thickness(6, 0, 6, 1),
+        };
+        AutomationProperties.SetAutomationId(button, "CinemaReadGenres");
+        Hint(button, english ? "Read all genres" : "查看完整影片分类");
+        // A separate vertical sibling adds no width to the facts line. Its visibility
+        // must not create the very overflow that causes it to appear.
+        column.Children.Add(button);
+        bool reading = false;
+        void UpdateVisibility()
+        {
+            if (token.IsCancellationRequested) return;
+            var visibility = facts.IsTextTrimmed || reading || button.FocusState != FocusState.Unfocused
+                ? Visibility.Visible : Visibility.Collapsed;
+            if (button.Visibility != visibility) button.Visibility = visibility;
+        }
+        facts.IsTextTrimmedChanged += (_, _) => UpdateVisibility();
+        button.Loaded += (_, _) => UpdateVisibility();
+        button.LostFocus += (_, _) => UpdateVisibility();
+        button.Click += async (_, _) =>
+        {
+            if (reading || _closed || token.IsCancellationRequested || !button.IsLoaded ||
+                !button.IsEnabled || button.XamlRoot is not { } root) return;
+            reading = true;
+            bool completed = false;
+            var restore = button.FocusState == FocusState.Pointer ? FocusState.Programmatic : FocusState.Keyboard;
+            try
+            {
+                await ReadDetailTextAsync(caption, null, genres,
+                    english ? "Full genre list" : "完整影片分类", "CinemaGenres", english, token);
+                completed = true;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                if (!_closed && !token.IsCancellationRequested)
+                    Warn(english ? "Close the open dialog to read the genres." : "请先关闭当前弹窗，再查看影片分类。");
+            }
+            finally
+            {
+                reading = false;
+                if (!_closed && !token.IsCancellationRequested && button.IsLoaded && button.IsEnabled &&
+                    button.Visibility == Visibility.Visible && ReferenceEquals(button.XamlRoot, root) &&
+                    ReferenceEquals(Root.XamlRoot, root))
+                {
+                    if (completed) button.Focus(restore);
+                    UpdateVisibility();
+                }
+            }
+        };
+    }
+
+    private Task ShowSynopsisAsync(string title, string overview, bool english, CancellationToken token) =>
+        ReadDetailTextAsync(english ? "Synopsis" : "剧情简介", title, overview,
+            english ? "Synopsis text" : "简介正文", "CinemaSynopsis", english, token);
+
+    private async Task ReadDetailTextAsync(string caption, string? heading, string body,
+        string readerName, string automationPrefix, bool english, CancellationToken token)
+    {
+        var text = Label(body, 15, lines: 0);
         text.TextTrimming = TextTrimming.None;
         text.IsTextSelectionEnabled = true;
-        AutomationProperties.SetAutomationId(text, "CinemaSynopsisText");
+        AutomationProperties.SetAutomationId(text, automationPrefix + "Text");
         var content = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 12, 2) };
-        content.Children.Add(heading);
+        if (heading is not null)
+        {
+            var title = Label(heading, 15, strong: true, lines: 0);
+            title.TextTrimming = TextTrimming.None;
+            content.Children.Add(title);
+        }
         content.Children.Add(text);
         var scroll = new ScrollViewer
         {
             Content = content, IsTabStop = true, HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        AutomationProperties.SetAutomationId(scroll, "CinemaSynopsisScroll");
-        AutomationProperties.SetName(scroll, english ? "Synopsis text" : "简介正文");
+        AutomationProperties.SetAutomationId(scroll, automationPrefix + "Scroll");
+        AutomationProperties.SetName(scroll, readerName);
 
         void Size()
         {
@@ -426,7 +495,7 @@ public sealed partial class CinemaWindow
         Size();
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot, Title = english ? "Synopsis" : "剧情简介", RequestedTheme = ElementTheme.Dark,
+            XamlRoot = Root.XamlRoot, Title = caption, RequestedTheme = ElementTheme.Dark,
             Content = scroll, CloseButtonText = english ? "Close" : "关闭",
         };
         DialogOrdering.FocusCloseButton(dialog);
