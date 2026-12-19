@@ -84,9 +84,6 @@ public sealed partial class FileDownloadRunner
             state.Destination = destination;
             state.DestinationAccepted = true;
             await SaveAsync(state, state.Record.Checkpoint with { Phase = TransferPhase.Running, Error = null }, release: false).ConfigureAwait(false);
-            // After truncation the readable prefix is exactly the durable confirmed offset, so
-            // progressive playback may resume alongside the continuing transfer.
-            AcceptReaderDestination(state, destination);
             await CheckIntentAsync(state).ConfigureAwait(false);
 
             // Re-observe the source through the conditional protocol; any version, length or
@@ -94,9 +91,14 @@ public sealed partial class FileDownloadRunner
             var metadata = await ControlAsync(token => provider.PrepareConditionalDownloadAsync(state.Source, token),
                 state.Execution.Stop.Token).ConfigureAwait(false);
             RequireRemoteConditional(state, metadata.Resource, version);
-            if (metadata.Size != checkpoint.Source.Length || metadata.Modified?.ToUniversalTime() != checkpoint.Source.Modified)
+            if (metadata.IsDirectory || metadata.Size != checkpoint.Source.Length ||
+                metadata.Modified?.ToUniversalTime() != checkpoint.Source.Modified)
                 throw Safe(ErrorCode.SourceChanged);
             await CheckIntentAsync(state).ConfigureAwait(false);
+
+            // The resumed destination is not a read authority until both the local prefix and
+            // the same pinned remote source are confirmed for this new execution.
+            AcceptReaderDestination(state, destination);
             if (confirmed < checkpoint.Source.Length)
             {
                 lease = await AcquireOwnedAsync(token => provider.AcquireConditionalDownloadAsync(

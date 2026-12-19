@@ -18,7 +18,7 @@ public sealed partial class FileDownloadRunner
             ObjectDisposedException.ThrowIf(_disposed, this);
             cancellationToken.ThrowIfCancellationRequested();
             if (_draining) throw Safe(ErrorCode.Busy);
-            if (_active is not { Mode: ExecutionMode.Fresh } execution || execution.Task != task ||
+            if (_active is not { Mode: ExecutionMode.Fresh or ExecutionMode.Resume } execution || execution.Task != task ||
                 execution.Stop.IsCancellationRequested) throw Safe(ErrorCode.SourceChanged);
             if (_readerReservations.Count >= MaximumReaders) throw Safe(ErrorCode.Busy);
             reservation = new(execution, _admissionEpoch, cancellationToken);
@@ -43,6 +43,11 @@ public sealed partial class FileDownloadRunner
                 RequireReaderAdmission(reservation, owner);
                 reservation.Owner = owner;
             }
+            if (owner.ResumeEvidence is not null)
+            {
+                await RequireResumeReaderEvidenceAsync(owner, reservation.Stop.Token).ConfigureAwait(false);
+                lock (_gate) RequireReaderAdmission(reservation, owner);
+            }
             // A canceled or timed-out factory must actually finish, then release any late capability.
             captured = await owner.Destination.AcquireReadLeaseAsync(owner.Run, owner.TotalBytes,
                 reservation.Stop.Token).ConfigureAwait(false);
@@ -50,6 +55,8 @@ public sealed partial class FileDownloadRunner
             if (captured is null || captured.Run != owner.Run || captured.TotalBytes != owner.TotalBytes ||
                 captured.ReadablePrefixBytes < 0 || captured.ReadablePrefixBytes > owner.TotalBytes)
                 throw Safe(ErrorCode.ProtocolMismatch);
+            if (owner.ResumeEvidence is not null)
+                await RequireResumeReaderEvidenceAsync(owner, reservation.Stop.Token).ConfigureAwait(false);
             lock (_gate)
             {
                 RequireReaderAdmission(reservation, owner);
@@ -100,6 +107,22 @@ public sealed partial class FileDownloadRunner
             throw Safe(ErrorCode.SourceChanged);
     }
 
+    private async Task RequireResumeReaderEvidenceAsync(ReaderOwner owner, CancellationToken token)
+    {
+        var accepted = owner.ResumeEvidence ?? throw Safe(ErrorCode.ProtocolMismatch);
+        var current = await ReadRequiredAsync(owner.Run.Task, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        // No further read access from stale resume evidence, even if an already-open native
+        // destination returns a lease after the durable task was canceled or re-claimed.
+        if (current.Run != owner.Run || current.Generation != owner.Run.Generation ||
+            current.Revision < accepted.Revision || current.Plan != accepted.Plan ||
+            current.Intent != TransferIntent.Run ||
+            current.Checkpoint.Phase is not (TransferPhase.Running or TransferPhase.Verifying) ||
+            current.Checkpoint.Error is not null || current.Checkpoint.Uncertainty != TransferUncertainty.None ||
+            current.Checkpoint.Source != accepted.Checkpoint.Source || current.Checkpoint.Files != accepted.Checkpoint.Files)
+            throw Safe(ErrorCode.SourceChanged);
+    }
+
     private void AcceptReaderDestination(RunState state, IDownloadDestination destination)
     {
         lock (_gate)
@@ -107,8 +130,8 @@ public sealed partial class FileDownloadRunner
             if (destination is not IReadableDownloadDestination readable || state.Execution.Stop.IsCancellationRequested ||
                 _draining || _disposed || !ReferenceEquals(_active, state.Execution))
             { state.Execution.ReaderReady.TrySetResult(null); return; }
-            var owner = new ReaderOwner(state.Execution, state.Run,
-                state.Record.Checkpoint.Source!.Length, readable);
+            var owner = new ReaderOwner(state.Execution, state.Run, state.Record.Checkpoint.Source!.Length, readable,
+                state.Execution.Mode == ExecutionMode.Resume ? state.Record : null);
             state.Execution.ReaderOwner = owner;
             _readerOwners.Add(owner.Run, owner);
             state.Execution.ReaderReady.TrySetResult(owner);
@@ -272,12 +295,13 @@ public sealed partial class FileDownloadRunner
     }
 
     private sealed class ReaderOwner(Execution execution, TransferRunToken run, long totalBytes,
-        IReadableDownloadDestination destination)
+        IReadableDownloadDestination destination, TransferTaskRecord? resumeEvidence)
     {
         internal Execution Execution { get; } = execution;
         internal TransferRunToken Run { get; } = run;
         internal long TotalBytes { get; } = totalBytes;
         internal IReadableDownloadDestination Destination { get; } = destination;
+        internal TransferTaskRecord? ResumeEvidence { get; } = resumeEvidence;
         internal bool Accepting = true;
         internal bool Finished, Revoked;
         internal volatile bool RevokeConfirmed;
