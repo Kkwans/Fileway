@@ -347,6 +347,7 @@ public sealed partial class CinemaWindow
         int current = -1, backdropIndex = -1;
         var extras = new Dictionary<CinemaItemRef, HeroExtras>();
         HeroContent? active = null;
+        double? measuredHeight = null;
         bool compactEmpty = count == 1 && featured[0] is { Backdrop: null, Poster: null };
         for (int i = 0; count > 1 && i < count; i++)
         {
@@ -448,6 +449,13 @@ public sealed partial class CinemaWindow
         }
         box.PointerEntered += (_, _) => _hovered = true;
         box.PointerExited += (_, _) => _hovered = false;
+        void UpdateSceneHeight()
+        {
+            // Equal-size slides keep their measurement. Existing layout and
+            // slide callbacks still sample the current route and contrast offset.
+            var height = FeaturedSceneHeight(measuredHeight ?? box.MinHeight);
+            if (Scene.Height != height) Scene.Height = height;
+        }
         void Resize(double width)
         {
             var height = Root.ActualHeight;
@@ -460,9 +468,7 @@ public sealed partial class CinemaWindow
             hero.MinWidth = 0;
             dots.RenderTransform = wrapSelectors ? new TranslateTransform { Y = 30 } : null;
             dots.Margin = new Thickness(0, 0, 0, compact ? 15 : 20);
-            // Only initialize from the floor before layout. Replacing a slide
-            // with an equally tall one will not raise SizeChanged.
-            if (box.ActualHeight <= 0) Scene.Height = FeaturedSceneHeight(box.MinHeight);
+            UpdateSceneHeight();
             if (active is not { } content) return;
             var contentMax = Math.Clamp(width * .54, 410, 672);
             var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
@@ -481,7 +487,10 @@ public sealed partial class CinemaWindow
             // Text-size changes and two-line content can exceed the design floor.
             // Extend the fade to the actual measured hero instead of cutting across it.
             if (box.Parent is not null && !token.IsCancellationRequested && args.NewSize.Height > 0)
-                Scene.Height = FeaturedSceneHeight(args.NewSize.Height);
+            {
+                measuredHeight = args.NewSize.Height;
+                UpdateSceneHeight();
+            }
         };
         Resize(ContentWidth);
         _measure.Add(Resize);
