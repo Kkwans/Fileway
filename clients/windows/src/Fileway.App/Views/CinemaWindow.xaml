@@ -209,6 +209,13 @@
      </Setter.Value>
     </Setter>
    </Style>
+   <DataTemplate x:Key="CinemaDetailOfflineMetadataTemplate">
+    <Border Margin="1,10,0,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
+      Background="{ThemeResource CinemaDetailDialogBrush}">
+     <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource FwTextSecondaryBrush}"
+       AutomationProperties.AutomationId="CinemaDetailOfflineMetadata"/>
+    </Border>
+   </DataTemplate>
    <DataTemplate x:Key="CinemaDetailSeasonChooser">
     <ComboBox MinWidth="104" MaxWidth="168" MinHeight="36" Padding="12,4,10,4" CornerRadius="8"
       ItemContainerStyle="{StaticResource CinemaDetailSeasonItemStyle}"
