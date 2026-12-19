@@ -509,6 +509,7 @@ public sealed partial class CinemaWindow
         const int previewCount = 12;
         var card = detail.Card;
         var current = detail.Seasons.FirstOrDefault(s => s.Id == _page.Season) ??
+            detail.SeriesDetailCheckpointSeason ??
             detail.Seasons.FirstOrDefault(s => s.Number == (card.SeasonNumber ?? selection.SeasonNumber)) ?? detail.Seasons[0];
         var panel = new StackPanel { Spacing = 9, Margin = new Thickness(0, 7, 0, 0) };
         AutomationProperties.SetAutomationId(panel, "CinemaSeasonSection");
@@ -911,10 +912,34 @@ public sealed partial class CinemaWindow
                     cursor = data.NextCursor;
                 } while (cursor != null && seen.Add(cursor));
                 if (!CanPublish()) return;
-                var resume = pageItems.FirstOrDefault(x => x.ContinueVersion != null && x.CanPlay)?.ContinueVersion ?? card.ContinueVersion;
-                var match = pageItems.FirstOrDefault(x => x.Ref == resume?.Item && x.CanPlay);
+                CinemaVersion? resume;
+                CinemaCard? match;
+                if (detail.HasSeriesDetailCheckpointField)
+                {
+                    match = detail.MatchSeriesDetailCheckpoint(season, pageItems);
+                    resume = match is not null ? card.ContinueVersion : null;
+                    // Keep playback controls on the exact current row, not a
+                    // different version from an older history page.
+                    for (int i = 0; i < pageItems.Count; i++)
+                    {
+                        var entry = pageItems[i];
+                        if (ReferenceEquals(entry, match) && resume is not null)
+                        {
+                            match = entry with { ContinueVersion = resume, Position = resume.Position, Progress = card.Progress };
+                            pageItems[i] = match;
+                        }
+                        else if (entry.ContinueVersion is not null)
+                            pageItems[i] = entry with { ContinueVersion = null, Position = null };
+                    }
+                }
+                else
+                {
+                    resume = pageItems.FirstOrDefault(x => x.ContinueVersion != null && x.CanPlay)?.ContinueVersion ?? card.ContinueVersion;
+                    match = pageItems.FirstOrDefault(x => x.Ref == resume?.Item && x.CanPlay);
+                }
                 var activeQueue = new CinemaEpisodeSequence(_service, pageItems, card.Title);
-                bool unresolved = match == null && resume != null && (card.SeasonNumber == null || card.SeasonNumber == season.Number);
+                bool unresolved = !detail.HasSeriesDetailCheckpointField && match == null && resume != null &&
+                    (card.SeasonNumber == null || card.SeasonNumber == season.Number);
                 var target = unresolved ? null : match ?? pageItems.FirstOrDefault(x => x.CanPlay);
                 episodes = pageItems;
                 noEpisodeArtwork = pageItems.All(episode => episode.Backdrop is null && episode.Poster is null);

@@ -27,6 +27,8 @@ public sealed record CinemaCard(CinemaItemRef Ref, string Title, int? Year, stri
     // Presentation provenance only; not a title heuristic or a persisted field.
     [JsonIgnore]
     public bool UsesEpisodeOrdinalTitle { get; init; }
+    [JsonIgnore]
+    public bool HasIndependentEpisodePlayback { get; init; }
 }
 
 public sealed record CinemaEpisodeCaption(string SeriesTitle, int Number);
@@ -49,6 +51,32 @@ public sealed record CinemaDetail(CinemaCard Card, IReadOnlyList<CinemaCredit> C
     IReadOnlyList<CinemaSeason> Seasons, bool CanDownload, bool CanFavorite, bool CanManage)
 {
     public bool HasOfflineMetadata { get; init; }
+
+    [JsonIgnore]
+    public bool HasSeriesDetailCheckpointField { get; init; }
+    [JsonIgnore]
+    public CinemaSeason? SeriesDetailCheckpointSeason { get; init; }
+
+    public CinemaCard? MatchSeriesDetailCheckpoint(CinemaSeason season, IReadOnlyList<CinemaCard> episodes)
+    {
+        if (!HasSeriesDetailCheckpointField || Card.Ref is not { Kind: "series", Scope.Source: CinemaSource.Fileway } ||
+            SeriesDetailCheckpointSeason != season || season.Series != Card.Ref ||
+            Card.ContinueVersion is not { Availability: "available", Position.Ticks: > 0 } version ||
+            version.Item is not { Kind: "episode" } || version.Item.Scope != Card.Ref.Scope || version.Item.LibraryId != Card.Ref.LibraryId ||
+            version.Item.ConnectionRevision != Card.Ref.ConnectionRevision)
+            return null;
+        CinemaCard? match = null;
+        foreach (var episode in episodes)
+        {
+            if (episode.Ref != version.Item) continue;
+            if (match is not null || !episode.CanPlay || episode.Availability != "available" ||
+                episode.SeasonNumber != season.Number || episode.EpisodeNumber is not (> 0 and int number) ||
+                number != Card.EpisodeNumber || !episode.HasIndependentEpisodePlayback)
+                return null;
+            match = episode;
+        }
+        return match;
+    }
 }
 
 /// <summary>Keep the returned instance. The service retains the exact edition and file binding.</summary>

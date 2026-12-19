@@ -271,14 +271,24 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
         var seasons = item.Kind == "series" ? await LocalSeasonsAsync(item, cancellationToken).ConfigureAwait(false) : [];
         cancellationToken.ThrowIfCancellationRequested();
         _ = CinemaState(item.Scope);
-        card = seasons.Count != 0 ? await SeriesCheckpointAsync(card, seasons, cancellationToken).ConfigureAwait(false) :
-            item.Kind is "movie" or "video" ? WithMovieDetailCheckpoint(card, data, Member(detail, "continue")) : WithCheckpoint(card);
+        var seriesCheckpoint = item.Kind == "series" ? Member(detail, "seriesContinue") : default;
+        bool hasSeriesCheckpointField = seriesCheckpoint.ValueKind != JsonValueKind.Undefined;
+        CinemaSeason? checkpointSeason = null;
+        if (hasSeriesCheckpointField)
+            (card, checkpointSeason) = WithSeriesDetailCheckpoint(card, data, seasons, seriesCheckpoint);
+        else
+            card = seasons.Count != 0 ? await SeriesCheckpointAsync(card, seasons, cancellationToken).ConfigureAwait(false) :
+                item.Kind is "movie" or "video" ? WithMovieDetailCheckpoint(card, data, Member(detail, "continue")) : WithCheckpoint(card);
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = CinemaState(item.Scope);
         return new(card, credits, seasons, CinemaFlag(actions, "downloadOriginal"), CinemaFlag(actions, "favorite"), CinemaFlag(actions, "editMetadata"))
         {
             // Partial metadata also includes restricted or unmatched records. Only
             // the explicit offline state means previously available data may return.
             HasOfflineMetadata = OptionalText(detail, "pageState") == "partial_metadata" &&
                 OptionalText(data, "metadataState") == "offline",
+            HasSeriesDetailCheckpointField = hasSeriesCheckpointField,
+            SeriesDetailCheckpointSeason = checkpointSeason,
         };
     }
 
@@ -328,6 +338,55 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
             // A malformed optional hint cannot prevent normal playback and
             // cannot authorize another version from the old rail cache.
             return card;
+        }
+    }
+
+    private (CinemaCard Card, CinemaSeason? Season) WithSeriesDetailCheckpoint(CinemaCard card, JsonElement data,
+        List<CinemaSeason> seasons, JsonElement checkpoint)
+    {
+        if (card.Availability != "available" || OptionalText(data, "effectiveWatchState") != "in_progress" ||
+            checkpoint.ValueKind != JsonValueKind.Object || OptionalText(checkpoint, "seriesId") != card.Ref.ItemId ||
+            OptionalText(checkpoint, "revision") is not { Length: 43 } revision ||
+            revision.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) ||
+            IntegerOf(checkpoint, "seasonNumber") is not (>= 0 and <= 999 and int seasonNumber) ||
+            IntegerOf(checkpoint, "episodeNumber") is not (>= 1 and <= 9999 and int episodeNumber) ||
+            Number(checkpoint, "orderRevision") is not (> 0 and long orderRevision) ||
+            Number(checkpoint, "seriesStructureRevision") is not (> 0 and long structureRevision) ||
+            MillisecondsOf(checkpoint, "positionMs") is not { Ticks: > 0 } position ||
+            MillisecondsOf(checkpoint, "durationMs") is not { Ticks: > 0 } duration || position >= duration)
+            return (card, null);
+
+        var track = Member(checkpoint, "variant");
+        if (track.ValueKind != JsonValueKind.Object || Member(track, "weakIdentity").ValueKind != JsonValueKind.False ||
+            OptionalText(track, "availability") != "available" || Number(track, "mappingRevision") is not > 0)
+            return (card, null);
+
+        try
+        {
+            var seriesId = IdOf(checkpoint, "seriesId");
+            var seasonId = IdOf(checkpoint, "seasonId");
+            var episodeId = IdOf(checkpoint, "episodeId");
+            var orderId = IdOf(checkpoint, "orderId");
+            if (new[] { seriesId, seasonId, episodeId, orderId }.Any(id => id.Length > 128) ||
+                IdOf(track, "itemId") != episodeId || Caption(Member(track, "displayName")) is not { } display)
+                return (card, null);
+            var matches = seasons.Where(s => s.Id == seasonId).Take(2).ToArray();
+            if (matches is not [var season] || season.Series != card.Ref || season.Number != seasonNumber || season.OrderId != orderId)
+                return (card, null);
+            var ep = card.Ref with { ItemId = episodeId, Kind = "episode" };
+            var version = new CinemaVersion(ep, IdOf(track, "variantId"), display, null, null, null, duration, false, position);
+            var order = new SeriesOrderBinding(seriesId, seasonId, episodeId, orderId, orderRevision, structureRevision, seasonNumber, episodeNumber);
+            _cinemaVersions.Add(version, new LocalBinding(IdOf(track, "editionId"), IdOf(track, "bindingId"),
+                IdOf(track, "sourceFileId"), Positive(track, "fileRevision"), Positive(track, "identityEpoch"), false, revision, order));
+            return (card with
+            {
+                ContinueVersion = version, Position = position, Duration = duration, Progress = CheckpointFraction(position, duration),
+                SeasonNumber = seasonNumber, EpisodeNumber = episodeNumber,
+            }, season);
+        }
+        catch (FilewayException error) when (error.Error.Code == ErrorCode.ProtocolMismatch)
+        {
+            return (card, null);
         }
     }
 
@@ -381,9 +440,19 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
             {
                 SeasonNumber = IntegerOf(episode, "seasonNumber"), EpisodeNumber = IntegerOf(episode, "episodeNumber"),
                 Overview = OptionalText(episode, "overview"), Progress = DecimalOf(episode, "progress"),
+                HasIndependentEpisodePlayback = HasIndependentEpisodeProjection(episode, card.Ref.ItemId),
             }));
         }
         return new(cards, NextPage(item.Scope, route, OptionalText(data, "nextCursor"), previous));
+    }
+
+    private static bool HasIndependentEpisodeProjection(JsonElement row, string episodeId)
+    {
+        var playback = Member(row, "playback");
+        return playback.ValueKind == JsonValueKind.Object && OptionalText(playback, "playMode") == "single" && CinemaFlag(playback, "independentStart") &&
+            OptionalText(playback, "coverageState") == "ready" &&
+            Member(playback, "coveredEpisodeIds") is { ValueKind: JsonValueKind.Array } coverage &&
+            coverage.GetArrayLength() == 1 && coverage[0] is { ValueKind: JsonValueKind.String } covered && covered.ValueEquals(episodeId);
     }
 
     public async Task<CinemaPage<CinemaVersion>> GetVersionsAsync(CinemaItemRef item, string? cursor, CancellationToken cancellationToken)
