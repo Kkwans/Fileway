@@ -20,7 +20,6 @@ internal static class PlaybackDownloadPresentation
         var snapshot = item.Snapshot;
         var total = snapshot.TotalBytes is >= 0 ? snapshot.TotalBytes : null;
         var confirmed = ValidBytes(snapshot.ConfirmedOffset, total);
-        var readable = ValidBytes(state.ReadablePrefixBytes, total);
         // Progress is body activity, not durable write evidence. Do not borrow its
         // total or ConfirmedOffset when the task snapshot has not confirmed them.
         var progress = item.Progress;
@@ -33,13 +32,23 @@ internal static class PlaybackDownloadPresentation
             || item.Status == DownloadStatus.Canceled && snapshot.Uncertainty != TransferUncertainty.None
             ? DownloadStatus.OutcomeUnknown : item.Status;
         var statusText = Stage(status, snapshot.Intent);
+        // A missing count also means the current reader was not observed. Only
+        // a confirmed stop/cancel proves that this transfer's prefix is unavailable.
+        var ended = snapshot.Error is null && snapshot.Uncertainty == TransferUncertainty.None &&
+            (status, snapshot.Phase, snapshot.Intent) is
+                (DownloadStatus.Stopped, TransferPhase.Paused, TransferIntent.Pause) or
+                (DownloadStatus.Canceled, TransferPhase.Canceled, TransferIntent.Cancel);
+        var readable = ended ? null : ValidBytes(state.ReadablePrefixBytes, total);
+        var prefixText = readable is { } current
+            ? $"当前可读前缀 {FormatBytes(current)}"
+            : ended ? "当前可读前缀：不可用" : "当前可读前缀：未确认";
         // Decimal arithmetic avoids overflow and preserves sub-100 reception
         // even near long.MaxValue. Only the displayed text is truncated to tenths.
         decimal? percent = total is > 0 && received is not null
             ? received.Value * 100m / total.Value : null;
         var bytesText = $"接收 {FormatBytes(received)} / {FormatBytes(total, "总量未知")}"
             + (percent is { } knownPercent ? " (" + (decimal.Truncate(knownPercent * 10) / 10).ToString("0.#", CultureInfo.CurrentCulture) + "%)" : "")
-            + $" · 落盘 {FormatBytes(confirmed)} · 当前可读前缀 {FormatBytes(readable, "不可用")}";
+            + $" · 落盘 {FormatBytes(confirmed)} · {prefixText}";
         var indeterminate = percent is null || !complete
             && status is DownloadStatus.Verifying or DownloadStatus.Publishing or DownloadStatus.Reconciling;
         // Reception may honestly reach 100% before verification/publication. The
@@ -58,7 +67,7 @@ internal static class PlaybackDownloadPresentation
             _ => "接收进度不代表文件已保存。",
         };
         var help = $"{statusText}。{bytesText}。{detail}"
-            + "落盘是磁盘已持久确认的写入；当前可读前缀仅在读取授权有效时显示，停止或撤销后为不可用，不代表可播放时长。"
+            + "落盘是磁盘已持久确认的写入；未确认表示没有当前可展示的读取证据，不代表无法读取。停止或撤销后不可用。可读前缀不代表可播放时长。"
             + "暂停播放不会暂停下载；预加载速度由播放器单独报告。";
         if (snapshot.Error is { } error) help += " " + error.Message;
         return new(statusText, bytesText, help, indeterminate, value, active || !indeterminate,

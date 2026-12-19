@@ -42,8 +42,8 @@ public sealed class PlaybackDownloadPresentationTests
         Assert.Equal(512, view.ReceivedBytes);
         Assert.Null(view.ConfirmedBytes);
         Assert.Null(view.ReadablePrefixBytes);
-        Assert.Contains("落盘 — · 当前可读前缀 不可用", view.BytesText, StringComparison.Ordinal);
-        Assert.Contains("停止或撤销后为不可用", view.HelpText, StringComparison.Ordinal);
+        Assert.Contains("落盘 — · 当前可读前缀：未确认", view.BytesText, StringComparison.Ordinal);
+        Assert.Contains("停止或撤销后不可用", view.HelpText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public sealed class PlaybackDownloadPresentationTests
     }
 
     [Fact]
-    public void UnavailableCurrentReaderPreservesHistoricalReceptionFlushAndPublicationFacts()
+    public void UnconfirmedCurrentReaderPreservesHistoricalReceptionFlushAndPublicationFacts()
     {
         var view = Present(State(status: DownloadStatus.Completed, phase: TransferPhase.Completed,
             received: 1024, confirmed: 1024, readable: null, published: true));
@@ -134,7 +134,7 @@ public sealed class PlaybackDownloadPresentationTests
         Assert.Equal(1024, view.ReceivedBytes);
         Assert.Equal(1024, view.ConfirmedBytes);
         Assert.Null(view.ReadablePrefixBytes);
-        Assert.Contains("当前可读前缀 不可用", view.BytesText, StringComparison.Ordinal);
+        Assert.Contains("当前可读前缀：未确认", view.BytesText, StringComparison.Ordinal);
         Assert.Contains("文件已校验并保存", view.HelpText, StringComparison.Ordinal);
     }
 
@@ -246,7 +246,7 @@ public sealed class PlaybackDownloadPresentationTests
         Assert.Null(view.ConfirmedBytes);
         Assert.Null(view.ReadablePrefixBytes);
         Assert.True(view.IsIndeterminate);
-        Assert.Equal("接收 — / 1 KiB · 落盘 — · 当前可读前缀 不可用", view.BytesText);
+        Assert.Equal("接收 — / 1 KiB · 落盘 — · 当前可读前缀：未确认", view.BytesText);
     }
 
     [Fact]
@@ -316,6 +316,8 @@ public sealed class PlaybackDownloadPresentationTests
         var view = Present(state);
 
         Assert.Equal("下载已暂停", view.StatusText);
+        Assert.Contains("当前可读前缀：未确认", view.BytesText, StringComparison.Ordinal);
+        Assert.Contains("当前可读前缀：未确认", view.HelpText, StringComparison.Ordinal);
         Assert.Equal(512, view.ReceivedBytes);
         Assert.Equal(256, view.ConfirmedBytes);
         Assert.Null(view.ReadablePrefixBytes);
@@ -361,6 +363,47 @@ public sealed class PlaybackDownloadPresentationTests
         Assert.Equal("取消结果待核实", view.StatusText);
         Assert.False(view.IsComplete);
         Assert.DoesNotContain("下载已取消", view.HelpText, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(DownloadStatus.Stopped, TransferPhase.Paused, TransferIntent.Pause, "下载已停止")]
+    [InlineData(DownloadStatus.Canceled, TransferPhase.Canceled, TransferIntent.Cancel, "下载已取消")]
+    public void ProvenTransferEndDoesNotPresentAStalePrefix(DownloadStatus status, TransferPhase phase,
+        TransferIntent intent, string label)
+    {
+        var state = State(status: status, phase: phase, received: 512, confirmed: 128, readable: 777);
+        state = state with { Item = state.Item with { Snapshot = state.Item.Snapshot with { Intent = intent } } };
+
+        var view = Present(state);
+
+        Assert.Equal(label, view.StatusText);
+        Assert.Equal(512, view.ReceivedBytes);
+        Assert.Equal(128, view.ConfirmedBytes);
+        Assert.Null(view.ReadablePrefixBytes);
+        Assert.Contains("当前可读前缀：不可用", view.BytesText, StringComparison.Ordinal);
+        Assert.Contains("当前可读前缀：不可用", view.HelpText, StringComparison.Ordinal);
+        Assert.DoesNotContain("777", view.BytesText, StringComparison.Ordinal);
+        Assert.DoesNotContain("777", view.HelpText, StringComparison.Ordinal);
+        Assert.False(view.IsComplete);
+    }
+
+    [Theory]
+    [InlineData(DownloadStatus.Canceling, TransferPhase.Running, TransferIntent.Cancel, TransferUncertainty.None)]
+    [InlineData(DownloadStatus.Canceled, TransferPhase.Canceled, TransferIntent.Cancel, TransferUncertainty.LocalPublish)]
+    [InlineData(DownloadStatus.Stopped, TransferPhase.Running, TransferIntent.Pause, TransferUncertainty.None)]
+    [InlineData((DownloadStatus)int.MaxValue, TransferPhase.Paused, TransferIntent.Pause, TransferUncertainty.None)]
+    public void UnprovenTransferEndKeepsMissingPrefixUnconfirmed(DownloadStatus status,
+        TransferPhase phase, TransferIntent intent, TransferUncertainty uncertainty)
+    {
+        var state = State(status: status, phase: phase, readable: null);
+        state = state with { Item = state.Item with { Snapshot = state.Item.Snapshot with
+            { Intent = intent, Uncertainty = uncertainty } } };
+
+        var view = Present(state);
+
+        Assert.Null(view.ReadablePrefixBytes);
+        Assert.Contains("当前可读前缀：未确认", view.BytesText, StringComparison.Ordinal);
+        Assert.Contains("当前可读前缀：未确认", view.HelpText, StringComparison.Ordinal);
     }
 
     [Theory]
