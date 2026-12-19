@@ -3,6 +3,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using System.Runtime.InteropServices;
+using Windows.UI.ViewManagement;
 
 namespace Fileway.App.Controls;
 
@@ -21,6 +24,11 @@ internal static class FloatingNotice
 
     internal static bool Show(InfoBar bar, string key, bool repeat, bool compact = false) =>
         States.TryGetValue(bar, out var state) && state.Show(key, repeat, compact);
+
+    // Only the explicitly migrated main-window notices opt in. Transfer
+    // queues and notices hosted by other controls keep their original policy.
+    internal static bool ShowRefined(InfoBar bar, string key, bool repeat, bool compact, bool keepOpen) =>
+        States.TryGetValue(bar, out var state) && state.Show(key, repeat, compact, keepOpen);
 
     internal static bool IsCompact(InfoBar bar) =>
         States.TryGetValue(bar, out var state) && state.Compact;
@@ -50,9 +58,17 @@ internal static class FloatingNotice
         private readonly long _titleCallback;
         private string? _lastKey;
         private bool _pointerOver;
+        private bool? _refinedKeepOpen;
+        private bool _timerArmed;
+        private long _dismissalStarted;
+        private TimeSpan _dismissalDelay;
+        private Storyboard? _entrance;
+        private UISettings? _motionSettings;
+        private AccessibilitySettings? _accessibility;
         internal bool Compact { get; private set; }
         internal bool IsInteracting => _pointerOver || HasFocus();
-        private bool Timed => Compact || _bar.Severity is InfoBarSeverity.Success or InfoBarSeverity.Informational;
+        private bool Routine => _bar.Severity is InfoBarSeverity.Success or InfoBarSeverity.Informational;
+        private bool Timed => _refinedKeepOpen is { } keepOpen ? !keepOpen && Routine : Compact || Routine;
 
         internal State(InfoBar bar, bool automatic, bool survivesReparenting)
         {
@@ -82,10 +98,26 @@ internal static class FloatingNotice
 
         private void TimerTick(DispatcherQueueTimer sender, object args)
         {
-            if (!Timed) return;
+            if (_refinedKeepOpen is null)
+            {
+                if (!Timed) return;
+                if (IsInteracting) { _timer.Start(); return; }
+                _bar.IsOpen = false;
+                return;
+            }
+            if (!_bar.IsOpen || !_timerArmed || !Timed) return;
+            var remaining = _dismissalDelay - TimeProvider.System.GetElapsedTime(_dismissalStarted);
+            if (remaining > TimeSpan.Zero)
+            {
+                // An already-queued tick from an earlier presentation cannot
+                // close this one before its own monotonic deadline.
+                sender.Interval = remaining;
+                sender.Start();
+                return;
+            }
             if (IsInteracting)
             {
-                _timer.Start();
+                RestartTimer();
                 return;
             }
             _bar.IsOpen = false;
@@ -105,10 +137,11 @@ internal static class FloatingNotice
         private void Unloaded(object sender, RoutedEventArgs args)
         {
             _pointerOver = false;
+            StopEntrance();
             // The main page owns these notices across the move to its window layer
             // and releases them explicitly with Detach.
             if (_survivesReparenting) return;
-            _timer.Stop();
+            StopTimer();
             PopupMaterials.Changed -= Material;
         }
         private void Loaded(object sender, RoutedEventArgs args)
@@ -124,38 +157,92 @@ internal static class FloatingNotice
         }
         private void ActualThemeChanged(FrameworkElement sender, object args) => Material();
 
-        internal bool Show(string key, bool repeat, bool compact)
+        internal bool Show(string key, bool repeat, bool compact, bool? refinedKeepOpen = null)
         {
-            if (!repeat && _lastKey == key && Compact == compact) return false;
-            if (Compact != compact)
+            if (!repeat && _lastKey == key && Compact == compact && _refinedKeepOpen == refinedKeepOpen) return false;
+            var entering = refinedKeepOpen is not null && compact && !_bar.IsOpen;
+            if (Compact != compact || (_refinedKeepOpen is null) != (refinedKeepOpen is null))
             {
+                StopEntrance();
                 Compact = compact;
+                _refinedKeepOpen = refinedKeepOpen;
                 if (_bar.IsLoaded) Material();
             }
+            _refinedKeepOpen = refinedKeepOpen;
             _lastKey = key;
             RestartTimer();
             _bar.IsOpen = true;
+            if (entering) StartEntrance();
             return true;
+        }
+
+        private void StartEntrance()
+        {
+            if (!_bar.IsLoaded || _bar.XamlRoot is null || IsInteracting || PresentationPreferences.ReduceMotion) return;
+            try
+            {
+                if (!(_motionSettings ??= new UISettings()).AnimationsEnabled ||
+                    (_accessibility ??= new AccessibilitySettings()).HighContrast) return;
+                var fade = new DoubleAnimation
+                {
+                    From = _bar.Opacity * .82, To = _bar.Opacity,
+                    Duration = TimeSpan.FromMilliseconds(150),
+                    FillBehavior = FillBehavior.Stop,
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                };
+                Storyboard.SetTarget(fade, _bar);
+                Storyboard.SetTargetProperty(fade, "Opacity");
+                var entrance = new Storyboard();
+                entrance.Children.Add(fade);
+                entrance.Completed += (_, _) => { if (_entrance == entrance) _entrance = null; };
+                entrance.Begin();
+                _entrance = entrance;
+            }
+            catch (COMException)
+            {
+                // Feedback remains visible if this host cannot start a storyboard.
+            }
+        }
+
+        private void StopEntrance()
+        {
+            var entrance = _entrance;
+            _entrance = null;
+            entrance?.Stop();
         }
 
         private void RestartTimer()
         {
-            _timer.Stop();
+            StopTimer();
             if (!Timed) return;
             _timer.Interval = TimeSpan.FromSeconds(PresentationPreferences.ToastSeconds);
+            if (_refinedKeepOpen is not null)
+            {
+                _dismissalDelay = _timer.Interval;
+                _dismissalStarted = TimeProvider.System.GetTimestamp();
+                _timerArmed = true;
+            }
             _timer.Start();
+        }
+
+        private void StopTimer()
+        {
+            _timerArmed = false;
+            _timer.Stop();
         }
 
         internal void Reset()
         {
-            _timer.Stop();
+            StopTimer();
+            StopEntrance();
             _lastKey = null;
         }
 
         public void Dispose()
         {
             PopupMaterials.Changed -= Material;
-            _timer.Stop();
+            StopTimer();
+            StopEntrance();
             _timer.Tick -= TimerTick;
             _bar.Unloaded -= Unloaded;
             _bar.UnregisterPropertyChangedCallback(InfoBar.IsOpenProperty, _openCallback);
@@ -172,16 +259,23 @@ internal static class FloatingNotice
         }
         private void Material()
         {
+            StopEntrance();
             var theme = _bar.ActualTheme;
             var background = ThemePalette.Brush("FwSurfaceRaisedBrush", theme);
-            _bar.BorderBrush = ThemePalette.Brush("FwStrokeBrush", theme);
+            var refinedCompact = _refinedKeepOpen is not null && Compact;
+            _bar.BorderBrush = ThemePalette.Brush(refinedCompact ? "FwStrokeStrongBrush" : "FwStrokeBrush", theme);
             _bar.BorderThickness = new Thickness(1);
-            _bar.CornerRadius = new CornerRadius(Compact ? 16 : 10);
+            _bar.CornerRadius = new CornerRadius(refinedCompact ? 14 : Compact ? 16 : 10);
             _bar.Background = Compact ? PopupMaterials.NoticeBrush(theme) : background;
         }
         private void OpenChanged()
         {
-            if (!_bar.IsOpen) { _timer.Stop(); return; }
+            if (!_bar.IsOpen)
+            {
+                StopTimer();
+                StopEntrance();
+                return;
+            }
             if (!_automatic) return;
             var key = _bar.Title + "\n" + _bar.Message;
             if (_lastKey == key)
