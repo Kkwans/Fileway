@@ -63,6 +63,7 @@ type catalogView struct {
 	includeWatchState bool
 	watchProofs       []catalogWatchProof
 	detailContinue    *catalogDetailContinueProof
+	seriesContinue    *catalogSeriesContinueProof
 }
 
 func newCatalogView(d *data) *catalogView {

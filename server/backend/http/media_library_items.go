@@ -41,6 +41,7 @@ type mediaItemDetail struct {
 	Item                  mediaItemSummary                      `json:"item"`
 	Card                  *catalogCard                          `json:"card,omitempty"`
 	Continue              *catalogDetailContinue                `json:"continue,omitempty"`
+	SeriesContinue        *catalogSeriesDetailContinue          `json:"seriesContinue,omitempty"`
 	UserState             *medialibrary.UserState               `json:"userState,omitempty"`
 	PageState             string                                `json:"pageState,omitempty"`
 	MetadataRevision      int64                                 `json:"metadataRevision"`
@@ -789,6 +790,7 @@ var mediaItemGetHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.R
 	if err = view.verifyQueryRevision(r.Context()); err != nil {
 		return catalogError(w, err)
 	}
+	filtered.SeriesContinue = view.verifiedSeriesDetailContinue(r.Context(), library, filtered.Card)
 	return renderJSON(w, r, filtered)
 })
 

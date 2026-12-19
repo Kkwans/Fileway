@@ -210,6 +210,7 @@ type SeriesEpisodeCandidate struct {
 	SeasonNumber, EpisodeNumber  int
 	FirstAddedAt                 int64
 	OrderRevision                int64
+	CurrentParent                bool
 }
 
 // ListSeriesEpisodeCandidates performs only bounded structural reads. The
@@ -221,7 +222,9 @@ func (store *Store) ListSeriesEpisodeCandidates(ctx context.Context, viewer uint
 	if _, err := activeCatalogLibrary(ctx, store.db, viewer, libraryID); err != nil {
 		return nil, false, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT ep.episode_id,sp.season_id,eo.id,ep.season_number,ep.episode_number,st.first_added_at,eo.revision
+	rows, err := store.db.QueryContext(ctx, `SELECT ep.episode_id,sp.season_id,eo.id,ep.season_number,ep.episode_number,st.first_added_at,eo.revision,
+ COALESCE(st.series_id=eo.series_id AND st.season_id=sp.season_id AND st.superseded_by IS NULL AND
+ e.archived_at IS NULL AND s.archived_at IS NULL AND p.archived_at IS NULL,0)
 FROM episode_order eo JOIN season_position sp ON sp.library_id=eo.library_id AND sp.order_id=eo.id
 JOIN episode_position ep ON ep.library_id=sp.library_id AND ep.order_id=sp.order_id AND ep.season_number=sp.season_number
 JOIN library_item e ON e.library_id=ep.library_id AND e.id=ep.episode_id AND e.kind='episode' AND e.parent_id=sp.season_id
@@ -236,7 +239,7 @@ WHERE eo.library_id=? AND eo.series_id=? AND eo.scheme='local' AND (?='' OR sp.s
 	items := make([]SeriesEpisodeCandidate, 0, limit)
 	for rows.Next() {
 		var c SeriesEpisodeCandidate
-		if err = rows.Scan(&c.EpisodeID, &c.SeasonID, &c.OrderID, &c.SeasonNumber, &c.EpisodeNumber, &c.FirstAddedAt, &c.OrderRevision); err != nil {
+		if err = rows.Scan(&c.EpisodeID, &c.SeasonID, &c.OrderID, &c.SeasonNumber, &c.EpisodeNumber, &c.FirstAddedAt, &c.OrderRevision, &c.CurrentParent); err != nil {
 			return nil, false, err
 		}
 		if len(items) == limit {

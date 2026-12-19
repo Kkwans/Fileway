@@ -44,6 +44,7 @@ type catalogWatchWork struct {
 	initialized                                      bool
 	candidate                                        *medialibrary.ContinueCandidate
 	observedCandidates                               int
+	moreCandidates                                   bool
 	verifiedCandidate                                *medialibrary.ContinueCandidate
 }
 
@@ -88,6 +89,9 @@ type catalogQuerySnapshot struct {
 	metadata              map[catalogMetadataKey]catalogMetadataCheck
 	watchProofs           []catalogWatchProof
 	captureDetailContinue bool
+	captureSeriesContinue bool
+	seriesContinue        *catalogSeriesContinueProof
+	seriesContinueUnknown bool
 	ready                 bool
 	facets                bool
 }
@@ -353,8 +357,11 @@ func (v *catalogView) projectEffectiveWatchState(ctx context.Context, library *m
 	if err != nil {
 		return err
 	}
-	detailType := (candidate.Kind == "movie" || candidate.Kind == "video") && library.OwnerUserID == v.d.user.ID
-	state := &catalogQuerySnapshot{store: v.d.store.MediaLibrary, actor: v.d.user.ID, captureDetailContinue: detailType}
+	owner := library.OwnerUserID == v.d.user.ID
+	detailType := (candidate.Kind == "movie" || candidate.Kind == "video") && owner
+	seriesType := candidate.Kind == "series" && owner
+	state := &catalogQuerySnapshot{store: v.d.store.MediaLibrary, actor: v.d.user.ID,
+		captureDetailContinue: detailType || seriesType, captureSeriesContinue: seriesType}
 	work := &catalogSnapshotWork{candidate: candidate, card: card, season: -1, episode: -1}
 	done, err := state.itemProgress(ctx, v, library, browseRequest{WatchState: "watched"}, work)
 	if errors.Is(err, errCatalogSourceChecking) {
@@ -379,6 +386,9 @@ func (v *catalogView) projectEffectiveWatchState(ctx context.Context, library *m
 		card.EffectiveWatchState == "in_progress" && work.watch.observedCandidates == 1 &&
 		work.watch.verifiedCandidate != nil && len(state.watchProofs) == 1 {
 		v.detailContinue = &catalogDetailContinueProof{*work.watch.verifiedCandidate, state.watchProofs[0]}
+	}
+	if seriesType && card.EffectiveWatchState == "in_progress" && !state.seriesContinueUnknown {
+		v.seriesContinue = state.seriesContinue
 	}
 	v.queryRevision = &revision
 	return nil
@@ -655,9 +665,13 @@ func (s *catalogQuerySnapshot) itemProgress(ctx context.Context, v *catalogView,
 					w.episodeWatch = &catalogWatchWork{itemID: item.EpisodeID}
 				}
 				current := w.episodeWatch
+				before := len(s.watchProofs)
 				done, err := s.watchItem(ctx, v, library, current)
 				if err != nil || !done {
 					return false, err
+				}
+				if s.captureSeriesContinue {
+					s.observeSeriesContinue(w.candidate.ID, *item, access, current, s.watchProofs[before:])
 				}
 				w.visibleEpisodes++
 				if current.state == "watched" {
@@ -689,7 +703,7 @@ func (s *catalogQuerySnapshot) watchItem(ctx context.Context, v *catalogView, li
 	}
 	for v.budget.remaining > catalogContinuationReserve {
 		if w.candidate == nil {
-			items, _, err := s.store.ListItemWatchCandidates(ctx, s.actor, library.ID, w.itemID, w.afterEdition, w.afterVariant, 1)
+			items, more, err := s.store.ListItemWatchCandidates(ctx, s.actor, library.ID, w.itemID, w.afterEdition, w.afterVariant, 1)
 			if err != nil {
 				return false, err
 			}
@@ -701,6 +715,7 @@ func (s *catalogQuerySnapshot) watchItem(ctx context.Context, v *catalogView, li
 			w.candidate = &candidate
 			if s.captureDetailContinue {
 				w.observedCandidates++
+				w.moreCandidates = more
 			}
 		}
 		candidate := w.candidate
