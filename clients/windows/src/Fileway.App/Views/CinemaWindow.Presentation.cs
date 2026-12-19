@@ -333,7 +333,7 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetName(dots, "切换精选作品");
         box.Children.Add(hero);
         box.Children.Add(dots);
-        int current = -1;
+        int current = -1, backdropIndex = -1;
         var extras = new Dictionary<CinemaItemRef, HeroExtras>();
         HeroContent? active = null;
         bool compactEmpty = count == 1 && featured[0] is { Backdrop: null, Poster: null };
@@ -392,6 +392,11 @@ public sealed partial class CinemaWindow
             try
             {
                 var card = featured[index];
+                // Clicking the displayed recommendation can cancel another slide's
+                // pending load, but must not re-fetch or restart its ready artwork.
+                // A failed first image or a contrast/route change still needs the normal path.
+                if (!automatic && current == index && backdropIndex == index && card.Ref.Scope == _scope &&
+                    _homeScene && _immersiveBackdrop && !_access.HighContrast && HomeBackdrop.Source is not null) return;
                 // Never pair one film's buttons with another film's artwork. Keep the
                 // displayed slide interactive until the new image (or fallback) is ready.
                 if (current < 0) Present(index);
@@ -405,7 +410,9 @@ public sealed partial class CinemaWindow
                     if (IsKeyboardInside(hero) || IsHeroMenuOpen()) return;
                     Present(index);
                 }
+                backdropIndex = -1;
                 ApplyBackdrop(frame);
+                if (frame is not null && _immersiveBackdrop && HomeBackdrop.Source is not null) backdropIndex = index;
                 dots.Background = _brightBackdrop && !_access.HighContrast ? BrightSelectorBrush : null;
                 dots.CornerRadius = new CornerRadius(15);
             }
