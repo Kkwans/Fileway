@@ -602,6 +602,7 @@ public sealed partial class CinemaWindow
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false });
         }
         var title = continuing ? card.ContinueCaption?.SeriesTitle ?? card.Title :
+            card.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(card, Localization.IsEnglish) :
             card.EpisodeNumber is { } number ? $"第 {number} 集  {card.Title}" : card.Title;
         var accessibleTitle = continuing ? card.Title : title;
         var tile = new StackPanel { Spacing = 3 };

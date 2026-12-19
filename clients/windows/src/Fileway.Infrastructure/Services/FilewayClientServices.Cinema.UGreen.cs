@@ -124,7 +124,9 @@ public sealed partial class FilewayClientServices
     {
         long episode = Positive(file, "episodeId");
         int? number = IntegerOf(file, "episode");
-        string title = OptionalText(file, "episodeName") is { Length: > 0 } name ? name : $"第 {number} 集";
+        var episodeName = OptionalText(file, "episodeName");
+        bool hasEpisodeName = episodeName is { Length: > 0 };
+        string title = hasEpisodeName ? episodeName! : $"第 {number} 集";
         var duration = SecondsOf(file, "duration");
         var position = GreenPosition(file, data);
         var item = series.Ref with { Kind = "episode", EpisodeId = episode };
@@ -133,6 +135,7 @@ public sealed partial class FilewayClientServices
             Ref = item, Title = title, CanPlay = true,
             ContinueVersion = position is null ? null : GreenVersion(item, file, data),
             Availability = "available", SeasonNumber = IntegerOf(file, "season"), EpisodeNumber = number,
+            UsesEpisodeOrdinalTitle = !hasEpisodeName && number is > 0,
             Duration = duration, Position = position, Progress = position?.TotalSeconds / duration?.TotalSeconds,
         };
     }

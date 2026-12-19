@@ -24,6 +24,9 @@ public sealed record CinemaCard(CinemaItemRef Ref, string Title, int? Year, stri
     public string? GenreLabel { get; init; }
     // Presentation only; never use a localized display label as an episode identifier.
     public CinemaEpisodeCaption? ContinueCaption { get; init; }
+    // Presentation provenance only; not a title heuristic or a persisted field.
+    [JsonIgnore]
+    public bool UsesEpisodeOrdinalTitle { get; init; }
 }
 
 public sealed record CinemaEpisodeCaption(string SeriesTitle, int Number);

@@ -682,9 +682,10 @@ public sealed partial class CinemaWindow
                 number.Padding = new Thickness(8, 0, 8, 0);
                 number.MinHeight = 38;
                 number.Height = double.NaN;
-                var name = episode.EpisodeNumber is { } episodeNumber
-                    ? english ? $"Episode {episodeNumber} · {episode.Title}" : $"第 {episodeNumber} 集 · {episode.Title}"
-                    : episode.Title;
+                var name = episode.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(episode, english) :
+                    episode.EpisodeNumber is { } episodeNumber
+                        ? english ? $"Episode {episodeNumber} · {episode.Title}" : $"第 {episodeNumber} 集 · {episode.Title}"
+                        : episode.Title;
                 Hint(number, name);
                 var status = EpisodeStatus(episode, resume);
                 AutomationProperties.SetItemStatus(number, status);
@@ -893,6 +894,10 @@ public sealed partial class CinemaWindow
         await ReadSeasonAsync(current);
     }
 
+    private static string EpisodeDisplayOrdinal(CinemaCard episode, bool english) =>
+        episode.EpisodeNumber is not (> 0 and int number) ? episode.Title :
+        english ? $"Episode {number}" : $"第 {number} 集";
+
     private Grid BuildTextEpisode(CinemaCard episode, bool resume)
     {
         var row = new Grid { Padding = new Thickness(10, 6, 10, 6), ColumnSpacing = 8, MinHeight = 58,
@@ -909,6 +914,8 @@ public sealed partial class CinemaWindow
         FrameworkElement marker = episode.EpisodeNumber is { } number
             ? Label(number.ToString(CultureInfo.CurrentCulture), 13, true)
             : new LucideIcon { IconName = "film-strip", Width = 16, Height = 16 };
+        // Keep the marker's measured slot but only show the generated ordinal in the heading.
+        if (episode.UsesEpisodeOrdinalTitle) marker.Opacity = 0;
         marker.MinWidth = 25;
         marker.HorizontalAlignment = HorizontalAlignment.Center;
         marker.VerticalAlignment = VerticalAlignment.Center;
@@ -923,7 +930,8 @@ public sealed partial class CinemaWindow
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
         Grid.SetColumn(text, 1);
         row.Children.Add(text);
-        var heading = Label(episode.Title, 15, true, lines: 2);
+        var heading = Label(episode.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(episode, Localization.IsEnglish) :
+            episode.Title, 15, true, lines: 2);
         text.Children.Add(heading);
         var details = EpisodeMetadata(episode, resume);
         var status = Label(resume ? EpisodeResumeText + (details.Length == 0 ? "" : "  ·  " + details) : details, 12, lines: 2);
