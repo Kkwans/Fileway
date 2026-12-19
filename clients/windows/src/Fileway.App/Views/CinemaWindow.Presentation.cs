@@ -663,6 +663,7 @@ public sealed partial class CinemaWindow
             region.Children.Add(button);
             play.Margin = new Thickness(0, 0, 0, 48);
             region.Children.Add(play);
+            if (continuing && (homeRail || continueGallery)) BindContinueArtworkShortcut(region, visual, play, token);
             if (homeRail || (continueGallery && continuing)) BindHomeRailShortcut(region, button, play, token);
             else
             {
@@ -674,6 +675,58 @@ public sealed partial class CinemaWindow
             return region;
         }
         return button;
+    }
+
+    private static void BindContinueArtworkShortcut(Grid region, FrameworkElement artwork, Button play, CancellationToken token)
+    {
+        var shift = new TranslateTransform();
+        play.RenderTransform = shift;
+        bool observing = false;
+        long? visibilityWatch = null;
+
+        void Observe(bool enabled)
+        {
+            if (observing == enabled) return;
+            observing = enabled;
+            if (enabled) region.LayoutUpdated += Align;
+            else region.LayoutUpdated -= Align;
+        }
+
+        void Align(object? sender, object args)
+        {
+            if (token.IsCancellationRequested || !region.IsLoaded || play.Visibility != Visibility.Visible)
+            {
+                Observe(false);
+                return;
+            }
+            if (artwork.ActualHeight <= 0 || play.ActualHeight <= 0) return;
+            // Keep both native sibling buttons and their original measure slots.
+            // ActualOffset is from arrange, so this read never includes the last render shift.
+            double y = 0;
+            if (artwork.ActualHeight >= play.ActualHeight + 8 && artwork.ActualWidth >= play.ActualWidth + 8)
+            {
+                var center = artwork.TransformToVisual(region).TransformPoint(
+                    new Windows.Foundation.Point(artwork.ActualWidth / 2, artwork.ActualHeight / 2));
+                y = center.Y - (play.ActualOffset.Y + play.ActualHeight / 2);
+            }
+            if (double.IsFinite(y) && Math.Abs(y - shift.Y) >= .25) shift.Y = y;
+        }
+
+        void UpdateWatch() => Observe(region.IsLoaded && !token.IsCancellationRequested &&
+            play.Visibility == Visibility.Visible);
+
+        region.Loaded += (_, _) =>
+        {
+            visibilityWatch ??= play.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateWatch());
+            UpdateWatch();
+        };
+        region.Unloaded += (_, _) =>
+        {
+            Observe(false);
+            if (visibilityWatch is { } watch) play.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, watch);
+            visibilityWatch = null;
+            shift.Y = 0;
+        };
     }
 
     private static void BindHomeRailShortcut(Grid region, Button details, Button play, CancellationToken token)
