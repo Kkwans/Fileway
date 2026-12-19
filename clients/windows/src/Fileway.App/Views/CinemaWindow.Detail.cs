@@ -589,17 +589,6 @@ public sealed partial class CinemaWindow
             if (textFirst && lastIndex >= preview && lastIndex < 2 * columns) preview = 2 * columns;
             bool collapsible = !numberMode && total > preview;
             bool showingAll = expanded || !collapsible;
-            seeAll.Visibility = collapsible ? Visibility.Visible : Visibility.Collapsed;
-            bool showLocation = collapsible && !expanded && lastIndex >= preview;
-            locateResume.Visibility = showLocation ? Visibility.Visible : Visibility.Collapsed;
-            // Put disclosure on the same visual line when the tools really fit. Retain
-            // tree/Tab order (selector, disclosure, download, view) when they wrap.
-            bool toolsOnSecondLine = tight || showLocation && actualWidth < (english ? 880 : 740);
-            Grid.SetRow(commands, toolsOnSecondLine ? 1 : 0);
-            Grid.SetColumn(commands, toolsOnSecondLine ? 0 : 1);
-            commands.HorizontalAlignment = toolsOnSecondLine ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            SetDisclosure(seeAll, expanded, total);
-            if (more is not null) more.Visibility = showingAll ? Visibility.Visible : Visibility.Collapsed;
             var visibleRows = showingAll ? grid.Children.Count : Math.Min(grid.Children.Count, preview);
             // Resizing may reduce the overview from four cards to two. Never
             // hide the focused control due to a breakpoint.
@@ -612,12 +601,23 @@ public sealed partial class CinemaWindow
                         expanded = true;
                         showingAll = true;
                         visibleRows = grid.Children.Count;
-                        SetDisclosure(seeAll, expanded, total);
-                        if (more is not null) more.Visibility = Visibility.Visible;
                         break;
                     }
                 }
             }
+            // A focus-preserving expansion must publish the same toolbar state
+            // as a manual expansion, including the location shortcut and row.
+            seeAll.Visibility = collapsible ? Visibility.Visible : Visibility.Collapsed;
+            bool showLocation = collapsible && !expanded && lastIndex >= preview;
+            locateResume.Visibility = showLocation ? Visibility.Visible : Visibility.Collapsed;
+            // Put disclosure on the same visual line when the tools really fit. Retain
+            // tree/Tab order (selector, disclosure, download, view) when they wrap.
+            bool toolsOnSecondLine = tight || showLocation && actualWidth < (english ? 880 : 740);
+            Grid.SetRow(commands, toolsOnSecondLine ? 1 : 0);
+            Grid.SetColumn(commands, toolsOnSecondLine ? 0 : 1);
+            commands.HorizontalAlignment = toolsOnSecondLine ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            SetDisclosure(seeAll, expanded, total);
+            if (more is not null) more.Visibility = showingAll ? Visibility.Visible : Visibility.Collapsed;
             grid.ColumnDefinitions.Clear();
             grid.RowDefinitions.Clear();
             for (var index = 0; index < columns; index++)
