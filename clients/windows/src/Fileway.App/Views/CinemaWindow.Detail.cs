@@ -35,7 +35,15 @@ public sealed partial class CinemaWindow
         var actions = new DetailActionFlow { Margin = new Thickness(0, 12, 0, 0) };
         var playback = new DetailActionFlow { HorizontalAlignment = HorizontalAlignment.Left };
         actions.Children.Add(playback);
-        var intro = BuildDetailIntro(card, token, out var targetCaption);
+        Border? metadataStatus = null;
+        if (detail.HasOfflineMetadata && card.Ref.Kind == "movie" && card.CanPlay)
+        {
+            metadataStatus = (Border)((DataTemplate)Root.Resources["CinemaDetailOfflineMetadataTemplate"]).LoadContent();
+            ((TextBlock)metadataStatus.Child).Text = Localization.IsEnglish
+                ? "Some film details are unavailable. Try the refresh button above."
+                : "部分影片资料暂不可用，可在顶部选择「刷新本页」。";
+        }
+        var intro = BuildDetailIntro(card, token, metadataStatus, out var targetCaption);
         AddRelationships(card, actions, token);
         foreach (var action in actions.Children.OfType<Button>())
         {
@@ -44,17 +52,7 @@ public sealed partial class CinemaWindow
             action.Padding = new Thickness(0);
         }
         intro.Children.Add(actions);
-        if (detail.HasOfflineMetadata && card.Ref.Kind == "movie" && card.CanPlay)
-        {
-            var status = Label(Localization.IsEnglish
-                ? "Some film details are temporarily unavailable. Use the refresh button at the top of the page."
-                : "部分影片资料暂不可用，可用顶部的「刷新本页」重试。", 13, lines: 3);
-            status.Margin = new Thickness(1, 10, 0, 0);
-            status.HorizontalAlignment = HorizontalAlignment.Left;
-            if (!_access.HighContrast) status.Foreground = HeroSecondaryBrush;
-            AutomationProperties.SetAutomationId(status, "CinemaDetailOfflineMetadata");
-            intro.Children.Add(status);
-        }
+        if (metadataStatus is not null) intro.Children.Add(metadataStatus);
         Sections.Children.Add(ComposeDetailIntro(card, intro, token));
 
         if (detail.Seasons.Count == 0)
@@ -100,7 +98,8 @@ public sealed partial class CinemaWindow
         return new DetailCoverPanel(intro, artwork, () => !_access.HighContrast && _ui.TextScaleFactor <= 1.35);
     }
 
-    private StackPanel BuildDetailIntro(CinemaCard card, CancellationToken token, out TextBlock targetCaption)
+    private StackPanel BuildDetailIntro(CinemaCard card, CancellationToken token, Border? metadataStatus,
+        out TextBlock targetCaption)
     {
         var intro = new StackPanel { UseLayoutRounding = true };
         AutomationProperties.SetAutomationId(intro, "CinemaDetailsIntro");
@@ -177,6 +176,8 @@ public sealed partial class CinemaWindow
             title.FontSize = compact ? 35 : hasBackdrop ? 49 : 43;
             title.MaxLines = _ui.TextScaleFactor > 1.35 ? 3 : 2;
             text.MaxWidth = Math.Min(width, hasBackdrop ? compact ? 374 : 468 : 548);
+            if (metadataStatus is not null)
+                metadataStatus.MaxWidth = Math.Max(0, text.MaxWidth - metadataStatus.Margin.Left - metadataStatus.Margin.Right);
             // Let the atmosphere reach the episode toolbar and fade into the cards,
             // without allocating blank content for a missing or failed image.
             Scene.Height = hasBackdrop ? Math.Clamp(Root.ActualHeight * .61, 360, 550) : 330;
