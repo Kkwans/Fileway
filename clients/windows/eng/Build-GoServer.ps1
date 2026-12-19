@@ -41,8 +41,19 @@ if (-not $SkipWebBuild) {
     & node (Join-Path $repositoryRoot 'server\scripts\embed-web.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Embedding the Web UI into the server source tree failed.' }
 }
-$index = Join-Path $embedded 'index.html'
-if (-not (Test-Path -LiteralPath $index)) { throw 'The server would ship without a Web UI: server/backend/frontend/dist/index.html is missing. Run this script without -SkipWebBuild or embed a reviewed Web build first.' }
+# The Go root handler serves public/index.html; a root-level index is not that entry.
+$public = Join-Path $embedded 'public'
+$index = Join-Path $public 'index.html'
+foreach ($directory in $embedded, $public) {
+    $entry = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
+    if (-not $entry -or -not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The server would ship without a Web UI: the embedded dist and public directories must exist without reparse points.'
+    }
+}
+$entry = Get-Item -LiteralPath $index -Force -ErrorAction SilentlyContinue
+if (-not $entry -or $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.Length -le 0) {
+    throw 'The server would ship without a Web UI: server/backend/frontend/dist/public/index.html must be a nonempty ordinary file. Rebuild or embed the reviewed Web build first.'
+}
 $webFiles = @(Get-ChildItem -LiteralPath $embedded -Recurse -File)
 $webBytes = ($webFiles | Measure-Object -Property Length -Sum).Sum
 

@@ -35,7 +35,8 @@ class LockedGoServerWebBuildTests(unittest.TestCase):
         (self.frontend / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8")
         self.dist = self.root / "server/backend/frontend/dist"
         self.dist.mkdir(parents=True)
-        self.index = self.dist / "index.html"
+        self.index = self.dist / "public/index.html"
+        self.index.parent.mkdir()
         self.index.write_text("old independently prepared fixture", encoding="utf-8")
         self.artifacts = self.root / "artifacts"
         self.log = self.root / "tool-order.log"
@@ -64,7 +65,7 @@ elif tool in ('corepack', 'pnpm'):
         if os.environ['FILEWAY_FAKE_MODE'] == 'vite-failed': sys.exit(28)
 elif tool == 'node':
     assert args == [str(root / 'server/scripts/embed-web.mjs')]
-    (root / 'server/backend/frontend/dist/index.html').write_text('new synthetic asset', encoding='utf-8')
+    (root / 'server/backend/frontend/dist/public/index.html').write_text('new synthetic asset', encoding='utf-8')
 elif tool == 'go':
     if args == ['version']:
         print('go version fixture')
@@ -123,19 +124,92 @@ else:
                 self.assertEqual(commands[1], ["corepack", PIN, "install", "--frozen-lockfile", "--verify-store-integrity"])
                 self.assertEqual(commands[2], ["corepack", PIN, "exec", "vite", "build"])
                 report = json.loads((self.artifacts / "server/Debug/server-build.json").read_text(encoding="utf-8-sig"))
+                self.assertFalse((self.dist / "index.html").exists())
+                self.assertEqual(self.index.read_text(encoding="utf-8"), "new synthetic asset")
                 self.assertEqual(report["buildCommit"], COMMIT)
+                self.assertIs(report["workingTreeDirty"], False)
+                self.assertEqual(report["architecture"], "win-x64")
+                self.assertEqual(report["webAssets"], {"fileCount": 1, "totalBytes": len(b"new synthetic asset")})
                 self.assertEqual(report["sha256"], hashlib.sha256(b"not a real binary").hexdigest())
 
-    def test_deliberate_skip_preserves_existing_index_requirement(self):
+    def test_deliberate_skip_consumes_preembedded_nested_entry_not_root_index(self):
+        self.assertFalse((self.dist / "index.html").exists())
         result = self.run_build("-SkipWebBuild", mode="missing-dependency")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([c[0] for c in self.commands()], ["git", "go", "git", "go"])
+
+    def assert_preembedded_web_rejected(self, *messages):
+        result = self.run_build("-SkipWebBuild")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("The server would ship without a Web UI", result.stderr)
+        for message in messages:
+            self.assertIn(message, result.stderr)
+        self.assertEqual([c[0] for c in self.commands()], ["git"])
+        self.assertFalse(self.artifacts.exists())
+
+    def test_root_index_cannot_replace_the_go_consumer_entry(self):
+        self.index.unlink()
+        (self.dist / "index.html").write_text("root fixture is not the Go entry", encoding="utf-8")
+        self.assert_preembedded_web_rejected("dist/public/index.html")
+
+    def test_missing_or_non_directory_public_parent_cannot_pass(self):
+        self.index.unlink()
+        self.index.parent.rmdir()
+        self.assert_preembedded_web_rejected("dist and public directories")
+        self.log.unlink()
+        self.index.parent.write_text("not a directory", encoding="utf-8")
+        self.assert_preembedded_web_rejected("dist and public directories")
+
+    def test_missing_nested_index_cannot_pass(self):
+        self.index.unlink()
+        self.assert_preembedded_web_rejected("dist/public/index.html")
+
+    def test_empty_or_non_file_nested_index_cannot_pass(self):
+        self.index.write_bytes(b"")
+        self.assert_preembedded_web_rejected("dist/public/index.html", "nonempty")
         self.log.unlink()
         self.index.unlink()
-        result = self.run_build("-SkipWebBuild")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("The server would ship without a Web UI", result.stderr)
-        self.assertEqual([c[0] for c in self.commands()], ["git"])
+        self.index.mkdir()
+        self.assert_preembedded_web_rejected("dist/public/index.html", "nonempty")
+
+    def test_junction_public_parent_cannot_pass(self):
+        outside = self.root / "reserved-fixture"
+        outside.mkdir()
+        outside_index = outside / "index.html"
+        original = b"separate inert test data"
+        outside_index.write_bytes(original)
+        self.index.unlink()
+        self.index.parent.rmdir()
+        env = {**self.env, "FW_PROOF_LINK": str(self.index.parent), "FW_PROOF_TARGET": str(outside)}
+        make = subprocess.run([PWSH, "-NoProfile", "-Command",
+            "New-Item -ErrorAction Stop -ItemType Junction -Path $env:FW_PROOF_LINK -Target $env:FW_PROOF_TARGET"],
+            cwd=self.root, env=env, capture_output=True, text=True, timeout=15)
+        if make.returncode != 0:
+            self.skipTest("cannot create an isolated directory junction")
+        try:
+            self.assertEqual(self.index.parent.resolve(), outside.resolve())
+            self.assert_preembedded_web_rejected("dist and public directories", "reparse")
+            self.assertEqual(outside_index.read_bytes(), original)
+        finally:
+            self.index.parent.rmdir()
+
+    def test_symbolic_link_nested_index_cannot_pass(self):
+        other_file = self.root / "reserved-index.html"
+        original = b"separate inert test data"
+        other_file.write_bytes(original)
+        self.index.unlink()
+        try:
+            self.index.symlink_to(other_file)
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (1, 5, 50, 1314):
+                raise
+            self.skipTest("cannot create an isolated file symbolic link")
+        self.assertTrue(self.index.is_symlink())
+        try:
+            self.assert_preembedded_web_rejected("dist/public/index.html")
+            self.assertEqual(other_file.read_bytes(), original)
+        finally:
+            self.index.unlink()
 
     def test_vite_failure_does_not_embed_old_output_or_proceed_to_go(self):
         result = self.run_build(mode="vite-failed")
