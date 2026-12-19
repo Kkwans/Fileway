@@ -944,8 +944,13 @@ public sealed partial class CinemaWindow
                     playback.Children.Add(primary);
                     playback.Children.Add(DetailAction(english ? "Choose source" : "选择片源",
                         () => _ = PlayCardAsync(target, selectedToken, choose: true, queue: activeQueue), "list-video"));
-                    if (CanDownload) playback.Children.Add(DetailAction(english ? "Download episode" : "下载本集",
-                        () => _ = ChooseDownloadAsync(target, null, selectedToken), "download-simple"));
+                    if (CanDownload)
+                    {
+                        string downloadLabel = english ? "Download episode" : "下载本集";
+                        playback.Children.Add(DetailAction(downloadLabel,
+                            () => _ = ChooseDownloadAsync(target, null, selectedToken), "download-simple",
+                            fullName: EpisodeDownloadActionName(downloadLabel, target, english)));
+                    }
                 }
                 else playback.Children.Add(Label(unresolved ? "上次的片源不可用，请重新选集。" : "本季暂无可播放的剧集", muted: true, lines: 2));
                 if (pageItems.Count > 0)
@@ -1016,6 +1021,17 @@ public sealed partial class CinemaWindow
     private static string EpisodeDisplayOrdinal(CinemaCard episode, bool english) =>
         episode.EpisodeNumber is not (> 0 and int number) ? episode.Title :
         english ? $"Episode {number}" : $"第 {number} 集";
+
+    private static string EpisodeDownloadActionName(string label, CinemaCard episode, bool english)
+    {
+        // Give the short button an exact, already-authorized target without showing the long title in the toolbar.
+        string title = episode.UsesEpisodeOrdinalTitle ? "" : episode.Title.Trim();
+        string? ordinal = episode.EpisodeNumber is > 0 ? EpisodeDisplayOrdinal(episode, english) : null;
+        if (ordinal is null) return title.Length == 0 ? label : $"{label} · {title}";
+        if (title.Length == 0 || string.Equals(title, ordinal, StringComparison.OrdinalIgnoreCase))
+            return $"{label} · {ordinal}";
+        return $"{label} · {ordinal} · {title}";
+    }
 
     private Grid BuildTextEpisode(CinemaCard episode, bool resume)
     {
