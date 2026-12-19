@@ -21,7 +21,7 @@ class HomeRailShortcutStateContract(unittest.TestCase):
         self.presentation = source("Presentation")
         self.body = section(self.presentation, "private static void BindHomeRailShortcut(", "private static string EpisodeResumeText")
 
-    def test_opt_in_is_from_home_only(self):
+    def test_opt_in_is_only_home_or_a_verified_continue_gallery_card(self):
         self.assertIn("homeRail: true", section(source("xaml"), "private async Task HomeAsync(", "if (Sections.Children.Count == 0)"))
         green = section(source("Discovery"), "private async Task GreenSectionsAsync(", "private sealed record CatalogFacetLabels")
         self.assertEqual(green.count("homeRail: true"), 1)
@@ -33,7 +33,12 @@ class HomeRailShortcutStateContract(unittest.TestCase):
                       gallery)
         self.assertNotIn("homeRail:", gallery)
         self.assertIn("Tile(episode, true, activeToken, activeQueue, resume)", source("Detail"))
-        self.assertIn("if (homeRail) BindHomeRailShortcut(region, button, play, token);", self.presentation)
+        self.assertIn("if (homeRail || (continueGallery && continuing)) BindHomeRailShortcut(region, button, play, token);",
+                      self.presentation)
+        self.assertIn("bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;",
+                      self.presentation)
+        self.assertIn('if (card.ContinueVersion is { } resume)\n                playback.Children.Add(DetailAction("继续观看"',
+                      source("Detail"))
 
     def test_focus_reads_live_target_and_mouse_kind_separately(self):
         self.assertIn("FocusManager.GetFocusedElement(root)", self.body)

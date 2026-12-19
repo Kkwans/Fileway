@@ -652,7 +652,7 @@ public sealed partial class CinemaWindow
             region.Children.Add(button);
             play.Margin = new Thickness(0, 0, 0, 48);
             region.Children.Add(play);
-            if (homeRail) BindHomeRailShortcut(region, button, play, token);
+            if (homeRail || (continueGallery && continuing)) BindHomeRailShortcut(region, button, play, token);
             else
             {
                 region.PointerEntered += (_, _) => play.Visibility = Visibility.Visible;
