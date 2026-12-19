@@ -100,7 +100,13 @@ public sealed partial class CinemaWindow
             var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             void Tab(SearchKind mode, string name)
             {
-                var option = Command(name, () => Go(route with { Kind = mode, Offset = 0 }), primary: mode == route.Kind);
+                bool selected = mode == route.Kind;
+                var option = Command(name, () =>
+                {
+                    if (selected || _closed || token.IsCancellationRequested || !ReferenceEquals(route, _page)) return;
+                    Go(route with { Kind = mode, Offset = 0 });
+                }, primary: selected);
+                if (selected) AutomationProperties.SetItemStatus(option, "当前搜索类型");
                 tabs.Children.Add(option);
             }
             Tab(SearchKind.Works, "作品");
