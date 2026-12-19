@@ -54,13 +54,21 @@ internal sealed class DownloadPlaybackRangeReader : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(observed);
         ArgumentNullException.ThrowIfNull(requireAvailable);
         ArgumentNullException.ThrowIfNull(options);
-        if (source.SourceVersion is not null || observed.SourceVersion is not null || observed.Modified is null)
+        if (source.SourceVersion is not null || observed.Modified is null)
             throw Safe(ErrorCode.CapabilityMissing);
         if (observed.Length < 0 || options.OperationTimeout <= TimeSpan.Zero ||
             options.OperationTimeout > TimeSpan.FromMinutes(5)) throw Safe(ErrorCode.InvalidRequest);
+        var pinnedVersion = observed.SourceVersion;
+        if (pinnedVersion is not null &&
+            (string.IsNullOrWhiteSpace(pinnedVersion) || pinnedVersion.Length > 4096 || pinnedVersion.Any(char.IsControl)))
+            throw Safe(ErrorCode.InvalidRequest);
         _sources = sources;
         _conditionalSources = sources is IConditionalDownloadSourceProvider conditional &&
             conditional.CanUseConditionalDownload(source) ? conditional : null;
+        if (pinnedVersion is not null && _conditionalSources is null) throw Safe(ErrorCode.CapabilityMissing);
+        // The writer already pinned this version. An observation can confirm it, never replace it.
+        // Metadata uses the unversioned location; conditional lease acquisition sends this exact pin.
+        _conditionalVersion = pinnedVersion;
         _source = source;
         _observed = observed;
         _wireIdentity = WireBytes(source.WirePath);
