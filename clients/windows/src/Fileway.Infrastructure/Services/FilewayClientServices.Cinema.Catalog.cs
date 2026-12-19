@@ -265,7 +265,13 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
         var actions = Member(data, "canActions");
         var seasons = item.Kind == "series" ? await LocalSeasonsAsync(item, cancellationToken).ConfigureAwait(false) : [];
         card = seasons.Count == 0 ? WithCheckpoint(card) : await SeriesCheckpointAsync(card, seasons, cancellationToken).ConfigureAwait(false);
-        return new(card, credits, seasons, CinemaFlag(actions, "downloadOriginal"), CinemaFlag(actions, "favorite"), CinemaFlag(actions, "editMetadata"));
+        return new(card, credits, seasons, CinemaFlag(actions, "downloadOriginal"), CinemaFlag(actions, "favorite"), CinemaFlag(actions, "editMetadata"))
+        {
+            // Partial metadata also includes restricted or unmatched records. Only
+            // the explicit offline state means previously available data may return.
+            HasOfflineMetadata = OptionalText(detail, "pageState") == "partial_metadata" &&
+                OptionalText(data, "metadataState") == "offline",
+        };
     }
 
     private async Task<List<CinemaSeason>> LocalSeasonsAsync(CinemaItemRef item, CancellationToken token)

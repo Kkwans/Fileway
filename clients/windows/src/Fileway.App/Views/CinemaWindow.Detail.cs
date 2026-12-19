@@ -44,6 +44,17 @@ public sealed partial class CinemaWindow
             action.Padding = new Thickness(0);
         }
         intro.Children.Add(actions);
+        if (detail.HasOfflineMetadata && card.Ref.Kind == "movie" && card.CanPlay)
+        {
+            var status = Label(Localization.IsEnglish
+                ? "Some film details are temporarily unavailable. Use the refresh button at the top of the page."
+                : "部分影片资料暂不可用，可用顶部的「刷新本页」重试。", 13, lines: 3);
+            status.Margin = new Thickness(1, 10, 0, 0);
+            status.HorizontalAlignment = HorizontalAlignment.Left;
+            if (!_access.HighContrast) status.Foreground = HeroSecondaryBrush;
+            AutomationProperties.SetAutomationId(status, "CinemaDetailOfflineMetadata");
+            intro.Children.Add(status);
+        }
         Sections.Children.Add(ComposeDetailIntro(card, intro, token));
 
         if (detail.Seasons.Count == 0)

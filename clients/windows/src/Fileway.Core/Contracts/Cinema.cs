@@ -43,7 +43,10 @@ public sealed record CinemaHome(CinemaScope Scope, string State, IReadOnlyList<C
 public sealed record CinemaSeason(CinemaItemRef Series, string Id, int Number, string Label, string? OrderId = null);
 public sealed record CinemaCredit(string Name, string? Role, CinemaArtwork? Portrait = null);
 public sealed record CinemaDetail(CinemaCard Card, IReadOnlyList<CinemaCredit> Credits,
-    IReadOnlyList<CinemaSeason> Seasons, bool CanDownload, bool CanFavorite, bool CanManage);
+    IReadOnlyList<CinemaSeason> Seasons, bool CanDownload, bool CanFavorite, bool CanManage)
+{
+    public bool HasOfflineMetadata { get; init; }
+}
 
 /// <summary>Keep the returned instance. The service retains the exact edition and file binding.</summary>
 public sealed record CinemaVersion(CinemaItemRef Item, string Id, string DisplayName, string? SourceLabel,
