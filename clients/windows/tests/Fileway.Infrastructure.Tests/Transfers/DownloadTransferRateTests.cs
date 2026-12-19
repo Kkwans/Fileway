@@ -61,6 +61,21 @@ public sealed class DownloadTransferRateTests
     }
 
     [Fact]
+    public void InheritedCumulativeBaselineDoesNotReportSpeedUntilNewBytesArrive()
+    {
+        var (item, run) = Fixture(4);
+        var inherited = 900 * MiB;
+        item = item with { Snapshot = item.Snapshot with { ConfirmedOffset = inherited } };
+        var rate = new DownloadTransferRate(_clock);
+        Observe(rate, item, Sample(run, inherited, inherited, 1));
+        Assert.Equal((0d, (long?)null), rate.Current);
+        Observe(rate, item, Sample(run, inherited, inherited, 2));
+        Assert.Equal((0d, (long?)null), rate.Current);
+        Observe(rate, item, Sample(run, inherited + MiB, inherited, 3));
+        Assert.Equal(((double)MiB, (long?)(Total - inherited - MiB)), rate.Current);
+    }
+
+    [Fact]
     public void RetiredCheckpointDoesNotEstablishAZeroCursor()
     {
         var (item, run) = Fixture(4);

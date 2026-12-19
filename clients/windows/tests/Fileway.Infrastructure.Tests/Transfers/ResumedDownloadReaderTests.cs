@@ -67,6 +67,68 @@ public sealed class ResumedDownloadReaderTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task ResumeReportsExactlyTheConfirmedCumulativeBaselineBeforeAnyNewBody(int retained)
+    {
+        var f = await Fixture.CreateAsync(retained);
+        await using var runner = f.Start();
+        var received = new TaskCompletionSource<DownloadTaskProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completeBytes = new TaskCompletionSource<DownloadTaskProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        runner.ProgressChanged += (_, sample) =>
+        {
+            if (sample.ReceivedBytes == Content.Length && sample.ConfirmedOffset == Content.Length)
+                completeBytes.TrySetResult(sample);
+            else received.TrySetResult(sample);
+        };
+        var resumed = runner.ResumeAsync(f.Reference, Token);
+        try
+        {
+            await f.MetadataEntered.Task.WaitAsync(Limit, Token);
+            var initial = await received.Task.WaitAsync(Limit, Token);
+            var running = await f.ReadAsync();
+            Assert.Equal(TransferPhase.Running, running.Checkpoint.Phase);
+            Assert.Equal(running.Run, initial.Run);
+            Assert.Equal(f.Stopped.Generation + 1, initial.Run.Generation);
+            Assert.Equal(retained, initial.ReceivedBytes);
+            Assert.Equal(retained, initial.ConfirmedOffset);
+            Assert.Equal(retained, f.Destination.Length);
+            Assert.Equal(0, f.Destination.Writes);
+            Assert.Empty(f.Http.Ranges);
+            Assert.False(f.LeaseEntered.Task.IsCompleted);
+
+            f.ReleaseMetadata.TrySetResult();
+            f.ReleaseLease.TrySetResult();
+            Assert.Equal(TransferPhase.Completed, (await resumed.WaitAsync(Limit, Token)).Checkpoint.Phase);
+            var filled = await completeBytes.Task.WaitAsync(Limit, Token);
+            Assert.Equal(initial.Run, filled.Run);
+            Assert.Equal(Content.Length - retained, filled.ReceivedBytes - initial.ReceivedBytes);
+            Assert.Equal(retained == 0 ? null : "bytes=2-5", Assert.Single(f.Http.Ranges));
+        }
+        finally { f.ReleaseMetadata.TrySetResult(); f.ReleaseLease.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task FailedResumeCheckpointSaveCannotPublishAnUnacceptedProgressSample()
+    {
+        var f = await Fixture.CreateAsync();
+        await using var runner = f.Start(failFirstRunningSave: true);
+        var samples = new ConcurrentQueue<DownloadTaskProgress>();
+        runner.ProgressChanged += (_, sample) => samples.Enqueue(sample);
+
+        var error = await Assert.ThrowsAsync<FilewayException>(() => runner.ResumeAsync(f.Reference, Token).WaitAsync(Limit, Token));
+        Assert.Equal(ErrorCode.LocalStorageUnavailable, error.Error.Code);
+        var stillDurable = await f.ReadAsync();
+        Assert.Equal(f.Stopped.Checkpoint.ConfirmedOffset, stillDurable.Checkpoint.ConfirmedOffset);
+        Assert.Equal(TransferPhase.Reconciling, stillDurable.Checkpoint.Phase);
+        Assert.False(f.MetadataEntered.Task.IsCompleted);
+        Assert.False(f.LeaseEntered.Task.IsCompleted);
+        Assert.Empty(samples);
+        Assert.Equal(0, f.Destination.Writes);
+        Assert.Empty(f.Http.Ranges);
+    }
+
+    [Theory]
     [InlineData("version", ErrorCode.SourceChanged)]
     [InlineData("account", ErrorCode.InvalidRequest)]
     [InlineData("wire", ErrorCode.ProtocolMismatch)]
@@ -235,7 +297,7 @@ public sealed class ResumedDownloadReaderTests
         internal TaskCompletionSource ReleaseLease { get; } = Signal();
         internal Func<RemoteFile, RemoteFile>? AlterMetadata { get; set; }
 
-        internal static async Task<Fixture> CreateAsync()
+        internal static async Task<Fixture> CreateAsync(int retained = 2)
         {
             var store = new InMemoryProfileStore();
             var saved = new SavedConnection(new(Guid.NewGuid(), Guid.NewGuid(), "fixture profile", new("https://fixture.invalid/"),
@@ -246,7 +308,7 @@ public sealed class ResumedDownloadReaderTests
             var created = await store.CreateTransferAsync(plan, Token);
             var booked = await store.ClaimTransferAsync(plan.Reference, created.Revision, Guid.NewGuid(), recovery: false, Token);
             var oldRun = booked.Run!.Value;
-            var checkpoint = new TransferCheckpoint(TransferPhase.Running, new(Content.Length, Modified, Version), 2,
+            var checkpoint = new TransferCheckpoint(TransferPhase.Running, new(Content.Length, Modified, Version), retained,
                 Files: new(plan.LocalPath + ".owned-partial", "fixture:owned-partial"));
             var running = await store.SaveTransferCheckpointAsync(oldRun, booked.Revision, checkpoint, releaseRun: false, Token);
             var pausing = await store.SetTransferIntentAsync(plan.Reference, running.Revision, TransferIntent.Pause, Token);
@@ -256,7 +318,9 @@ public sealed class ResumedDownloadReaderTests
         }
 
         internal async Task<TransferTaskRecord> ReadAsync() => Assert.IsType<TransferTaskRecord>(await Store.GetTransferAsync(Reference, Token));
-        internal FileDownloadRunner Start() => new(Store, this, this, new LockProvider(), Http = new Handler(),
+        internal FileDownloadRunner Start(bool failFirstRunningSave = false) => new(
+            failFirstRunningSave ? new RejectRunningSaveStore(Store) : Store, this, this, new LockProvider(),
+            Http = new Handler((int)Stopped.Checkpoint.ConfirmedOffset!.Value),
             new FileDownloadRunnerOptions { ControlCallTimeout = Limit, RequestIdleTimeout = Limit, PersistenceTimeout = Limit, BufferSizeBytes = 4 });
 
         public bool CanUseConditionalDownload(RemoteResourceRef resource) => Conditional;
@@ -291,6 +355,27 @@ public sealed class ResumedDownloadReaderTests
             Assert.Equal(Stopped.Checkpoint.Files, files);
             return Task.FromResult<IDownloadDestination>(Destination);
         }
+    }
+
+    private sealed class RejectRunningSaveStore(InMemoryProfileStore store) : ITransferTaskStore
+    {
+        public bool IsPersistent => store.IsPersistent;
+        public Task<TransferTaskRecord> CreateTransferAsync(TransferPlan plan, CancellationToken token) =>
+            store.CreateTransferAsync(plan, token);
+        public Task<TransferTaskRecord?> GetTransferAsync(TransferTaskRef task, CancellationToken token) =>
+            store.GetTransferAsync(task, token);
+        public Task<TransferTaskPage> ListTransfersAsync(AccountKey account, string? cursor, int limit, CancellationToken token) =>
+            store.ListTransfersAsync(account, cursor, limit, token);
+        public Task<bool> HasProtectedTransfersAsync(AccountKey account, CancellationToken token) =>
+            store.HasProtectedTransfersAsync(account, token);
+        public Task<TransferTaskRecord> SetTransferIntentAsync(TransferTaskRef task, long revision, TransferIntent intent, CancellationToken token) =>
+            store.SetTransferIntentAsync(task, revision, intent, token);
+        public Task<TransferTaskRecord> ClaimTransferAsync(TransferTaskRef task, long revision, Guid runId, bool recovery, CancellationToken token) =>
+            store.ClaimTransferAsync(task, revision, runId, recovery, token);
+        public Task<TransferTaskRecord> SaveTransferCheckpointAsync(TransferRunToken run, long revision,
+            TransferCheckpoint checkpoint, bool release, CancellationToken token) => checkpoint.Phase == TransferPhase.Running
+            ? Task.FromException<TransferTaskRecord>(new FilewayException(new(ErrorCode.LocalStorageUnavailable, "fixture")))
+            : store.SaveTransferCheckpointAsync(run, revision, checkpoint, release, token);
     }
 
     private static string Hash(byte[] value) => Convert.ToHexStringLower(SHA256.HashData(value));
@@ -359,15 +444,15 @@ public sealed class ResumedDownloadReaderTests
         }
         public ValueTask DisposeAsync() { Disposals++; return ValueTask.CompletedTask; }
     }
-    private sealed class Handler : HttpMessageHandler
+    private sealed class Handler(int retained) : HttpMessageHandler
     {
         internal ConcurrentQueue<string?> Ranges { get; } = new();
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Ranges.Enqueue(request.Headers.Range?.ToString());
-            var content = new ByteArrayContent(Content[2..]);
-            content.Headers.ContentRange = new ContentRangeHeaderValue(2, Content.Length - 1, Content.Length);
-            var response = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+            var content = new ByteArrayContent(Content[retained..]);
+            if (retained > 0) content.Headers.ContentRange = new ContentRangeHeaderValue(retained, Content.Length - 1, Content.Length);
+            var response = new HttpResponseMessage(retained == 0 ? HttpStatusCode.OK : HttpStatusCode.PartialContent) { Content = content };
             response.Headers.Add("X-Fileway-Source-Version", Version);
             return Task.FromResult(response);
         }
