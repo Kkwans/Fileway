@@ -320,6 +320,16 @@ public sealed partial class CinemaWindow
         card.Duration is { } duration && duration.TotalMinutes >= 1 ? $"{(int)duration.TotalMinutes} 分钟" : null,
     }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
+    private static string? FeaturedDotDistinctName(IReadOnlyList<CinemaCard> featured, int count, int index)
+    {
+        var title = featured[index].Title;
+        if (string.IsNullOrWhiteSpace(title)) return null;
+        for (int other = 0; other < count; other++)
+            if (other != index && string.Equals(title.Trim(), featured[other].Title.Trim(), StringComparison.OrdinalIgnoreCase))
+                return $"切换到 {title} · 第 {index + 1} 项";
+        return null;
+    }
+
     private void ShowFeatured(IReadOnlyList<CinemaCard> featured, CancellationToken token)
     {
         int count = Math.Min(featured.Count, 5);
@@ -348,6 +358,8 @@ public sealed partial class CinemaWindow
                 Style = (Style)Application.Current.Resources["FwIconButtonStyle"], Width = 28, Height = 30,
             };
             Hint(dot, "切换到 " + featured[i].Title);
+            if (FeaturedDotDistinctName(featured, count, i) is { } distinctName)
+                AutomationProperties.SetName(dot, distinctName);
             dot.Click += (_, _) => _ = ShowAsync(index, automatic: false);
             dots.Children.Add(dot);
         }
