@@ -603,7 +603,22 @@
    <Grid x:Name="NavigationSurface" Background="#8A0A111C" Padding="6,52,6,22" RowSpacing="13">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <ComboBox x:Name="Sources" HorizontalAlignment="Left" SelectionChanged="SourceChanged" AutomationProperties.Name="影视来源"
-      Background="Transparent" BorderThickness="0" FontSize="14" Padding="14,4" MinHeight="36"/>
+      Background="Transparent" BorderThickness="0" FontSize="14" Padding="14,4" MinHeight="36"
+      ItemContainerStyle="{StaticResource CinemaDetailSeasonItemStyle}">
+     <ComboBox.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="Transparent"/>
+        </ResourceDictionary>
+        <!-- Preserve the closed native ComboBox keyboard focus cue in High Contrast. -->
+        <ResourceDictionary x:Key="HighContrast">
+         <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="SystemControlHighlightListAccentLowBrush"/>
+        </ResourceDictionary>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </ComboBox.Resources>
+    </ComboBox>
     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
      <StackPanel x:Name="Navigation" Spacing="4"/>
     </ScrollViewer>
