@@ -43,6 +43,8 @@ type catalogWatchWork struct {
 	state                                            string
 	initialized                                      bool
 	candidate                                        *medialibrary.ContinueCandidate
+	observedCandidates                               int
+	verifiedCandidate                                *medialibrary.ContinueCandidate
 }
 
 type catalogSnapshotWork struct {
@@ -68,25 +70,26 @@ type catalogSnapshotWork struct {
 }
 
 type catalogQuerySnapshot struct {
-	mu          sync.Mutex
-	id          string
-	store       *medialibrary.Store
-	actor       uint
-	session     string
-	scope       string
-	query       string
-	revision    int64
-	expires     int64
-	generation  int64
-	afterID     string
-	candidates  []medialibrary.BrowseCandidate
-	work        *catalogSnapshotWork
-	cards       []catalogCard
-	checks      map[catalogSourceKey]*catalogSourceCheck
-	metadata    map[catalogMetadataKey]catalogMetadataCheck
-	watchProofs []catalogWatchProof
-	ready       bool
-	facets      bool
+	mu                    sync.Mutex
+	id                    string
+	store                 *medialibrary.Store
+	actor                 uint
+	session               string
+	scope                 string
+	query                 string
+	revision              int64
+	expires               int64
+	generation            int64
+	afterID               string
+	candidates            []medialibrary.BrowseCandidate
+	work                  *catalogSnapshotWork
+	cards                 []catalogCard
+	checks                map[catalogSourceKey]*catalogSourceCheck
+	metadata              map[catalogMetadataKey]catalogMetadataCheck
+	watchProofs           []catalogWatchProof
+	captureDetailContinue bool
+	ready                 bool
+	facets                bool
 }
 
 var catalogQuerySnapshots = struct {
@@ -350,7 +353,8 @@ func (v *catalogView) projectEffectiveWatchState(ctx context.Context, library *m
 	if err != nil {
 		return err
 	}
-	state := &catalogQuerySnapshot{store: v.d.store.MediaLibrary, actor: v.d.user.ID}
+	detailType := (candidate.Kind == "movie" || candidate.Kind == "video") && library.OwnerUserID == v.d.user.ID
+	state := &catalogQuerySnapshot{store: v.d.store.MediaLibrary, actor: v.d.user.ID, captureDetailContinue: detailType}
 	work := &catalogSnapshotWork{candidate: candidate, card: card, season: -1, episode: -1}
 	done, err := state.itemProgress(ctx, v, library, browseRequest{WatchState: "watched"}, work)
 	if errors.Is(err, errCatalogSourceChecking) {
@@ -371,6 +375,11 @@ func (v *catalogView) projectEffectiveWatchState(ctx context.Context, library *m
 	}
 	card.EffectiveWatchState = work.watch.state
 	v.watchProofs = append(v.watchProofs, state.watchProofs...)
+	if detailType &&
+		card.EffectiveWatchState == "in_progress" && work.watch.observedCandidates == 1 &&
+		work.watch.verifiedCandidate != nil && len(state.watchProofs) == 1 {
+		v.detailContinue = &catalogDetailContinueProof{*work.watch.verifiedCandidate, state.watchProofs[0]}
+	}
 	v.queryRevision = &revision
 	return nil
 }
@@ -690,6 +699,9 @@ func (s *catalogQuerySnapshot) watchItem(ctx context.Context, v *catalogView, li
 			v.budget.take()
 			candidate := items[0]
 			w.candidate = &candidate
+			if s.captureDetailContinue {
+				w.observedCandidates++
+			}
 		}
 		candidate := w.candidate
 		if v.budget.remaining <= catalogContinuationReserve {
@@ -717,6 +729,9 @@ func (s *catalogQuerySnapshot) watchItem(ctx context.Context, v *catalogView, li
 				return true, nil
 			}
 			w.state = "in_progress"
+			if s.captureDetailContinue {
+				w.verifiedCandidate = candidate
+			}
 			break
 		}
 		if page.NextCursor != "" && !found {

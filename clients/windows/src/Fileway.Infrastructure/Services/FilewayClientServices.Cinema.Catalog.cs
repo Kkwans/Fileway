@@ -269,7 +269,10 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
         var credits = RowsOf(detail, "credits").Select(c => LocalCredit(item, c)).ToArray();
         var actions = Member(data, "canActions");
         var seasons = item.Kind == "series" ? await LocalSeasonsAsync(item, cancellationToken).ConfigureAwait(false) : [];
-        card = seasons.Count == 0 ? WithCheckpoint(card) : await SeriesCheckpointAsync(card, seasons, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = CinemaState(item.Scope);
+        card = seasons.Count != 0 ? await SeriesCheckpointAsync(card, seasons, cancellationToken).ConfigureAwait(false) :
+            item.Kind is "movie" or "video" ? WithMovieDetailCheckpoint(card, data, Member(detail, "continue")) : WithCheckpoint(card);
         return new(card, credits, seasons, CinemaFlag(actions, "downloadOriginal"), CinemaFlag(actions, "favorite"), CinemaFlag(actions, "editMetadata"))
         {
             // Partial metadata also includes restricted or unmatched records. Only
@@ -277,6 +280,55 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
             HasOfflineMetadata = OptionalText(detail, "pageState") == "partial_metadata" &&
                 OptionalText(data, "metadataState") == "offline",
         };
+    }
+
+    private CinemaCard WithMovieDetailCheckpoint(CinemaCard card, JsonElement data, JsonElement checkpoint)
+    {
+        // Older servers (and some checked-but-unsupported cases on newer ones)
+        // omit the field. Keep legacy behavior only when it was not supplied.
+        if (checkpoint.ValueKind == JsonValueKind.Undefined) return WithCheckpoint(card);
+        if (!card.CanPlay || card.Availability != "available" ||
+            Member(data, "effectiveWatchState") is not { ValueKind: JsonValueKind.String } watch || !watch.ValueEquals("in_progress") ||
+            checkpoint.ValueKind != JsonValueKind.Object ||
+            Member(checkpoint, "revision") is not { ValueKind: JsonValueKind.String } opaque ||
+            opaque.GetString() is not { Length: 43 } revision ||
+            revision.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) ||
+            MillisecondsOf(checkpoint, "positionMs") is not { Ticks: > 0 } position)
+            return card;
+
+        var duration = MillisecondsOf(checkpoint, "durationMs");
+        if (Member(checkpoint, "durationMs").ValueKind != JsonValueKind.Null &&
+            (duration is not { Ticks: > 0 } || position > duration)) return card;
+
+        var variant = Member(checkpoint, "variant");
+        if (Member(variant, "weakIdentity").ValueKind != JsonValueKind.False ||
+            Member(variant, "itemId") is not { ValueKind: JsonValueKind.String } identity ||
+            !identity.ValueEquals(card.Ref.ItemId) ||
+            Member(variant, "availability") is not { ValueKind: JsonValueKind.String } availability ||
+            !availability.ValueEquals("available") || Number(variant, "mappingRevision") is not > 0)
+            return card;
+
+        try
+        {
+            // Bind this response to the already-checked item's scope. Do not
+            // publish it into the separately paged home history cache.
+            if (TextOf(variant, "displayName") != card.Title) return card;
+            var version = new CinemaVersion(card.Ref, IdOf(variant, "variantId"), card.Title,
+                null, null, null, duration, false, position);
+            _cinemaVersions.Add(version, new LocalBinding(IdOf(variant, "editionId"), IdOf(variant, "bindingId"),
+                IdOf(variant, "sourceFileId"), Positive(variant, "fileRevision"), Positive(variant, "identityEpoch"), false, revision));
+            return card with
+            {
+                ContinueVersion = version, Position = position, Duration = duration,
+                Progress = CheckpointFraction(position, duration),
+            };
+        }
+        catch (FilewayException error) when (error.Error.Code == ErrorCode.ProtocolMismatch)
+        {
+            // A malformed optional hint cannot prevent normal playback and
+            // cannot authorize another version from the old rail cache.
+            return card;
+        }
     }
 
     private async Task<List<CinemaSeason>> LocalSeasonsAsync(CinemaItemRef item, CancellationToken token)

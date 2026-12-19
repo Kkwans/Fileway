@@ -7,26 +7,30 @@ namespace Fileway.Infrastructure.Services;
 
 public sealed partial class FilewayClientServices
 {
-    private static void CinemaRejection(JsonElement response)
+    private static void CinemaRejection(JsonElement response, bool exactCheckpointAdmission)
     {
         if (Number(response, "status") != 409 || OptionalText(response, "body") is not string text) return;
         try
         {
             using var doc = JsonDocument.Parse(text);
-            if (Member(doc.RootElement, "code") is { ValueKind: JsonValueKind.String } code && code.ValueEquals("write_outcome_unknown"))
+            if (Member(doc.RootElement, "code") is not { ValueKind: JsonValueKind.String } code) return;
+            if (code.ValueEquals("write_outcome_unknown"))
                 throw Safe(ErrorCode.OutcomeUnknown, "进度尚未确认，请刷新影视详情核对。", 409);
+            if (exactCheckpointAdmission && code.ValueEquals("watch_checkpoint_changed"))
+                throw Safe(ErrorCode.Conflict, "续播进度已更新，未开始播放。请先点「刷新本页」，再继续观看或重新选择片源。", 409);
         }
         catch (JsonException) { /* Preserve the ordinary HTTP conflict. */ }
     }
 
-    private async Task<JsonElement> CinemaPostAsync(CinemaScope scope, string endpoint, object body, CancellationToken token)
+    private async Task<JsonElement> CinemaPostAsync(CinemaScope scope, string endpoint, object body, CancellationToken token,
+        bool exactCheckpointAdmission = false)
     {
         bool sending = false;
         try
         {
             var result = await SessionRequestAsync(CinemaState(scope), new { method = "POST", endpoint, body },
                 false, HostCallSafety.Mutation, token, authorizeSend: () => { _ = CinemaState(scope); sending = true; },
-                checkKnownRejection: CinemaRejection).ConfigureAwait(false);
+                checkKnownRejection: reply => CinemaRejection(reply, exactCheckpointAdmission)).ConfigureAwait(false);
             RequireExactStatus(result, 200);
             using var doc = ParseBody(result);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) throw InvalidResponse();
@@ -93,7 +97,8 @@ public sealed partial class FilewayClientServices
         // BeginWatchProgress transfers ownership and changes the checkpoint
         // revision even when the admission response is lost.
         if (progress) ForgetCheckpoint(item);
-        var receipt = await CinemaPostAsync(item.Scope, route + "/playback-resolutions", body, cancellationToken).ConfigureAwait(false);
+        var receipt = await CinemaPostAsync(item.Scope, route + "/playback-resolutions", body, cancellationToken,
+            exactCheckpointAdmission: local.Checkpoint is not null).ConfigureAwait(false);
         string sessionId = IdOf(receipt, "sessionId");
         try
         {

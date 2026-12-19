@@ -83,6 +83,9 @@ public sealed partial class FileDownloadRunner
                 await destination.TruncateAsync(confirmed, state.Execution.Stop.Token).ConfigureAwait(false);
             state.Destination = destination;
             state.DestinationAccepted = true;
+            // Publish the inherited durable prefix as the initial cumulative offset,
+            // not as bytes newly received in this run. Later samples add only new body bytes.
+            Interlocked.Exchange(ref state.Execution.ReceivedBytes, confirmed);
             await SaveAsync(state, state.Record.Checkpoint with { Phase = TransferPhase.Running, Error = null }, release: false).ConfigureAwait(false);
             await CheckIntentAsync(state).ConfigureAwait(false);
 

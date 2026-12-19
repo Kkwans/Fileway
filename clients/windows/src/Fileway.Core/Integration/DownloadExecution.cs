@@ -42,7 +42,11 @@ public interface IDownloadDestinationProvider
             new NotSupportedException("此本地文件能力不支持重开下载临时文件的读取。"));
 }
 
-/// <summary>Received bytes are distinct from the successfully flushed local prefix.</summary>
+/// <summary>
+/// <paramref name="ReceivedBytes"/> is the cumulative download offset, including any inherited
+/// durable prefix before the current run. Only changes within one run reflect new received bytes.
+/// <paramref name="ConfirmedOffset"/> is the separately confirmed flushed local prefix.
+/// </summary>
 public sealed record DownloadTaskProgress(TransferRunToken Run, long ReceivedBytes, long? ConfirmedOffset,
     long TotalBytes, TimeSpan Elapsed);
 
