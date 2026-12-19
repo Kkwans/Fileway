@@ -47,8 +47,14 @@ def _png(width, height, bright):
             ridge = (x * 37 // width + x * x * 65 // (width * width)) % 72
             sky = y < height * (0.53 + ridge / 650)
             light = max(0, 103 - abs(x * 135 // width - (38 if bright else 106)) - y * 48 // height)
-            for hi, lo in zip(warm, dark):
-                pixels.append(lo + (hi - lo) * light // (118 if sky else 215))
+            # An extended sunlit bank behind the title must cross the production
+            # upper-tail veil threshold, not merely be brighter on average.
+            glare_x = max(0, min(100, 310 - x * 540 // width))
+            glare_y = max(0, min(100, 252 - y * 470 // height))
+            glare = min(glare_x, glare_y) if bright and sky else 0
+            for hi, lo, highlight in zip(warm, dark, (246, 222, 192)):
+                base = lo + (hi - lo) * light // (118 if sky else 215)
+                pixels.append(base + (highlight - base) * glare // 100)
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
