@@ -590,6 +590,7 @@ public sealed partial class CinemaWindow
         TimeSpan? remaining = card.Position is { } position && card.Duration is { } duration && duration > position
             ? duration - position : null;
         string info = remaining is { } left ? $"剩余 {Math.Ceiling(left.TotalMinutes)} 分钟" :
+            ContinueTileWatchTime(card, continuing, Localization.IsEnglish) ??
             Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
         // Preserve the complete button name; supplement the readable metadata
         // without adding the separately rendered episode prefix.
@@ -680,6 +681,19 @@ public sealed partial class CinemaWindow
             mouseInside = false;
             play.Visibility = Visibility.Collapsed;
         };
+    }
+
+    private static string? ContinueTileWatchTime(CinemaCard card, bool continuing, bool english)
+    {
+        // The server may know the exact resume position without yet knowing
+        // the duration. Keep that verified time rather than inventing a ratio.
+        if (continuing && card.Duration is null && card.Progress is null &&
+            card.Position is { TotalSeconds: >= 1 } watched &&
+            card.ContinueVersion is { Duration: null, Position: { } verified } version &&
+            version.Item == card.Ref && watched == verified)
+            return english ? $"Watched {(int)watched.TotalMinutes}:{watched.Seconds:00}"
+                : $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}";
+        return null;
     }
 
     private static string EpisodeResumeText => Localization.IsEnglish ? "Last watched" : "上次观看";
