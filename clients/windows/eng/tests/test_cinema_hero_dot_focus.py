@@ -25,6 +25,15 @@ class CinemaHeroDotFocusTests(unittest.TestCase):
         self.assertIn('AutomationProperties.SetItemStatus(button, i == index ? "当前推荐" : "");', hero)
         self.assertIn('mark.Width = i == index ? 18 : 4;', hero)
 
+    def test_existing_mark_tracks_theme_without_replacing_focus_or_selection(self):
+        style, = [n for n in self.xml.findall(f".//{X}Style") if n.get(KEY) == "CinemaHeroDotMarkStyle"]
+        self.assertEqual(style.get("TargetType"), "Border")
+        self.assertEqual({n.get("Property"): n.get("Value") for n in style},
+            {"Background": "{ThemeResource CinemaHeroDotMarkBrush}",
+             "Opacity": "{ThemeResource CinemaHeroDotUnselectedOpacity}"})
+        self.assertIn('Style = (Style)Root.Resources["CinemaHeroDotMarkStyle"]', self.source)
+        self.assertIn('if (i == index) mark.Opacity = 1;\n                else mark.ClearValue(UIElement.OpacityProperty);', self.source)
+
     def test_thin_focus_behind_capsule_is_not_pointer_selection(self):
         style, = [n for n in self.xml.findall(f".//{X}Style") if n.get(KEY) == "CinemaHeroDotButtonStyle"]
         self.assertEqual(style.get("BasedOn"), "{StaticResource FwIconButtonStyle}")
@@ -55,6 +64,10 @@ class CinemaHeroDotFocusTests(unittest.TestCase):
         self.assertEqual(plain["CinemaHeroDotFocusSurfaceBrush"].get("Color"), "#D00C1520")
         self.assertEqual(hc["CinemaHeroDotFocusBrush"].get("ResourceKey"), "SystemColorWindowTextColorBrush")
         self.assertEqual(hc["CinemaHeroDotFocusSurfaceBrush"].get("ResourceKey"), "SystemColorWindowColorBrush")
+        self.assertEqual(plain["CinemaHeroDotMarkBrush"].get("Color"), "#FF89C1FF")
+        self.assertEqual(plain["CinemaHeroDotUnselectedOpacity"].text, "0.8")
+        self.assertEqual(hc["CinemaHeroDotMarkBrush"].get("ResourceKey"), "SystemColorWindowTextColorBrush")
+        self.assertEqual(hc["CinemaHeroDotUnselectedOpacity"].text, "1")
 
 
 if __name__ == "__main__":

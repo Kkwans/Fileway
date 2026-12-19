@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import unittest
+from xml.etree import ElementTree as ET
 
 
 VIEWS = Path(__file__).resolve().parents[2] / "src" / "Fileway.App" / "Views"
@@ -41,19 +42,43 @@ class CinemaRecentWatchProgressContract(unittest.TestCase):
         self.assertIn("bool edgeTrack = (continuing || isEpisode) && !_access.HighContrast;", self.tile)
         self.assertIn("if (card.Progress is > 0 and <= 1 && !completedEpisode)", self.progress)
         self.assertIn("Height = 4, Maximum = 1, Value = card.Progress.Value,", self.progress)
-        self.assertIn("Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8),", self.progress)
+        self.assertIn("else progress.Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8);", self.progress)
         self.assertIn('AutomationProperties.SetName(progress, card.Title + " · 观看进度");', self.progress)
-        self.assertIn("if (!_access.HighContrast)\n            {\n                progress.Opacity = 0;", self.progress)
+        self.assertIn("if (continuing || !_access.HighContrast)", self.progress)
+        self.assertIn("if (!continuing) progress.Opacity = 0;", self.progress)
         self.assertIn("visual.Children.Add(fill);\n            }\n            visual.Children.Add(progress);", self.progress)
+
+    def test_theme_swaps_only_visual_painter_and_preserves_one_native_range(self):
+        xaml = ET.parse(VIEWS / "CinemaWindow.xaml")
+        x, key = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}", "{http://schemas.microsoft.com/winfx/2006/xaml}Key"
+        styles = {n.get(key): n for n in xaml.findall(f".//{x}Style")}
+        native = styles["CinemaRecentWatchNativeProgressStyle"]
+        decorative = styles["CinemaRecentWatchArtworkProgressStyle"]
+        self.assertEqual(native.get("TargetType"), "ProgressBar")
+        self.assertEqual({n.get("Property"): n.get("Value") for n in native},
+            {"Opacity": "{ThemeResource CinemaRecentWatchNativeOpacity}",
+             "Margin": "{ThemeResource CinemaRecentWatchNativeMargin}"})
+        self.assertEqual(decorative.get("TargetType"), "Grid")
+        self.assertEqual({n.get("Property"): n.get("Value") for n in decorative},
+            {"Opacity": "{ThemeResource CinemaRecentWatchArtworkOpacity}"})
+        by_theme = {n.get(key): {c.get(key): c.text for c in n} for n in
+                    xaml.findall(f"./{x}Grid/{x}Grid.Resources/{x}ResourceDictionary/{x}ResourceDictionary.ThemeDictionaries/{x}ResourceDictionary")}
+        for theme, native_opacity, grid_opacity, margin in (("Default", "0", "1", "0"), ("HighContrast", "1", "0", "10,0,10,8")):
+            for token, value in (("NativeOpacity", native_opacity), ("ArtworkOpacity", grid_opacity), ("NativeMargin", margin)):
+                self.assertEqual(by_theme[theme]["CinemaRecentWatch" + token], value)
+        self.assertEqual(self.progress.count("new ProgressBar"), 1)
+        self.assertIn('if (continuing) progress.Style = (Style)Root.Resources["CinemaRecentWatchNativeProgressStyle"];', self.progress)
+        self.assertIn('fill.Style = (Style)Root.Resources["CinemaRecentWatchArtworkProgressStyle"]', self.progress)
+        self.assertIn('if (continuing || edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);', self.progress)
 
     def test_blue_and_ink_share_one_border_without_claiming_additional_height(self):
         for name, argb in (("Fill", "255, 130, 185, 255"), ("Edge", "255, 9, 16, 26"), ("Track", "20, 9, 16, 26")):
             self.assertIn(f"RecentWatchProgress{name}Brush = new(Color.FromArgb({argb}));", self.presentation)
         for value in ("card.Progress.Value", "1 - card.Progress.Value"):
             self.assertIn(f"new GridLength({value}, GridUnitType.Star)", self.progress)
-        recent = section(self.progress, "if (continuing)", "else fill.Children.Add(")
+        recent = section(self.progress, "if (continuing)", "else fill.Children.Add(", self.progress.index("fill.ColumnDefinitions"))
         self.assertEqual(len(re.findall(r"\bnew Border\b", recent)), 1)
-        self.assertIn("Height = progress.Height, Margin = progress.Margin,", self.progress)
+        self.assertIn("Height = progress.Height, Margin = continuing ? new Thickness(0) : progress.Margin,", self.progress)
         self.assertIn("Background = RecentWatchProgressFillBrush,", recent)
         self.assertIn("BackgroundSizing = BackgroundSizing.InnerBorderEdge,", recent)
         self.assertIn("BorderThickness = new Thickness(0, 0, 0, 1),", recent)

@@ -355,8 +355,7 @@ public sealed partial class CinemaWindow
             var dot = new Button
             {
                 Content = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
-                    Background = _access.HighContrast
-                        ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText)) : HeroAccentBrush },
+                    Style = (Style)Root.Resources["CinemaHeroDotMarkStyle"] },
                 Style = (Style)Root.Resources["CinemaHeroDotButtonStyle"], Width = 28, Height = 30,
             };
             Hint(dot, "切换到 " + featured[i].Title);
@@ -384,7 +383,8 @@ public sealed partial class CinemaWindow
                 var mark = (Border)button.Content;
                 mark.Width = i == index ? 18 : 4;
                 mark.Height = i == index ? 4 : 5;
-                mark.Opacity = i == index || _access.HighContrast ? 1 : .80;
+                if (i == index) mark.Opacity = 1;
+                else mark.ClearValue(UIElement.OpacityProperty);
                 AutomationProperties.SetItemStatus(button, i == index ? "当前推荐" : "");
             }
         }
@@ -561,23 +561,28 @@ public sealed partial class CinemaWindow
             {
                 Height = 4, Maximum = 1, Value = card.Progress.Value,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8),
                 IsHitTestVisible = false,
             };
+            if (continuing) progress.Style = (Style)Root.Resources["CinemaRecentWatchNativeProgressStyle"];
+            else progress.Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8);
             AutomationProperties.SetName(progress, card.Title + " · 观看进度");
-            if (!_access.HighContrast)
+            if (continuing || !_access.HighContrast)
             {
-                progress.Opacity = 0;
+                // A continuing tile keeps a single native value and switches painter
+                // in place through the theme without rebuilding its playback affordances.
+                if (!continuing) progress.Opacity = 0;
                 // Keep the native UIA value. Resume cards paint to the edge of the
                 // same rounded artwork host, not as a second pill above its bottom.
                 var fill = new Grid
                 {
-                    Height = progress.Height, Margin = progress.Margin,
-                    CornerRadius = edgeTrack ? new CornerRadius(0) : new CornerRadius(2),
+                    Height = progress.Height, Margin = continuing ? new Thickness(0) : progress.Margin,
+                    CornerRadius = continuing || edgeTrack ? new CornerRadius(0) : new CornerRadius(2),
                     Background = continuing ? RecentWatchProgressTrackBrush : edgeTrack ? ContinueRailTrackBrush : FilmTrackBrush,
                     VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
                 };
-                if (edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
+                if (continuing)
+                    fill.Style = (Style)Root.Resources["CinemaRecentWatchArtworkProgressStyle"];
+                if (continuing || edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(card.Progress.Value, GridUnitType.Star) });
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - card.Progress.Value, GridUnitType.Star) });
                 if (continuing)

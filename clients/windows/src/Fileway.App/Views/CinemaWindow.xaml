@@ -23,6 +23,11 @@
       <SolidColorBrush x:Key="CinemaHeroPrimaryFocusBrush" Color="#FFD0E6F9"/>
       <StaticResource x:Key="CinemaHeroDotFocusBrush" ResourceKey="CinemaHeroPrimaryFocusBrush"/>
       <SolidColorBrush x:Key="CinemaHeroDotFocusSurfaceBrush" Color="#D00C1520"/>
+      <SolidColorBrush x:Key="CinemaHeroDotMarkBrush" Color="#FF89C1FF"/>
+      <x:Double x:Key="CinemaHeroDotUnselectedOpacity">0.8</x:Double>
+      <x:Double x:Key="CinemaRecentWatchNativeOpacity">0</x:Double>
+      <x:Double x:Key="CinemaRecentWatchArtworkOpacity">1</x:Double>
+      <Thickness x:Key="CinemaRecentWatchNativeMargin">0</Thickness>
       <SolidColorBrush x:Key="CinemaDetailLinkBrush" Color="#FFB7D5F0"/>
       <SolidColorBrush x:Key="CinemaDetailLinkSurfaceBrush" Color="#8C0B1017"/>
       <SolidColorBrush x:Key="CinemaDetailDialogBrush" Color="#FF121F2B"/>
@@ -51,6 +56,11 @@
       <StaticResource x:Key="CinemaHeroPrimaryFocusBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaHeroDotFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <StaticResource x:Key="CinemaHeroDotFocusSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaHeroDotMarkBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <x:Double x:Key="CinemaHeroDotUnselectedOpacity">1</x:Double>
+      <x:Double x:Key="CinemaRecentWatchNativeOpacity">1</x:Double>
+      <x:Double x:Key="CinemaRecentWatchArtworkOpacity">0</x:Double>
+      <Thickness x:Key="CinemaRecentWatchNativeMargin">10,0,10,8</Thickness>
       <StaticResource x:Key="CinemaDetailLinkBrush" ResourceKey="SystemColorHotlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailLinkSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailDialogBrush" ResourceKey="SystemColorWindowColorBrush"/>
@@ -120,6 +130,17 @@
     <Setter Property="ui:ButtonStateBrushes.Pressed" Value="{ThemeResource CinemaHeroPrimaryPressedBrush}"/>
     <Setter Property="ui:ButtonStateBrushes.FocusCornerRadius" Value="8"/>
     <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaHeroPrimaryFocusBrush}"/>
+   </Style>
+   <Style x:Key="CinemaHeroDotMarkStyle" TargetType="Border">
+    <Setter Property="Background" Value="{ThemeResource CinemaHeroDotMarkBrush}"/>
+    <Setter Property="Opacity" Value="{ThemeResource CinemaHeroDotUnselectedOpacity}"/>
+   </Style>
+   <Style x:Key="CinemaRecentWatchNativeProgressStyle" TargetType="ProgressBar">
+    <Setter Property="Opacity" Value="{ThemeResource CinemaRecentWatchNativeOpacity}"/>
+    <Setter Property="Margin" Value="{ThemeResource CinemaRecentWatchNativeMargin}"/>
+   </Style>
+   <Style x:Key="CinemaRecentWatchArtworkProgressStyle" TargetType="Grid">
+    <Setter Property="Opacity" Value="{ThemeResource CinemaRecentWatchArtworkOpacity}"/>
    </Style>
    <Style x:Key="CinemaHeroDotButtonStyle" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}">
     <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaHeroDotFocusBrush}"/>
