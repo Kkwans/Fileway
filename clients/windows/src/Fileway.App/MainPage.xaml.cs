@@ -849,9 +849,17 @@ public sealed partial class MainPage : Page, IDisposable
             loaded = true;
             if (CurrentLoad() && _files is INavigationStateService navigation)
             {
+                var historyNavigation = _navigationRevision;
                 try { await navigation.RememberDirectoryAsync(directory, token); }
                 catch (FilewayException error) when (error.Error.Code == ErrorCode.LocalStorageUnavailable)
                 { if (CurrentLoad()) SetNotice("目录已打开", "浏览位置未能保存，下次启动可能回到根目录。", InfoBarSeverity.Warning); }
+                catch (Exception error) when (token.IsCancellationRequested &&
+                    (error is OperationCanceledException or FilewayException { Error.Code: ErrorCode.Canceled }))
+                {
+                    // The listing is complete; cancelling the local save must not turn its empty state into a listing error.
+                    if (CurrentLoad() && _currentPane == MainPane.Browser && _navigationRevision == historyNavigation)
+                        SetNotice("目录已打开", "浏览位置未能保存，下次启动可能回到根目录。", InfoBarSeverity.Warning);
+                }
             }
         }
         catch (Exception exception) when (exception is OperationCanceledException ||
