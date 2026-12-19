@@ -324,8 +324,9 @@ public sealed partial class CinemaWindow
     {
         var title = featured[index].Title;
         if (string.IsNullOrWhiteSpace(title)) return null;
+        var normalized = title.Trim();
         for (int other = 0; other < count; other++)
-            if (other != index && string.Equals(title.Trim(), featured[other].Title.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (other != index && string.Equals(normalized, featured[other].Title?.Trim(), StringComparison.OrdinalIgnoreCase))
                 return $"切换到 {title} · 第 {index + 1} 项";
         return null;
     }

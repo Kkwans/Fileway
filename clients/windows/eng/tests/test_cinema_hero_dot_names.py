@@ -18,6 +18,8 @@ class FeaturedDotNameTests(unittest.TestCase):
         self.assertIn("other < count", helper)
         self.assertIn("other != index", helper)
         self.assertIn("StringComparison.OrdinalIgnoreCase", helper)
+        self.assertIn("var normalized = title.Trim();", helper)
+        self.assertIn("featured[other].Title?.Trim()", helper)
         self.assertIn("第 {index + 1} 项", helper)
         self.assertNotIn(".Year", helper)
 
