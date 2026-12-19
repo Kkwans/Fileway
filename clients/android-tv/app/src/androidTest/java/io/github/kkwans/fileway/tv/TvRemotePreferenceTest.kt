@@ -143,4 +143,60 @@ class TvRemotePreferenceTest {
         assertEquals("reduced", snapshot.get("motionMode"))
         assertEquals(140, state.value.display.speedPercent)
     }
+
+    @Test fun remoteMotionDisplayAndResetRoundTrip(): Unit = runBlocking {
+        val profiles = TvDatabase.get(context).profiles()
+        withContext(Dispatchers.IO) {
+            check(profiles.profiles().first().isEmpty() && profiles.activeSession() == null) {
+                "Use an isolated TV installation without saved profiles or sessions"
+            }
+        }
+        try {
+            withModel {
+                assertEquals(1, remoteGateway.snapshot().getJSONObject("capabilities").optInt("preferenceReset"))
+                assertEquals(true, send("speedPercent", 130).get("applied"))
+                assertEquals(true, send("focusPercent", 105).get("applied"))
+                assertEquals(true, send("fadeBackground", false).get("applied"))
+                assertEquals(true, send("rotateHome", true).get("applied"))
+                assertEquals(true, send("transparency", false).get("applied"))
+
+                val updated = readback()
+                assertEquals(130, updated.getInt("speedPercent"))
+                assertEquals(105, updated.getInt("focusPercent"))
+                assertEquals(false, updated.getBoolean("fadeBackground"))
+                assertEquals(true, updated.getBoolean("rotateHome"))
+                assertEquals(false, updated.getBoolean("transparency"))
+
+                for ((badKey, badVal) in listOf("speedPercent" to 55, "speedPercent" to 105, "focusPercent" to 106, "fadeBackground" to 1, "rotateHome" to "yes", "transparency" to 0)) {
+                    val failure = runCatching { send(badKey, badVal) }.exceptionOrNull()
+                    assertTrue("Expected rejection for $badKey=$badVal", failure is IllegalArgumentException ||
+                        failure is IllegalStateException || failure is org.json.JSONException)
+                }
+
+                assertEquals(true, send("fontPercent", 110).get("applied"))
+                suspend fun reset(section: String) = remoteGateway.execute(
+                    JSONObject().put("operation", "app.resetPreferences").put("sessionEpoch", sessionEpoch)
+                        .put("payload", JSONObject().put("section", section))
+                )
+                assertEquals(true, reset("MOTION").get("applied"))
+                val afterMotionReset = readback()
+                assertEquals(100, afterMotionReset.getInt("speedPercent"))
+                assertEquals(103, afterMotionReset.getInt("focusPercent"))
+                assertEquals(true, afterMotionReset.getBoolean("fadeBackground"))
+                assertEquals(false, afterMotionReset.getBoolean("rotateHome"))
+                assertEquals(true, afterMotionReset.getBoolean("transparency"))
+                assertEquals(110, afterMotionReset.getInt("fontPercent"))
+
+                assertEquals(true, send("dark", false).get("applied"))
+                assertEquals(true, send("hideHashFolders", false).get("applied"))
+                assertEquals(true, reset("INTERFACE").get("applied"))
+                val afterInterfaceReset = readback()
+                assertEquals(true, afterInterfaceReset.getBoolean("dark"))
+                assertEquals(true, afterInterfaceReset.getBoolean("hideHashFolders"))
+                assertEquals(100, afterInterfaceReset.getInt("fontPercent"))
+            }
+        } finally {
+            context.deleteSharedPreferences(storeName)
+        }
+    }
 }

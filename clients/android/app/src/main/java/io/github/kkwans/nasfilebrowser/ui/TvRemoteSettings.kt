@@ -33,24 +33,46 @@ import kotlin.math.roundToInt
     val backgroundGrace by model.backgroundGraceMinutes.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var deviceInfo by remember { mutableStateOf<String?>(null) }
+    var editingUpdateDirectory by remember { mutableStateOf(false) }
+    var updateDirectoryError by remember { mutableStateOf<String?>(null) }
+    val supportsReset = snapshot.capabilities.optInt("preferenceReset") > 0
     fun send(operation: String, payload: JSONObject = JSONObject()) = model.work {
         model.remoteRequest(snapshot, operation, payload)
     }
     fun set(key: String, value: Any) = send("app.setPreference", JSONObject().put("key", key).put("value", value))
+    fun resetSection(section: String) = send("app.resetPreferences", JSONObject().put("section", section))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (listOf("dark", "gridColumns", "safePercent", "fontPercent", "motionMode", "hideHashFolders").any(preferences::has)) item {
+        if (listOf("dark", "gridColumns", "safePercent", "fontPercent", "hideHashFolders").any(preferences::has)) item {
             SettingsGroup("显示") {
                 if (preferences.has("dark")) TvSettingSwitch("深色外观", preferences.optBoolean("dark")) { set("dark", it) }
                 if (preferences.has("fontPercent")) TvSettingSlider("界面字号", preferences.optInt("fontPercent", 100) / 5,
                     18..23, format = { "${it * 5}%" }) { set("fontPercent", it * 5) }
-                if (preferences.has("motionMode")) TvRemoteChoices("动效模式", preferences.optString("motionMode"),
-                    listOf("auto" to "跟随系统", "full" to "完整动效", "smooth" to "流畅优先", "reduced" to "减少动效"),
-                    busy) { set("motionMode", it) }
                 if (preferences.has("gridColumns")) TvSettingSlider("文件列数", preferences.optInt("gridColumns"), 2..6) { set("gridColumns", it) }
                 if (preferences.has("hideHashFolders")) TvSettingSwitch("隐藏以 # 开头的文件夹",
                     preferences.optBoolean("hideHashFolders", true)) { set("hideHashFolders", it) }
                 if (preferences.has("safePercent")) TvSettingSlider("安全边距", preferences.optInt("safePercent"), 0..8, "%") { set("safePercent", it) }
+                if (supportsReset) TvGroupResetButton(busy) { resetSection("INTERFACE") }
+            }
+        }
+        if (listOf("motionMode", "speedPercent", "focusPercent", "fadeBackground", "rotateHome", "transparency").any(preferences::has)) item {
+            SettingsGroup("动效与焦点") {
+                if (preferences.has("motionMode")) TvRemoteChoices("动效模式", preferences.optString("motionMode"),
+                    listOf("auto" to "跟随系统", "full" to "完整动效", "smooth" to "流畅优先", "reduced" to "减少动效"),
+                    busy) { set("motionMode", it) }
+                if (preferences.has("speedPercent")) TvSettingSlider("动效速度",
+                    preferences.optInt("speedPercent", 100) / 10, 6..16, format = { "${it * 10}%" }) {
+                    set("speedPercent", it * 10)
+                }
+                if (preferences.has("focusPercent")) TvSettingSlider("焦点放大",
+                    preferences.optInt("focusPercent", 103), 100..105, "%") { set("focusPercent", it) }
+                if (preferences.has("fadeBackground")) TvSettingSwitch("背景淡入淡出",
+                    preferences.optBoolean("fadeBackground", true)) { set("fadeBackground", it) }
+                if (preferences.has("rotateHome")) TvSettingSwitch("首页自动轮播",
+                    preferences.optBoolean("rotateHome", false)) { set("rotateHome", it) }
+                if (preferences.has("transparency")) TvSettingSwitch("面板透明效果",
+                    preferences.optBoolean("transparency", true)) { set("transparency", it) }
+                if (supportsReset) TvGroupResetButton(busy) { resetSection("MOTION") }
             }
         }
         if (listOf("seekStepSeconds", "detailsHoldMillis").any(preferences::has)) item {
@@ -82,6 +104,7 @@ import kotlin.math.roundToInt
                         }
                     }
                 }
+                if (supportsReset) TvGroupResetButton(busy) { resetSection("PLAYBACK") }
             }
         }
         if (cache != null) item {
@@ -98,10 +121,19 @@ import kotlin.math.roundToInt
                         catch (failure: Exception) { deviceInfo = tvOperationFeedback(failure, "暂时无法读取设备信息") }
                     }
                 }
+                val updateDirectory = updates?.optString("directory")
+                    ?.takeUnless { it == "null" || it.isBlank() }
                 val phase = updates?.optString("phase")
+                val busyUpdate = phase in setOf("CHECKING", "PREPARING", "DOWNLOADING", "VERIFYING")
+                if (updateDirectory != null) {
+                    SettingsAction("安装包保存目录", updateDirectory, R.drawable.ic_folder, enabled = !busyUpdate) {
+                        updateDirectoryError = null
+                        editingUpdateDirectory = true
+                    }
+                }
                 val message = updates?.optString("message")?.takeUnless { it == "null" || it.isBlank() }
                 SettingsAction("检查 TV 更新", message ?: "下载完成后在 TV 上确认安装", R.drawable.ic_download,
-                    enabled = phase !in setOf("CHECKING", "PREPARING", "DOWNLOADING", "VERIFYING")) {
+                    enabled = !busyUpdate) {
                     send("settings.updates", JSONObject().put("action", "check"))
                 }
                 if (phase == "DOWNLOADING" || phase == "PREPARING" || phase == "VERIFYING") {
@@ -145,6 +177,66 @@ import kotlin.math.roundToInt
     deviceInfo?.let { details ->
         AlertDialog(onDismissRequest = { deviceInfo = null }, title = { Text("TV 设备信息") },
             text = { Text(details) }, confirmButton = { FilewayTextButton(onClick = { deviceInfo = null }) { Text("关闭") } })
+    }
+    if (editingUpdateDirectory) {
+        val currentDirectory = updates?.optString("directory").orEmpty().takeUnless { it == "null" }.orEmpty()
+        var draftDirectory by remember(currentDirectory) { mutableStateOf(currentDirectory) }
+        var savingDirectory by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!savingDirectory) editingUpdateDirectory = false },
+            title = { Text("安装包保存目录") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftDirectory,
+                        onValueChange = { draftDirectory = it; updateDirectoryError = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !savingDirectory,
+                        label = { Text("TV 本地路径") },
+                    )
+                    updateDirectoryError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                FilewayTextButton(onClick = { editingUpdateDirectory = false }, enabled = !savingDirectory) { Text("取消") }
+            },
+            confirmButton = {
+                FilewayTextButton(
+                    enabled = !savingDirectory && draftDirectory.trim().isNotEmpty(),
+                    onClick = {
+                        val trimmed = draftDirectory.trim()
+                        if (trimmed == currentDirectory) {
+                            editingUpdateDirectory = false
+                            return@FilewayTextButton
+                        }
+                        scope.launch {
+                            savingDirectory = true
+                            updateDirectoryError = null
+                            try {
+                                model.remoteRequest(snapshot, "settings.updates",
+                                    JSONObject().put("action", "setDirectory").put("path", trimmed))
+                                editingUpdateDirectory = false
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                updateDirectoryError = tvOperationFeedback(failure, "目录无效或当前无法修改")
+                            } finally {
+                                savingDirectory = false
+                            }
+                        }
+                    },
+                ) { Text(if (savingDirectory) "保存中…" else "保存") }
+            },
+        )
+    }
+}
+
+@Composable private fun TvGroupResetButton(busy: Boolean, onReset: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+        FilewayTextButton(onClick = onReset, enabled = !busy) { Text("恢复默认") }
     }
 }
 
@@ -217,7 +309,7 @@ import kotlin.math.roundToInt
         } else {
             val clearing = cache.optBoolean("clearing")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(500L, 2048L, 4096L, 10240L, 20480L).filter { it in minimum..maximum }.forEach { mib ->
+                listOf(500L, 1024L, 2048L, 4096L, 10240L, 20480L).filter { it in minimum..maximum }.forEach { mib ->
                     FilterChip(limit == mib, onClick = { save(mib) }, enabled = !pending,
                         label = { Text(if (mib < 1024) "$mib MB" else (mib / 1024).toString() + " GB") })
                 }

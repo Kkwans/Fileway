@@ -189,6 +189,9 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("dark", ui.dark).put("gridColumns", ui.gridColumns).put("safePercent", ui.safePercent)
                 .put("hideHashFolders", ui.hideHashFolders)
                 .put("fontPercent", ui.display.fontPercent).put("motionMode", ui.display.motionMode.key)
+                .put("speedPercent", ui.display.speedPercent).put("focusPercent", ui.display.focusPercent)
+                .put("fadeBackground", ui.display.fadeBackground).put("rotateHome", ui.display.rotateHome)
+                .put("transparency", ui.display.transparency)
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
                 .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
                 .put("hudTextSize", ui.hudTextSize)
@@ -253,7 +256,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
         handoff.snapshot()?.let{content.put("handoff",it)}
         val capabilities = JSONObject().put("navigation",true).put("input",true).put("deviceAuth",true).put("media",true).put("nativeHandoff",1).put("mediaPanels",1).put("fileDetailsKey",1).put("recentAccessPage",1)
             .put("fileBrowse", 1).put("mediaPreview", 1).put("cacheControl", 1).put("settingsControl", 1)
-            .put("catalogEpisodeControl", 1)
+            .put("catalogEpisodeControl", 1).put("preferenceReset", 1)
             .put("volumeMax", model.media.player.maximumVolume)
         if (scene == "VIDEO" && subtitleBrowser.available) capabilities.put("subtitleBrowseServer", 1)
         if (scene == "VIDEO" && subtitleBrowser.available) capabilities.put("subtitleBrowseServerCursor", 1)
@@ -320,6 +323,22 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     val mode = TvMotionMode.entries.firstOrNull { it.key == p.getString("value") } ?: error("不支持此动效")
                     model.setDisplayPreferences(model.state.value.display.copy(motionMode = mode))
                 }
+                "speedPercent" -> {
+                    val speed = p.getDouble("value")
+                    require(speed in 60.0..160.0 && speed % 10.0 == 0.0) { "动效速度超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(speedPercent = speed.toInt()))
+                }
+                "focusPercent" -> {
+                    val scale = p.getDouble("value")
+                    require(scale == scale.toInt().toDouble() && scale.toInt() in 100..105) { "焦点放大超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(focusPercent = scale.toInt()))
+                }
+                "fadeBackground" -> model.setDisplayPreferences(
+                    model.state.value.display.copy(fadeBackground = p.get("value") as? Boolean ?: error("背景淡入淡出设置无效")))
+                "rotateHome" -> model.setDisplayPreferences(
+                    model.state.value.display.copy(rotateHome = p.get("value") as? Boolean ?: error("首页自动轮播设置无效")))
+                "transparency" -> model.setDisplayPreferences(
+                    model.state.value.display.copy(transparency = p.get("value") as? Boolean ?: error("面板透明效果设置无效")))
                 "seekStepSeconds"->{val value=p.getInt("value");require(value in 3..30);model.setSeekStep(value)}
                 "controlsTimeoutSeconds"->{val value=p.getInt("value");require(value in 2..30);model.setControlsTimeout(value)}
                 "detailsHoldMillis"->{val value=p.getInt("value");require(value in 500..2000);model.setDetailsHold(value)}
@@ -328,6 +347,33 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 "cacheExitMinutes"->model.media.cache.setRetentionConfirmed(exitMinutes=p.getInt("value"))
                 "decoder"->model.media.setVideoDecodePolicy(VideoDecodePolicy.valueOf(p.getString("value")))
                 else->error("设置不支持")
+            }
+            "app.resetPreferences" -> {
+                val defaults = TvState()
+                val display = model.state.value.display
+                when (p.getString("section")) {
+                    "INTERFACE" -> {
+                        model.setDark(defaults.dark)
+                        model.setSafePercent(defaults.safePercent)
+                        model.setColumns(defaults.gridColumns)
+                        model.setHideHashFolders(defaults.hideHashFolders)
+                        model.setDisplayPreferences(display.copy(fontPercent = defaults.display.fontPercent))
+                    }
+                    "MOTION" -> model.setDisplayPreferences(display.resetMotion())
+                    "PLAYBACK" -> {
+                        model.setPauseInfoMode(defaults.pauseInfoMode)
+                        model.setSeekStep(defaults.seekStepSeconds)
+                        model.setControlsTimeout(defaults.controlsTimeoutSeconds)
+                        model.setDetailsHold(defaults.detailsHoldMillis)
+                        model.setClockDisplay(defaults.clockDisplay)
+                        model.setSpeedDisplay(defaults.speedDisplay)
+                        model.setHudTextSize(defaults.hudTextSize)
+                        if (model.media.playbackPreferences.videoDecodePolicy.value != io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy.AUTO) {
+                            model.media.setVideoDecodePolicy(io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy.AUTO)
+                        }
+                    }
+                    else -> error("不支持重置此设置分组")
+                }
             }
             "media.open","image.open"->when {p.has("cancelHandoff")->return handoff.cancel(command,p.getString("cancelHandoff"));p.has("handoff")->return handoff.open(command,p);else->files().let { model.open(find(it, p.getString("id")),it) }}
             "playback.play"->if(!player.playWhenReady)model.media.togglePlayback()
