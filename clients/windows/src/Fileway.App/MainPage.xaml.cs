@@ -312,6 +312,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         FileGrid.LayoutUpdated -= FileGrid_LayoutUpdated;
+        DetachFileListViewport();
         _history.Clear(); _pendingVisit = null;
         Localization.CultureChanged -= ApplyLocalization;
         SearchBox.UnregisterPropertyChangedCallback(AutoSuggestBox.TextProperty, _searchTextToken);
@@ -935,6 +936,7 @@ public sealed partial class MainPage : Page, IDisposable
 
     private void UpdateBrowserEmptyState()
     {
+        UpdateBrowserDetailsLayout();
         if (LoadingRing.IsActive) return;
         EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text) || _typeFilters.Count > 0;
@@ -1202,6 +1204,7 @@ public sealed partial class MainPage : Page, IDisposable
         UpdateWorkspacePreview();
         UpdateBrowserSearch();
         LoadingRing.Visibility = CancelButton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBrowserDetailsLayout();
         if (loading) StatusText.Text = BrowserText("正在加载目录…");
         UpdateDownloadAvailability();
         UpdateApplicationMenus();
@@ -1393,7 +1396,8 @@ public sealed partial class MainPage : Page, IDisposable
             var mode = _browserPreferences.ViewMode;
             var grid = mode != BrowserViewMode.Details;
             FileGrid.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
-            FileList.Visibility = ListHeader.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
+            FileList.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
+            UpdateBrowserDetailsLayout();
             FileGrid.ItemTemplate = (DataTemplate)Resources[mode switch
             {
                 BrowserViewMode.Mosaic => "BrowserMosaicTemplate",
@@ -1442,6 +1446,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         UpdateFileCommandLabels();
+        UpdateBrowserDetailsLayout();
         UpdateWorkspacePreview();
         QueueGridMetricsUpdate();
     });
@@ -1597,7 +1602,11 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; SetNotice("详情未能打开", "请重新选择项目后重试。", InfoBarSeverity.Warning); }
     }
     private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateWorkspacePreviewFromLayout(); UpdateGridMetrics(); }
-    private void FilesArea_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateGridMetrics();
+    private void FilesArea_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateBrowserDetailsLayout();
+        UpdateGridMetrics();
+    }
     private void ApplyTheme()
     {
         if (Shell is null) return;
@@ -1627,10 +1636,13 @@ public sealed partial class MainPage : Page, IDisposable
         // The widest English selectors are Modified, Config files and Windows
         // icons. Reserve the scaled label runs as well as the fixed icon slots.
         var scaleDelta = textScale - 1;
-        var wrap = width > 0 && width < (_browserEnglish ? 508 + scaleDelta * 232 : 490 + scaleDelta * 225);
+        // Leave a deliberate gap between creation/transfer and display controls;
+        // both groups begin on the workspace axis when they must use two rows.
+        var wrap = width > 0 && width < (_browserEnglish ? 528 + scaleDelta * 232 : 510 + scaleDelta * 225);
         Grid.SetRow(BrowserCommands, wrap ? 1 : 0);
         Grid.SetColumn(BrowserCommands, wrap ? 0 : 1);
         Grid.SetColumnSpan(BrowserCommands, wrap ? 2 : 1);
+        BrowserCommands.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         NewButtonLabel.Visibility = width >= 542 + scaleDelta * (_browserEnglish ? 268 : 250) ? Visibility.Visible : Visibility.Collapsed;
         UploadFileButtonLabel.Visibility = DownloadFileButtonLabel.Visibility =
             width >= 670 + scaleDelta * (_browserEnglish ? 372 : 320) ? Visibility.Visible : Visibility.Collapsed;

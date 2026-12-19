@@ -338,6 +338,8 @@ public sealed partial class CinemaWindow
         // Reserve the selector column on the action line. It is a sibling of the
         // scene content so a slide swap never drops keyboard focus.
         var box = new Grid();
+        box.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var hero = new Grid { VerticalAlignment = VerticalAlignment.Center };
         var dots = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             Orientation = Orientation.Horizontal };
@@ -461,13 +463,14 @@ public sealed partial class CinemaWindow
             var height = Root.ActualHeight;
             if (!double.IsFinite(height) || height <= 1) height = 820;
             var compact = width < 760 || height < 705;
-            bool wrapSelectors = width < 460 || _ui.TextScaleFactor > 1.35;
+            bool wrapSelectors = count > 1 && (width < 460 || _ui.TextScaleFactor > 1.35);
             box.MinHeight = compactEmpty ? 142 : Math.Clamp(height * .36 - 22, 206, 350);
-            box.Padding = new Thickness(0, 0, 0, wrapSelectors && count > 1 ? 30 : 0);
             hero.HorizontalAlignment = HorizontalAlignment.Left;
             hero.MinWidth = 0;
-            dots.RenderTransform = wrapSelectors ? new TranslateTransform { Y = 30 } : null;
-            dots.Margin = new Thickness(0, 0, 0, compact ? 15 : 20);
+            // Keep the real buttons inside a measured selector row, not translated
+            // across the next section. A wide row still shares the artwork's right rail.
+            Grid.SetRow(dots, wrapSelectors ? 1 : 0);
+            dots.Margin = wrapSelectors ? new Thickness(0, 6, 0, 4) : new Thickness(0, 0, 0, compact ? 15 : 20);
             UpdateSceneHeight();
             if (active is not { } content) return;
             var contentMax = Math.Clamp(width * .54, 410, 672);

@@ -50,7 +50,11 @@ class CinemaHeroMeasuredScene(unittest.TestCase):
         self.assertLess(retire, clear)
         self.assertLess(clear, detach)
         self.assertLess(detach, render.index("await HomeAsync(token)"))
-        self.assertIn("foreach (var measure in _measure) measure(ContentWidth);", shell)
+        layout = shell.split("private void WindowLayoutChanged(", 1)[1].split("private void SearchTextChanged(", 1)[0]
+        self.assertIn("MeasureCinemaContent();", layout)
+        measure = layout.split("private void MeasureCinemaContent()", 1)[1]
+        self.assertIn("var width = ContentWidth;", measure)
+        self.assertIn("foreach (var measure in _measure) measure(width);", measure)
 
     def test_scroll_uses_actual_scene_and_art_still_has_shared_viewport(self):
         shell = (APP / "CinemaWindow.xaml.cs").read_text(encoding="utf-8-sig")

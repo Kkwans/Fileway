@@ -98,7 +98,12 @@ public sealed partial class CinemaWindow
         if (!_access.HighContrast) overview.Foreground = HeroSynopsisBrush;
         overview.Visibility = Visibility.Collapsed;
         panel.Children.Add(overview);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 17, 0, 0) };
+        // The primary reads first. If all actions no longer fit, the secondary
+        // buttons flow onto a following line within the same live control tree.
+        var actions = new DetailActionFlow { KeepLeadingActionSeparateWhenNeeded = true,
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 0) };
+        SetHeroActionGap(actions, overview);
+        overview.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SetHeroActionGap(actions, overview));
         CinemaHeroResume? verified = null;
         bool playable = card.ContinueVersion != null || card.CanPlay;
         string caption = card.ContinueVersion != null ? "继续播放" : card.CanPlay ? "播放" :
@@ -168,6 +173,13 @@ public sealed partial class CinemaWindow
         }
         panel.Children.Add(actions);
         return new(panel, title, card.Title, overview, offer => { pending = offer; ApplyOffer(); }, actions);
+    }
+
+    private static void SetHeroActionGap(Panel actions, TextBlock overview)
+    {
+        // A collapsed synopsis leaves no hole, and a populated one still reads
+        // as a separate introduction. Existing synopsis publication owns focus safety.
+        actions.Margin = new Thickness(0, overview.Visibility == Visibility.Visible ? 16 : 12, 0, 0);
     }
 
     private static void WrapHeroTitle(HeroContent content, double textScale)
