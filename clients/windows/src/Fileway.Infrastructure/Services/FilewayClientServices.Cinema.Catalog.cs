@@ -436,11 +436,13 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
             var card = LocalCard(item.Scope, Member(episode, "card"));
             if (card.Ref.LibraryId != item.LibraryId || card.Ref.ItemId != IdOf(episode, "episodeId") || card.Ref.Kind != "episode" ||
                 IdOf(episode, "seasonId") != season.Id || IdOf(episode, "orderId") != season.OrderId) throw CinemaChanged();
+            var progress = DecimalOf(episode, "progress");
             cards.Add(WithCheckpoint(card with
             {
                 SeasonNumber = IntegerOf(episode, "seasonNumber"), EpisodeNumber = IntegerOf(episode, "episodeNumber"),
-                Overview = OptionalText(episode, "overview"), Progress = DecimalOf(episode, "progress"),
+                Overview = OptionalText(episode, "overview"), Progress = progress,
                 HasIndependentEpisodePlayback = HasIndependentEpisodeProjection(episode, card.Ref.ItemId),
+                EpisodeDisplayObservation = (progress, card.Duration),
             }));
         }
         return new(cards, NextPage(item.Scope, route, OptionalText(data, "nextCursor"), previous));

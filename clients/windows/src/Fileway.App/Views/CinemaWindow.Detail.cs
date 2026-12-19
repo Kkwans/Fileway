@@ -929,7 +929,7 @@ public sealed partial class CinemaWindow
                             pageItems[i] = match;
                         }
                         else if (entry.ContinueVersion is not null)
-                            pageItems[i] = entry with { ContinueVersion = null, Position = null };
+                            pageItems[i] = entry.WithoutCachedEpisodeResume();
                     }
                 }
                 else

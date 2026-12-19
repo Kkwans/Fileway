@@ -220,6 +220,47 @@ public sealed class CinemaSeriesContinuationTests
         Assert.Empty(AdmissionCalls(host));
     }
 
+    [Theory]
+    [InlineData("completed-display", 1.0, 180)]
+    [InlineData("unknown-display", null, null)]
+    public async Task RemovingOldEpisodeActionKeepsTheServerDisplayObservation(string mode, double? serverProgress, int? serverSeconds)
+    {
+        await using var host = Host(SeriesDetail(Checkpoint()), episodeSet: mode);
+        await using var service = new FilewayClientServices(host);
+        var connected = await service.ConnectAsync(CoreReadHost.Profile(), CoreReadHost.Login, Token);
+        var scope = new CinemaScope(connected.Account, connected.Id, CinemaSource.Fileway);
+        _ = await service.GetHomeAsync(scope, Token);
+        var detail = await service.GetDetailAsync(new(scope, "lib", "series", "series"), Token);
+        var season = Assert.IsType<CinemaSeason>(detail.SeriesDetailCheckpointSeason);
+        var rows = await service.GetEpisodesAsync(season, null, Token);
+        var old = rows.Items[0];
+        Assert.Equal("ep-old", old.Ref.ItemId);
+        Assert.NotNull(old.ContinueVersion);
+        Assert.Equal(5.0 / 120.0, old.Progress);
+        Assert.Equal(TimeSpan.FromSeconds(120), old.Duration);
+        var match = Assert.IsType<CinemaCard>(detail.MatchSeriesDetailCheckpoint(season, rows.Items));
+        Assert.Equal("ep2", match.Ref.ItemId);
+
+        // The same transformation used by the series details on unmatched
+        // rows must retire old playback authority, not its server display.
+        var unbound = old.WithoutCachedEpisodeResume();
+        Assert.Equal(old.Ref, unbound.Ref);
+        Assert.True(unbound.CanPlay);
+        Assert.Null(unbound.ContinueVersion);
+        Assert.Null(unbound.Position);
+        Assert.Equal(serverProgress, unbound.Progress);
+        Assert.Equal(serverSeconds is int seconds ? TimeSpan.FromSeconds(seconds) : null, unbound.Duration);
+        Assert.NotNull(old.EpisodeDisplayObservation);
+        Assert.False(JsonSerializer.SerializeToElement(unbound).TryGetProperty(nameof(CinemaCard.EpisodeDisplayObservation), out _));
+        Assert.Same(old.ContinueVersion, rows.Items[0].ContinueVersion); // Old/sibling consumers stay untouched.
+        var withoutObservation = (old with { EpisodeDisplayObservation = null }).WithoutCachedEpisodeResume();
+        Assert.Null(withoutObservation.Progress);
+        Assert.Null(withoutObservation.Duration);
+        Assert.Equal(TimeSpan.FromSeconds(72), detail.Card.ContinueVersion?.Position);
+        Assert.Equal(new[] { Series, Seasons, S2 }, RouteCalls(host));
+        Assert.Empty(AdmissionCalls(host));
+    }
+
     private static void AssertOrder(JsonElement body)
     {
         Assert.Equal(Revision, body.GetProperty("continueRevision").GetString());
@@ -303,8 +344,17 @@ public sealed class CinemaSeriesContinuationTests
                     playback = new { playMode = independent ? "single" : "combined_file", independentStart = independent, coverageState,
                         coveredEpisodeIds = independent ? new[] { id } : new[] { id, "ep-other" } },
                 };
+                object ServerDisplayRow(double? progress, int? duration) => new
+                {
+                    seasonId = "season2", orderId = "order", episodeId = "ep-old", seasonNumber = 2, episodeNumber = 2,
+                    card = new { @ref = new { libraryId = "lib", itemId = "ep-old" }, title = "Current server episode",
+                        structureKind = "episode", availability = "available", canActions = new { play = true }, duration = new { seconds = duration } },
+                    progress,
+                };
                 var items = !second ? new[] { Row("ep1", 1) } : episodeSet switch
                 {
+                    "completed-display" => new[] { ServerDisplayRow(1.0, 180), Row("ep2", 1) },
+                    "unknown-display" => new[] { ServerDisplayRow(null, null), Row("ep2", 1) },
                     "missing" => new[] { Row("ep-old", 2) },
                     "duplicate" => new[] { Row("ep2", 1), Row("ep2", 1) },
                     "wrong-number" => new[] { Row("ep2", 3) },

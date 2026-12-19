@@ -29,6 +29,22 @@ public sealed record CinemaCard(CinemaItemRef Ref, string Title, int? Year, stri
     public bool UsesEpisodeOrdinalTitle { get; init; }
     [JsonIgnore]
     public bool HasIndependentEpisodePlayback { get; init; }
+
+    // Display provenance only: the optional observation distinguishes a
+    // server's explicit unknown values from a card without such a read.
+    [JsonIgnore]
+    public (double? Progress, TimeSpan? Duration)? EpisodeDisplayObservation { get; init; }
+
+    public CinemaCard WithoutCachedEpisodeResume()
+    {
+        if (ContinueVersion is null) return this;
+        return this with
+        {
+            ContinueVersion = null, Position = null,
+            Progress = EpisodeDisplayObservation?.Progress,
+            Duration = EpisodeDisplayObservation?.Duration,
+        };
+    }
 }
 
 public sealed record CinemaEpisodeCaption(string SeriesTitle, int Number);
