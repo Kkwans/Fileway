@@ -27,6 +27,7 @@ internal sealed class TransferCenterPageState<T>
     }
 
     internal IReadOnlyList<T> Items { get; }
+    internal T GetItem(TransferTaskRef task) => _items[_indexes[task]];
     internal long Generation { get; private set; }
     internal bool IsLoading { get; private set; }
     internal bool HasLoaded { get; private set; }
@@ -125,6 +126,42 @@ internal sealed class TransferCenterPageState<T>
         }
         return true;
     }
+}
+
+/// <summary>One download history request's presentation-only snapshot protection.</summary>
+internal sealed class DownloadPageMerge(DownloadContext context, long loadToken)
+{
+    private readonly Dictionary<TransferTaskRef, DownloadItem> _observed = [];
+    internal long LoadToken { get; } = loadToken;
+
+    internal void Observe(DownloadItem item)
+    {
+        if (Matches(item)) _observed[item.Snapshot.Task] = item;
+    }
+
+    internal Dictionary<TransferTaskRef, DownloadItem> Stage(IEnumerable<DownloadItem> page,
+        IReadOnlyDictionary<TransferTaskRef, DownloadItem> current, IReadOnlySet<TransferTaskRef> removed)
+    {
+        Dictionary<TransferTaskRef, DownloadItem> staged = [];
+        foreach (var item in page)
+        {
+            var task = item.Snapshot.Task;
+            if (!Matches(item) || removed.Contains(task)) continue;
+            if (!staged.TryGetValue(task, out var baseline) && current.TryGetValue(task, out var cached) && Matches(cached))
+                baseline = cached;
+
+            // A live item accepted during this particular load wins only ties
+            // in durable version. Progress and local control can change within
+            // that version. A genuinely newer checkpoint still takes precedence.
+            bool preserveLive = baseline is not null && _observed.TryGetValue(task, out var live) &&
+                ReferenceEquals(live, baseline) && live.Snapshot.Generation == item.Snapshot.Generation &&
+                live.Snapshot.Revision == item.Snapshot.Revision;
+            staged[task] = baseline is null ? item : preserveLive ? baseline : DownloadPresentationPolicy.Prefer(baseline, item);
+        }
+        return staged;
+    }
+
+    private bool Matches(DownloadItem item) => item.Context == context && item.Snapshot.Task.Account == context.Account;
 }
 
 internal enum TransferErrorSurface { History, Upload, Download }
