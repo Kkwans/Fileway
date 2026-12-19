@@ -460,7 +460,9 @@ public sealed partial class CinemaWindow
             hero.MinWidth = 0;
             dots.RenderTransform = wrapSelectors ? new TranslateTransform { Y = 30 } : null;
             dots.Margin = new Thickness(0, 0, 0, compact ? 15 : 20);
-            Scene.Height = FeaturedSceneHeight(box.MinHeight);
+            // Only initialize from the floor before layout. Replacing a slide
+            // with an equally tall one will not raise SizeChanged.
+            if (box.ActualHeight <= 0) Scene.Height = FeaturedSceneHeight(box.MinHeight);
             if (active is not { } content) return;
             var contentMax = Math.Clamp(width * .54, 410, 672);
             var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
