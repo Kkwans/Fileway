@@ -372,6 +372,26 @@
      </ListView.Resources>
     </ListView>
    </DataTemplate>
+   <DataTemplate x:Key="CinemaManagementDirectoryList">
+    <ListView MaxHeight="256" SelectionMode="Single">
+     <ListView.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+         <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+         <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#FF243546"/>
+         <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#FF2D4255"/>
+         <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#FF263B4C"/>
+         <CornerRadius x:Key="ListViewItemCornerRadius">7</CornerRadius>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+         <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+        </ResourceDictionary>
+       </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+     </ListView.Resources>
+    </ListView>
+   </DataTemplate>
    <DataTemplate x:Key="CinemaDetailSourceDialog">
     <ContentDialog RequestedTheme="Dark" CornerRadius="12"
       Background="{ThemeResource CinemaDetailDialogBrush}" BorderBrush="{ThemeResource CinemaDetailStrokeBrush}" BorderThickness="1"
