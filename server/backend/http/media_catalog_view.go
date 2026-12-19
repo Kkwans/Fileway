@@ -62,6 +62,7 @@ type catalogView struct {
 	queryRevision     *int64
 	includeWatchState bool
 	watchProofs       []catalogWatchProof
+	detailContinue    *catalogDetailContinueProof
 }
 
 func newCatalogView(d *data) *catalogView {

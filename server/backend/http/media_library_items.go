@@ -40,6 +40,7 @@ type mediaCredit struct {
 type mediaItemDetail struct {
 	Item                  mediaItemSummary                      `json:"item"`
 	Card                  *catalogCard                          `json:"card,omitempty"`
+	Continue              *catalogDetailContinue                `json:"continue,omitempty"`
 	UserState             *medialibrary.UserState               `json:"userState,omitempty"`
 	PageState             string                                `json:"pageState,omitempty"`
 	MetadataRevision      int64                                 `json:"metadataRevision"`
@@ -707,6 +708,7 @@ var mediaItemGetHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.R
 		if err = view.verifyQueryRevision(r.Context()); err != nil {
 			return catalogError(w, err)
 		}
+		filtered.Continue = view.verifiedDetailContinue(r.Context(), library, filtered.Card)
 		return renderJSON(w, r, filtered)
 	}
 	query := fmt.Sprintf("detail:%q:%q", library.ID, itemID)
