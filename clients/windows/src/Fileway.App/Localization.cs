@@ -229,6 +229,8 @@ internal static class Localization
         ["重试缩略图"] = "Retry thumbnail",
         ["缩略图加载失败，可重试或直接打开图片。"] = "Thumbnail couldn’t load. Retry or open the image.",
         ["没有下载权限，仅显示图片信息。"] = "Download permission is required. Showing image information only.",
+        ["没有下载权限，仅显示文件信息。"] = "Download permission is required. Showing file information only.",
+        ["此文件类型暂不支持打开，仅显示文件信息。"] = "This file type cannot be opened. Showing file information only.",
         ["当前连接不提供缩略图，可直接打开图片。"] = "This connection doesn’t provide thumbnails. You can still open the image.",
         ["加载缩略图"] = "Load thumbnail",
         ["正在加载缩略图…"] = "Loading thumbnail…",

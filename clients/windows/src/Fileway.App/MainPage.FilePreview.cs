@@ -133,7 +133,8 @@ public sealed partial class MainPage
             multiple ? "预览仅支持单个项目" : "选择一个文件或文件夹");
         WorkspacePreviewEmptyHint.Text = BrowserText(LoadingRing.IsActive ? "目录加载完毕后可查看预览。"
             : multiple ? "只保留一个选中项目即可查看。" : "在左侧选择一项，查看位置、修改时间和可用预览。");
-        var canOpen = selection is { } selected && CanOpenFromWorkspacePreview(selected);
+        var openState = GetWorkspacePreviewOpenState(selection);
+        var canOpen = openState == WorkspacePreviewOpenState.Available;
         var canLoad = selection is { Category: OpenWithCategory.Image, CanDownload: true, Service: not null };
         if (focus is not null &&
             ((!canOpen && IsWithinPreviewControl(focus, WorkspacePreviewOpen)) ||
@@ -162,7 +163,6 @@ public sealed partial class MainPage
         // Open and the requested thumbnail use the same canonical file category.
         WorkspacePreviewOpen.IsEnabled = canOpen;
         WorkspacePreviewActions.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetHelpText(WorkspacePreviewOpen, canOpen ? string.Empty : BrowserText("当前账号没有下载权限。"));
         var isImage = selection.Category == OpenWithCategory.Image;
         var pending = _workspacePreviewRequest is not null;
         WorkspacePreviewLoadText.Text = BrowserText(pending ? "正在加载…" : _workspacePreviewFailed ? "重试缩略图" : "加载缩略图");
@@ -175,11 +175,16 @@ public sealed partial class MainPage
         WorkspacePreviewProgress.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewLoad.Visibility = canLoad && WorkspacePreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
         // Repeated invocation is ignored while retaining focus and announcing progress.
-        var message = pending ? string.Empty
-            : _workspacePreviewFailed ? BrowserText("缩略图加载失败，可重试或直接打开图片。")
-            : !canOpen ? BrowserText("没有下载权限，仅显示图片信息。")
-            : isImage && !canLoad ? BrowserText("当前连接不提供缩略图，可直接打开图片。")
-            : !isImage ? BrowserText("仅显示文件信息。") : string.Empty;
+        var message = openState switch
+        {
+            WorkspacePreviewOpenState.DownloadRestricted => BrowserText(isImage
+                ? "没有下载权限，仅显示图片信息。" : "没有下载权限，仅显示文件信息。"),
+            WorkspacePreviewOpenState.Unsupported => BrowserText("此文件类型暂不支持打开，仅显示文件信息。"),
+            _ => pending ? string.Empty
+                : _workspacePreviewFailed ? BrowserText("缩略图加载失败，可重试或直接打开图片。")
+                : isImage && !canLoad ? BrowserText("当前连接不提供缩略图，可直接打开图片。")
+                : !isImage ? BrowserText("仅显示文件信息。") : string.Empty,
+        };
         var changed = !string.Equals(WorkspacePreviewStatus.Text, message, StringComparison.Ordinal);
         if (changed) WorkspacePreviewStatus.Text = message;
         WorkspacePreviewStatus.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -271,15 +276,21 @@ public sealed partial class MainPage
             WorkspacePreviewToggle.Focus(FocusState.Keyboard);
     }
 
-    // Image content requires a download-capable lease. Keep other categories
-    // on their existing Open routing; folder navigation does not read media.
-    private static bool CanOpenFromWorkspacePreview(PreviewSelection selection) =>
-        selection.Category != OpenWithCategory.Image || selection.CanDownload;
+    private enum WorkspacePreviewOpenState { None, Available, Unsupported, DownloadRestricted }
+
+    // Folder navigation reads metadata only. Every supported file opener uses a download-capable lease.
+    private static WorkspacePreviewOpenState GetWorkspacePreviewOpenState(PreviewSelection? selection)
+    {
+        if (selection is null) return WorkspacePreviewOpenState.None;
+        if (selection.Row.File.IsDirectory) return WorkspacePreviewOpenState.Available;
+        if (selection.Category is null) return WorkspacePreviewOpenState.Unsupported;
+        return selection.CanDownload ? WorkspacePreviewOpenState.Available : WorkspacePreviewOpenState.DownloadRestricted;
+    }
 
     private async void WorkspacePreviewOpen_Click(object sender, RoutedEventArgs e)
     {
         if (WorkspacePreviewPanel.Visibility == Visibility.Visible &&
-            CurrentWorkspacePreviewSelection() is { } selection && CanOpenFromWorkspacePreview(selection))
+            GetWorkspacePreviewOpenState(CurrentWorkspacePreviewSelection()) == WorkspacePreviewOpenState.Available)
             await OpenSelectedAsync();
     }
 
