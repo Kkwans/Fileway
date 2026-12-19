@@ -33,6 +33,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private readonly UISettings _ui = new();
     private readonly AccessibilitySettings _access = new();
     private readonly List<Action<double>> _measure = [];
+    private Button? _homeNavigationButton;
     private readonly string _preferencesKey;
     private CinemaPreferences _preferences;
     private int? _previewPosterWidth;
@@ -239,6 +240,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             _scope = nextScope;
             SetSearchAuthorization(false);
         }
+        _homeNavigationButton = null;
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
         UpdateSearchLabel(CinemaSearchCopy.Default);
         Search.Text = "";
@@ -466,9 +468,18 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private void ShowNavigation(CinemaHome home)
     {
         _managementHome = home;
-        Navigation.Children.Clear();
+        // Keep the mounted Home button through a same-source response. Replacing
+        // it would discard a keyboard focus even though its destination is unchanged.
+        bool keepHome = _homeNavigationButton is { } mountedHome && Navigation.Children.Count > 0 &&
+            ReferenceEquals(Navigation.Children[0], mountedHome);
+        if (keepHome)
+        {
+            for (int i = Navigation.Children.Count - 1; i > 0; i--)
+                Navigation.Children.RemoveAt(i);
+        }
+        else Navigation.Children.Clear();
         Utilities.Children.Clear();
-        void Add(string name, Destination? page, string icon, bool utility = false)
+        Button Add(string name, Destination? page, string icon, bool utility = false)
         {
             var button = Command(name, () =>
             {
@@ -498,8 +509,10 @@ public sealed partial class CinemaWindow : Window, IDisposable
             button.Content = line;
             SelectNavigation(button, _page);
             (utility ? Utilities : Navigation).Children.Add(button);
+            return button;
         }
-        Add("首页", new(), "home");
+        if (_homeNavigationButton is { } homeButton && keepHome) SelectNavigation(homeButton, _page);
+        else _homeNavigationButton = Add("首页", new(), "home");
         if (home.Rows.Any(x => x.Id == "continue"))
             Add("继续观看", new(Row: "continue"), "clock");
         CinemaDiscoveryCapabilities? searchCapabilities = null;
