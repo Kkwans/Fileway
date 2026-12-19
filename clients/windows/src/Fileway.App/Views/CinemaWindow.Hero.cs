@@ -138,8 +138,8 @@ public sealed partial class CinemaWindow
             route.SetBinding(Control.ForegroundProperty, HeroForeground());
             return route;
         }
-        var label = (TextBlock)labelPanel.Children[0];
-        label.SetBinding(TextBlock.ForegroundProperty, HeroForeground());
+        var primaryLabel = (TextBlock)labelPanel.Children[0];
+        primaryLabel.SetBinding(TextBlock.ForegroundProperty, HeroForeground());
         labelPanel.Children.Insert(0, PrimaryIcon(playable));
         // A late response must never change the meaning of a press or focused action.
         bool over = false;
@@ -152,7 +152,7 @@ public sealed partial class CinemaWindow
             pending = null;
             var text = verified.EpisodeNumber is > 0 ? $"继续播放 第 {verified.EpisodeNumber} 集" : "继续播放";
             labelPanel.Children[0] = PrimaryIcon(true);
-            label.Text = text;
+            primaryLabel.Text = text;
             Hint(primary, text);
         }
         primary.PointerEntered += (_, _) => over = true;

@@ -81,7 +81,9 @@ class CinemaHeroPrimaryAction(unittest.TestCase):
             'primary.CornerRadius = new CornerRadius(10);',
             'labelPanel.Spacing = 10;',
             'primary.IsPressed || primary.FocusState != FocusState.Unfocused',
-            'label.SetBinding(TextBlock.ForegroundProperty, HeroForeground())',
+            'var primaryLabel = (TextBlock)labelPanel.Children[0];',
+            'primaryLabel.SetBinding(TextBlock.ForegroundProperty, HeroForeground());',
+            'primaryLabel.Text = text;',
             'labelPanel.Children[0] = PrimaryIcon(true);',
         )
         for source in required:
