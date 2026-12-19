@@ -30,6 +30,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private readonly Stack<Destination> _next = [];
     private readonly DispatcherTimer _carousel = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly SemaphoreSlim _images = new(5);
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _cinemaDispatcher;
     private readonly UISettings _ui = new();
     private readonly AccessibilitySettings _access = new();
     private readonly List<Action<double>> _measure = [];
@@ -71,6 +72,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         }
         _scope = new(session.Account, session.Id, session.Permissions.Admin && _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
         InitializeComponent();
+        _cinemaDispatcher = DispatcherQueue;
         Title = "栖卷影视";
         Root.Children.Remove(CaptionContent);
         Chrome.SetBrowserMenu(CaptionContent, [HistoryBar, SearchRegion, DisplaySettings]);
@@ -104,6 +106,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         AppWindow.Closing += HandleClosing;
         AppWindow.Changed += OnWindowChanged;
         Activated += OnCinemaActivated;
+        _ui.TextScaleFactorChanged += OnCinemaTextScaleChanged;
         UiPreferences.CinemaNumbersChanged += OnCinemaNumbersChanged;
         Closed += (_, _) => Dispose();
         Root.Loaded += (_, _) =>
@@ -195,6 +198,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         FloatingNotice.Detach(Notice);
         AppWindow.Changed -= OnWindowChanged;
         Activated -= OnCinemaActivated;
+        _ui.TextScaleFactorChanged -= OnCinemaTextScaleChanged;
         AppWindow.Closing -= HandleClosing;
         UiPreferences.CinemaNumbersChanged -= OnCinemaNumbersChanged;
         StopCarousel();
@@ -217,7 +221,20 @@ public sealed partial class CinemaWindow : Window, IDisposable
         BrandColumn.Width = new GridLength(Rail.Width.Value);
         SearchRegion.Width = Math.Clamp(Math.Min(width * .37, width - Rail.Width.Value - 408), 166, 560);
         UpdateSearchHint();
-        foreach (var measure in _measure) measure(ContentWidth);
+        MeasureCinemaContent();
+    }
+
+    private void OnCinemaTextScaleChanged(UISettings sender, object args) =>
+        _cinemaDispatcher.TryEnqueue(() =>
+        {
+            if (_closed || !_ready) return;
+            MeasureCinemaContent();
+        });
+
+    private void MeasureCinemaContent()
+    {
+        var width = ContentWidth;
+        foreach (var measure in _measure) measure(width);
     }
 
     private void SearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => UpdateSearchHint();

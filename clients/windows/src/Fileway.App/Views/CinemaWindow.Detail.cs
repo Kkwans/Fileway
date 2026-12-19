@@ -299,6 +299,7 @@ public sealed partial class CinemaWindow
     private sealed class DetailActionFlow : Panel
     {
         private const double Gap = 8;
+        internal bool KeepLeadingActionSeparateWhenNeeded { get; init; }
 
         protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
         {
@@ -317,11 +318,16 @@ public sealed partial class CinemaWindow
         {
             double y = 0, x = 0, height = 0, requiredWidth = 0;
             var row = new List<UIElement>(4);
-            foreach (var child in Children)
+            var visible = Children.Where(child => child.Visibility == Visibility.Visible &&
+                child.DesiredSize.Width > 0 && child.DesiredSize.Height > 0).ToArray();
+            bool keepPrimaryOnItsOwnRow = KeepLeadingActionSeparateWhenNeeded && visible.Length > 1 &&
+                visible.Sum(child => child.DesiredSize.Width) + Gap * (visible.Length - 1) > width + .01;
+            for (var index = 0; index < visible.Length; index++)
             {
-                if (child.Visibility != Visibility.Visible || child.DesiredSize.Width <= 0 || child.DesiredSize.Height <= 0) continue;
+                var child = visible[index];
                 double next = child.DesiredSize.Width;
-                if (row.Count != 0 && x + Gap + next > width + .01) FinishRow();
+                if (row.Count != 0 && (keepPrimaryOnItsOwnRow && index == 1 || x + Gap + next > width + .01))
+                    FinishRow();
                 if (row.Count != 0) x += Gap;
                 x += next;
                 height = Math.Max(height, child.DesiredSize.Height);
