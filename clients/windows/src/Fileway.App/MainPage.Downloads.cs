@@ -25,12 +25,17 @@ public sealed partial class MainPage
     private bool _downloadPreparing;
     private bool _downloadPlaybackOpening;
     private long _downloadViewGeneration;
-    private (string Title, ErrorInfo Error)? _pendingDownloadError;
+    private (string Title, ErrorInfo Error, DownloadPlaybackFailureTarget? PlaybackTarget)? _pendingDownloadError;
+    private long _downloadErrorVersion;
     private (TransferTaskRef Task, ErrorInfo Error, string? LocalMessage)? _downloadDetailError;
     private DownloadContext? _downloadAutoResumeApplied;
 
     private sealed record DownloadNoticeLink(DownloadContext Context, TransferTaskRef? Task, ErrorInfo? Error,
-        long Generation = 0, DownloadStatus Status = DownloadStatus.NotStarted, bool OpenHistory = false);
+        long Generation = 0, DownloadStatus Status = DownloadStatus.NotStarted, bool OpenHistory = false,
+        DownloadPlaybackFailureTarget? PlaybackTarget = null);
+
+    private sealed record DownloadPlaybackFailureTarget(DownloadContext Context, IDownloadService Service,
+        long ViewGeneration, TransferTaskRef Task, long Generation, long Revision);
 
     private sealed class BatchDownloadFeedback
     {
@@ -440,10 +445,15 @@ public sealed partial class MainPage
         }
         if (_noticeLayouts.Keys.Any(bar => bar != DownloadNotice && bar.IsOpen && Controls.FloatingNotice.IsCompact(bar)))
             return;
+        if (_pendingDownloadError is { PlaybackTarget: { } pendingTarget } && !IsCurrentDownloadPlaybackScope(pendingTarget))
+            _pendingDownloadError = null;
         if (_pendingDownloadError is { } error)
         {
+            var target = error.PlaybackTarget is { } candidate &&
+                error.Error.Code is not (ErrorCode.PermissionDenied or ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable) &&
+                CanReturnToDownloadDetails(candidate) ? candidate : null;
             if (ShowDownloadToast(error.Title, InfoBarSeverity.Warning, error.Title,
-                new DownloadNoticeLink(context, null, error.Error), repeat: true))
+                new DownloadNoticeLink(context, null, error.Error, PlaybackTarget: target), repeat: true))
                 _pendingDownloadError = null;
             return;
         }
@@ -528,7 +538,8 @@ public sealed partial class MainPage
         DownloadNotice.Severity = severity;
         DownloadDetailsButton.Tag = link;
         DownloadDetailsButton.Visibility = link is null ? Visibility.Collapsed : Visibility.Visible;
-        var label = link is { OpenHistory: true } ? "下载记录" : link?.Error is null ? "下载详情" : "错误详情";
+        var label = link is { PlaybackTarget: not null } ? "返回下载详情" :
+            link is { OpenHistory: true } ? "下载记录" : link?.Error is null ? "下载详情" : "错误详情";
         DownloadNoticeActionText.Text = label;
         AutomationProperties.SetName(DownloadDetailsButton, label);
         return ShowToast(DownloadNotice, key, repeat);
@@ -538,21 +549,46 @@ public sealed partial class MainPage
     {
         if (sender is not Button { Tag: DownloadNoticeLink link } || !IsCurrentDownloadContext(link.Context) ||
             _downloadDialog is not null || _browserDialog is not null || _storageDialog is not null) return;
+        if (link is { PlaybackTarget: { } target, Error: { } playbackError })
+        {
+            if (!DownloadNotice.IsOpen || !IsCurrentDownloadPlaybackScope(target)) return;
+            DownloadDetailsButton.Tag = null;
+            DownloadNotice.IsOpen = false;
+            if (CanReturnToDownloadDetails(target)) await ShowDownloadDetailsAsync(target.Task, playbackError);
+            else await ShowTransferDiagnosticAsync(playbackError, TransferErrorSurface.Download);
+            return;
+        }
         DownloadNotice.IsOpen = false;
         if (link.Task is { } task) await ShowDownloadDetailsAsync(task);
         else if (link.Error is { } error) await ShowTransferDiagnosticAsync(error, TransferErrorSurface.Download);
         else if (link.OpenHistory) await ShowTransferCenterAsync(TransferDirection.Download);
     }
 
-    private async Task ShowDownloadDetailsAsync(TransferTaskRef task)
+    private bool IsCurrentDownloadPlaybackScope(DownloadPlaybackFailureTarget target) =>
+        _downloadViewGeneration == target.ViewGeneration && ReferenceEquals(_downloads, target.Service) &&
+        IsCurrentDownloadContext(target.Context);
+
+    private bool CanReturnToDownloadDetails(DownloadPlaybackFailureTarget target) =>
+        IsCurrentDownloadPlaybackScope(target) && _session?.Permissions.Download == true &&
+        !_removedDownloadTasks.Contains(target.Task) && _downloadItems.TryGetValue(target.Task, out var current) &&
+        current.Context == target.Context && current.Snapshot.Generation == target.Generation &&
+        current.Snapshot.Revision >= target.Revision;
+
+    private async Task ShowDownloadDetailsAsync(TransferTaskRef task, ErrorInfo? initialPlaybackError = null)
     {
         if (_browserDialog is not null || _downloadDialog is not null || !_downloadItems.TryGetValue(task, out var item)
             || !IsCurrentDownloadContext(item.Context)) return;
         DownloadDetailsView view;
         try { view = new DownloadDetailsView(); }
-        catch (Exception error) { ShowDownloadError("下载详情未能打开", error); return; }
+        catch (Exception error)
+        {
+            if (initialPlaybackError is null) ShowDownloadError("下载详情未能打开", error);
+            else await ShowTransferDiagnosticAsync(initialPlaybackError, TransferErrorSurface.Download);
+            return;
+        }
         var dialog = new ContentDialog { Title = "文件下载", Content = new ScrollViewer { Content = view.Content, MaxHeight = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None };
         _downloadDialog = dialog; _downloadDetails = view; _downloadDetailTask = task;
+        if (initialPlaybackError is not null) _downloadDetailError = (task, initialPlaybackError, null);
         view.CopyDiagnostic.Click += CopyTransferDiagnostic_Click;
         _pendingDownloadNotices.Remove(task);
         view.Play.Click += async (_, _) => { if (_downloadDetailTask is { } current) await PlayDownloadAsync(current); };
@@ -749,9 +785,12 @@ public sealed partial class MainPage
     private async Task PlayDownloadAsync(TransferTaskRef task)
     {
         if (_downloadPlaybackOpening || _downloadOperationBusy || _playback is not { } playback ||
-            _downloads is not IDownloadPlaybackSourceProvider || !_downloadItems.TryGetValue(task, out var item) ||
-            !IsCurrentDownloadContext(item.Context) || !DownloadPolicy.CanPlay(item)) return;
+            _downloads is not { } service || service is not IDownloadPlaybackSourceProvider ||
+            !_downloadItems.TryGetValue(task, out var item) || !IsCurrentDownloadContext(item.Context) || !DownloadPolicy.CanPlay(item)) return;
         var context = item.Context;
+        var target = new DownloadPlaybackFailureTarget(context, service, _downloadViewGeneration,
+            task, item.Snapshot.Generation, item.Snapshot.Revision);
+        var errorVersion = _downloadErrorVersion;
         _downloadPlaybackOpening = true;
         RenderDownloadDetails();
         _downloadDialog?.Hide();
@@ -761,7 +800,12 @@ public sealed partial class MainPage
             if (!IsCurrentDownloadContext(context)) await session.DisposeAsync();
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (IsCurrentDownloadContext(context)) ShowDownloadError("下载视频暂时无法播放", error); }
+        catch (Exception error)
+        {
+            // A late playback failure must not replace a newer user-visible download error.
+            if (IsCurrentDownloadPlaybackScope(target) && errorVersion == _downloadErrorVersion)
+                ShowDownloadError("下载视频暂时无法播放", DescribeError(error), null, null, playbackTarget: target);
+        }
         finally { _downloadPlaybackOpening = false; if (!_disposed) RenderDownloadDetails(); }
     }
 
@@ -808,12 +852,14 @@ public sealed partial class MainPage
     private void ShowDownloadError(string title, string message, TransferTaskRef task, DownloadDetailsView? owner) =>
         ShowDownloadError(title, new ErrorInfo(ErrorCode.Unknown, message), task, owner, localMessage: message);
 
-    private void ShowDownloadError(string title, ErrorInfo error, TransferTaskRef? task, DownloadDetailsView? owner, string? localMessage = null)
+    private void ShowDownloadError(string title, ErrorInfo error, TransferTaskRef? task, DownloadDetailsView? owner,
+        string? localMessage = null, DownloadPlaybackFailureTarget? playbackTarget = null)
     {
+        ++_downloadErrorVersion;
         if (task is { } detailTask && owner is not null && ReferenceEquals(_downloadDetails, owner) && _downloadDetailTask == detailTask)
             _downloadDetailError = (detailTask, error, localMessage);
         else
-            _pendingDownloadError = (title, error);
+            _pendingDownloadError = (title, error, playbackTarget);
         RenderDownloadNotice(); RenderDownloadDetails();
     }
 
