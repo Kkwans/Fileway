@@ -32,17 +32,21 @@ class CatalogPlaybackLease internal constructor(
         val endpoint = "/api/media-library/v1/playback-sessions/${requireNotNull(admission.sessionId)}/progress"
         var sequence = 0L
         var lastAcknowledged: Sample? = null
+        var consecutiveFailures = 0
         for (sample in samples) {
             if (sample == lastAcknowledged) continue
             val expected = ++sequence
             val body = JSONObject().put("sequence", expected).put("positionMs", sample.positionMs)
                 .put("durationMs", sample.durationMs ?: JSONObject.NULL).put("ended", sample.ended)
-            for (attempt in 0..1) {
+            var delivered = false
+            for (attempt in 0..2) {
                 try {
-                    val receipt = withTimeoutOrNull(3_000) { api.request("POST", endpoint, body) }
+                    val receipt = withTimeoutOrNull(8_000) { api.request("POST", endpoint, body) }
                     check(receipt != null && parseCatalogWatchProgress(receipt).sequence == expected)
                     lastAcknowledged = sample
+                    consecutiveFailures = 0
                     failed.value = false
+                    delivered = true
                     break
                 } catch (error: CancellationException) {
                     throw error
@@ -52,10 +56,10 @@ class CatalogPlaybackLease internal constructor(
                         samples.close()
                         return@launch
                     }
-                    if (attempt == 0) delay(500)
-                    else failed.value = true
+                    if (attempt < 2) delay(if (attempt == 0) 600L else 1_500L)
                 }
             }
+            if (!delivered && ++consecutiveFailures >= 3) failed.value = true
         }
     }
 

@@ -36,8 +36,8 @@ data class PlaybackCacheLimits(
     val defaultBytes:Long=2L*1024*1024*1024,
     val minimumBytes:Long=64L*1024*1024,
     val maximumBytes:Long=64L*1024*1024*1024,
-    val chunkBytes:Long=8L*1024*1024,
-    val fragmentBytes:Long=2L*1024*1024,
+    val chunkBytes:Long=32L*1024*1024,
+    val fragmentBytes:Long=4L*1024*1024,
     val reserveFreeBytes:Long=128L*1024*1024,
     val readGuardBytes:Long=64L*1024,
     val retention: PlaybackCacheRetention? = null,
@@ -111,11 +111,12 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     @Volatile private var cancelWriter:(()->Unit)?=null
     @Volatile private var cancelNetwork:(()->Unit)?=null
     private val downloading=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
-        .retryOnConnectionFailure(false).connectTimeout(15,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(1,30,TimeUnit.SECONDS)).build().also{
+        .retryOnConnectionFailure(true).connectTimeout(15,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(2,30,TimeUnit.SECONDS)).build().also{
             it.dispatcher.maxRequests=1;it.dispatcher.maxRequestsPerHost=1
         }
     private data class Media(val owner: String, val identity: String, val resource: String)
+    private data class PendingSeek(val targetMs: Long, val beforeMs: Long, val startedAtMs: Long)
     private data class TransferSample(val reading: Reading, val bytes: Long, val timeMs: Long)
     private class Reading(val serial:Long,val media:Media,val url:String,val prefix:String,val hls:Boolean,@Volatile var size:Long,
         val offset:Long,val duration:Long,val ready:()->Boolean,val position:()->Long,
@@ -136,7 +137,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         @Volatile var activity=PrefetchActivity.STARTING
         fun totalBytes() = networkBytes.get() + prefetchBytes.get()
         fun io() = PlaybackIo(networkBytes.get(), prefetchBytes.get(), cacheReadBytes.get(), activity)
-        val pendingSeek=AtomicReference<Pair<Long,Long>?>()
+        val pendingSeek=AtomicReference<PendingSeek?>()
         var activatedAtMs = 0L
         var retiredAtMs = 0L
         @Volatile var retired=false
@@ -401,7 +402,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         cancelNetwork=network::cancel
         synchronized(reading){reading.writers++}
         worker=scope.launch(Dispatchers.IO){
-            val buffer=ByteArray(64*1024)
+            val buffer=ByteArray(256*1024)
             while(isActive&&foreground&&prefetchEnabled&&displayed===reading&&!reading.ready())delay(100)
             var playlist:HlsMediaPlaylist?=null;var nextPlaylistRefresh=0L;var failures=0
             while(isActive&&displayed===reading&&!reading.retired&&foreground&&prefetchEnabled){
@@ -414,7 +415,12 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 val position=reading.position().coerceAtLeast(0)
                 if(pending!=null){
                     reading.activity = PrefetchActivity.SEEKING
-                    if(abs(position-pending.first)>1000&&SystemClock.elapsedRealtime()-pending.second<3000){delay(50);continue}
+                    val elapsed = SystemClock.elapsedRealtime() - pending.startedAtMs
+                    val postSeekRead = reading.readCursor.get() >= 0
+                    val jumpedToTarget = abs(position - pending.beforeMs) > 250 && abs(position - pending.targetMs) <= 20_000
+                    if(!postSeekRead && !jumpedToTarget && abs(position - pending.targetMs) > 1000 && elapsed < 350){
+                        delay(30);continue
+                    }
                     reading.pendingSeek.compareAndSet(pending,null)
                 }
                 try{
@@ -498,7 +504,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         val cursor = reading.sequentialEnd.get()
         if (cursor < anchor || cursor > end || end <= anchor) return anchor
         if (cursor == end) return end
-        val lead = minOf(limits.chunkBytes, capacity / 8)
+        val lead = minOf(2L * 1024 * 1024, limits.chunkBytes, capacity / 8)
         if (lead <= 0 || end - cursor <= lead) return cursor
         val run = reading.cache.getCachedLength(reading.nativeKey, cursor, end - cursor)
         return if (run >= 0) cursor else cursor + minOf(lead, -run)
@@ -615,11 +621,12 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
 
     fun seek(positionMs:Long){
         val reading=displayed?:return
+        val before = runCatching { reading.position().coerceAtLeast(0) }.getOrDefault(0L)
         synchronized(reading) {
             reading.readEpoch.incrementAndGet()
             reading.readCursor.set(-1)
             reading.sequentialEnd.set(-1)
-            reading.pendingSeek.set(positionMs.coerceAtLeast(0) to SystemClock.elapsedRealtime())
+            reading.pendingSeek.set(PendingSeek(positionMs.coerceAtLeast(0), before, SystemClock.elapsedRealtime()))
         }
         scope.launch(Dispatchers.IO){workerLock.withLock{if(current===reading&&displayed===reading&&!reading.retired){stopWorker();if(foreground&&prefetchEnabled)startWorker(reading)}}}
     }
