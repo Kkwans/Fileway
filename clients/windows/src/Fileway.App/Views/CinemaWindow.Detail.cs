@@ -1022,37 +1022,41 @@ public sealed partial class CinemaWindow
             else
             {
                 bool cinemaDetail = _detailScene;
-                ListView list = cinemaDetail
-                    ? (ListView)((DataTemplate)Root.Resources["CinemaDetailSourceList"]).LoadContent()
-                    : new ListView { MaxHeight = 380, MinWidth = 320, SelectionMode = ListViewSelectionMode.Single };
+                // The entry point may change the dialog shell, not how the same
+                // single selected playback source is presented.
+                var list = (ListView)((DataTemplate)Root.Resources["CinemaDetailSourceList"]).LoadContent();
                 var marks = new List<FontIcon>();
                 foreach (var option in options)
                 {
                     var row = new StackPanel { Spacing = 4, Padding = new Thickness(6) };
                     row.Children.Add(Label(option.DisplayName, 14, true, lines: 2));
-                    row.Children.Add(Label(string.Join(" · ", new[] { option.EditionName, option.SourceLabel, option.Resolution,
-                        option.Size is long bytes ? DownloadPresentationPolicy.FormatBytes(bytes) : null }.Where(t => !string.IsNullOrWhiteSpace(t))), 12, muted: true));
+                    var facts = string.Join(" · ", new[] { option.EditionName, option.SourceLabel, option.Resolution,
+                        option.Size is long bytes ? DownloadPresentationPolicy.FormatBytes(bytes) : null }.Where(t => !string.IsNullOrWhiteSpace(t)));
+                    row.Children.Add(Label(facts, 12, muted: true));
+                    string? resumeText = null;
                     if (option.Availability != "available") row.Children.Add(Label("当前不可用", 12, muted: true));
                     else if (option.Id == card.ContinueVersion?.Id && card.ContinueVersion.Position is { } at)
-                        row.Children.Add(Label($"上次观看 · {(int)at.TotalMinutes}:{at.Seconds:00}", 13, true));
-                    var item = new ListViewItem { Content = row, IsEnabled = option.Availability == "available" };
-                    if (cinemaDetail)
                     {
-                        item.Style = (Style)Root.Resources["CinemaDetailSourceItemStyle"];
-                        var face = new Grid { ColumnSpacing = 16 };
-                        face.ColumnDefinitions.Add(new ColumnDefinition());
-                        face.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-                        face.Children.Add(row);
-                        var mark = new FontIcon { Glyph = "\uE73E", FontSize = 12, Opacity = 0,
-                            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-                        Grid.SetColumn(mark, 1);
-                        AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
-                        face.Children.Add(mark);
-                        item.Content = face;
-                        AutomationProperties.SetName(item, option.DisplayName);
-                        if (!item.IsEnabled) AutomationProperties.SetItemStatus(item, "当前不可用");
-                        marks.Add(mark);
+                        resumeText = $"上次观看 · {(int)at.TotalMinutes}:{at.Seconds:00}";
+                        row.Children.Add(Label(resumeText, 13, true));
                     }
+                    var item = new ListViewItem { Content = row, IsEnabled = option.Availability == "available" };
+                    item.Style = (Style)Root.Resources["CinemaDetailSourceItemStyle"];
+                    var face = new Grid { ColumnSpacing = 16 };
+                    face.ColumnDefinitions.Add(new ColumnDefinition());
+                    face.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                    face.Children.Add(row);
+                    var mark = new FontIcon { Glyph = "\uE73E", FontSize = 12, Opacity = 0,
+                        VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                    Grid.SetColumn(mark, 1);
+                    AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
+                    face.Children.Add(mark);
+                    item.Content = face;
+                    AutomationProperties.SetName(item, !cinemaDetail && facts.Length != 0
+                        ? option.DisplayName + " · " + facts : option.DisplayName);
+                    if (!cinemaDetail && resumeText is not null) AutomationProperties.SetHelpText(item, resumeText);
+                    if (!item.IsEnabled) AutomationProperties.SetItemStatus(item, "当前不可用");
+                    marks.Add(mark);
                     list.Items.Add(item);
                 }
                 var selected = options.FindIndex(v => v.Availability == "available" && v.Id == card.ContinueVersion?.Id);
