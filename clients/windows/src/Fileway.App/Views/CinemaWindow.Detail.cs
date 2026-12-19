@@ -58,9 +58,9 @@ public sealed partial class CinemaWindow
         if (detail.Seasons.Count == 0)
         {
             if (card.ContinueVersion is { } resume)
-                playback.Children.Add(DetailAction("继续观看", () => _ = StartAsync(resume, false, token), icon: "play", primary: true));
+                playback.Children.Add(DetailAction("继续观看", () => _ = StartAsync(resume, false, token), icon: "play", playbackPrimary: true));
             else if (card.CanPlay)
-                playback.Children.Add(DetailAction("播放", () => _ = PlayCardAsync(card, token), icon: "play", primary: true));
+                playback.Children.Add(DetailAction("播放", () => _ = PlayCardAsync(card, token), icon: "play", playbackPrimary: true));
             if (card.CanPlay)
                 playback.Children.Add(DetailAction("选择片源", () => _ = PlayCardAsync(card, token, choose: true)));
             if (CanDownload && detail.CanDownload)
@@ -187,12 +187,14 @@ public sealed partial class CinemaWindow
         return intro;
     }
 
-    private Button DetailAction(string text, Action action, string? icon = null, bool primary = false, string? fullName = null)
+    private Button DetailAction(string text, Action action, string? icon = null, bool playbackPrimary = false, string? fullName = null)
     {
-        var button = Command(text, action, icon, primary);
-        StyleDetailAction(button, primary);
+        var button = Command(text, action, icon, playbackPrimary);
+        StyleDetailAction(button, playbackPrimary);
         if (fullName is not null) Hint(button, fullName);
-        if (primary && button.Content is StackPanel content && icon == "play" && content.Children.Count > 0)
+        if (playbackPrimary)
+            AutomationProperties.SetAutomationId(button, "CinemaDetailPrimary");
+        if (playbackPrimary && icon == "play" && button.Content is StackPanel content && content.Children.Count > 0)
         {
             // Match the rendered icon's optical center to the Chinese command,
             // not the bounding box of the original outlined play asset.
@@ -209,23 +211,27 @@ public sealed partial class CinemaWindow
                 Stretch = Stretch.Uniform, Width = 13, Height = 14, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 1, 0, 0), IsHitTestVisible = false,
             };
-            play.SetBinding(Microsoft.UI.Xaml.Shapes.Shape.FillProperty, new Microsoft.UI.Xaml.Data.Binding
-            { Source = button, Path = new PropertyPath(nameof(Control.Foreground)) });
+            Microsoft.UI.Xaml.Data.Binding PlaybackForeground() =>
+                new() { Source = button, Path = new PropertyPath(nameof(Control.Foreground)) };
+            play.SetBinding(Microsoft.UI.Xaml.Shapes.Shape.FillProperty, PlaybackForeground());
             AutomationProperties.SetAccessibilityView(play, AccessibilityView.Raw);
             content.Children[0] = play;
+            // Keep both the glyph and label on the same theme pair, including high contrast.
+            if (content.Children[content.Children.Count - 1] is TextBlock label)
+                label.SetBinding(TextBlock.ForegroundProperty, PlaybackForeground());
         }
         return button;
     }
 
-    private void StyleDetailAction(Button button, bool primary = false)
+    private void StyleDetailAction(Button button, bool playback = false)
     {
-        button.Style = (Style)Root.Resources[primary ? "CinemaDetailPrimaryButtonStyle" : "CinemaDetailActionButtonStyle"];
+        button.Style = (Style)Root.Resources[playback ? "CinemaDetailPlaybackButtonStyle" : "CinemaDetailActionButtonStyle"];
         button.MinHeight = 40;
         button.CornerRadius = new CornerRadius(8);
         button.Padding = new Thickness(12, 0, 12, 0);
         // Command normally writes a local primary fill. The detail resource is
         // theme-aware and must have precedence, including high contrast.
-        if (primary)
+        if (playback)
         {
             button.ClearValue(Control.BackgroundProperty);
             button.ClearValue(Control.ForegroundProperty);
@@ -814,8 +820,7 @@ public sealed partial class CinemaWindow
                     string primaryName = target.EpisodeNumber.HasValue ? primaryLabel : verb + " · " + target.Title;
                     var primary = DetailAction(primaryLabel,
                         () => _ = match != null && resume != null ? StartAsync(resume, false, selectedToken, activeQueue) : PlayCardAsync(target, selectedToken, queue: activeQueue),
-                        "play", true, primaryName);
-                    AutomationProperties.SetAutomationId(primary, "CinemaDetailPrimary");
+                        "play", playbackPrimary: true, fullName: primaryName);
                     playback.Children.Add(primary);
                     playback.Children.Add(DetailAction(english ? "Choose source" : "选择片源",
                         () => _ = PlayCardAsync(target, selectedToken, choose: true, queue: activeQueue), "list-video"));
