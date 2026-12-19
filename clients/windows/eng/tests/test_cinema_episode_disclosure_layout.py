@@ -24,6 +24,19 @@ class EpisodeDisclosureLayout(unittest.TestCase):
         self.assertIn("locateResume.Visibility = showLocation ? Visibility.Visible : Visibility.Collapsed;", LAYOUT)
         self.assertIn("more.Visibility = showingAll ? Visibility.Visible : Visibility.Collapsed;", LAYOUT)
 
+    def test_single_line_tools_flow_as_groups_before_the_scroll_viewport(self):
+        self.assertRegex(SEASON, r"var commands = new DetailActionFlow \{ HorizontalAlignment = HorizontalAlignment.Right,\s+"
+                         r"VerticalAlignment = VerticalAlignment.Center \};")
+        # Locate, disclose, download and the complete two-mode segment stay in Tab order.
+        order = ("layout.Children.Add(graphic);", "layout.Children.Add(numeric);",
+                 "var segment = new Border { Child = layout,",
+                 "commands.Children.Add(downloads);", "commands.Children.Add(segment);",
+                 "commands.Children.Insert(0, seeAll);", "commands.Children.Insert(0, locateResume);")
+        offsets = [SEASON.index(snippet) for snippet in order]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertIn("if (CanDownload && pageItems.Count > 0)\n                    downloads.Content", SEASON)
+        self.assertIn("toolsOnSecondLine ? HorizontalAlignment.Left : HorizontalAlignment.Right", LAYOUT)
+
     def test_focus_and_manual_disclosure_keep_existing_native_controls(self):
         self.assertIn("FocusManager.GetFocusedElement(Root.XamlRoot)", LAYOUT)
         self.assertIn("grid.Children.IndexOf(element) >= visibleRows", LAYOUT)

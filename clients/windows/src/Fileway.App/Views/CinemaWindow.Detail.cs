@@ -537,8 +537,8 @@ public sealed partial class CinemaWindow
         if (!_access.HighContrast) count.Foreground = HeroSecondaryBrush;
         left.Children.Add(count);
 
-        var commands = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center, Spacing = 8 };
+        var commands = new DetailActionFlow { HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center };
         toolbar.Children.Add(commands);
         var (graphic, graphicMark) = Mode("CinemaGraphicEpisodeMode", english ? "Artwork episode view" : "图文选集", english ? "Artwork" : "图文");
         var (numeric, numericMark) = Mode("CinemaNumericEpisodeMode", english ? "Numbered episode view" : "编号选集", english ? "Numbers" : "编号");
