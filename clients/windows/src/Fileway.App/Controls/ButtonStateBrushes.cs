@@ -12,6 +12,12 @@ public static class ButtonStateBrushes
     public static readonly DependencyProperty PressedProperty = DependencyProperty.RegisterAttached(
         "Pressed", typeof(Brush), typeof(ButtonStateBrushes), new PropertyMetadata(null));
 
+    public static readonly DependencyProperty FocusCornerRadiusProperty = DependencyProperty.RegisterAttached(
+        "FocusCornerRadius", typeof(CornerRadius), typeof(ButtonStateBrushes), new PropertyMetadata(new CornerRadius(5)));
+
+    public static CornerRadius GetFocusCornerRadius(DependencyObject element) => (CornerRadius)element.GetValue(FocusCornerRadiusProperty);
+    public static void SetFocusCornerRadius(DependencyObject element, CornerRadius value) => element.SetValue(FocusCornerRadiusProperty, value);
+
     public static Brush? GetPointerOver(DependencyObject element) => (Brush?)element.GetValue(PointerOverProperty);
     public static void SetPointerOver(DependencyObject element, Brush? value) => element.SetValue(PointerOverProperty, value);
     public static Brush? GetPressed(DependencyObject element) => (Brush?)element.GetValue(PressedProperty);

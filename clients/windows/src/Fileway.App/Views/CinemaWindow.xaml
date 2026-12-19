@@ -16,6 +16,11 @@
       <SolidColorBrush x:Key="CinemaDetailPlaybackHoverBrush" Color="#FF226FDF"/>
       <SolidColorBrush x:Key="CinemaDetailPlaybackPressedBrush" Color="#FF1258C7"/>
       <SolidColorBrush x:Key="CinemaDetailPlaybackFocusBrush" Color="#FFC5E5FC"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryFillBrush" Color="#FF35639C"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryHoverBrush" Color="#FF3C6DA7"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryPressedBrush" Color="#FF2C5286"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryTextBrush" Color="#FFF5F8FC"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryFocusBrush" Color="#FFD0E6F9"/>
       <SolidColorBrush x:Key="CinemaDetailLinkBrush" Color="#FFB7D5F0"/>
       <SolidColorBrush x:Key="CinemaDetailLinkSurfaceBrush" Color="#8C0B1017"/>
       <SolidColorBrush x:Key="CinemaDetailDialogBrush" Color="#FF121F2B"/>
@@ -37,6 +42,11 @@
       <StaticResource x:Key="CinemaDetailPlaybackHoverBrush" ResourceKey="SystemColorHighlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailPlaybackPressedBrush" ResourceKey="SystemColorHighlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailPlaybackFocusBrush" ResourceKey="SystemColorHighlightTextColorBrush"/>
+      <StaticResource x:Key="CinemaHeroPrimaryFillBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <StaticResource x:Key="CinemaHeroPrimaryHoverBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <StaticResource x:Key="CinemaHeroPrimaryPressedBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
+      <StaticResource x:Key="CinemaHeroPrimaryTextBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaHeroPrimaryFocusBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailLinkBrush" ResourceKey="SystemColorHotlightColorBrush"/>
       <StaticResource x:Key="CinemaDetailLinkSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaDetailDialogBrush" ResourceKey="SystemColorWindowColorBrush"/>
@@ -92,11 +102,20 @@
         <Border BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"
           CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
         <Border x:Name="FocusRing" BorderBrush="{TemplateBinding FocusVisualPrimaryBrush}" BorderThickness="1"
-          Margin="2" CornerRadius="5" Visibility="Collapsed" IsHitTestVisible="False"/>
+          Margin="2" CornerRadius="{TemplateBinding ui:ButtonStateBrushes.FocusCornerRadius}" Visibility="Collapsed" IsHitTestVisible="False"/>
        </Grid>
       </ControlTemplate>
      </Setter.Value>
     </Setter>
+   </Style>
+   <Style x:Key="CinemaHeroPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource CinemaNavigationButtonStyle}">
+    <Setter Property="Background" Value="{ThemeResource CinemaHeroPrimaryFillBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource CinemaHeroPrimaryTextBrush}"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="ui:ButtonStateBrushes.PointerOver" Value="{ThemeResource CinemaHeroPrimaryHoverBrush}"/>
+    <Setter Property="ui:ButtonStateBrushes.Pressed" Value="{ThemeResource CinemaHeroPrimaryPressedBrush}"/>
+    <Setter Property="ui:ButtonStateBrushes.FocusCornerRadius" Value="8"/>
+    <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaHeroPrimaryFocusBrush}"/>
    </Style>
    <Style x:Key="CinemaDetailCoverStyle" TargetType="Image">
     <Setter Property="Opacity" Value="{ThemeResource CinemaDetailCoverOpacity}"/>

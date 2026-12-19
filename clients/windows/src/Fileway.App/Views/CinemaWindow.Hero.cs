@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.Text;
@@ -110,6 +111,12 @@ public sealed partial class CinemaWindow
             else if (playable) _ = PlayCardAsync(card, token);
             else Go(new(Card: card));
         }, primary: true);
+        primary.Style = (Style)Root.Resources["CinemaHeroPrimaryButtonStyle"];
+        // Command supplies an application accent locally. This one button uses
+        // its own complete surface/foreground pair in every theme and state.
+        primary.ClearValue(Control.BackgroundProperty);
+        primary.ClearValue(Control.ForegroundProperty);
+        AutomationProperties.SetAutomationId(primary, "CinemaHeroPrimary");
         primary.Height = double.NaN;
         primary.MinHeight = 42;
         primary.MinWidth = 142;
@@ -117,10 +124,23 @@ public sealed partial class CinemaWindow
         primary.CornerRadius = new CornerRadius(10);
         var labelPanel = (StackPanel)primary.Content;
         labelPanel.Spacing = 10;
-        labelPanel.Children.Insert(0, playable
-            ? new FontIcon { Glyph = "\uF5B0", FontSize = 17, VerticalAlignment = VerticalAlignment.Center }
-            : new LucideIcon { IconName = card.Ref.Kind == "series" ? "list-video" : "info",
-                Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center });
+        Binding HeroForeground() => new() { Source = primary, Path = new PropertyPath(nameof(Control.Foreground)) };
+        FrameworkElement PrimaryIcon(bool plays)
+        {
+            if (plays)
+            {
+                var icon = new FontIcon { Glyph = "\uF5B0", FontSize = 17, VerticalAlignment = VerticalAlignment.Center };
+                icon.SetBinding(IconElement.ForegroundProperty, HeroForeground());
+                return icon;
+            }
+            var route = new LucideIcon { IconName = card.Ref.Kind == "series" ? "list-video" : "info",
+                Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+            route.SetBinding(Control.ForegroundProperty, HeroForeground());
+            return route;
+        }
+        var label = (TextBlock)labelPanel.Children[0];
+        label.SetBinding(TextBlock.ForegroundProperty, HeroForeground());
+        labelPanel.Children.Insert(0, PrimaryIcon(playable));
         // A late response must never change the meaning of a press or focused action.
         bool over = false;
         CinemaHeroResume? pending = null;
@@ -131,8 +151,8 @@ public sealed partial class CinemaWindow
             verified = pending;
             pending = null;
             var text = verified.EpisodeNumber is > 0 ? $"继续播放 第 {verified.EpisodeNumber} 集" : "继续播放";
-            labelPanel.Children[0] = new FontIcon { Glyph = "\uF5B0", FontSize = 17, VerticalAlignment = VerticalAlignment.Center };
-            ((TextBlock)labelPanel.Children[1]).Text = text;
+            labelPanel.Children[0] = PrimaryIcon(true);
+            label.Text = text;
             Hint(primary, text);
         }
         primary.PointerEntered += (_, _) => over = true;
