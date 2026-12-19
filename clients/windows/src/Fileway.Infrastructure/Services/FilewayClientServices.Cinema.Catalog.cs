@@ -36,6 +36,11 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
         }
     }
 
+    // A resumable position at the end can come from a seek, not playback completion.
+    private static double? CheckpointFraction(TimeSpan? position, TimeSpan? duration) =>
+        position is { Ticks: > 0 } watched && duration is { } total && watched < total
+            ? watched.TotalSeconds / total.TotalSeconds : null;
+
     private CinemaCard WithCheckpoint(CinemaCard card, CinemaVersion? expected = null)
     {
         var state = CinemaState(card.Ref.Scope);
@@ -48,7 +53,7 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
             return card with
             {
                 ContinueVersion = version, Position = version.Position, Duration = version.Duration,
-                Progress = version.Position?.TotalSeconds / version.Duration?.TotalSeconds,
+                Progress = CheckpointFraction(version.Position, version.Duration),
             };
         }
     }
@@ -113,7 +118,7 @@ public sealed partial class FilewayClientServices : ICinemaHeroService
             cards.Add(card with
             {
                 Title = display, ContinueVersion = version, ContinueCaption = ContinueCaption(card, display),
-                Position = position, Duration = duration, Progress = position?.TotalSeconds / duration?.TotalSeconds,
+                Position = position, Duration = duration, Progress = CheckpointFraction(position, duration),
             });
         }
         return new(id, TextOf(row, "state"), new(cards, NextPage(scope, route, OptionalText(row, "nextCursor"), previous)));
