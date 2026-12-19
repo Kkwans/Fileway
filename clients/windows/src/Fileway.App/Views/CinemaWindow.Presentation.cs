@@ -392,7 +392,7 @@ public sealed partial class CinemaWindow
         // leave the hero while the menu still needs the current slide's anchor.
         bool IsHeroMenuOpen() => active?.Actions.Children.OfType<Button>()
             .Any(static button => button.Flyout?.IsOpen == true) == true;
-        bool CanAdvance() => MotionEnabled && !_hovered && !_starting && Scroll.VerticalOffset < 10 &&
+        bool CanAdvance() => _rotationWindowActive && MotionEnabled && !_hovered && !_starting && Scroll.VerticalOffset < 10 &&
             AppWindow.IsVisible && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter
                 { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } &&
             !IsKeyboardInside(box) && !IsHeroMenuOpen();

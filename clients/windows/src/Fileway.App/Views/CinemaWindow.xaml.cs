@@ -46,6 +46,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private CancellationTokenSource? _current;
     private Destination _page = new();
     private bool _ready, _closed, _starting, _hovered;
+    private bool _rotationWindowActive;
     private sealed record Destination(CinemaCard? Card = null, CinemaLibrary? Library = null, string? Query = null,
         string? Row = null, string? Season = null, double Offset = 0,
         CinemaQuery? Filter = null, CinemaPerson? Person = null, CinemaCollectionRef? Collection = null,
@@ -102,6 +103,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _chrome.ExitRequested += (_, _) => RequestClose();
         AppWindow.Closing += HandleClosing;
         AppWindow.Changed += OnWindowChanged;
+        Activated += OnCinemaActivated;
         UiPreferences.CinemaNumbersChanged += OnCinemaNumbersChanged;
         Closed += (_, _) => Dispose();
         Root.Loaded += (_, _) =>
@@ -154,6 +156,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
         finally { _closePrompt = false; }
     }
 
+    private void OnCinemaActivated(object sender, WindowActivatedEventArgs args) =>
+        _rotationWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+
     private void OnWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closed || sender.Presenter is not OverlappedPresenter presenter) return;
@@ -189,6 +194,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _playbackNotice = null;
         FloatingNotice.Detach(Notice);
         AppWindow.Changed -= OnWindowChanged;
+        Activated -= OnCinemaActivated;
         AppWindow.Closing -= HandleClosing;
         UiPreferences.CinemaNumbersChanged -= OnCinemaNumbersChanged;
         StopCarousel();
