@@ -113,16 +113,17 @@ public sealed class MpvPlaybackService : IPlaybackService
             if (request.Input is DownloadPlaybackInput input)
             {
                 if (_downloads is null) throw MpvNative.Error(ErrorCode.CapabilityMissing, "当前下载不支持播放读取。");
+                if (input.Generation <= 0) throw MpvNative.Error(ErrorCode.InvalidRequest, "下载播放入口缺少有效的任务代际。");
                 observation = new DownloadPlaybackObservation(_downloads, input);
                 try
                 {
-                    download = await _downloads.AcquirePlaybackAsync(input.Context, input.Task, cancellationToken).ConfigureAwait(false);
+                    download = await _downloads.AcquirePlaybackAsync(input.Context, input.Task, cancellationToken, input.Generation).ConfigureAwait(false);
                 }
                 catch (FilewayException error) when (error.Error.Code == ErrorCode.SourceChanged)
                 {
                     // No live execution: a durably completed task reopens read-only over its
                     // verified final file instead of acquiring an active writer's reader.
-                    download = await _downloads.ReopenCompletedPlaybackAsync(input.Context, input.Task, cancellationToken).ConfigureAwait(false);
+                    download = await _downloads.ReopenCompletedPlaybackAsync(input.Context, input.Task, cancellationToken, input.Generation).ConfigureAwait(false);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 observation.Admit(download);

@@ -12,6 +12,36 @@ public sealed class DownloadPlaybackSessionTests
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ActionGenerationReachesActiveAndCompletedAdmission(bool returnDifferentGeneration)
+    {
+        var fixture = new Fixture();
+        var surface = new RejectSurface();
+        var generation = fixture.Input.Generation;
+        var stale = new TestReader(fixture.Reader.Run with { Id = Guid.NewGuid(), Generation = generation + 1 });
+        fixture.Provider.Acquire = (_, _, _) => throw new FilewayException(new(ErrorCode.SourceChanged, "fixture"));
+        fixture.Provider.Reopen = (_, _, _) => returnDifferentGeneration
+            ? Task.FromResult(new DownloadPlaybackSource(fixture.Item with
+            {
+                Progress = null,
+                Snapshot = fixture.Item.Snapshot with { Generation = stale.Run.Generation },
+            }, stale))
+            : throw new FilewayException(new(ErrorCode.SourceChanged, "fixture"));
+
+        await using var service = new MpvPlaybackService(new RejectRemoteLeases(), surface, MissingRuntime(), downloads: fixture.Provider);
+        var error = await Assert.ThrowsAsync<FilewayException>(() => service.OpenAsync(fixture.Request, Token));
+
+        Assert.Equal(returnDifferentGeneration ? ErrorCode.ProtocolMismatch : ErrorCode.SourceChanged, error.Error.Code);
+        Assert.Equal(new long?[] { generation }, fixture.Provider.ActiveExpectedGenerations);
+        Assert.Equal(new long?[] { generation }, fixture.Provider.CompletedExpectedGenerations);
+        Assert.Equal(returnDifferentGeneration ? 1 : 0, stale.DisposeCount);
+        Assert.Equal(0, surface.Calls);
+        Assert.Equal(0, fixture.Provider.Subscribers);
+        Assert.Equal(0, fixture.Provider.WriterMutations);
+    }
+
     [Fact]
     public async Task MissingCapabilityFailsBeforeAnyNativeOrRemoteAcquisition()
     {
@@ -557,7 +587,7 @@ public sealed class DownloadPlaybackSessionTests
                 new(task, TransferIntent.Run, TransferPhase.Running, 10, 100, false, TransferUncertainty.None, null, 1, 1),
                 new(Reader.Run, 20, 10, 100, TimeSpan.FromSeconds(1)));
             Admitted = new(Item, Reader);
-            Input = new(Context, task);
+            Input = new(Context, task, Reader.Run.Generation);
             Provider = new(Context) { Acquire = (_, _, _) => Task.FromResult(Admitted) };
         }
         internal DownloadContext Context { get; }
@@ -608,6 +638,9 @@ public sealed class DownloadPlaybackSessionTests
         internal int Subscribers;
         internal int WriterMutations;
         internal required Func<DownloadContext, TransferTaskRef, CancellationToken, Task<DownloadPlaybackSource>> Acquire;
+        internal Func<DownloadContext, TransferTaskRef, CancellationToken, Task<DownloadPlaybackSource>>? Reopen;
+        internal List<long?> ActiveExpectedGenerations { get; } = [];
+        internal List<long?> CompletedExpectedGenerations { get; } = [];
         public event EventHandler<DownloadItem>? TaskChanged
         {
             add { _changed += value; LastSubscriber = value; Interlocked.Increment(ref Subscribers); }
@@ -615,8 +648,20 @@ public sealed class DownloadPlaybackSessionTests
         }
         internal void Emit(DownloadItem item) => _changed?.Invoke(this, item);
         public DownloadContext? CurrentContext => context;
-        public Task<DownloadPlaybackSource> AcquirePlaybackAsync(DownloadContext input, TransferTaskRef task, CancellationToken cancellationToken)
-            => Acquire(input, task, cancellationToken);
+        public Task<DownloadPlaybackSource> AcquirePlaybackAsync(DownloadContext input, TransferTaskRef task,
+            CancellationToken cancellationToken, long? expectedGeneration = null)
+        {
+            ActiveExpectedGenerations.Add(expectedGeneration);
+            return Acquire(input, task, cancellationToken);
+        }
+        public Task<DownloadPlaybackSource> ReopenCompletedPlaybackAsync(DownloadContext input, TransferTaskRef task,
+            CancellationToken cancellationToken, long? expectedGeneration = null)
+        {
+            CompletedExpectedGenerations.Add(expectedGeneration);
+            return Reopen is { } reopen ? reopen(input, task, cancellationToken)
+                : Task.FromException<DownloadPlaybackSource>(new FilewayException(
+                    new(ErrorCode.CapabilityMissing, "当前下载不支持重新播放。")));
+        }
         public Task<DownloadPreview> PrepareAsync(DownloadContext input, RemoteResourceRef source, CancellationToken cancellationToken) => throw Mutation();
         public Task<DownloadPreview> PrepareAsAsync(DownloadContext input, RemoteResourceRef source, string localName, CancellationToken cancellationToken) => throw Mutation();
         public Task<DownloadItem> SubmitAsync(DownloadPreview preview, CancellationToken cancellationToken) => throw Mutation();

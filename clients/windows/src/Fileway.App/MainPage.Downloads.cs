@@ -796,7 +796,7 @@ public sealed partial class MainPage
         _downloadDialog?.Hide();
         try
         {
-            var session = await playback.OpenAsync(new PlaybackOpenRequest(new DownloadPlaybackInput(context, task)), _lifetime.Token);
+            var session = await playback.OpenAsync(new PlaybackOpenRequest(new DownloadPlaybackInput(context, task, target.Generation)), _lifetime.Token);
             if (!IsCurrentDownloadContext(context)) await session.DisposeAsync();
         }
         catch (OperationCanceledException) { }
