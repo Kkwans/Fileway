@@ -107,6 +107,42 @@ class CinemaLoopbackFixtureTests(unittest.TestCase):
         for item in API.MOVIES:
             self.assertGreater(luminance(API.art_path(item, "poster"), 240, 360), 0)
 
+    def test_bright_banner_covers_upper_tail_veil_not_just_a_higher_mean(self):
+        # Deterministic box samples at the native 48×32 swatch dimensions;
+        # this regression check does not simulate WIC interpolation or itself prove UI.
+        def sample(item_id):
+            status, body, mime = self.send("GET", API.art_path(item_id, "backdrop"),
+                                           headers={"X-Auth": self.token.decode()})
+            self.assertEqual((status, mime), (200, "image/png"))
+            w, h = struct.unpack_from(">II", body, 16)
+            chunks, offset = [], 8
+            while offset < len(body):
+                n, kind = struct.unpack_from(">I4s", body, offset)
+                if kind == b"IDAT":
+                    chunks.append(body[offset + 8:offset + 8 + n])
+                offset += 12 + n
+            rows = zlib.decompress(b"".join(chunks))
+            swatch = []
+            for row in range(32):
+                y0, y1 = row * h // 32, (row + 1) * h // 32
+                for col in range(48):
+                    x0, x1 = col * w // 48, (col + 1) * w // 48
+                    count, total = (x1 - x0) * (y1 - y0), 0
+                    for y in range(y0, y1):
+                        for x in range(x0, x1):
+                            i = y * (3 * w + 1) + 1 + x * 3
+                            r, g, b = rows[i:i + 3]
+                            total += (54 * r + 183 * g + 19 * b) >> 8
+                    swatch.append(total // count)
+            return swatch
+
+        bright, dark = sample("aurora"), sample("night")
+        # .30 veil threshold rounds to a 160 luma bin. Keep a wide sampling margin.
+        self.assertGreaterEqual(sum(value >= 176 for value in bright), 185)
+        self.assertEqual(sum(value >= 160 for value in dark), 0)
+        self.assertGreaterEqual(sum(bright[row * 48 + col] < 130
+                                    for row in range(32) for col in range(30, 48)), 500)
+
     def test_recovery_is_explicit_not_consumed_by_hero_synopsis_reads(self):
         item = API.item_path("aurora")
         other = API.item_path("night")
