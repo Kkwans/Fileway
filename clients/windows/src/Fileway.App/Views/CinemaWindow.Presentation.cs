@@ -374,9 +374,14 @@ public sealed partial class CinemaWindow
                 AutomationProperties.SetItemStatus(button, i == index ? "当前推荐" : "");
             }
         }
+        // A native flyout has its own visual tree. Its focus and pointer can
+        // leave the hero while the menu still needs the current slide's anchor.
+        bool IsHeroMenuOpen() => active?.Actions.Children.OfType<Button>()
+            .Any(static button => button.Flyout?.IsOpen == true) == true;
         bool CanAdvance() => MotionEnabled && !_hovered && !_starting && Scroll.VerticalOffset < 10 &&
             AppWindow.IsVisible && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter
-                { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } && !IsKeyboardInside(box);
+                { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } &&
+            !IsKeyboardInside(box) && !IsHeroMenuOpen();
         async Task ShowAsync(int index, bool automatic)
         {
             if (_closed || token.IsCancellationRequested) return;
@@ -397,7 +402,7 @@ public sealed partial class CinemaWindow
                     card.Ref.Scope != _scope || automatic && !CanAdvance()) return;
                 if (current != index)
                 {
-                    if (IsKeyboardInside(hero)) return;
+                    if (IsKeyboardInside(hero) || IsHeroMenuOpen()) return;
                     Present(index);
                 }
                 ApplyBackdrop(frame);
