@@ -341,7 +341,8 @@ class HarnessGuards(unittest.TestCase):
                             9:"SettingsCreateBegin",10:"SettingsCreateEnd",18:"SettingsActivateEnd",
                             29:"SubtitlePickerConstructionFailed",33:"SubtitleLoadFailed",34:"SeekDispatched",
                             35:"SeekCommandAccepted",36:"SeekPositionObserved",37:"HudMoveDuration",38:"HudResizeDuration",
-                            39:"VideoChildResizeDuration",40:"OverlaySyncDuration",41:"SettingsCreateStage"}.items():
+                            39:"VideoChildResizeDuration",40:"OverlaySyncDuration",41:"SettingsCreateStage",
+                            42:"FullscreenTransitionFailure"}.items():
             self.assertEqual(entries[index], name)
 
     def test_shutdown_scenarios_are_explicit_and_cannot_grant_full_acceptance(self):
@@ -1386,6 +1387,10 @@ class Program {
   Equal("",Row(1,100,2),Row(2,200,8,1)); // Missing UI-entry must not bridge an unrelated action.
   Equal("",Row(1,100,6,1),Row(2,200,8));
   Equal("",Row(1,100,2),Row(2,110,6,1),Row(3,200,8));
+  // A same-state failed rollback must not be paired as successful fullscreen timing.
+  Equal("",Row(1,100,2),Row(2,110,6,1),Row(3,130,42,0),Row(4,135,42,1),Row(5,200,8,1));
+  Equal("3|6|0|2|3|25",Row(1,50,42,5),Row(2,75,6),Row(3,100,8));
+  Reject(Row(1,100,42,-1)); Reject(Row(1,100,42,6));
   Equal("",Row(1,100,3,3));
   Equal("",Row(1,200,18));
   Equal("",Row(1,100,3,3),Row(3,200,18)); // Lost ring entry.

@@ -302,14 +302,14 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         else _lastDragDelta = null;
     }
 
-    private void FinishResizePress()
+    private void FinishResizePress(bool persistSize = true)
     {
         if (_resizeTimer is { } timer) timer.Stop();
         _resizePointerId = null;
         _resizeHit = 0;
         if (!_resizeEntered) return;
         _resizeEntered = false;
-        _ = NativePlayerOverlay.PostMessageW(_owner, 0x0232, 0, 0); // WM_EXITSIZEMOVE: persists the size.
+        if (persistSize) _ = NativePlayerOverlay.PostMessageW(_owner, 0x0232, 0, 0); // WM_EXITSIZEMOVE: persists the size.
     }
 
     private bool TryWindowPointer(PointerRoutedEventArgs args, out NativeVideoWindow.NativePoint screen, out int hit)
@@ -687,6 +687,20 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     {
         if (_disposed) return;
         FinishResizePress();
+        SynchronizeFullscreenPresentation(fullscreen);
+    }
+
+    // Recovery stops a stale drag without posting WM_EXITSIZEMOVE, which could
+    // persist a failed window geometry. Real user resize completion is unchanged.
+    internal void ReconcileFullscreenPresentation(bool fullscreen)
+    {
+        if (_disposed) return;
+        FinishResizePress(persistSize: false);
+        SynchronizeFullscreenPresentation(fullscreen);
+    }
+
+    private void SynchronizeFullscreenPresentation(bool fullscreen)
+    {
         // Only the video owner has a fullscreen presenter. The HUD follows its
         // actual physical bounds; a second fullscreen presenter competes with it.
         _windowBounds = null;

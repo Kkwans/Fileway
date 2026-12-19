@@ -48,6 +48,7 @@ internal enum PlaybackDiagnosticEvent
     VideoChildResizeDuration,
     OverlaySyncDuration,
     SettingsCreateStage,
+    FullscreenTransitionFailure,
 }
 
 internal sealed record PlaybackDiagnosticEntry(long Sequence, long ElapsedMicroseconds,
