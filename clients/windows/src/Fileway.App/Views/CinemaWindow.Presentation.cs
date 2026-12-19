@@ -421,6 +421,14 @@ public sealed partial class CinemaWindow
                 if (current != index)
                 {
                     if (IsKeyboardInside(hero) || IsHeroMenuOpen()) return;
+                    if (frame is null && featured[current].Ref != card.Ref)
+                    {
+                        // A text-only recommendation must not inherit the other item's photo.
+                        var outgoing = _backdropTransition;
+                        _backdropTransition = null;
+                        outgoing?.Stop();
+                        ResetBackdropArtwork();
+                    }
                     Present(index);
                 }
                 backdropIndex = -1;
