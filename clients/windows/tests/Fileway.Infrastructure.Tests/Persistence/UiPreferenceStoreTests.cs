@@ -25,6 +25,59 @@ public sealed class UiPreferenceStoreTests : IDisposable
         new("library/movie", "电影", null, path, length, 42);
 
     [Fact]
+    public void FinishedOriginalCanBeRecordedAndRemainsAnOrdinaryCopy()
+    {
+        string final = Path.Combine(_root.FullName, "published.mp4");
+        byte[] bytes = [12, 23, 34, 45];
+        File.WriteAllBytes(final, bytes);
+        Assert.True(OfflineCopy.TryReadPublishedFile("library/movie", "电影", "第一季", final, out var copy));
+        Assert.NotNull(copy);
+        Assert.Equal(Receipt(final, bytes.Length) with
+        {
+            Season = "第一季",
+            Modified = File.GetLastWriteTimeUtc(final).Ticks,
+        }, copy);
+        Assert.True(_store.TryRecordOfflineCopy(Key, copy, out var copies));
+        Assert.Equal(copy, Assert.Single(copies));
+        Assert.Equal(bytes, File.ReadAllBytes(final));
+    }
+
+    [Fact]
+    public void DisappearingPublishedOriginalDoesNotThrowOrCreateAnIndexEntry()
+    {
+        string final = Path.Combine(_root.FullName, "published.mp4");
+        string moved = Path.Combine(_root.FullName, "moved.mp4");
+        byte[] bytes = [12, 23, 34, 45];
+        File.WriteAllBytes(final, bytes);
+        File.Move(final, moved);
+        Assert.Throws<FileNotFoundException>(() => new FileInfo(final).Length);
+
+        var existing = Receipt();
+        Assert.True(_store.TryRecordOfflineCopy(Key, existing, out _));
+        byte[] previousIndex = File.ReadAllBytes(FileName);
+        var recorded = OfflineCopy.TryReadPublishedFile("library/movie", "电影", null, final, out var copy);
+        Assert.False(recorded);
+        Assert.Null(copy);
+        Assert.Equal(previousIndex, File.ReadAllBytes(FileName));
+        Assert.True(Reopen().TryGetOfflineCopies(Key, out var copies));
+        Assert.Equal(existing, Assert.Single(copies));
+        Assert.Equal(bytes, File.ReadAllBytes(moved));
+    }
+
+    [Fact]
+    public void UnreadableOrEmptyFileMetadataCannotFabricateAnOrdinaryCopy()
+    {
+        string directory = Path.Combine(_root.FullName, "not-a-file.mp4");
+        string empty = Path.Combine(_root.FullName, "empty.mp4");
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(empty, []);
+        Assert.False(OfflineCopy.TryReadPublishedFile("library/movie", "电影", null, directory, out var noFile));
+        Assert.Null(noFile);
+        Assert.False(OfflineCopy.TryReadPublishedFile("library/movie", "电影", null, empty, out var noBytes));
+        Assert.Null(noBytes);
+        Assert.False(File.Exists(FileName));
+    }
+    [Fact]
     public void LegacyNamesAndUnknownFieldsSurviveAnUnrelatedWriteAndRestart()
     {
         File.WriteAllText(FileName, """

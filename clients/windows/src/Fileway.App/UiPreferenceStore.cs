@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Fileway.Core.Contracts;
@@ -32,6 +33,26 @@ internal sealed record OfflineCopy(string Work, string Title, string? Season, st
 {
     [JsonExtensionData] public Dictionary<string, JsonElement>? Additional { get; init; }
     public override string ToString() => "OfflineCopy (private destination)";
+
+    // Publication has already been confirmed by the download service. A lost
+    // metadata read only prevents recording the local list entry.
+    internal static bool TryReadPublishedFile(string work, string title, string? season, string path,
+        [NotNullWhen(true)] out OfflineCopy? copy)
+    {
+        copy = null;
+        try
+        {
+            var file = new FileInfo(path);
+            long bytes = file.Length;
+            if (bytes <= 0) return false;
+            copy = new OfflineCopy(work, title, season, path, bytes, file.LastWriteTimeUtc.Ticks);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>One instance for the application's private data directory, shared by all of its windows.</summary>
