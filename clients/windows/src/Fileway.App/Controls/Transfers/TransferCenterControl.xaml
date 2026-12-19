@@ -9,11 +9,17 @@
    <ui:FwPageHeader Title="传输中心">
     <ui:FwPageHeader.Actions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <ProgressRing x:Name="HistoryLoadingRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" AutomationProperties.Name="正在加载传输记录"/>
       <Button x:Name="PauseVisible" Click="PauseVisible_Click" Style="{StaticResource FwTextIconButtonStyle}" ToolTipService.ToolTip="暂停当前筛选中已加载且可暂停的任务" AutomationProperties.Name="暂停当前列表任务">
        <StackPanel Orientation="Horizontal" Spacing="8"><ui:LucideIcon IconName="pause" Width="16" Height="16"/><TextBlock Text="暂停当前列表"/></StackPanel>
       </Button>
-      <Button x:Name="RefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" AutomationProperties.Name="刷新当前传输记录" ToolTipService.ToolTip="刷新记录 (F5)"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
+      <Grid Width="36" Height="36" VerticalAlignment="Center">
+       <Button x:Name="RefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" AutomationProperties.Name="刷新当前传输记录" ToolTipService.ToolTip="刷新记录 (F5)">
+        <ui:LucideIcon x:Name="HistoryRefreshGlyph" IconName="arrows-clockwise" Width="18" Height="18"/>
+       </Button>
+       <ProgressRing x:Name="HistoryLoadingRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"
+                     IsHitTestVisible="False" IsTabStop="False" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     AutomationProperties.Name="正在加载传输记录"/>
+      </Grid>
       <Button Content="返回文件" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开传输中心，返回文件" ToolTipService.ToolTip="返回文件 (Esc)"/>
      </StackPanel>
     </ui:FwPageHeader.Actions>

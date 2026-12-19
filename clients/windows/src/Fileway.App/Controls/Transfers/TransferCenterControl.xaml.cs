@@ -100,6 +100,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         var count = _sections.Sum(section => section.Count);
         HistoryLoadingRing.IsActive = loading;
         HistoryLoadingRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        HistoryRefreshGlyph.Visibility = HistoryLoadingRing.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         RefreshButton.IsEnabled = !loading;
         MoreButton.IsEnabled = !loading;
         MoreButton.Visibility = hasLoaded && (canLoadMore || loading) ? Visibility.Visible : Visibility.Collapsed;
