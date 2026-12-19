@@ -43,7 +43,7 @@ public sealed partial class CinemaWindow
                 ? "Some film details are unavailable. Try the refresh button above."
                 : "部分影片资料暂不可用，可在顶部选择「刷新本页」。";
         }
-        var intro = BuildDetailIntro(card, token, metadataStatus, out var targetCaption);
+        var intro = BuildDetailIntro(card, metadataStatus, out var targetCaption, token);
         AddRelationships(card, actions, token);
         foreach (var action in actions.Children.OfType<Button>())
         {
@@ -98,8 +98,8 @@ public sealed partial class CinemaWindow
         return new DetailCoverPanel(intro, artwork, () => !_access.HighContrast && _ui.TextScaleFactor <= 1.35);
     }
 
-    private StackPanel BuildDetailIntro(CinemaCard card, CancellationToken token, Border? metadataStatus,
-        out TextBlock targetCaption)
+    private StackPanel BuildDetailIntro(CinemaCard card, Border? metadataStatus,
+        out TextBlock targetCaption, CancellationToken token)
     {
         var intro = new StackPanel { UseLayoutRounding = true };
         AutomationProperties.SetAutomationId(intro, "CinemaDetailsIntro");
@@ -1100,7 +1100,7 @@ public sealed partial class CinemaWindow
             if (version is not null && CanPreparePlayback(version.Item.Scope, token))
             {
                 preparation ??= QueuePlaybackNotice(version.Item.Scope, token);
-                await OpenPlaybackCoreAsync(version, fromStart, token, queue);
+                await OpenPlaybackCoreAsync(version, fromStart, queue, token);
             }
         }
         catch (Exception e) { if (CanPreparePlayback(card.Ref.Scope, token)) Warn(Explain(e)); }
@@ -1122,7 +1122,7 @@ public sealed partial class CinemaWindow
         try
         {
             preparation = QueuePlaybackNotice(version.Item.Scope, token);
-            await OpenPlaybackCoreAsync(version, fromStart, token, queue);
+            await OpenPlaybackCoreAsync(version, fromStart, queue, token);
         }
         catch (Exception error) { if (CanPreparePlayback(version.Item.Scope, token)) Warn(Explain(error)); }
         finally
@@ -1133,7 +1133,7 @@ public sealed partial class CinemaWindow
         }
     }
 
-    private async Task OpenPlaybackCoreAsync(CinemaVersion version, bool fromStart, CancellationToken token, CinemaEpisodeSequence? queue)
+    private async Task OpenPlaybackCoreAsync(CinemaVersion version, bool fromStart, CinemaEpisodeSequence? queue, CancellationToken token)
     {
         var visit = _page;
         var renderToken = _current?.Token;
@@ -1143,7 +1143,8 @@ public sealed partial class CinemaWindow
         // OpenAsync takes ownership even on failure. Page changes must not cancel accepted playback.
         var session = await _player.OpenAsync(new PlaybackOpenRequest(new CinemaPlaybackInput(lease, queue), lease.ResumePosition), CancellationToken.None);
         if (!_closed && renderToken is { } origin)
-            _ = RefreshAfterPlaybackAsync(session, version.Item, visit, origin, token, generation, _lifetime.Token);
+            _ = RefreshAfterPlaybackAsync(session, version.Item, visit, generation,
+                renderToken: origin, preparationToken: token, lifetime: _lifetime.Token);
     }
 
     private bool CanPreparePlayback(CinemaScope scope, CancellationToken token) =>
@@ -1195,8 +1196,8 @@ public sealed partial class CinemaWindow
         if (owner.Visible && Notice.IsOpen) Notice.IsOpen = false;
     }
 
-    private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaItemRef played, Destination visit,
-        CancellationToken renderToken, CancellationToken preparationToken, long generation, CancellationToken lifetime)
+    private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaItemRef played, Destination visit, long generation,
+        CancellationToken renderToken, CancellationToken preparationToken, CancellationToken lifetime)
     {
         // Playback owns its lease after handoff; its optional UI reconciliation does not
         // own a newer route, season, source activation, notice, or ongoing operation.

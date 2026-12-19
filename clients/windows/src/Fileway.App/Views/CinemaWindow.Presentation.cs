@@ -47,7 +47,7 @@ public sealed partial class CinemaWindow
                 var bounds = args.EffectiveViewport;
                 if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.Right <= 0 || bounds.Bottom <= 0 ||
                     bounds.Left >= sender.ActualWidth || bounds.Top >= sender.ActualHeight) return;
-                _ = SetArtworkAsync(target, artwork, token, decorative);
+                _ = SetArtworkAsync(target, artwork, decorative, token);
             }
             sender.EffectiveViewportChanged -= OnViewportChanged;
         }
@@ -133,7 +133,7 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(target, name);
     }
 
-    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, CancellationToken token, bool decorative)
+    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, bool decorative, CancellationToken token)
     {
         try
         {

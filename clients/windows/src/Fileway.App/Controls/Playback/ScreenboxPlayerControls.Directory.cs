@@ -58,7 +58,7 @@ public sealed partial class ScreenboxPlayerControls
 
         var flyout = new Flyout { Content = panel };
         var done = new TaskCompletionSource<RemoteResourceRef?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        IReadOnlyList<DirectoryPickerRow> shown = [];
+        DirectoryPickerRow[] shown = [];
         long latestRefresh = 0;
         bool reading = false, allowRefresh = true;
         async Task RefreshAsync(bool force)
@@ -90,16 +90,16 @@ public sealed partial class ScreenboxPlayerControls
                 list.ItemsSource = rows;
                 list.SelectedIndex = current;
                 if (current >= 0) list.ScrollIntoView(rows[Math.Max(0, current - 2)], ScrollIntoViewAlignment.Leading);
-                status.Text = shown.Count == 0 ? "未找到" + title + "。"
-                    : current >= 0 ? $"正在播放第 {current + 1} 项，共 {shown.Count} 项。选择其他视频即可切换。"
-                    : subtitles ? $"共 {shown.Count} 项，优先显示同名字幕。选择即可加载。"
-                    : $"共 {shown.Count} 项，当前文件未在目录中找到。";
+                status.Text = shown.Length == 0 ? "未找到" + title + "。"
+                    : current >= 0 ? $"正在播放第 {current + 1} 项，共 {shown.Length} 项。选择其他视频即可切换。"
+                    : subtitles ? $"共 {shown.Length} 项，优先显示同名字幕。选择即可加载。"
+                    : $"共 {shown.Length} 项，当前文件未在目录中找到。";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || done.Task.IsCompleted) { }
             catch (Exception error)
             {
                 if (!CanPublish()) return;
-                var feedback = DirectoryPickerRefreshPolicy.AfterFailure(error, subtitles, shown.Count > 0);
+                var feedback = DirectoryPickerRefreshPolicy.AfterFailure(error, subtitles, shown.Length > 0);
                 if (feedback.ClearRows)
                 {
                     shown = [];
@@ -115,7 +115,7 @@ public sealed partial class ScreenboxPlayerControls
                 {
                     reading = false;
                     refresh.IsEnabled = allowRefresh;
-                    list.IsItemClickEnabled = shown.Count > 0;
+                    list.IsItemClickEnabled = shown.Length > 0;
                 }
             }
         }
