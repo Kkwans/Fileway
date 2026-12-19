@@ -43,7 +43,7 @@ public sealed class CinemaDetailOfflineMetadataTests
         Assert.True(detail.CanDownload);
         Assert.True(detail.CanFavorite);
         Assert.False(detail.CanManage);
-        Assert.Single(host.Calls.Where(IsMediaRead));
+        Assert.Single(host.Calls, IsMediaRead);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class CinemaDetailOfflineMetadataTests
         var item = await ConnectAsync(service);
 
         await Assert.ThrowsAsync<FilewayException>(() => service.GetDetailAsync(item, Token));
-        Assert.Single(host.Calls.Where(IsMediaRead));
+        Assert.Single(host.Calls, IsMediaRead);
     }
 
     private static CoreReadHost ReadDetail(object body) => new()
