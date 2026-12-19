@@ -156,7 +156,7 @@ func TestSeriesDetailContinueUsesOnlyExactIndependentOwnedEpisode(t *testing.T) 
 		t.Fatalf("response is missing the verified series/season/episode timeline: %+v", p)
 	}
 	var keys map[string]json.RawMessage
-	if json.Unmarshal(fields["seriesContinue"], &keys) != nil || len(keys) != 11 {
+	if json.Unmarshal(fields["seriesContinue"], &keys) != nil || len(keys) != 12 {
 		t.Fatal("nonpublic playback fields must stay out of the series response")
 	}
 	var variantFields map[string]json.RawMessage

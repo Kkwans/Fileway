@@ -1,7 +1,9 @@
 package fbhttp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -188,6 +190,30 @@ var mediaVariantsHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.
 	}{results, page.NextCursor})
 })
 
+func decodeSeriesPlaybackOrder(raw json.RawMessage, itemID string) (medialibrary.SeriesPlaybackOrder, bool) {
+	var body struct {
+		SeriesID                string `json:"seriesId"`
+		SeasonID                string `json:"seasonId"`
+		EpisodeID               string `json:"episodeId"`
+		OrderID                 string `json:"orderId"`
+		OrderRevision           int64  `json:"orderRevision"`
+		SeriesStructureRevision int64  `json:"seriesStructureRevision"`
+		SeasonNumber            *int   `json:"seasonNumber"`
+		EpisodeNumber           *int   `json:"episodeNumber"`
+	}
+	reader := json.NewDecoder(bytes.NewReader(raw))
+	reader.DisallowUnknownFields()
+	if reader.Decode(&body) != nil || body.SeasonNumber == nil || body.EpisodeNumber == nil {
+		return medialibrary.SeriesPlaybackOrder{}, false
+	}
+	order := medialibrary.SeriesPlaybackOrder{
+		SeriesID: body.SeriesID, SeasonID: body.SeasonID, EpisodeID: body.EpisodeID, OrderID: body.OrderID,
+		OrderRevision: body.OrderRevision, SeriesStructureRevision: body.SeriesStructureRevision,
+		SeasonNumber: *body.SeasonNumber, EpisodeNumber: *body.EpisodeNumber,
+	}
+	return order, order.ValidForEpisode(itemID)
+}
+
 func mediaPlaybackResolutionHandler(leases *mediaPlaybackLeases) handleFunc {
 	return mediaLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		library, err := itemLibrary(r, d)
@@ -195,18 +221,28 @@ func mediaPlaybackResolutionHandler(leases *mediaPlaybackLeases) handleFunc {
 			return mediaAccessError(err)
 		}
 		var body struct {
-			EditionID        string `json:"editionId"`
-			VariantID        string `json:"variantId"`
-			BindingID        string `json:"bindingId"`
-			WatchProgress    bool   `json:"watchProgress,omitempty"`
-			FromStart        bool   `json:"fromStart,omitempty"`
-			ContinueRevision string `json:"continueRevision,omitempty"`
+			EditionID        string          `json:"editionId"`
+			VariantID        string          `json:"variantId"`
+			BindingID        string          `json:"bindingId"`
+			WatchProgress    bool            `json:"watchProgress,omitempty"`
+			FromStart        bool            `json:"fromStart,omitempty"`
+			ContinueRevision string          `json:"continueRevision,omitempty"`
+			SeriesOrder      json.RawMessage `json:"seriesOrder,omitempty"`
 		}
 		if err := deviceBody(w, r, &body); err != nil || body.EditionID == "" || body.VariantID == "" || body.BindingID == "" ||
 			body.ContinueRevision != "" && (!body.WatchProgress || !validContinueRevision(body.ContinueRevision)) {
 			return http.StatusBadRequest, fmt.Errorf("播放请求无效")
 		}
-		evidence, err := d.store.MediaLibrary.ResolvePlayback(r.Context(), d.user.ID, library.ID, mux.Vars(r)["itemId"], body.EditionID, body.VariantID, body.BindingID)
+		itemID := mux.Vars(r)["itemId"]
+		var seriesOrder *medialibrary.SeriesPlaybackOrder
+		if body.SeriesOrder != nil {
+			order, ok := decodeSeriesPlaybackOrder(body.SeriesOrder, itemID)
+			if !ok || body.ContinueRevision == "" || !body.WatchProgress {
+				return http.StatusBadRequest, fmt.Errorf("剧集播放请求无效")
+			}
+			seriesOrder = &order
+		}
+		evidence, err := d.store.MediaLibrary.ResolvePlayback(r.Context(), d.user.ID, library.ID, itemID, body.EditionID, body.VariantID, body.BindingID)
 		if err != nil {
 			return mediaAccessError(err)
 		}
@@ -231,10 +267,19 @@ func mediaPlaybackResolutionHandler(leases *mediaPlaybackLeases) handleFunc {
 		}
 		var progress *medialibrary.WatchProgress
 		if body.WatchProgress && !weak {
-			state, err := d.store.MediaLibrary.BeginWatchProgress(r.Context(), evidence, stamp, admission.SessionID, body.FromStart, body.ContinueRevision)
+			var state medialibrary.WatchProgress
+			var err error
+			if seriesOrder != nil {
+				state, err = d.store.MediaLibrary.BeginSeriesWatchProgress(r.Context(), evidence, stamp, admission.SessionID, body.FromStart, body.ContinueRevision, *seriesOrder)
+			} else {
+				state, err = d.store.MediaLibrary.BeginWatchProgress(r.Context(), evidence, stamp, admission.SessionID, body.FromStart, body.ContinueRevision)
+			}
 			if err != nil {
 				if lease := leases.session(admission.SessionID, d.user.ID, d.deviceSession); lease != nil {
 					leases.revoke(lease)
+				}
+				if seriesOrder != nil && errors.Is(err, medialibrary.ErrSeriesPlaybackOrderChanged) {
+					return writeCatalogError(w, http.StatusConflict, "series_order_changed", "剧集顺序已变化，未开始播放，请刷新后重试", true)
 				}
 				if body.ContinueRevision != "" && errors.Is(err, medialibrary.ErrRevisionConflict) {
 					return writeCatalogError(w, http.StatusConflict, "watch_checkpoint_changed", "续播进度已更新，请刷新", true)

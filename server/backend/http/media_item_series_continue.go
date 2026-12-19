@@ -15,13 +15,7 @@ type catalogSeriesContinueProof struct {
 }
 
 type catalogSeriesDetailContinue struct {
-	SeriesID      string `json:"seriesId"`
-	SeasonID      string `json:"seasonId"`
-	EpisodeID     string `json:"episodeId"`
-	OrderID       string `json:"orderId"`
-	OrderRevision int64  `json:"orderRevision"`
-	SeasonNumber  int    `json:"seasonNumber"`
-	EpisodeNumber int    `json:"episodeNumber"`
+	medialibrary.SeriesPlaybackOrder
 	catalogDetailContinue
 }
 
@@ -65,7 +59,7 @@ func (v *catalogView) verifiedSeriesDetailContinue(ctx context.Context, library 
 	}
 	e, a, c := p.episode, p.proof.timeline.access, p.proof.checkpoint
 	if p.seriesID != card.Ref.ItemID || a.ViewerUserID != v.d.user.ID || a.LibraryID != library.ID || a.LibraryID != card.Ref.LibraryID ||
-		a.ItemID != e.EpisodeID || e.EpisodeID == "" || e.SeasonID == "" || e.OrderID == "" || e.OrderRevision < 1 ||
+		a.ItemID != e.EpisodeID || e.EpisodeID == "" || e.SeasonID == "" || e.OrderID == "" || e.OrderRevision < 1 || e.SeriesStructureRevision < 1 ||
 		e.SeasonNumber < 0 || e.EpisodeNumber < 1 || c.Completed || c.UpdatedAt() <= 0 || c.PositionMs <= 0 ||
 		c.DurationMs == nil || c.PositionMs >= *c.DurationMs || !c.Matches(&a, p.proof.timeline.stamp) {
 		return nil
@@ -84,8 +78,10 @@ func (v *catalogView) verifiedSeriesDetailContinue(ctx context.Context, library 
 	}
 
 	return &catalogSeriesDetailContinue{
-		SeriesID: p.seriesID, SeasonID: e.SeasonID, EpisodeID: e.EpisodeID, OrderID: e.OrderID, OrderRevision: e.OrderRevision,
-		SeasonNumber: e.SeasonNumber, EpisodeNumber: e.EpisodeNumber,
+		SeriesPlaybackOrder: medialibrary.SeriesPlaybackOrder{
+			SeriesID: p.seriesID, SeasonID: e.SeasonID, EpisodeID: e.EpisodeID, OrderID: e.OrderID, OrderRevision: e.OrderRevision,
+			SeriesStructureRevision: e.SeriesStructureRevision, SeasonNumber: e.SeasonNumber, EpisodeNumber: e.EpisodeNumber,
+		},
 		catalogDetailContinue: catalogDetailContinue{
 			Variant: catalogDetailContinueVariant{
 				ItemID: a.ItemID, EditionID: a.EditionID, VariantID: a.VariantID, BindingID: a.BindingID, SourceFileID: a.SourceFileID,
