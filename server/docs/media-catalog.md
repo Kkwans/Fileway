@@ -61,8 +61,14 @@ change fences the old session. A normal seek to the end does not complete
 viewing. Negative or out-of-range positions and invalid end events are
 rejected. Old clients can omit the opt-in and use the existing lease.
 
-Checkpoints are separate from legacy file progress. This endpoint does not
-infer equal timelines across different encodings.
+Legacy file clients can still save and read bookmarks in seconds with
+`PUT` and `GET /api/media/playback`. Saving a path bookmark no longer creates
+or updates a catalog checkpoint, even when that file belongs to a library.
+Existing bookmarks and catalog checkpoints are retained. Clients using only
+file bookmarks can resume through the file API, but those saves no longer
+advance Continue Watching. Use the exact playback session for catalog
+progress. The separate `download-progress` route still verifies the selected
+source and download identity before recording offline progress.
 
 Home's `continue` row exposes an independently pageable `continuing` list.
 Each entry includes the authorized catalog card, one exact playback variant,
@@ -77,6 +83,48 @@ observation, suppresses the entry, and rejects further events from the
 old session. An exact retry is acknowledged while that checkpoint is still
 the current hidden observation. A fresh open starts from zero and can
 establish a new checkpoint.
+
+### Continuing from item details
+
+`GET /libraries/{id}/items/{itemId}` can include an optional top-level
+`continue` for a movie or video, or `seriesContinue` for a series. Only the
+library owner receives these fields. Each requires a single verified,
+in-progress native timeline. Incomplete checks, conflicting candidates,
+hidden or stale progress, and unavailable sources can all cause omission.
+Older servers may omit both fields. Absence does not imply an unwatched
+item. Clients can still show the usual version or episode chooser.
+
+Both fields contain `positionMs`, `durationMs`, an opaque `revision` and a
+`variant` with `itemId`, `editionId`, `variantId`, `bindingId`,
+`sourceFileId`, `displayName`, `fileRevision`, `identityEpoch`,
+`mappingRevision`, `weakIdentity` and `availability`. Movie or video
+duration can be null. Series continuation requires a known duration,
+a position before the end and an independently playable single episode.
+The eight order fields are direct members of `seriesContinue`.
+
+- `seriesId`, `seasonId`, `episodeId` and `orderId` (1–128 ASCII letters,
+  digits, underscores or hyphens)
+- `orderRevision` and `seriesStructureRevision` (positive integers)
+- `seasonNumber` (0–999) and `episodeNumber` (1–9999)
+
+To continue, call `POST /libraries/{id}/items/{itemId}/playback-resolutions`
+with the variant's `itemId` in the path. For a series this is the episode ID.
+Send its `editionId`, `variantId`, `bindingId`, `watchProgress: true` and
+the returned `revision` as `continueRevision`. For `seriesContinue`, copy
+only the eight order fields above into a nested `seriesOrder` object.
+Supplying `seriesOrder` requires both progress opt-in and a checkpoint
+revision. Null, incomplete or unknown order fields, or an episode ID that
+disagrees with the path, result in 400. Requests omitting `seriesOrder`
+retain the existing playback behavior.
+
+The server checks the checkpoint and requested order in the same transaction
+before changing the progress writer. A changed checkpoint returns 409
+`watch_checkpoint_changed`. A stale episode position, order, series
+structure or independent mapping can return 409 `series_order_changed`.
+Refresh the detail and confirm the target again on either conflict. Keep
+the order check when retrying a series continuation.
+
+### Item state
 
 `GET /libraries/{id}/items/{itemId}/user-state` returns the current actor's
 `favorite`, nullable `manualWatched`, `revision`, and `watchResetRevision`.
