@@ -32,7 +32,7 @@ public sealed partial class CinemaWindow
         var card = detail.Card;
         if (card.Ref.Scope != _scope) return;
 
-        var actions = new DetailActionFlow { Margin = new Thickness(0, 12, 0, 0) };
+        var actions = new DetailActionFlow { Margin = new Thickness(0, 18, 0, 0) };
         var playback = new DetailActionFlow { HorizontalAlignment = HorizontalAlignment.Left };
         actions.Children.Add(playback);
         Border? metadataStatus = null;
@@ -106,6 +106,7 @@ public sealed partial class CinemaWindow
         var text = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
         intro.Children.Add(text);
         var title = Label(card.Title, 50, true, lines: 2);
+        title.CharacterSpacing = 23;
         title.FontFamily = new FontFamily("Georgia, STSong, SimSun, Microsoft YaHei UI");
         title.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
         if (!_access.HighContrast) title.Foreground = HeroTitleBrush;
@@ -114,9 +115,9 @@ public sealed partial class CinemaWindow
         Hint(title, card.Title);
         if (card.OriginalTitle is { Length: > 0 } original && !string.Equals(original.Trim(), card.Title.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            var overline = Label(original, 11, true);
+            var overline = Label(original, 13, true);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
-            overline.CharacterSpacing = 145;
+            overline.CharacterSpacing = 225;
             overline.Margin = new Thickness(1, 0, 0, 4);
             if (!_access.HighContrast) overline.Foreground = HeroAccentBrush;
             text.Children.Add(overline);
@@ -133,7 +134,7 @@ public sealed partial class CinemaWindow
         }.Where(value => !string.IsNullOrWhiteSpace(value)));
         if (metadata.Length > 0 || (_preferences.ShowRatings && card.Rating is > 0))
         {
-            var facts = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
+            var facts = new TextBlock { FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(1, 9, 0, 0) };
             if (!_access.HighContrast) facts.Foreground = HeroSecondaryBrush;
             if (_preferences.ShowRatings && card.Rating is > 0)
@@ -157,7 +158,8 @@ public sealed partial class CinemaWindow
         if (!string.IsNullOrWhiteSpace(card.Overview))
         {
             var overview = card.Overview.Trim();
-            var synopsis = Label(overview, 14, lines: 2);
+            var synopsis = Label(overview, 15, lines: 2);
+            synopsis.LineHeight = 23;
             if (!_access.HighContrast) synopsis.Foreground = HeroSynopsisBrush;
             AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis");
             var paragraph = new Grid { ColumnSpacing = 8, Margin = new Thickness(1, 8, 0, 0) };
@@ -175,15 +177,21 @@ public sealed partial class CinemaWindow
         void Size(double width)
         {
             var compact = width < 690;
-            intro.Margin = new Thickness(0, hasBackdrop ? compact ? 22 : 34 : compact ? 13 : 19, 0, 0);
-            title.FontSize = compact ? 35 : hasBackdrop ? 49 : 43;
+            var fullBleed = hasBackdrop && !_access.HighContrast && !compact && _ui.TextScaleFactor <= 1.25;
+            var height = Root.ActualHeight;
+            // A short or text-scaled window gives priority to the episode chooser.
+            var spacious = fullBleed && height >= 740;
+            var top = spacious ? Math.Clamp(height * .063, 40, 70) : hasBackdrop ? 22 : compact ? 13 : 19;
+            var lowerInset = spacious ? Math.Clamp(height * .035, 16, 40) : 0;
+            intro.Margin = new Thickness(0, top, 0, lowerInset);
+            title.FontSize = spacious ? Math.Clamp(width * .057, 50, 64) : compact ? 36 : hasBackdrop ? 48 : 43;
             title.MaxLines = _ui.TextScaleFactor > 1.35 ? 3 : 2;
-            text.MaxWidth = Math.Min(width, hasBackdrop ? compact ? 374 : 468 : 548);
+            text.MaxWidth = Math.Min(width, hasBackdrop ? compact ? 374 : Math.Clamp(width * .49, 468, 610) : 548);
             if (metadataStatus is not null)
                 metadataStatus.MaxWidth = Math.Max(0, text.MaxWidth - metadataStatus.Margin.Left - metadataStatus.Margin.Right);
             // Let the atmosphere reach the episode toolbar and fade into the cards,
             // without allocating blank content for a missing or failed image.
-            Scene.Height = hasBackdrop ? Math.Clamp(Root.ActualHeight * .61, 360, 550) : 330;
+            Scene.Height = hasBackdrop ? Math.Clamp(height * .63, 360, 620) : 330;
         }
         Size(ContentWidth);
         _measure.Add(Size);
@@ -566,6 +574,8 @@ public sealed partial class CinemaWindow
         CinemaCard? lastWatchedEpisode = null;
         CancellationToken episodeToken = token;
         int shown = previewCount;
+        int artworkCount = previewCount;
+        bool showingNumbers = false;
         var grid = new Grid { ColumnSpacing = 12, RowSpacing = 14 };
         bool expanded = false;
         Button? more = null;
@@ -575,6 +585,7 @@ public sealed partial class CinemaWindow
         bool noEpisodeArtwork = false;
         bool? compactCards = null;
         var episodePresentations = new List<Action<bool>>();
+        var titleCells = new HashSet<FrameworkElement>();
 
         var locateResume = new Button
         {
@@ -704,14 +715,22 @@ public sealed partial class CinemaWindow
             grid.RowDefinitions.Clear();
             for (var index = 0; index < columns; index++)
                 grid.ColumnDefinitions.Add(new ColumnDefinition());
+            var nextColumn = 0;
+            var nextRow = 0;
             for (var index = 0; index < grid.Children.Count; index++)
             {
                 var item = (FrameworkElement)grid.Children[index];
                 item.Visibility = index < visibleRows ? Visibility.Visible : Visibility.Collapsed;
                 if (index >= visibleRows) continue;
-                if (index % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                Grid.SetColumn(item, index % columns);
-                Grid.SetRow(item, index / columns);
+                // Specials without episode numbers need a readable title. Keep
+                // numeric cells, ordered keyboard traversal and playback IDs intact.
+                int span = numberMode && titleCells.Contains(item) ? Math.Min(3, columns) : 1;
+                if (nextColumn + span > columns) { nextRow++; nextColumn = 0; }
+                if (nextColumn == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumnSpan(item, span);
+                Grid.SetColumn(item, nextColumn);
+                Grid.SetRow(item, nextRow);
+                nextColumn += span;
             }
         }
 
@@ -721,12 +740,25 @@ public sealed partial class CinemaWindow
         {
             SyncMode();
             if (episodes is null || queue is null || episodeToken.IsCancellationRequested) return;
+            // A short season of text buttons fits in the space of a single
+            // artwork row. Avoid an extra full-width paging action for its tail.
+            if (showingNumbers != _preferences.Numbers)
+            {
+                showingNumbers = _preferences.Numbers;
+                if (showingNumbers)
+                {
+                    artworkCount = shown;
+                    shown = Math.Max(shown, Math.Min(36, episodes.Count));
+                }
+                else shown = artworkCount;
+            }
             var activeQueue = queue;
             var activeToken = episodeToken;
             if (retainedMore is null)
             {
                 grid.Children.Clear();
                 episodePresentations.Clear();
+                titleCells.Clear();
                 if (more is not null) content.Children.Remove(more);
                 more = null;
             }
@@ -774,8 +806,15 @@ public sealed partial class CinemaWindow
                 AutomationProperties.SetItemStatus(number, status);
                 if (resume) ToolTipService.SetToolTip(number, name + " · " + status);
                 var numberLabel = Label(label, 14, resume);
-                numberLabel.TextAlignment = TextAlignment.Center;
-                var numberBody = new Grid { ColumnSpacing = resume ? 4 : 0, HorizontalAlignment = HorizontalAlignment.Center };
+                bool special = episode.EpisodeNumber is null;
+                if (special)
+                {
+                    titleCells.Add(number);
+                    numberLabel.MaxLines = 2;
+                    number.Padding = new Thickness(10, 6, 10, 6);
+                }
+                numberLabel.TextAlignment = special ? TextAlignment.Left : TextAlignment.Center;
+                var numberBody = new Grid { ColumnSpacing = resume ? 4 : 0, HorizontalAlignment = special ? HorizontalAlignment.Stretch : HorizontalAlignment.Center };
                 if (resume)
                 {
                     var mark = new LucideIcon { IconName = "clock", Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
@@ -900,6 +939,7 @@ public sealed partial class CinemaWindow
             queue = null;
             lastWatchedEpisode = null;
             episodePresentations.Clear();
+            titleCells.Clear();
             compactCards = null;
             noEpisodeArtwork = false;
             count.Text = "";
@@ -986,7 +1026,8 @@ public sealed partial class CinemaWindow
                 else playback.Children.Add(Label(unresolved ? "上次的片源不可用，请重新选集。" : "本季暂无可播放的剧集", muted: true, lines: 2));
                 if (pageItems.Count > 0)
                 {
-                    shown = previewCount;
+                    showingNumbers = false;
+                    artworkCount = shown = previewCount;
                     content.Children.Add(grid);
                     ShowEpisodes();
                 }
@@ -1115,14 +1156,15 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(heading, "CinemaCastHeading");
         var cast = new StackPanel { Spacing = 10 };
         cast.Children.Add(heading);
-        var people = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        var people = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
         var visibleCredits = credits.Take(32).ToArray();
         // Keep names on the same optical baseline for a mixed rail. The
         // medallion itself is quiet; only a wholly text-only rail is shorter.
-        double portraitHeight = visibleCredits.Any(credit => credit.Portrait is not null) ? 98 : 64;
+        bool hasPortraits = visibleCredits.Any(credit => credit.Portrait is not null);
+        double portraitHeight = hasPortraits ? 132 : 64;
         foreach (var credit in visibleCredits)
         {
-            var person = new StackPanel { Spacing = 4, Width = 98 };
+            var person = new StackPanel { Spacing = 4, Width = hasPortraits ? 142 : 108 };
             var portrait = new Grid { Height = portraitHeight, CornerRadius = new CornerRadius(9), UseLayoutRounding = true };
             if (credit.Portrait is { } source)
             {
@@ -1150,8 +1192,17 @@ public sealed partial class CinemaWindow
             person.Children.Add(portrait);
             var name = Label(credit.Name, strong: true);
             AutomationProperties.SetAutomationId(name, "CinemaCastName");
+            name.Margin = new Thickness(0, 3, 0, 0);
+            ToolTipService.SetToolTip(name, credit.Name);
+            if (!hasPortraits) name.HorizontalAlignment = HorizontalAlignment.Center;
             person.Children.Add(name);
-            if (!string.IsNullOrWhiteSpace(credit.Role)) person.Children.Add(Label(credit.Role, 12, muted: true));
+            if (!string.IsNullOrWhiteSpace(credit.Role))
+            {
+                var role = Label(credit.Role, 13, muted: true);
+                if (!hasPortraits) role.HorizontalAlignment = HorizontalAlignment.Center;
+                ToolTipService.SetToolTip(role, credit.Role);
+                person.Children.Add(role);
+            }
             if (_service is ICinemaDiscoveryService discovery && discovery.GetPerson(credit) is { } reference)
             {
                 var profile = new Button { Content = person, Padding = new Thickness(0), BorderThickness = new Thickness(0),
