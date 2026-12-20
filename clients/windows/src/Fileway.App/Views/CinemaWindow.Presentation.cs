@@ -58,13 +58,17 @@ public sealed partial class CinemaWindow
     private static double RequiredVeil(ImageAmbientSample? sample)
     {
         if (sample is null) return .38;
-        // Use the upper tail from the existing 48×32 sample, not its mean: a bright
-        // patch behind glyphs disappears in the global average of a dark photograph.
-        // This is a presentation hint only. No new decode or artwork IO.
+        // Use the upper tail in the reading area of the existing 48×32 sample.
+        // A bright subject at the right edge should not black out a dark title.
+        // The selector has its own protection, including during a crossfade.
         Span<int> buckets = stackalloc int[32];
+        buckets.Clear();
+        int readingWidth = (sample.Width * 3 + 3) / 4;
         int total = 0;
-        for (int i = 0; i + 3 < sample.Pixels.Length; i += 4)
+        for (int y = 0; y < sample.Height; y++)
+        for (int x = 0; x < readingWidth; x++)
         {
+            int i = (y * sample.Width + x) * 4;
             var px = sample.Pixels;
             if (px[i + 3] < 176) continue;
             int luma = (54 * px[i + 2] + 183 * px[i + 1] + 19 * px[i]) >> 8;
@@ -189,7 +193,6 @@ public sealed partial class CinemaWindow
             PreviousBackdrop.Source = Backdrop.Source = null;
         AutomationProperties.SetAutomationId(HomeBackdrop, "");
         AutomationProperties.SetAutomationId(Backdrop, "");
-        _brightBackdrop = false;
         _homeBackdropContrast = 0;
         HomeBrightReadingShade.Opacity = DetailBrightReadingShade.Opacity = ContrastVeil.Opacity = 0;
     }
@@ -240,7 +243,6 @@ public sealed partial class CinemaWindow
     }
 
     private Storyboard? _backdropTransition;
-    private bool _brightBackdrop;
     private CancellationTokenSource? _slideRequest;
 
     private bool MotionEnabled => _ui.AnimationsEnabled && !PresentationPreferences.ReduceMotion;
@@ -265,7 +267,6 @@ public sealed partial class CinemaWindow
         var previous = immersive ? PreviousHomeBackdrop : PreviousBackdrop;
         previous.Source = current.Source;
         Ambient.Source = frame?.Ambient;
-        _brightBackdrop = (frame?.Contrast ?? 0) >= .30;
         var required = frame?.Contrast ?? 0;
         bool crossfading = MotionEnabled && (frame != null || immersive && previous.Source is not null);
         ContrastVeil.Opacity = _homeScene || detail ? 0 : required;
@@ -288,6 +289,9 @@ public sealed partial class CinemaWindow
         bool fadeOut = frame == null;
         var fade = new DoubleAnimation { From = fadeOut ? 1 : 0, To = fadeOut ? 0 : 1,
             Duration = TimeSpan.FromMilliseconds(360), FillBehavior = FillBehavior.Stop };
+        // The title and actions already belong to the incoming work. Bring its
+        // photo forward promptly, then settle without shifting the artwork.
+        if (immersive && !fadeOut) fade.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut };
         Storyboard.SetTarget(fade, fadeOut ? previous : current);
         Storyboard.SetTargetProperty(fade, "Opacity");
         var storyboard = new Storyboard();
@@ -337,11 +341,12 @@ public sealed partial class CinemaWindow
         if (count == 0) return;
         // Reserve the selector column on the action line. It is a sibling of the
         // scene content so a slide swap never drops keyboard focus.
-        var box = new Grid();
+        var box = new Grid { Background = CinemaTransparent };
         box.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var hero = new Grid { VerticalAlignment = VerticalAlignment.Center };
-        var dots = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+        var dots = new StackPanel { Style = (Style)Root.Resources["CinemaHeroDotStripStyle"],
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             Orientation = Orientation.Horizontal };
         AutomationProperties.SetName(dots, "切换精选作品");
         box.Children.Add(hero);
@@ -437,8 +442,6 @@ public sealed partial class CinemaWindow
                 backdropIndex = -1;
                 ApplyBackdrop(frame);
                 if (frame is not null && _immersiveBackdrop && HomeBackdrop.Source is not null) backdropIndex = index;
-                dots.Background = _brightBackdrop && !_access.HighContrast ? BrightSelectorBrush : null;
-                dots.CornerRadius = new CornerRadius(15);
             }
             finally
             {
@@ -464,20 +467,28 @@ public sealed partial class CinemaWindow
             if (!double.IsFinite(height) || height <= 1) height = 820;
             var compact = width < 760 || height < 705;
             bool wrapSelectors = count > 1 && (width < 460 || _ui.TextScaleFactor > 1.35);
-            box.MinHeight = compactEmpty ? 142 : Math.Clamp(height * .36 - 22, 206, 350);
+            // The title bar and section gap sit outside the hero. Keep the first
+            // shelf near 45% of the viewport and preserve room on short windows.
+            box.MinHeight = compactEmpty ? 142 : Math.Clamp(height * .43 - 55, 206, 418);
             hero.HorizontalAlignment = HorizontalAlignment.Left;
             hero.MinWidth = 0;
             // Keep the real buttons inside a measured selector row, not translated
             // across the next section. A wide row still shares the artwork's right rail.
             Grid.SetRow(dots, wrapSelectors ? 1 : 0);
-            dots.Margin = wrapSelectors ? new Thickness(0, 6, 0, 4) : new Thickness(0, 0, 0, compact ? 15 : 20);
+            dots.Margin = wrapSelectors ? new Thickness(0, 6, 0, 0) : new Thickness(0);
             UpdateSceneHeight();
             if (active is not { } content) return;
             var contentMax = Math.Clamp(width * .54, 410, 672);
             var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
             content.Panel.MaxWidth = Math.Min(width - reserved, contentMax);
+            // Protect the last words on bright frames as the reading column grows
+            // from about 60% of a normal window to 75% of a compact one.
+            var textRight = Rail.Width.Value + Sections.Padding.Left + content.Panel.MaxWidth;
+            var edge = Math.Clamp(textRight / Math.Max(1, Root.ActualWidth), .49, .96);
+            HomeReadingEdge.Offset = edge;
+            HomeReadingFalloff.Offset = Math.Min(1, edge + .20);
             content.Panel.Margin = new Thickness(0, compactEmpty ? 2 : 10, 0, compact ? 9 : 13);
-            var size = Math.Clamp(Math.Min(width * .065, height * .078), 39, 79);
+            var size = Math.Clamp(Math.Min(width * .07, height * .084), 39, 84);
             int titleLength = content.OriginalTitle.Length;
             if (titleLength > 10) size *= .78;
             content.Title.FontSize = Math.Floor(size);
@@ -824,24 +835,25 @@ public sealed partial class CinemaWindow
         var header = new Grid { ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var label = Label(title, 20, true);
-        AutomationProperties.SetHeadingLevel(label, AutomationHeadingLevel.Level2);
+        var label = Label(title, 21, true);
         header.Children.Add(label);
-        var view = Command("查看全部", viewAll);
+        var arrow = new LucideIcon
+        {
+            IconName = "caret-down", Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Windows.Foundation.Point(.5, .5),
+            RenderTransform = new RotateTransform { Angle = -90 },
+        };
+        Grid.SetColumn(arrow, 1);
+        header.Children.Add(arrow);
+        var view = Command("查看全部" + title, viewAll);
+        view.Content = header;
+        view.HorizontalAlignment = HorizontalAlignment.Left;
         view.Height = double.NaN;
         view.MinHeight = 32;
-        view.Padding = new Thickness(8, 4, 2, 4);
+        view.Padding = new Thickness(0, 0, 6, 0);
         view.CornerRadius = new CornerRadius(8);
-        if (view.Content is StackPanel viewText)
-        {
-            var viewLabel = (TextBlock)viewText.Children[0];
-            viewLabel.FontSize = 13;
-            if (!_access.HighContrast) viewLabel.Foreground = HeroSecondaryBrush;
-        }
-        Hint(view, "查看全部" + title);
-        Grid.SetColumn(view, 1);
-        header.Children.Add(view);
-        section.Children.Add(header);
+        AutomationProperties.SetHeadingLevel(view, AutomationHeadingLevel.Level2);
+        section.Children.Add(view);
         void Resize(double width)
         {
             strip.Spacing = width >= 1200 ? 16 : 12;

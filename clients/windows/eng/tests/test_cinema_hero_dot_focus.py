@@ -64,10 +64,34 @@ class CinemaHeroDotFocusTests(unittest.TestCase):
         self.assertEqual(plain["CinemaHeroDotFocusSurfaceBrush"].get("Color"), "#D00C1520")
         self.assertEqual(hc["CinemaHeroDotFocusBrush"].get("ResourceKey"), "SystemColorWindowTextColorBrush")
         self.assertEqual(hc["CinemaHeroDotFocusSurfaceBrush"].get("ResourceKey"), "SystemColorWindowColorBrush")
-        self.assertEqual(plain["CinemaHeroDotMarkBrush"].get("Color"), "#FF89C1FF")
-        self.assertEqual(plain["CinemaHeroDotUnselectedOpacity"].text, "0.8")
+        self.assertEqual(plain["CinemaHeroDotMarkBrush"].get("Color"), "#FFF8F7F4")
+        self.assertEqual(plain["CinemaHeroDotUnselectedOpacity"].text, "0.6")
+        self.assertEqual(hc["CinemaHeroDotSurfaceBrush"].get("ResourceKey"), "SystemColorWindowColorBrush")
         self.assertEqual(hc["CinemaHeroDotMarkBrush"].get("ResourceKey"), "SystemColorWindowTextColorBrush")
         self.assertEqual(hc["CinemaHeroDotUnselectedOpacity"].text, "1")
+
+    def test_dim_and_active_marks_remain_visible_over_white_artwork(self):
+        style, = [s for s in self.xml.iter(f"{X}Style") if s.get(KEY) == "CinemaHeroDotStripStyle"]
+        self.assertIn('Style = (Style)Root.Resources["CinemaHeroDotStripStyle"]', self.source)
+        self.assertEqual(next(s for s in style if s.get("Property") == "Background").get("Value"),
+                         "{ThemeResource CinemaHeroDotSurfaceBrush}")
+        plain = next(n for n in self.xml.iter(f"{X}ResourceDictionary") if n.get(KEY) == "Default")
+        palette = {n.get(KEY): n for n in plain}
+
+        def composite(name, base, opacity=1):
+            argb = bytes.fromhex(palette[name].get("Color")[1:])
+            alpha = argb[0] * opacity / 255
+            return tuple(a * alpha + b * (1 - alpha) for a, b in zip(argb[1:], base))
+
+        def luminance(rgb):
+            channels = [c / 255 for c in rgb]
+            linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in channels]
+            return sum(w * c for w, c in zip((.2126, .7152, .0722), linear))
+
+        surface = composite("CinemaHeroDotSurfaceBrush", (255, 255, 255))
+        for opacity in (1, float(palette["CinemaHeroDotUnselectedOpacity"].text)):
+            dot = composite("CinemaHeroDotMarkBrush", surface, opacity)
+            self.assertGreaterEqual((luminance(dot) + .05) / (luminance(surface) + .05), 3)
 
 
 if __name__ == "__main__":

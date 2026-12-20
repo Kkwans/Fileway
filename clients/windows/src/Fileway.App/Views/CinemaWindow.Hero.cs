@@ -25,7 +25,7 @@ public sealed partial class CinemaWindow
     private static readonly SolidColorBrush HeroSynopsisBrush = new(Color.FromArgb(255, 224, 231, 239));
     private static readonly SolidColorBrush HeroAccentBrush = new(Color.FromArgb(255, 137, 193, 255));
     private static readonly SolidColorBrush BrightSelectorBrush = new(Color.FromArgb(177, 12, 21, 32));
-    private static readonly SolidColorBrush HeroRatingBrush = new(Color.FromArgb(255, 235, 200, 130));
+    private static readonly SolidColorBrush HeroRatingBrush = new(Color.FromArgb(255, 255, 194, 71));
     private static readonly SolidColorBrush HeroSurfaceBrush = new(Color.FromArgb(112, 24, 37, 52));
     private static readonly SolidColorBrush FilmTrackBrush = new(Color.FromArgb(154, 16, 25, 36));
     private static readonly SolidColorBrush FilmStrokeBrush = new(Color.FromArgb(24, 224, 235, 248));
@@ -42,12 +42,13 @@ public sealed partial class CinemaWindow
         {
             // Preserve non-Latin original titles as supplied; case and tracking do not
             // change stored text or the accessible name.
-            var overline = Label(original, 12);
+            var overline = Label(original, 13);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
             overline.FontStyle = FontStyle.Italic;
-            overline.CharacterSpacing = 215;
+            overline.CharacterSpacing = 320;
             overline.Margin = new Thickness(0, 0, 0, 4);
-            if (!_access.HighContrast) overline.Foreground = HeroAccentBrush;
+            if (!_access.HighContrast) overline.Foreground = HeroTitleBrush;
+            ToolTipService.SetToolTip(overline, original);
             panel.Children.Add(overline);
         }
         var title = Label(card.Title, 56, true, lines: 2);
@@ -66,9 +67,9 @@ public sealed partial class CinemaWindow
         if (_preferences.ShowRatings && card.Rating is > 0)
         {
             var rating = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-            var star = Label("★", 14);
-            var value = Label($"{card.Rating:0.0}", 14, true);
-            if (!_access.HighContrast) star.Foreground = value.Foreground = HeroRatingBrush;
+            var star = Label("★", 15);
+            var value = Label($"{card.Rating:0.0}", 15, true);
+            if (!_access.HighContrast) star.Foreground = HeroRatingBrush;
             rating.Children.Add(star);
             rating.Children.Add(value);
             AutomationProperties.SetName(rating, $"评分 {card.Rating:0.0}");
@@ -85,8 +86,8 @@ public sealed partial class CinemaWindow
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (info.Length > 0)
         {
-            var label = Label(info, 14);
-            if (!_access.HighContrast) label.Foreground = HeroSecondaryBrush;
+            var label = Label(info, 15);
+            if (!_access.HighContrast) label.Foreground = HeroSynopsisBrush;
             ToolTipService.SetToolTip(label, info);
             Grid.SetColumn(label, 1);
             metadata.Children.Add(label);
@@ -144,6 +145,7 @@ public sealed partial class CinemaWindow
             return route;
         }
         var primaryLabel = (TextBlock)labelPanel.Children[0];
+        primaryLabel.FontSize = 15;
         primaryLabel.SetBinding(TextBlock.ForegroundProperty, HeroForeground());
         labelPanel.Children.Insert(0, PrimaryIcon(playable));
         // A late response must never change the meaning of a press or focused action.
@@ -245,11 +247,9 @@ public sealed partial class CinemaWindow
         var button = new Button
         {
             Content = new LucideIcon { IconName = icon, Width = 19, Height = 19 },
-            Style = (Style)Application.Current.Resources["FwIconButtonStyle"],
-            Width = 42, Height = 42, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
+            Style = (Style)Root.Resources["CinemaDetailActionButtonStyle"],
+            Width = 42, Height = 42, Padding = new Thickness(0),
         };
-        if (!_access.HighContrast)
-            button.Background = HeroSurfaceBrush;
         Hint(button, name);
         return button;
     }

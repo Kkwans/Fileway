@@ -16,15 +16,16 @@
       <SolidColorBrush x:Key="CinemaDetailPlaybackHoverBrush" Color="#FF226FDF"/>
       <SolidColorBrush x:Key="CinemaDetailPlaybackPressedBrush" Color="#FF1258C7"/>
       <SolidColorBrush x:Key="CinemaDetailPlaybackFocusBrush" Color="#FFC5E5FC"/>
-      <SolidColorBrush x:Key="CinemaHeroPrimaryFillBrush" Color="#FF35639C"/>
-      <SolidColorBrush x:Key="CinemaHeroPrimaryHoverBrush" Color="#FF3C6DA7"/>
-      <SolidColorBrush x:Key="CinemaHeroPrimaryPressedBrush" Color="#FF2C5286"/>
-      <SolidColorBrush x:Key="CinemaHeroPrimaryTextBrush" Color="#FFF5F8FC"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryFillBrush" Color="#FF1767E8"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryHoverBrush" Color="#FF2170E7"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryPressedBrush" Color="#FF1258C7"/>
+      <SolidColorBrush x:Key="CinemaHeroPrimaryTextBrush" Color="#FFFFFFFF"/>
       <SolidColorBrush x:Key="CinemaHeroPrimaryFocusBrush" Color="#FFD0E6F9"/>
       <StaticResource x:Key="CinemaHeroDotFocusBrush" ResourceKey="CinemaHeroPrimaryFocusBrush"/>
       <SolidColorBrush x:Key="CinemaHeroDotFocusSurfaceBrush" Color="#D00C1520"/>
-      <SolidColorBrush x:Key="CinemaHeroDotMarkBrush" Color="#FF89C1FF"/>
-      <x:Double x:Key="CinemaHeroDotUnselectedOpacity">0.8</x:Double>
+      <SolidColorBrush x:Key="CinemaHeroDotSurfaceBrush" Color="#B80B1017"/>
+      <SolidColorBrush x:Key="CinemaHeroDotMarkBrush" Color="#FFF8F7F4"/>
+      <x:Double x:Key="CinemaHeroDotUnselectedOpacity">0.6</x:Double>
       <x:Double x:Key="CinemaRecentWatchNativeOpacity">0</x:Double>
       <x:Double x:Key="CinemaRecentWatchArtworkOpacity">1</x:Double>
       <Thickness x:Key="CinemaRecentWatchNativeMargin">0</Thickness>
@@ -56,6 +57,7 @@
       <StaticResource x:Key="CinemaHeroPrimaryFocusBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaHeroDotFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <StaticResource x:Key="CinemaHeroDotFocusSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaHeroDotSurfaceBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaHeroDotMarkBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <x:Double x:Key="CinemaHeroDotUnselectedOpacity">1</x:Double>
       <x:Double x:Key="CinemaRecentWatchNativeOpacity">1</x:Double>
@@ -130,6 +132,10 @@
     <Setter Property="ui:ButtonStateBrushes.Pressed" Value="{ThemeResource CinemaHeroPrimaryPressedBrush}"/>
     <Setter Property="ui:ButtonStateBrushes.FocusCornerRadius" Value="8"/>
     <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource CinemaHeroPrimaryFocusBrush}"/>
+   </Style>
+   <Style x:Key="CinemaHeroDotStripStyle" TargetType="StackPanel">
+    <Setter Property="Background" Value="{ThemeResource CinemaHeroDotSurfaceBrush}"/>
+    <Setter Property="CornerRadius" Value="15"/>
    </Style>
    <Style x:Key="CinemaHeroDotMarkStyle" TargetType="Border">
     <Setter Property="Background" Value="{ThemeResource CinemaHeroDotMarkBrush}"/>
@@ -642,12 +648,12 @@
         the toolbar, reading column and handoff to the canvas. -->
    <Rectangle x:Name="HomeReadingShade" Visibility="Collapsed">
     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#BC0B1017" Offset="0"/>
-     <GradientStop Color="#A60B1017" Offset="0.19"/>
-     <GradientStop Color="#8C0B1017" Offset="0.40"/>
-     <GradientStop Color="#510B1017" Offset="0.57"/>
-     <GradientStop Color="#120B1017" Offset="0.75"/>
-     <GradientStop Color="#000B1017" Offset="0.90"/>
+     <GradientStop Color="#DA0B1017" Offset="0"/>
+     <GradientStop Color="#AF0B1017" Offset="0.16"/>
+     <GradientStop Color="#880B1017" Offset="0.36"/>
+     <GradientStop Color="#480B1017" Offset="0.54"/>
+     <GradientStop Color="#0D0B1017" Offset="0.71"/>
+     <GradientStop Color="#000B1017" Offset="0.83"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
    <Rectangle x:Name="HomeBrightReadingShade" Visibility="Collapsed" Opacity="0">
@@ -655,24 +661,24 @@
      <GradientStop Color="#B80B1017" Offset="0"/>
      <GradientStop Color="#C50B1017" Offset="0.31"/>
      <GradientStop Color="#B20B1017" Offset="0.49"/>
-     <GradientStop Color="#610B1017" Offset="0.66"/>
-     <GradientStop Color="#000B1017" Offset="0.84"/>
+     <GradientStop x:Name="HomeReadingEdge" Color="#AB0B1017" Offset="0.60"/>
+     <GradientStop x:Name="HomeReadingFalloff" Color="#000B1017" Offset="0.80"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
-   <Rectangle x:Name="HomeChromeShade" VerticalAlignment="Top" Height="128" Visibility="Collapsed">
+   <Rectangle x:Name="HomeChromeShade" VerticalAlignment="Top" Height="112" Visibility="Collapsed">
     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <GradientStop Color="#D60B1017" Offset="0"/>
-     <GradientStop Color="#BC0B1017" Offset="0.37"/>
-     <GradientStop Color="#4A0B1017" Offset="0.72"/>
+     <GradientStop Color="#B60B1017" Offset="0"/>
+     <GradientStop Color="#920B1017" Offset="0.38"/>
+     <GradientStop Color="#290B1017" Offset="0.72"/>
      <GradientStop Color="#000B1017" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
    <Rectangle x:Name="HomeShelfShade" Visibility="Collapsed">
     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
      <GradientStop Color="#000B1017" Offset="0"/>
-     <GradientStop Color="#000B1017" Offset="0.49"/>
-     <GradientStop Color="#390B1017" Offset="0.64"/>
-     <GradientStop Color="#AA0B1017" Offset="0.79"/>
+     <GradientStop Color="#000B1017" Offset="0.53"/>
+     <GradientStop Color="#2C0B1017" Offset="0.66"/>
+     <GradientStop Color="#A00B1017" Offset="0.80"/>
      <GradientStop Color="#F90B1017" Offset="0.94"/>
      <GradientStop Color="#FF0B1017" Offset="0.965"/>
      <GradientStop Color="#FF0B1017" Offset="1"/>
@@ -716,9 +722,9 @@
   <ui:WindowTitleBar x:Name="Chrome" VerticalAlignment="Top" Caption="栖卷影视"/>
   <Grid x:Name="CaptionContent" Height="50" Padding="18,0,0,0" VerticalAlignment="Top">
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
-    <Image Width="20" Height="20" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"/>
-    <TextBlock Text="栖卷影视" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,2" VerticalAlignment="Center"/>
+   <StackPanel Orientation="Horizontal" Spacing="12" Margin="3,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+    <Image Width="26" Height="26" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"/>
+    <TextBlock Text="栖卷影视" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
    </StackPanel>
    <StackPanel x:Name="HistoryBar" Grid.Column="1" Orientation="Horizontal" Spacing="4">
     <Button x:Name="Back" Style="{StaticResource CinemaTool}" Click="Back_Click" ToolTipService.ToolTip="返回" AutomationProperties.Name="返回"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
