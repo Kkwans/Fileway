@@ -15,9 +15,17 @@ import android.view.inspector.WindowInspector
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
@@ -33,7 +41,12 @@ import io.github.kkwans.fileway.remote.TvRemoteClient
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TvControlModel
 import io.github.kkwans.nasfilebrowser.ui.ClientTheme
+import io.github.kkwans.nasfilebrowser.ui.RemoteSeekState
+import io.github.kkwans.nasfilebrowser.ui.RemoteSeekTimeline
 import io.github.kkwans.nasfilebrowser.ui.TvControlScreen
+import io.github.kkwans.nasfilebrowser.ui.TvRemoteOverview
+import io.github.kkwans.nasfilebrowser.ui.TvRemotePanel
+import io.github.kkwans.nasfilebrowser.ui.TvRemoteStyle
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +76,9 @@ class TvRemoteUiVisualTest {
             Build.HARDWARE.contains("ranchu", true)
         assumeTrue("This UI-only journey requires an API 35 emulator", Build.VERSION.SDK_INT == 35 && emulator)
         val systemFontTest = args.getString("filewaySystemFontScaleTest") == "true"
+        val extended = args.getString("filewayExtendedRemoteUi") == "true"
+        assumeTrue("Extended gestures require a task-owned emulator",
+            !extended || args.getString("filewayOwnedEmulator") == "true")
         assumeTrue("System font changes require an explicitly task-owned emulator",
             !systemFontTest || args.getString("filewayOwnedEmulator") == "true")
 
@@ -91,7 +107,8 @@ class TvRemoteUiVisualTest {
         var locator = "none"
         var status = "RUNNING"
         var failureDetail: String? = null
-        val fixtureName = "UI 样本 - 午夜列车.mp4"
+        val fixtureName = if (extended) "UI 样本 - 午夜列车 - 第十二季 第十八集 - 沿海铁路与冬日群山 - The Long Journey Home 2160p HDR10+ [中文字幕].mp4"
+            else "UI 样本 - 午夜列车.mp4"
         val fixtureDeviceName = "UI 样本电视"
         val darkTheme = mutableStateOf(false)
         var scenario: ActivityScenario<MainActivity>? = null
@@ -112,6 +129,7 @@ class TvRemoteUiVisualTest {
                 .put("display", "${device.displayWidth}x${device.displayHeight}")
                 .put("density", context.resources.displayMetrics.density.toDouble())
                 .put("systemFontScaleTest", systemFontTest)
+                .put("extendedRemoteUi", extended)
                 .put("originalFontSetting", originalFontSetting ?: JSONObject.NULL)
                 .put("originalEffectiveFontScale", originalEffectiveFontScale.toDouble())
                 .put("activityFontScale", activityFontScale?.toDouble() ?: JSONObject.NULL)
@@ -355,6 +373,80 @@ class TvRemoteUiVisualTest {
                     }
                 }
             }
+            fun currentSettings(forever: Boolean) {
+                assertSyntheticOnly()
+                requireNotNull(scenario).onActivity {
+                    val flow = requireNotNull(fixtureFlow)
+                    val snapshot = requireNotNull(flow.value.snapshot)
+                    flow.value = flow.value.copy(snapshot = snapshot.withCurrentTvSettings(forever))
+                }
+            }
+            suspend fun settingsFromRemote(prefix: String) {
+                stage = "$prefix-settings"
+                tap("设置")
+                selectedTab("设置")
+                suspend fun show(label: String, name: String, choice: String? = null) {
+                    stage = "$prefix-settings-$name"
+                    locator = "$label / $choice"
+                    instrumentation.showSetting(label, choice)
+                    // Material exposes the field value as text and its label as a hint.
+                    await(if (label == "退出后保留（分钟）") "15" else label)
+                    capture("$stage.png")
+                }
+                instrumentation.showSetting("界面与显示")
+                await("界面与显示")
+                await("界面字号")
+                device.waitForIdle()
+                capture("$prefix-settings.png")
+                show("动效模式", "motion", "流畅优先")
+                show("播放与遥控", "playback")
+                show("暂停时显示", "pause", "完整资料")
+                show("视频解码器", "decoder", "自动：硬件优先")
+                show("北京时间", "clock", "常驻左上")
+                show("实时缓冲速度", "speed", "常驻右上")
+                show("20:08", "preview")
+                await("3.2 MB/s")
+                show("信息字号", "hud-size")
+                await("18 sp")
+                show("缓存上限", "cache", "2 GB")
+                show("回退保留 · 2 分钟", "rewind", "2 分钟")
+                currentSettings(true)
+                show("回退保留 · 永久", "forever", "永久")
+                show("退出后保留（分钟）", "exit")
+                show("设备与更新", "updates")
+                show("账号与连接", "account")
+                checks += "$prefix current settings, selected playback/HUD choices, cache limit and finite/permanent rewind"
+                currentSettings(false)
+                tap("遥控")
+                selectedTab("遥控")
+                touchTarget("确认", description = true)
+                assertSyntheticOnly()
+            }
+            suspend fun landscapePlayback(prefix: String) {
+                stage = "$prefix-playback"
+                currentSettings(false)
+                selectedTab("播放")
+                await(fixtureName)
+                await("TV 播放进度", description = true)
+                device.waitForIdle()
+                capture("$prefix-playback.png")
+                if (systemFontTest) {
+                    stage = "$prefix-playback-queue"
+                    locator = "队列 · 1 / 2"
+                    instrumentation.revealPlaybackQueue(locator)
+                    val queue = touchTarget(locator)
+                    capture("$prefix-playback-queue.png")
+                    checks += "$prefix queue reached by scrolling; 48dp target ${queue.bounds}"
+                    assertSyntheticOnly()
+                }
+                tap("遥控")
+                selectedTab("遥控")
+                touchTarget("确认", description = true)
+                await(fixtureName)
+                device.waitForIdle()
+                capture("$prefix-remote-long.png")
+                settingsFromRemote(prefix)
+            }
             if (systemFontTest) {
                 stage = "landscape-login-system-font"
                 orientation(Configuration.ORIENTATION_LANDSCAPE)
@@ -420,6 +512,10 @@ class TvRemoteUiVisualTest {
                 checks += "system 1.8 font scale reached the Activity, dialog window and dialog Compose owner"
                 checks += "all five landscape login D-pad targets are visible, at least 48dp, non-overlapping and receive touch input"
                 checks += "login entry and remote actions remain visible without a TV transport"
+                if (extended) {
+                    requireNotNull(scenario).onActivity { requireNotNull(fixtureFlow).value = mediaState }
+                    landscapePlayback("landscape-font-1.8")
+                }
                 status = "PASS_UI_ONLY"
                 return@runBlocking
             }
@@ -452,6 +548,13 @@ class TvRemoteUiVisualTest {
             await("TV 播放进度", description = true)
             checks += "subtitle source entries and appearance sheet are visible without a TV transport"
             assertSyntheticOnly()
+            if (extended) {
+                currentSettings(false)
+                device.waitForIdle()
+                await(fixtureName)
+                await("TV 播放进度", description = true)
+                capture("portrait-playback-long.png")
+            }
 
             stage = "portrait-remote"
             tap("遥控")
@@ -481,6 +584,7 @@ class TvRemoteUiVisualTest {
             checks += "playback and remote tabs switch in both directions"
             assertSyntheticOnly()
 
+            if (extended) settingsFromRemote("portrait")
             stage = "portrait-device-sheet"
             tap("设备")
             await("当前 TV")
@@ -517,9 +621,16 @@ class TvRemoteUiVisualTest {
             checks += "landscape D-pad, fixture name and quick action are visible with 48dp targets"
             assertSyntheticOnly()
 
+            if (extended) {
+                tap("播放")
+                landscapePlayback("landscape")
+            }
             stage = "landscape-without-media"
             val mediaState=requireNotNull(fixtureFlow).value
-            val browseState=mediaState.copy(snapshot=requireNotNull(mediaState.snapshot).copy(scene="BROWSE",content=JSONObject()))
+            // No fileBrowse here: an idle remote would otherwise request the recent files page.
+            val browseState=mediaState.copy(snapshot=requireNotNull(mediaState.snapshot).copy(scene="BROWSE",
+                capabilities = JSONObject(requireNotNull(mediaState.snapshot).capabilities.toString()).apply { remove("fileBrowse") },
+                content=JSONObject()))
             requireNotNull(scenario).onActivity { requireNotNull(fixtureFlow).value=browseState }
             withTimeout(8_000){while(find(fixtureName,description=false,clickable=false)!=null)delay(75)}
             for (label in listOf("上", "下", "左", "右", "确认")) touchTarget(label, description = true)
@@ -541,6 +652,58 @@ class TvRemoteUiVisualTest {
             assertTrue("Back should close the synthetic remote", device.pressBack())
             await("UI 测试已关闭")
             checks += "system Back closes the remote without a transport command"
+            if (extended) {
+                for ((prefix, direction) in listOf("landscape" to Configuration.ORIENTATION_LANDSCAPE,
+                    "portrait" to Configuration.ORIENTATION_PORTRAIT)) {
+                    stage = "$prefix-seek"
+                    if (direction == Configuration.ORIENTATION_PORTRAIT) requireNotNull(scenario).onActivity {
+                        it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
+                    orientation(direction)
+                    val seek = RemoteSeekState()
+                    val sent = mutableListOf<Long>()
+                    val snapshot = requireNotNull(mediaState.snapshot)
+                    check(!snapshot.content.has("session"))
+                    requireNotNull(scenario).onActivity { host ->
+                        val phone = ViewModelProvider(host)[ClientModel::class.java]
+                        check(phone.tvAuthorizationContext() == null)
+                        host.setContent {
+                            ClientTheme(darkTheme = false) {
+                                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())
+                                        .padding(horizontal = TvRemoteStyle.pageInset, vertical = TvRemoteStyle.gap),
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        TvRemotePanel(Modifier.widthIn(max = TvRemoteStyle.panelWidth)) {
+                                            Text("午夜列车 · 沿海铁路与冬日群山", style = MaterialTheme.typography.titleMedium)
+                                            Spacer(Modifier.height(56.dp))
+                                            RemoteSeekTimeline(phone, snapshot, seek, 12_000L, 120_000L, true, 24_000L,
+                                                listOf(0f to .2f), Modifier.fillMaxWidth()) { sent.add(it) }
+                                            TvRemoteOverview("第十二季 第十八集 · 午夜列车穿过漫长的雪原，摄影师在车站发现一张旧时刻表，" +
+                                                "决定循着早已停运的支线寻找当年的同行者。海湾对岸的信号灯每晚依然准时亮起，" +
+                                                "村里最后一位扳道员却说，早在冬天来临之前，那里就已经没有人了。\n" +
+                                                "次日清晨，潮水退去，一条被细沙掩埋的铁轨出现在岸边。摄影师沿着它走进群山，" +
+                                                "在隧道的另一头，听见一声熟悉的汽笛。")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val timeline = await("TV 播放进度", description = true)
+                    instrumentation.holdRemoteSeek(timeline.bounds, seek, sent) { observation ->
+                        checks += "$prefix $observation"
+                        capture("$prefix-seek-held.png")
+                    }
+                    checks += "$prefix one local seek callback on release"
+                    stage = "$prefix-overview"
+                    tap("展开")
+                    await("收起")
+                    capture("$prefix-overview.png")
+                    tap("收起")
+                    await("展开")
+                    assertSyntheticOnly()
+                }
+            }
             status = "PASS_UI_ONLY"
         } catch (failure: Throwable) {
             status = "FAIL_UI_ONLY"

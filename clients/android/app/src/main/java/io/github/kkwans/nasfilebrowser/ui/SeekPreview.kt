@@ -89,7 +89,7 @@ import kotlin.math.abs
     }
 }
 
-@Composable private fun SeekThumbnail(asset: Pair<VideoSprite, Bitmap>, positionMs: Long, width: Dp, modifier: Modifier) {
+@Composable internal fun SeekThumbnail(asset: Pair<VideoSprite, Bitmap>, positionMs: Long, width: Dp, modifier: Modifier) {
     Box(modifier.width(width).height(width * 9f / 16f).clip(RoundedCornerShape(12.dp))
         .background(Color.White.copy(alpha = .06f)), contentAlignment = Alignment.Center) {
         val (sprite, bitmap) = asset
