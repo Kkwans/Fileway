@@ -46,6 +46,7 @@ import io.github.kkwans.nasfilebrowser.data.UGreenFile
 import io.github.kkwans.nasfilebrowser.data.UGreenLibrary
 import io.github.kkwans.nasfilebrowser.data.UGreenSearchResult
 import io.github.kkwans.nasfilebrowser.data.UGreenVideo
+import io.github.kkwans.nasfilebrowser.data.UGreenVideoPage
 import io.github.kkwans.nasfilebrowser.data.ugreenActorRole
 import io.github.kkwans.nasfilebrowser.data.ugreenFileSubtitle
 import io.github.kkwans.nasfilebrowser.data.ugreenResumeMs
@@ -60,6 +61,29 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 private fun ugreenKey(video: UGreenVideo): String = "${video.libraryId}/${video.id}"
+
+internal fun ugreenBackCanClearLibrary(embedded: Boolean, activeTab: String): Boolean =
+    !embedded || activeTab == "libraries"
+
+internal data class UGreenBrowsePage(
+    val items: List<UGreenVideo>,
+    val page: Int,
+    val hasMore: Boolean,
+    val error: String? = null,
+    val retryFirst: Boolean = true,
+)
+
+internal fun ugreenBrowseItems(items: List<UGreenVideo>, page: MediaBrowsePage): List<UGreenVideo> = when {
+    page.library != null -> items.filter { it.libraryId == page.library.toLongOrNull() }
+    page.category == "movie" -> items.filter { it.type != 2 }
+    page.category == "series" -> items.filter { it.type == 2 }
+    else -> items
+}
+
+private class UGreenBrowseRead(val library: Long, val source: UGreenConnection) {
+    var job: Job? = null
+    var result by mutableStateOf<MediaReadResult<UGreenVideoPage>?>(null)
+}
 
 // A missing revision is a legacy response. Re-read the connection before publishing
 // it, including for each preview in a multi-library request.
@@ -144,6 +168,7 @@ private fun UGreenRefresh(
     onEpisodeNumbers: (Boolean) -> Unit = {},
     embedded: Boolean = false,
     activeTab: String = "home",
+    hostActive: Boolean = true,
     onSwitchTab: ((String) -> Unit)? = null,
     onSelectSource: ((PhoneMediaServiceSource) -> Unit)? = null,
     onExit: (() -> Unit)? = null,
@@ -159,6 +184,10 @@ private fun UGreenRefresh(
     var connectionRefresh by remember(repository) { mutableIntStateOf(0) }
     var restoredRevision by rememberSaveable(session.owner) { mutableStateOf<Long?>(null) }
     val pages = key(session.owner, restoredRevision) { rememberSaveableStateHolder() }
+    val browseScope = repository.scope.account.let {
+        "${it.profileId}/${it.sourceRevision}/${it.accountKey}/${it.userId}/ugreen/$restoredRevision"
+    }
+    val browseHistory = rememberMediaBrowseHistory(browseScope)
     var reconnecting by remember(repository) { mutableStateOf(false) }
 
     var libraries by remember(repository) { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
@@ -168,6 +197,12 @@ private fun UGreenRefresh(
     var selectedLibraryId by rememberSaveable(session.owner) { mutableStateOf<Long?>(null) }
     var ugreenCategory by rememberSaveable(session.owner) { mutableStateOf("all") }
     var allVideos by remember(repository) { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    val videoPages = remember(repository) { mutableStateMapOf<Long, UGreenBrowsePage>() }
+    var neighbor by remember(repository) { mutableStateOf<UGreenBrowseRead?>(null) }
+    var aggregateRefreshPage by remember(repository) { mutableStateOf<MediaBrowsePage?>(null) }
+    val currentTab by rememberUpdatedState(activeTab)
+    val currentHostActive by rememberUpdatedState(hostActive)
+    fun activePage() = mediaBrowsePage(phoneMediaPageForTab(currentTab), selectedLibraryId?.toString(), ugreenCategory, false)
     var librariesRefreshing by remember(repository) { mutableStateOf(false) }
     var videosRefreshing by remember(repository) { mutableStateOf(false) }
     var retryFirstPage by remember(repository) { mutableStateOf(true) }
@@ -206,6 +241,10 @@ private fun UGreenRefresh(
     var searchGeneration by remember(repository) { mutableLongStateOf(0) }
     var detailGeneration by remember(repository) { mutableLongStateOf(0) }
 
+    fun cancelNeighbor() {
+        neighbor?.job?.cancel()
+        neighbor = null
+    }
     fun cancelVideos() {
         videosGeneration++; videosJob?.cancel(); videosLoading = false; videosRefreshing = false
     }
@@ -214,6 +253,9 @@ private fun UGreenRefresh(
         results = UGreenSearchPages(); searchError = null; retrySearchFirstPage = true
     }
     fun clearSource() {
+        cancelNeighbor()
+        videoPages.clear()
+        aggregateRefreshPage = null
         librariesGeneration++; librariesJob?.cancel(); librariesLoading = false; librariesRefreshing = false
         libraries = emptyList(); authorizedLibraries = null; allVideos = emptyList(); librariesError = null
         cancelVideos(); videos = emptyList(); videoPage = 0; videosHaveMore = false; selectedLibraryId = null
@@ -242,11 +284,28 @@ private fun UGreenRefresh(
         connectionError = "绿联授权已失效或当前账号无权访问，请检查连接后重试。"
         return true
     }
+    fun previewLibrary(id: Long?) {
+        if (neighbor?.library == id) return
+        cancelNeighbor()
+        val source = connection?.takeIf { it.configured } ?: return
+        if (id == null || !currentHostActive || id !in authorizedLibraries.orEmpty() ||
+            id in videoPages || id == selectedLibraryId || librariesLoading || videosLoading) return
+        val read = UGreenBrowseRead(id, source)
+        neighbor = read
+        read.job = scope.launch {
+            val result = repository.ugreenVideos(id, 1).checkedUGreenSource(source, { it.revision }, repository::ugreenConnection)
+            coroutineContext.ensureActive()
+            if (connection != source || result.scope != repository.scope || id !in authorizedLibraries.orEmpty()) return@launch
+            if (result is MediaReadResult.Failure && accessLost(result.error)) return@launch
+            read.result = result
+        }
+    }
     fun loadLibraries(refresh: Boolean = false) {
         val source = connection?.takeIf { it.configured } ?: return
         if (librariesLoading) return
         val generation = ++librariesGeneration
         librariesLoading = true; librariesRefreshing = refresh; librariesError = null
+        aggregateRefreshPage = activePage().takeIf { refresh }
         librariesJob = scope.launch {
             try {
                 val result = repository.ugreenLibraryPage().checkedUGreenSource(source, { it.revision }, repository::ugreenConnection)
@@ -258,8 +317,11 @@ private fun UGreenRefresh(
                         libraries = result.value.items
                         val allowed = libraries.filter { it.canView }.map { it.id }.toSet()
                         authorizedLibraries = allowed
+                        videoPages.keys.retainAll(allowed)
+                        if (neighbor?.library !in allowed) cancelNeighbor()
                         if (selectedLibraryId != null && selectedLibraryId !in allowed) {
                             cancelVideos(); selectedLibraryId = null; videos = emptyList(); videoPage = 0; videosHaveMore = false
+                            videosError = null; retryFirstPage = true
                         }
                         if (detailLibraryId != null && detailLibraryId !in allowed) {
                             detailGeneration++; detail = null; detailLoading = false; choosingFiles = ""; creditsOpen = false; selectedFileId = null
@@ -275,10 +337,25 @@ private fun UGreenRefresh(
                             coroutineContext.ensureActive()
                             if (generation != librariesGeneration || page.scope != repository.scope) return@launch
                             collected += when (page) {
-                                is MediaReadResult.Success -> ugreenPreviewForLibrary(id, allVideos, page.value.items, null)
+                                is MediaReadResult.Success -> {
+                                    val entries = ugreenPreviewForLibrary(id, allVideos, page.value.items, null)
+                                    // Only the verified full page supplies a continuation. The retained
+                                    // aggregate fragment on failure below does not.
+                                    if (id !in videoPages && !(id == selectedLibraryId && (videosLoading || videoPage > 0))) {
+                                        videoPages[id] = UGreenBrowsePage(entries.distinctBy(::ugreenKey), 1, page.value.hasMore)
+                                    }
+                                    entries
+                                }
                                 is MediaReadResult.Failure -> {
                                     if (accessLost(page.error)) return@launch
-                                    if (page.error.invalidatesVisibleData()) allVideos = allVideos.filterNot { it.libraryId == id }
+                                    if (page.error.invalidatesVisibleData()) {
+                                        allVideos = allVideos.filterNot { it.libraryId == id }
+                                        videoPages.remove(id)
+                                        if (selectedLibraryId == id) {
+                                            cancelVideos(); videos = emptyList(); videosHaveMore = false; videoPage = 0
+                                            videosError = "绿联影片暂时无法读取，请重试。"; retryFirstPage = true
+                                        }
+                                    }
                                     librariesError = "部分绿联影片暂时无法读取，请重试。"
                                     ugreenPreviewForLibrary(id, allVideos, null, page.error)
                                 }
@@ -293,11 +370,13 @@ private fun UGreenRefresh(
                     }
                 }
             } finally {
-                if (generation == librariesGeneration) { librariesLoading = false; librariesRefreshing = false; reconnecting = false }
+                if (generation == librariesGeneration) {
+                    librariesLoading = false; librariesRefreshing = false; reconnecting = false; aggregateRefreshPage = null
+                }
             }
         }
     }
-    fun loadVideos(reset: Boolean, refresh: Boolean = false) {
+    fun loadVideos(reset: Boolean, refresh: Boolean = false, read: UGreenBrowseRead? = null) {
         val source = connection?.takeIf { it.configured } ?: return
         val libraryId = selectedLibraryId ?: return
         if (authorizedLibraries?.contains(libraryId) != true) return
@@ -308,9 +387,14 @@ private fun UGreenRefresh(
         videosLoading = true; videosRefreshing = refresh; retryFirstPage = reset; videosError = null
         videosJob = scope.launch {
             try {
-                val result = repository.ugreenVideos(libraryId, page).checkedUGreenSource(source, { it.revision }, repository::ugreenConnection)
+                if (read != null) {
+                    try { read.job?.join() } finally { read.job?.cancel() }
+                }
+                val result = read?.result ?: repository.ugreenVideos(libraryId, page)
+                    .checkedUGreenSource(source, { it.revision }, repository::ugreenConnection)
                 coroutineContext.ensureActive()
-                if (generation != videosGeneration || selectedLibraryId != libraryId || result.scope != repository.scope) return@launch
+                if (generation != videosGeneration || selectedLibraryId != libraryId || result.scope != repository.scope ||
+                    connection != source || libraryId !in authorizedLibraries.orEmpty()) return@launch
                 when (result) {
                     is MediaReadResult.Success -> {
                         val items = result.value.items.filter { it.libraryId == libraryId }
@@ -322,6 +406,7 @@ private fun UGreenRefresh(
                         if (result.error.invalidatesVisibleData()) {
                             videos = emptyList(); videosHaveMore = false; videoPage = 0; retryFirstPage = true
                             allVideos = allVideos.filterNot { it.libraryId == libraryId }
+                            videoPages.remove(libraryId)
                         }
                         videosError = "绿联影片暂时无法读取，请重试。"
                     }
@@ -330,6 +415,30 @@ private fun UGreenRefresh(
         }
     }
     val presentedConnection = connection
+    fun selectLibrary(id: Long?) {
+        if (id == selectedLibraryId || presentedConnection != connection || id != null && id !in authorizedLibraries.orEmpty()) return
+        val read = neighbor?.takeIf { it.library == id && it.source == connection }
+        if (read != null) neighbor = null
+        cancelNeighbor()
+        selectedLibraryId?.let { previous ->
+            if (previous in authorizedLibraries.orEmpty() && (videoPage > 0 || videosError != null)) {
+                videoPages[previous] = UGreenBrowsePage(videos, videoPage, videosHaveMore, videosError, retryFirstPage)
+            }
+        }
+        cancelVideos()
+        selectedLibraryId = id
+        val prepared = (read?.result as? MediaReadResult.Success)?.value
+        val cached = id?.let(videoPages::remove) ?: prepared?.let {
+            UGreenBrowsePage(it.items.filter { item -> item.libraryId == id }.distinctBy(::ugreenKey), 1, it.hasMore)
+        }
+        videos = cached?.items ?: if (id == null) emptyList() else allVideos.filter { it.libraryId == id }
+        videoPage = cached?.page ?: 0
+        videosHaveMore = cached?.hasMore == true
+        videosError = cached?.error
+        retryFirstPage = cached?.retryFirst ?: true
+        if (read != null && cached == null) loadVideos(reset = true, read = read)
+        else read?.job?.cancel()
+    }
     fun openVideo(video: UGreenVideo) {
         if (presentedConnection != connection || authorizedLibraries?.contains(video.libraryId) != true) return
         detailGeneration++
@@ -387,6 +496,7 @@ private fun UGreenRefresh(
         }
     }
     fun back() {
+        if (!currentHostActive) return
         when {
             choosingFiles.isNotEmpty() -> choosingFiles = ""
             creditsOpen -> creditsOpen = false
@@ -396,8 +506,10 @@ private fun UGreenRefresh(
             searching -> {
                 clearSearch(); searching = false; query = ""; submittedQuery = ""
             }
-            selectedLibraryId != null -> {
-                cancelVideos(); selectedLibraryId = null; videos = emptyList(); videosError = null; videosHaveMore = false
+            selectedLibraryId != null && ugreenBackCanClearLibrary(embedded, currentTab) -> {
+                if (embedded) selectLibrary(null) else {
+                    cancelVideos(); selectedLibraryId = null; videos = emptyList(); videosError = null; videosHaveMore = false
+                }
             }
             configuring -> if (!savingConnection) { configuring = false; connectionError = null }
             !savingConnection -> onBack()
@@ -405,7 +517,7 @@ private fun UGreenRefresh(
     }
 
     DisposableEffect(repository) {
-        onDispose { librariesJob?.cancel(); videosJob?.cancel(); searchJob?.cancel() }
+        onDispose { neighbor?.job?.cancel(); librariesJob?.cancel(); videosJob?.cancel(); searchJob?.cancel() }
     }
     LaunchedEffect(repository, connectionRefresh) {
         connectionLoading = true
@@ -434,8 +546,20 @@ private fun UGreenRefresh(
         if (connection?.configured == true) loadLibraries()
     }
     val authorized = authorizedLibraries != null
-    LaunchedEffect(repository, authorized, selectedLibraryId) {
-        if (authorized && selectedLibraryId != null) loadVideos(reset = true)
+    val currentLibraryPage = selectedLibraryId?.let(videoPages::get)
+    LaunchedEffect(repository, authorized, selectedLibraryId, currentLibraryPage, librariesLoading, hostActive, activeTab) {
+        val id = selectedLibraryId ?: return@LaunchedEffect
+        if (!authorized || !hostActive || embedded && activeTab != "libraries" || videosLoading) return@LaunchedEffect
+        if (!embedded) {
+            if (videoPage == 0 && videosError == null) loadVideos(reset = true)
+        } else if (videoPage == 0 && videosError == null) {
+            if (currentLibraryPage != null) {
+                videoPages.remove(id)
+                videos = currentLibraryPage.items; videoPage = currentLibraryPage.page
+                videosHaveMore = currentLibraryPage.hasMore; videosError = currentLibraryPage.error
+                retryFirstPage = currentLibraryPage.retryFirst
+            } else if (!librariesLoading || id !in authorizedLibraries.orEmpty().take(8)) loadVideos(reset = true)
+        }
     }
     LaunchedEffect(repository, authorized, searching, submittedQuery) {
         if (searching && submittedQuery.isNotBlank() && results.page == 0) loadSearch(reset = true)
@@ -466,6 +590,7 @@ private fun UGreenRefresh(
                         detail = null; choosingFiles = ""; creditsOpen = false; selectedFileId = null
                         val revoked: (UGreenVideo) -> Boolean = { it.libraryId == libraryId && it.id == videoId }
                         allVideos = allVideos.filterNot(revoked); videos = videos.filterNot(revoked)
+                        videoPages[libraryId]?.let { videoPages[libraryId] = it.copy(items = it.items.filterNot(revoked)) }
                         results = results.filter { !revoked(it) }
                     }
                     detailError = "无法读取影视详情，请重试。"
@@ -497,7 +622,7 @@ private fun UGreenRefresh(
                 ?: loaded.files.singleOrNull()?.id
         }
     }
-    BackHandler { back() }
+    BackHandler(enabled = hostActive) { back() }
 
     val current = detail
     val inSubroute = configuring || detailVideoId != null || current != null || searching || creditsOpen
@@ -647,22 +772,50 @@ private fun UGreenRefresh(
                     )
                 }
             }
-            val currentList = when (page) {
-                PhoneMediaPage.HOME -> allVideos
-                PhoneMediaPage.LIBRARIES -> if (selectedLibraryId == null) allVideos else videos
-                PhoneMediaPage.CATEGORIES -> when (ugreenCategory) {
-                    "movie" -> allVideos.filter { it.type != 2 }
-                    "series" -> allVideos.filter { it.type == 2 }
-                    else -> allVideos
-                }
-            }
+            val target = activePage()
+            fun activeTarget(): Boolean = currentHostActive && !configuring && detailVideoId == null && !searching &&
+                presentedConnection == connection && target == activePage()
             val individual = page == PhoneMediaPage.LIBRARIES && selectedLibraryId != null
-            val refreshing = if (individual) videosRefreshing else librariesRefreshing
-            val currentLoading = !refreshing && if (individual) videosLoading else librariesLoading
-            val currentError = when (page) {
-                PhoneMediaPage.LIBRARIES -> if (!authorized || selectedLibraryId == null) (librariesError ?: connectionError) else videosError
-                else -> librariesError ?: connectionError
+            val currentList = remember(target, allVideos, videos) {
+                if (individual) videos else ugreenBrowseItems(allVideos, target)
             }
+            val refreshing = if (individual) videosRefreshing else librariesRefreshing && aggregateRefreshPage == target
+            val currentError = if (individual && authorized) videosError else librariesError ?: connectionError
+            val currentLoading = !refreshing && if (individual) videosLoading ||
+                (videoPage == 0 && currentError == null) else librariesLoading
+            val browseSource = MediaBrowseSource(
+                history = browseHistory,
+                project = { state, tab ->
+                    val id = tab.library?.toLongOrNull()
+                    val known = id?.takeIf { it in authorizedLibraries.orEmpty() }?.let(videoPages::get)
+                    val result = neighbor?.takeIf { it.library == id && it.source == connection }?.result
+                    val loaded = (result as? MediaReadResult.Success)?.value
+                    val failure = (result as? MediaReadResult.Failure)?.error
+                    val entries = when {
+                        id == null -> ugreenBrowseItems(allVideos, tab)
+                        id !in authorizedLibraries.orEmpty() || failure?.invalidatesVisibleData() == true -> emptyList()
+                        known != null -> known.items
+                        loaded != null -> ugreenBrowseItems(loaded.items, tab).distinctBy(::ugreenKey)
+                        else -> ugreenBrowseItems(allVideos, tab)
+                    }
+                    val issue = if (id == null) librariesError ?: connectionError else
+                        known?.error ?: failure?.let { "绿联影片暂时无法读取，请重试。" }
+                    state.copy(selection = PhoneMediaBrowseSelection(libraryId = tab.library, kind = tab.category ?: "all"),
+                        catalog = MediaSection(entries.map(::ugreenPoster),
+                            loading = if (id == null) librariesLoading else known == null && result == null,
+                            problem = issue?.let { MediaProblem("绿联影视中心", it, "重试") }),
+                        selectedCategory = tab.category)
+                },
+                preview = { tab ->
+                    previewLibrary(tab?.takeIf { activeTarget() }?.library?.toLongOrNull())
+                },
+                select = { tab ->
+                    if (activeTarget() && page == tab.root) {
+                        if (page == PhoneMediaPage.LIBRARIES) selectLibrary(tab.library?.toLongOrNull())
+                        else if (tab.category != null) ugreenCategory = tab.category
+                    }
+                },
+            )
             val featuredList = remember(allVideos) {
                 val withBackdrop = allVideos.filter { it.backdrop != null }
                 (if (withBackdrop.isNotEmpty()) withBackdrop else allVideos).take(5)
@@ -674,11 +827,12 @@ private fun UGreenRefresh(
                 (allVideos + videos).associateBy(::ugreenKey)
             }
             val homeState = PhoneMediaHomeState(
-                scopeKey = "${session.owner}/ugreen/${connection?.revision}/$activeTab/" + when (page) {
-                    PhoneMediaPage.LIBRARIES -> selectedLibraryId?.toString() ?: "all"
-                    PhoneMediaPage.CATEGORIES -> ugreenCategory
-                    PhoneMediaPage.HOME -> "home"
-                },
+                scopeKey = "$browseScope/${session.owner}/$activeTab",
+                selection = PhoneMediaBrowseSelection(libraryId = target.library, kind = target.category ?: "all"),
+                canFilterAndSort = false,
+                view = display.catalogView,
+                interactionBlocked = !activeTarget(),
+                catalogRefreshing = if (individual) videosLoading else librariesLoading,
                 featured = MediaSection(featuredList.map(::ugreenPoster), loading = currentLoading && featuredList.isEmpty()),
                 continuing = MediaSection(),
                 catalog = MediaSection(
@@ -699,7 +853,7 @@ private fun UGreenRefresh(
                     "series" -> "剧集"
                     else -> "全部影视"
                 },
-                libraryExists = libraries.isNotEmpty() || librariesLoading,
+                libraryExists = mappedLibraries.isNotEmpty() || librariesLoading,
                 canManage = false,
                 canSearch = true,
                 canSearchCollections = false,
@@ -713,16 +867,21 @@ private fun UGreenRefresh(
                     state = homeState,
                     refreshing = refreshing,
                     onRefresh = {
-                        if (individual && authorized) loadVideos(reset = true, refresh = true)
-                        else loadLibraries(refresh = true)
+                        if (activeTarget()) {
+                            if (individual && authorized) loadVideos(reset = true, refresh = true)
+                            else loadLibraries(refresh = true)
+                        }
                     },
                     imageLoader = imageLoader,
                     onAction = { action ->
-                        when (action) {
+                        if (activeTarget()) when (action) {
                             is PhoneMediaAction.OpenItem -> videoByKey[action.id]?.let(::openVideo)
                             PhoneMediaAction.Search -> { searching = true; searchError = null }
                             is PhoneMediaAction.Category -> ugreenCategory = action.id
-                            PhoneMediaAction.ViewAllCatalog -> onSwitchTab?.invoke("libraries")
+                            PhoneMediaAction.ViewAllCatalog -> {
+                                selectLibrary(null)
+                                onSwitchTab?.invoke("libraries")
+                            }
                             PhoneMediaAction.ViewAllSeries -> {
                                 ugreenCategory = "series"
                                 onSwitchTab?.invoke("categories")
@@ -738,16 +897,7 @@ private fun UGreenRefresh(
                     page = page,
                     libraries = mappedLibraries,
                     selectedLibrary = selectedLibraryId?.toString(),
-                    onLibrary = { id ->
-                        val parsed = id?.toLongOrNull()
-                        if (presentedConnection == connection && (parsed == null || authorizedLibraries?.contains(parsed) == true) &&
-                            parsed != selectedLibraryId) {
-                            cancelVideos()
-                            videos = emptyList(); videoPage = 0; videosHaveMore = false; videosError = null
-                            selectedLibraryId = parsed
-                        }
-                    },
-                    onBack = { onSwitchTab?.invoke("home") ?: onBack() },
+                    browseSource = browseSource,
                     onExit = onExit,
                     navigationPreferences = display,
                     showSourceSwitcher = onSelectSource != null,

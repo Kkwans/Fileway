@@ -8,6 +8,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaRouteState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaPage
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaBrowsePage
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaBrowseSelection
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaHomeState
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaRefreshTarget
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.sameMediaFailure
 import io.github.kkwans.nasfilebrowser.core.TransportException
@@ -286,6 +289,147 @@ class MediaCatalogBrowseContractTest {
             assertNull(cache.getCatalog(repository, null, "all", MediaCatalogSort.NEWEST))
         } finally {
             pendingPage.complete(Unit)
+            route.close()
+            journal.close()
+        }
+    }
+
+    @Test fun refreshingAnEmptyCategoryRechecksTheLibraryListBeforeEnablingCollections() = runBlocking<Unit> {
+        val context = isolatedContext()
+        val journal = MediaWriteJournal.open(context)
+        var empty = true
+        val session = bound(ServerProfile(name = "fixture", address = "https://example.invalid")) { command ->
+            when (command.getString("op")) {
+                "open" -> "empty-category"
+                "token" -> token()
+                "request" -> {
+                    val path = command.getString("endpoint")
+                    when {
+                        path == "/api/client-capabilities" -> reply(200, JSONObject().put("authMethod", "json")
+                            .put("enableExec", false).put("minimumPasswordLength", 8).put("mediaLibraryVersion", 1))
+                        path.endsWith("/home") -> reply(200, home().apply {
+                            getJSONObject("capabilities").put("collections", true)
+                            if (empty) put("state", "no_libraries").put("libraries", JSONArray()).put("rows", JSONArray())
+                        })
+                        path.contains("/catalog/items?") -> reply(200, page(JSONArray()))
+                        else -> error("Unexpected read")
+                    }
+                }
+                else -> null
+            }
+        }
+        val route = PhoneMediaRouteState(session, MediaLibraryRepository(session, { true }, journal), this)
+        val root = PhoneMediaPage.CATEGORIES
+        suspend fun settle() = withTimeout(6000) {
+            while (route.homeRefreshing || route.catalogRefreshing || route.refreshingTarget != null) kotlinx.coroutines.delay(10)
+        }
+        try {
+            route.start(PhoneMediaBrowseSelection(), root)
+            settle()
+            assertEquals(MediaCatalogHomeState.NO_LIBRARIES, route.home?.state)
+            assertTrue(route.home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true)
+            assertFalse(route.canBrowseCollections)
+            empty = false
+            route.refreshVisible(PhoneMediaRefreshTarget(root, route.selection))
+            settle()
+            assertEquals("lib_1", route.home?.libraries?.single()?.id)
+            assertTrue(route.canBrowseCollections)
+        } finally {
+            route.close()
+            journal.close()
+        }
+    }
+
+    @Test fun browseNeighborsStayReadOnlyAndOnlyTheSettledPageTakesOverItsRead() = runBlocking<Unit> {
+        val context = isolatedContext()
+        val journal = MediaWriteJournal.open(context)
+        val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val gates = List(3) { CompletableDeferred<Unit>() }
+        val session = bound(ServerProfile(name = "fixture", address = "https://example.invalid")) { command ->
+            when (command.getString("op")) {
+                "open" -> "browse-preview"
+                "token" -> token()
+                "request" -> {
+                    val path = command.getString("endpoint")
+                    when {
+                        path == "/api/client-capabilities" -> reply(200, JSONObject().put("authMethod", "json")
+                            .put("enableExec", false).put("minimumPasswordLength", 8).put("mediaLibraryVersion", 1))
+                        path.endsWith("/home") -> reply(200, home())
+                        path.contains("/catalog/items?") -> {
+                            val n = paths.size
+                            paths.add(path)
+                            if (n in 1..3) gates[n - 1].await()
+                            val kind = if (n == 2) "series" else "movie"
+                            reply(200, page(JSONArray().put(card("${kind}_$n", kind)), next = "cursor_$n"))
+                        }
+                        else -> error("Unexpected read")
+                    }
+                }
+                else -> null
+            }
+        }
+        val repository = MediaLibraryRepository(session, { true }, journal)
+        val route = PhoneMediaRouteState(session, repository, this, MediaCatalogLocalCache(context, this))
+        suspend fun settle() = withTimeout(6000) {
+            while (route.homeRefreshing || route.catalogRefreshing) kotlinx.coroutines.delay(10)
+        }
+        try {
+            val root = PhoneMediaPage.CATEGORIES
+            val original = PhoneMediaBrowseSelection()
+            val first = MediaBrowsePage(root, category = "movie")
+            val second = MediaBrowsePage(root, category = "series")
+            route.start(original, root)
+            settle()
+            val originalGeneration = requireNotNull(route.filterReturnGeneration)
+            val cursor = route.catalogCursor
+            route.previewBrowsePage(first, first.queryFrom(original))
+            withTimeout(6000) { while (paths.size < 2) kotlinx.coroutines.delay(10) }
+            assertEquals(original, route.selection)
+            assertSame(cursor, route.catalogCursor)
+            assertEquals("movie_0", route.catalog.single().ref.itemId)
+            route.previewBrowsePage(null, null)
+            gates[0].complete(Unit)
+            route.previewBrowsePage(second, second.queryFrom(original))
+            withTimeout(6000) { while (paths.size < 3) kotlinx.coroutines.delay(10) }
+            val preview = route.browseProjection(PhoneMediaHomeState("fixture"), second, second.queryFrom(original), false)
+            assertTrue(preview.catalog.entries.isEmpty())
+            assertEquals(original, route.selection)
+            route.chooseSelection(second.queryFrom(original), root)
+            gates[1].complete(Unit)
+            settle()
+            assertEquals(3, paths.size)
+            assertEquals("series_2", route.catalog.single().ref.itemId)
+            assertTrue(originalGeneration != route.filterReturnGeneration)
+            assertTrue(originalGeneration == route.previewFilterGeneration(MediaBrowsePage(root, category = "all"), original))
+            route.chooseSelection(original, root)
+            assertTrue(originalGeneration == route.filterReturnGeneration)
+            assertSame(cursor, route.catalogCursor)
+            assertEquals("movie_0", route.catalog.single().ref.itemId)
+            assertEquals(3, paths.size)
+
+            // A write invalidates the original cursor. Leave while the replacement is
+            // suspended, then return. Retained rows alone cannot mark the query complete.
+            route.invalidateCatalog()
+            assertNull(route.filterReturnGeneration)
+            assertNull(route.catalogPageState)
+            assertNull(route.catalogCursor)
+            route.refreshInvalidatedCatalog()
+            withTimeout(6000) { while (paths.size < 4) kotlinx.coroutines.delay(10) }
+            route.chooseSelection(first.queryFrom(original), root)
+            gates[2].complete(Unit)
+            settle()
+            assertEquals("movie_4", route.catalog.single().ref.itemId)
+            route.chooseSelection(original, root)
+            settle()
+            assertEquals("movie_5", route.catalog.single().ref.itemId)
+            assertTrue(originalGeneration != route.filterReturnGeneration)
+            assertNotNull(route.catalogCursor)
+            route.loadCatalog(reset = false)
+            settle()
+            assertEquals(listOf("movie_5", "movie_6"), route.catalog.map { it.ref.itemId })
+            assertEquals(7, paths.size)
+        } finally {
+            gates.forEach { it.complete(Unit) }
             route.close()
             journal.close()
         }

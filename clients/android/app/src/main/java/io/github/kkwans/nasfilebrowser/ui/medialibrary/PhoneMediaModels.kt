@@ -63,6 +63,8 @@ internal data class PhoneMediaHomeState(val scopeKey: String, val featured: Medi
     val facetsProblem: MediaProblem? = null,
     val display: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     val capabilitiesLoading: Boolean = false,
+    val catalogRefreshing: Boolean = false,
+    val canFilterAndSort: Boolean = true,
     val problem: MediaProblem? = null,
     val collectionsSelected: Boolean = false,
     val collectionsSection: MediaSection<io.github.kkwans.nasfilebrowser.data.MediaCatalogCollection> = MediaSection())

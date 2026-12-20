@@ -42,6 +42,9 @@ internal class PhoneMediaRouteState(
     var homeRefreshing by mutableStateOf(false); private set
     var supported by mutableStateOf(false); private set
     var home by mutableStateOf<MediaCatalogHome?>(null); private set
+    val canBrowseCollections get() = home?.let {
+        it.state != MediaCatalogHomeState.NO_LIBRARIES && it.libraries.isNotEmpty() && it.capabilities["collections"] == true
+    } == true
     var homeProblem by mutableStateOf<MediaProblem?>(null); private set
     var homeStale by mutableStateOf(false); private set
     var catalogStale by mutableStateOf(false); private set
@@ -135,13 +138,48 @@ internal class PhoneMediaRouteState(
     private var replacingCatalog = false
     private var catalogAppending = false
     private var catalogRevision: String? = null
+    // Every replacement gets a new identity. Returning to the exact same authorized
+    // page restores its identity; moving between tabs is not a replacement read.
+    private var nextCatalogGeneration = 0L
+    private var catalogGeneration = 0L
+    val filterReturnGeneration get() = catalogGeneration.takeIf {
+        supported && !catalogInvalidated && (!catalogRefreshing || catalogAppending)
+    }
     private var catalogJob: Job? = null
     private var facetsJob: Job? = null
     private data class CatalogPageCache(
         val items: List<MediaCatalogCard>, val cursor: MediaCatalogCursor?, val state: MediaCatalogPageState?,
         val problem: MediaProblem?, val revision: String?, val retryPage: Boolean, val replacing: Boolean, val stale: Boolean,
+        val generation: Long,
+    ) {
+        // Invalidated rows and disk-only snapshots are displayable but cannot establish
+        // the end of a query. A real empty READY page and a preparation cursor are valid.
+        val needsFirstPage get() = state == null && cursor == null && items.isNotEmpty()
+    }
+    private data class CatalogKey(val root: PhoneMediaPage, val selection: PhoneMediaBrowseSelection)
+    private var catalogRoot = PhoneMediaPage.HOME
+    private val catalogPages = linkedMapOf<CatalogKey, CatalogPageCache>()
+
+    fun previewFilterGeneration(page: MediaBrowsePage, query: PhoneMediaBrowseSelection): Long? {
+        if (!supported || catalogInvalidated || page.collections) return null
+        if (page.root == catalogRoot && query == selection) return filterReturnGeneration
+        return catalogPages[CatalogKey(page.root, query)]?.takeUnless { it.needsFirstPage }?.generation
+    }
+
+    private class CatalogPreview(val key: CatalogKey, val owner: MediaSessionScope) {
+        var items by mutableStateOf<List<MediaCatalogCard>>(emptyList())
+        var result by mutableStateOf<MediaReadResult<MediaCatalogPage<MediaCatalogCard>>?>(null)
+        var job: Job? = null
+    }
+    private var preview by mutableStateOf<CatalogPreview?>(null)
+    private data class HubPage(
+        val entries: List<MediaCatalogCollection>, val cursor: MediaCatalogCursor?,
+        val problem: MediaProblem?, val retryReset: Boolean,
     )
-    private val catalogPages = linkedMapOf<PhoneMediaBrowseSelection, CatalogPageCache>()
+    private val hubPages = mutableMapOf<MediaBrowsePage, HubPage>()
+    private val hubKey get() = MediaBrowsePage(catalogRoot, libraryFilter, collections = true)
+    private var hubPreview by mutableStateOf<List<MediaCatalogCollection>?>(null)
+    private var hubPreviewJob: Job? = null
     private var searchJob: Job? = null
     private var peopleJob: Job? = null
     private var filesJob: Job? = null
@@ -168,6 +206,9 @@ internal class PhoneMediaRouteState(
     private var variantsRef: MediaCatalogRef? = null
 
     fun close() {
+        cancelPreview()
+        catalogPages.clear()
+        hubPages.clear()
         refreshObserver?.cancel()
         refreshingTarget = null
         watch.close()
@@ -180,7 +221,7 @@ internal class PhoneMediaRouteState(
         if (selection != target.selection || refreshingTarget == target) return
         refreshObserver?.cancel()
         refreshingTarget = target
-        val needsHome = !supported || !capabilityKnown || home == null
+        val needsHome = !supported || !capabilityKnown || home == null || home?.state == MediaCatalogHomeState.NO_LIBRARIES
         when {
             needsHome || target.page == PhoneMediaPage.HOME -> {
                 if (!homeRefreshing) refreshHome(refreshCatalog = !target.collections)
@@ -198,7 +239,7 @@ internal class PhoneMediaRouteState(
                 if (needsHome || target.page == PhoneMediaPage.HOME) homeJob?.join()
                 if (selection != target.selection) return@launch
                 if (target.collections) {
-                    if (needsHome && supported && !hubInitialized) loadCollectionHub(reset = true)
+                    if (needsHome && supported && canBrowseCollections && !hubInitialized) loadCollectionHub(reset = true)
                     collectionHubJob?.join()
                 } else {
                     catalogJob?.join()
@@ -215,7 +256,8 @@ internal class PhoneMediaRouteState(
         refreshHome()
     }
 
-    fun start(initialSelection: PhoneMediaBrowseSelection) {
+    fun start(initialSelection: PhoneMediaBrowseSelection, root: PhoneMediaPage = PhoneMediaPage.HOME) {
+        catalogRoot = root
         selection = initialSelection
         refreshHome()
     }
@@ -281,6 +323,9 @@ internal class PhoneMediaRouteState(
     }
 
     private fun clearBrowseCache() {
+        catalogGeneration = ++nextCatalogGeneration
+        cancelPreview()
+        hubPages.clear()
         collectionHubJob?.cancel()
         catalogPages.clear()
         collectionHub = emptyList(); visitedCollections.clear(); hubInitialized = false
@@ -372,6 +417,7 @@ internal class PhoneMediaRouteState(
                         }
                         val allowed = result.value.libraries.mapTo(mutableSetOf()) { it.id }
                         if (result.value.state == MediaCatalogHomeState.NO_LIBRARIES ||
+                            libraryFilter != null && libraryFilter !in allowed ||
                             home?.libraries?.any { it.id !in allowed } == true ||
                             catalog.any { it.ref.libraryId !in allowed }) {
                             catalogJob?.cancel(); catalogLoading = false; catalogRefreshing = false
@@ -379,8 +425,14 @@ internal class PhoneMediaRouteState(
                             watch.clear()
                             catalog = catalog.filter { it.ref.libraryId in allowed }
                             catalogCursor = null; catalogRevision = null; catalogPageState = null
+                            catalogProblem = null; catalogStale = false; retryCatalogPage = false; replacingCatalog = false
                             facetsJob?.cancel(); facets = null; facetsLoading = false; facetsProblem = null
-                            if (allowed.isNotEmpty() && (libraryFilter == null || libraryFilter in allowed)) loadCatalog(reset = true)
+                            if (libraryFilter != null && libraryFilter !in allowed) {
+                                selection = PhoneMediaBrowseSelection()
+                                catalog = emptyList()
+                                catalogProblem = null
+                            }
+                            if (allowed.isNotEmpty()) loadCatalog(reset = true)
                         }
                         rowProblems = emptyMap()
                         val merged = result.value.retainAvailableRows(home, watch.state.value.items)
@@ -440,35 +492,164 @@ internal class PhoneMediaRouteState(
             sort = catalogSort.takeIf { it != MediaCatalogSort.UPDATED || kind == "series" } ?: MediaCatalogSort.NEWEST))
     }
 
-    fun chooseSelection(value: PhoneMediaBrowseSelection) {
-        if (selection == value) return
+    private fun cancelPreview() {
+        preview?.job?.cancel()
+        preview = null
+        hubPreviewJob?.cancel()
+        hubPreviewJob = null
+        hubPreview = null
+    }
+
+    private fun canPreview(value: PhoneMediaBrowseSelection): Boolean {
+        val libraries = home?.libraries ?: return false
+        return supported && libraries.isNotEmpty() &&
+            (value.libraryId == null || libraries.any { it.id == value.libraryId })
+    }
+
+    private fun cachedCards(value: PhoneMediaBrowseSelection) = localCache?.peekCatalog(
+        repository.scope, value.libraryId, value.kind, value.sort, value.cacheFilterKey(),
+    )
+
+    private fun List<MediaCatalogCard>.authorizedFor(value: PhoneMediaBrowseSelection): List<MediaCatalogCard> {
+        val allowed = home?.libraries?.mapTo(hashSetOf()) { it.id } ?: return emptyList()
+        return filter { it.ref.libraryId in allowed && (value.libraryId == null || it.ref.libraryId == value.libraryId) }
+    }
+
+    /** Never changes the active selection, pagination cursor, search or facets. This object is
+     * detached on a matching commit, so cancelling an old drag cannot cancel the promoted read. */
+    fun previewBrowsePage(page: MediaBrowsePage?, query: PhoneMediaBrowseSelection?) {
+        if (page == null || query == null || !canPreview(query) || page.root != catalogRoot) {
+            cancelPreview()
+            return
+        }
+        val key = CatalogKey(page.root, query)
+        if (!page.collections && preview?.key == key) return
+        cancelPreview()
+        if (page.collections) {
+            if (hubInitialized || page != hubKey || localCache == null) return
+            hubPreviewJob = scope.launch {
+                val cached = localCache.getCollections(repository, page.library)
+                coroutineContext.ensureActive()
+                if (page == hubKey && !hubInitialized && canPreview(query)) hubPreview = cached
+            }
+            return
+        }
+        if (query == selection || catalogPages[key]?.needsFirstPage == false || catalogRefreshing || homeRefreshing || !capabilityKnown) return
+        val read = CatalogPreview(key, repository.scope)
+        preview = read
+        read.job = scope.launch {
+            val disk = localCache?.getCatalog(repository, query.libraryId, query.kind, query.sort, query.cacheFilterKey())
+            coroutineContext.ensureActive()
+            if (repository.scope != read.owner || !canPreview(query)) return@launch
+            read.items = disk.orEmpty().authorizedFor(query)
+            val result = repository.catalog(query.query())
+            coroutineContext.ensureActive()
+            if (result.scope != read.owner || repository.scope != read.owner || !canPreview(query)) return@launch
+            if (result is MediaReadResult.Failure && result.error.revokesResource()) {
+                rejectBrowse(result.error)
+                return@launch
+            }
+            read.result = result
+        }
+    }
+
+    fun browseProjection(
+        state: PhoneMediaHomeState, page: MediaBrowsePage, query: PhoneMediaBrowseSelection, expanded: Boolean,
+    ): PhoneMediaHomeState {
+        if (page.collections) {
+            val allowed = home?.libraries.orEmpty().mapTo(hashSetOf()) { it.id }
+            val entries = when {
+                page != hubKey -> emptyList()
+                hubInitialized -> collectionHub
+                else -> hubPreview ?: localCache?.peekCollections(repository.scope, page.library) ?: collectionHub
+            }.filter { it.ref.libraryId in allowed && (page.library == null || it.ref.libraryId == page.library) }
+            return state.copy(collectionsSelected = true, selection = query, filtersExpanded = false,
+                collectionsSection = MediaSection(entries, !hubInitialized || collectionHubLoading, collectionHubProblem))
+        }
+        if (query == selection && page.root == catalogRoot) return state.copy(collectionsSelected = false, filtersExpanded = expanded)
+        val key = CatalogKey(page.root, query)
+        val cached = catalogPages[key]
+        val read = preview?.takeIf { it.key == key && it.owner == repository.scope }
+        val result = read?.result
+        val fresh = (result as? MediaReadResult.Success)?.value
+        val error = (result as? MediaReadResult.Failure)?.error
+        val entries = when {
+            error?.invalidatesVisibleData() == true -> emptyList()
+            fresh != null && (fresh.items.isNotEmpty() || fresh.state == MediaCatalogPageState.READY) -> fresh.items
+            cached != null -> cached.items
+            read != null && read.items.isNotEmpty() -> read.items
+            else -> cachedCards(query).orEmpty()
+        }.authorizedFor(query)
+        val issue = cached?.problem ?: error?.let { problem(it, "无法加载影视列表") }
+            ?: fresh?.let { pageProblem(it.state, it.nextCursor != null, it.stateReason) }
+        return state.copy(selection = query, selectedCategory = query.kind, catalogSort = query.sort,
+            catalog = MediaSection(catalogPosters(entries), cached == null && result == null, issue),
+            catalogRefreshing = false, collectionsSelected = false, filtersExpanded = expanded,
+            facets = facets.takeIf { query.libraryId == libraryFilter },
+            facetsProblem = facetsProblem.takeIf { query.libraryId == libraryFilter },
+            facetsLoading = query.libraryId != libraryFilter || facetsLoading)
+    }
+
+    private fun switchHub(next: MediaBrowsePage) {
+        if (hubKey == next) return
+        collectionHubJob?.cancel()
+        if (hubInitialized && (!collectionHubLoading || collectionHubCursor != null)) {
+            hubPages[hubKey] = HubPage(collectionHub, collectionHubCursor, collectionHubProblem, retryHubReset)
+        }
+        val saved = hubPages.remove(next)
+        hubInitialized = saved != null
+        collectionHub = saved?.entries.orEmpty()
+        collectionHubCursor = saved?.cursor
+        collectionHubProblem = saved?.problem
+        retryHubReset = saved?.retryReset ?: true
+        collectionHubLoading = false
+    }
+
+    fun chooseSelection(value: PhoneMediaBrowseSelection, root: PhoneMediaPage = catalogRoot) {
+        if (selection == value && catalogRoot == root) return
         refreshObserver?.cancel()
         refreshingTarget = null
         val previousLibrary = libraryFilter
+        val nextKey = CatalogKey(root, value)
+        val promoted = preview?.takeIf { it.key == nextKey && it.owner == repository.scope && canPreview(value) }
+        if (promoted != null) preview = null
+        cancelPreview()
         catalogJob?.cancel()
-        if (catalog.isNotEmpty() || catalogCursor != null || catalogPageState == MediaCatalogPageState.READY) {
-            catalogPages[selection] = CatalogPageCache(catalog, catalogCursor, catalogPageState, catalogProblem,
-                catalogRevision, retryCatalogPage, replacingCatalog, catalogStale)
+        val previous = CatalogKey(catalogRoot, selection)
+        val snapshot = if (catalog.isNotEmpty() || catalogPageState != null || catalogCursor != null || catalogProblem != null || catalogStale)
+            CatalogPageCache(catalog, catalogCursor, catalogPageState, catalogProblem, catalogRevision,
+                retryCatalogPage, replacingCatalog, catalogStale, catalogGeneration) else null
+        if (snapshot != null) catalogPages[previous] = snapshot
+        // Retain one live query per visited tab. Old filter variants are available in the disk cache.
+        catalogPages.keys.removeAll { saved ->
+            val old = saved.selection
+            saved.root == root && old != value && old.libraryId == value.libraryId &&
+                (root == PhoneMediaPage.LIBRARIES || root == PhoneMediaPage.CATEGORIES && old.kind == value.kind)
         }
-        while (catalogPages.size > 8) catalogPages.remove(catalogPages.keys.first())
-        if (previousLibrary != value.libraryId) {
-            collectionHubJob?.cancel()
-            hubInitialized = false
-            collectionHub = emptyList()
-            collectionHubCursor = null
-            collectionHubProblem = null
-            collectionHubLoading = false
-        }
+        switchHub(MediaBrowsePage(root, value.libraryId, collections = true))
         selection = value
-        val cached = catalogPages[value]
-        val localMem = if (cached == null) localCache?.peekCatalog(repository.scope, value.libraryId, value.kind, value.sort, value.cacheFilterKey()) else null
+        catalogRoot = root
+        val saved = catalogPages.remove(nextKey)
+        catalogGeneration = saved?.generation ?: ++nextCatalogGeneration
+        val cached = saved ?: snapshot?.takeIf {
+            previous.selection == value && it.problem == null && !it.stale
+        }
+        val prepared = (promoted?.result as? MediaReadResult.Success)?.value
+        val localMem = when {
+            cached != null -> null
+            prepared != null && (prepared.items.isNotEmpty() || prepared.state == MediaCatalogPageState.READY) ->
+                prepared.items.authorizedFor(value)
+            else -> promoted?.items?.takeIf { it.isNotEmpty() } ?: cachedCards(value)
+        }
         catalog = cached?.items ?: localMem.orEmpty(); catalogCursor = cached?.cursor; catalogPageState = cached?.state
         catalogProblem = cached?.problem; catalogLoading = false
         catalogRefreshing = false; catalogStale = cached?.stale == true
         catalogRevision = cached?.revision
         retryCatalogPage = cached?.retryPage == true
         replacingCatalog = cached?.replacing == true
-        if (cached?.state == null) loadCatalog(reset = true, discardCurrent = cached == null && localMem == null)
+        if (cached == null || cached.needsFirstPage) {
+            loadCatalogPage(reset = true, discardCurrent = cached == null && localMem == null, promoted = promoted)
+        } else promoted?.job?.cancel()
         if (previousLibrary != value.libraryId) {
             facetsJob?.cancel(); facetsLoading = false; facets = null; facetsProblem = null
             loadFacets(reset = true)
@@ -512,6 +693,9 @@ internal class PhoneMediaRouteState(
     }
 
     fun invalidateCatalog() {
+        catalogGeneration = ++nextCatalogGeneration
+        cancelPreview()
+        hubPages.clear()
         catalogJob?.cancel()
         catalogLoading = false; catalogRefreshing = false; catalogRevision = null
         collectionHubJob?.cancel()
@@ -520,7 +704,8 @@ internal class PhoneMediaRouteState(
         collectionHubCursor = null
         visitedCollections.clear()
         catalogPages.clear()
-        catalogCursor = null
+        catalogCursor = null; catalogPageState = null
+        retryCatalogPage = false; replacingCatalog = false; catalogProblem = null; catalogStale = false
         catalogInvalidated = true
     }
 
@@ -722,6 +907,7 @@ internal class PhoneMediaRouteState(
                             }
                             if (result.error.invalidatesVisibleData()) {
                                 visitedCollections.clear()
+                                hubPages.clear()
                                 collectionHub = emptyList()
                                 collectionHubCursor = null
                                 localCache?.putCollections(repository, library, emptyList())
@@ -786,6 +972,8 @@ internal class PhoneMediaRouteState(
                             collectionHubJob?.cancel(); collectionHubLoading = false
                             collectionsJob?.cancel(); collectionsLoading = false
                             visitedCollections.remove(ref)
+                            hubPages.clear()
+                            cancelPreview()
                             collectionHub = collectionHub.filterNot { it.ref == ref }
                             collections = collections.filterNot { it.ref == ref }
                             localCache?.invalidateCollection(repository.scope, ref)
@@ -946,11 +1134,14 @@ internal class PhoneMediaRouteState(
         if (catalogJob?.isActive != true && supported) loadCatalog(reset = !retryCatalogPage)
     }
 
-    fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) {
+    fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) = loadCatalogPage(reset, discardCurrent, null)
+
+    private fun loadCatalogPage(reset: Boolean, discardCurrent: Boolean, promoted: CatalogPreview?) {
         if (!supported || (!reset && (catalogRefreshing || catalogLoading || catalogCursor == null))) return
         catalogJob?.cancel()
         val continuation = if (reset) null else catalogCursor
         val replace = reset || replacingCatalog
+        if (replace) catalogGeneration = ++nextCatalogGeneration
         catalogAppending = !replace
         val expectedSelection = selection
         val filterKey = expectedSelection.cacheFilterKey()
@@ -964,8 +1155,15 @@ internal class PhoneMediaRouteState(
         val query = expectedSelection.query()
         catalogJob = scope.launch {
             try {
-                if (reset) restoreCatalogSnapshot(expectedSelection)
-                val result = repository.catalog(query, continuation)
+                if (reset && promoted == null) restoreCatalogSnapshot(expectedSelection)
+                if (promoted != null) {
+                    try {
+                        promoted.job?.join()
+                    } finally {
+                        promoted.job?.cancel()
+                    }
+                }
+                val result = promoted?.result ?: repository.catalog(query, continuation)
                 coroutineContext.ensureActive()
                 if (selection != expectedSelection) return@launch
                 when (result) {
@@ -1008,7 +1206,7 @@ internal class PhoneMediaRouteState(
                         if (result.error.invalidatesVisibleData()) {
                             catalog = emptyList()
                             catalogCursor = null; catalogPageState = null; catalogRevision = null
-                            catalogPages.remove(expectedSelection)
+                            catalogPages.keys.removeAll { it.selection == expectedSelection }
                             localCache?.putCatalog(repository, expectedSelection.libraryId, expectedSelection.kind,
                                 expectedSelection.sort, filterKey, emptyList())
                         }

@@ -1,12 +1,10 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
-import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
 import io.github.kkwans.nasfilebrowser.ui.FilewayRefresh
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -22,7 +20,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -145,16 +142,21 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
     onAction: (PhoneMediaAction) -> Unit, modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(), page: PhoneMediaPage = PhoneMediaPage.HOME,
     libraries: List<MediaLibrarySummary> = emptyList(),
-    selectedLibrary: String? = null, onLibrary: (String?) -> Unit = {}, onBack: () -> Unit = {},
+    selectedLibrary: String? = null, browseSource: MediaBrowseSource,
     onExit: (() -> Unit)? = null, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     showSourceSwitcher: Boolean = false,
     activeSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
     onSelectSource: (PhoneMediaServiceSource) -> Unit = {},
     refreshing: Boolean = false, onRefresh: (() -> Unit)? = null) {
     key(state.scopeKey) {
-        var sortOpen by remember { mutableStateOf(false) }
         var continueMenuOpen by remember { mutableStateOf(false) }
-        val refreshEnabled = onRefresh != null && !state.interactionBlocked && !sortOpen && !continueMenuOpen
+        val browse = if (page == PhoneMediaPage.HOME) null else key(page) {
+            rememberMediaBrowsePager(state, page, libraries, selectedLibrary, navigationPreferences)
+        }
+        val showSort = browse != null && state.catalogControlsAvailable
+        var sortOpen by remember(browse?.active, showSort, state.interactionBlocked) { mutableStateOf(false) }
+        val enabled = !state.interactionBlocked && !sortOpen && !continueMenuOpen
+        val refreshEnabled = onRefresh != null && enabled && (browse == null || browse.tabs.isEmpty() || browse.settled)
         val refreshLabel = when {
             page == PhoneMediaPage.HOME -> "刷新影视首页"
             state.collectionsSelected -> "刷新系列合集"
@@ -168,14 +170,11 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     enabled = refreshEnabled && !refreshing, tint = tint)
             }
         }
-        val awaitingContent = when {
-            state.collectionsSelected -> state.collectionsSection.loading && state.collectionsSection.entries.isEmpty()
-            page != PhoneMediaPage.HOME -> state.catalog.loading && state.catalog.entries.isEmpty()
-            else -> state.featured.loading && state.featured.entries.isEmpty() ||
+        val awaitingContent = page == PhoneMediaPage.HOME && (
+                state.featured.loading && state.featured.entries.isEmpty() ||
                 state.continuing.loading && state.continuing.entries.isEmpty() ||
                 state.catalog.loading && state.catalog.entries.isEmpty() ||
-                state.updatedSeries.loading && state.updatedSeries.entries.isEmpty()
-        }
+                state.updatedSeries.loading && state.updatedSeries.entries.isEmpty())
         var showSkeleton by remember(refreshKey, awaitingContent) { mutableStateOf(false) }
         LaunchedEffect(refreshKey, awaitingContent) {
             if (awaitingContent) {
@@ -199,10 +198,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 (state.featured.entries.isNotEmpty() || state.continuing.entries.isNotEmpty())) {
                 gridState.scrollToItem(0)
             }
-        }
-        if (page != PhoneMediaPage.HOME && !state.collectionsSelected) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
-            state.catalog.loading, state.catalog.problem != null, enabled = !state.interactionBlocked && !refreshing) {
-            onAction(PhoneMediaAction.LoadMore("catalog"))
         }
         val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
         val homeCanvas = if (isLightTheme) Color(0xFFF4F6FA) else Color(0xFF0B101B)
@@ -381,8 +376,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 { onAction(PhoneMediaAction.Search) }, enabled = state.canSearch, tint = headerForeground)
                         }
                         refreshButton(headerForeground)
-                        if (page != PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序",
-                            { sortOpen = true }, tint = headerForeground)
+                        if (showSort) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序",
+                            { if (browse?.settled == true) sortOpen = true }, enabled = enabled && browse?.settled == true, tint = headerForeground)
                         if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                             { onAction(PhoneMediaAction.Downloads) }, tint = headerForeground)
                         onExit?.let { MediaRingExitButton(it, tint = headerForeground, overDarkBackdrop = overDarkHero) }
@@ -404,7 +399,8 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         { onAction(PhoneMediaAction.Search) }, tint = tint)
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
                         { onAction(PhoneMediaAction.Downloads) }, tint = tint)
-                    else MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序", { sortOpen = true }, tint = tint)
+                    else if (showSort) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序",
+                        { if (browse?.settled == true) sortOpen = true }, enabled = enabled && browse?.settled == true, tint = tint)
                 }
                 val dedupedContinue = remember(state.continuing.entries) {
                     val seenKeys = LinkedHashSet<String>()
@@ -413,94 +409,26 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         seenKeys.add(workKey)
                     }
                 }
-                var tabSlideDirection by remember { mutableIntStateOf(1) }
-                val activeTabKey = when (page) {
-                    PhoneMediaPage.LIBRARIES -> "lib:${selectedLibrary ?: "all"}"
-                    PhoneMediaPage.CATEGORIES -> "cat:${state.selectedCategory ?: "all"}"
-                    else -> "home"
-                }
-                var displayedTabKey by remember { mutableStateOf(activeTabKey) }
-                val tabOffset = remember { Animatable(0f) }
-                LaunchedEffect(activeTabKey) {
-                    if (displayedTabKey != activeTabKey) {
-                        displayedTabKey = activeTabKey
-                        tabOffset.snapTo(0.06f * tabSlideDirection)
-                        tabOffset.animateTo(0f, tween(200))
-                    }
-                }
-                val swipeTabsModifier = if (page == PhoneMediaPage.LIBRARIES || page == PhoneMediaPage.CATEGORIES) {
-                    Modifier.pointerInput(page, libraries, selectedLibrary, state.categories, state.selectedCategory) {
-                        var totalDragX = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { totalDragX = 0f },
-                            onHorizontalDrag = { _, dragAmount -> totalDragX += dragAmount },
-                            onDragEnd = {
-                                val threshold = 72.dp.toPx()
-                                if (kotlin.math.abs(totalDragX) >= threshold) {
-                                    val delta = if (totalDragX < 0f) 1 else -1
-                                    tabSlideDirection = delta
-                                    if (page == PhoneMediaPage.LIBRARIES) {
-                                        val tabIds: List<String?> = listOf(null) + libraries.map { it.id }
-                                        val cur = tabIds.indexOf(selectedLibrary).coerceAtLeast(0)
-                                        val next = (cur + delta).coerceIn(0, tabIds.lastIndex)
-                                        if (next != cur) onLibrary(tabIds[next])
-                                    } else if (page == PhoneMediaPage.CATEGORIES && state.categories.isNotEmpty()) {
-                                        val catIds = state.categories.map { it.id }
-                                        val cur = catIds.indexOf(state.selectedCategory).coerceAtLeast(0)
-                                        val next = (cur + delta).coerceIn(0, catIds.lastIndex)
-                                        if (next != cur) onAction(PhoneMediaAction.Category(catIds[next]))
-                                    }
-                                }
-                            },
-                        )
-                    }
-                } else Modifier
-                val hubGrid = key(page, selectedLibrary) { rememberLazyGridState() }
-                if (page != PhoneMediaPage.HOME && state.collectionsSelected) {
-                    Column(Modifier.fillMaxSize().hazeSource(homeHazeState).padding(top = topBarHeight)) {
-                        MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
-                        FilewayRefresh(refreshing, { onRefresh?.invoke() }, Modifier.weight(1f).fillMaxWidth(),
-                            refreshLabel = refreshLabel, enabled = refreshEnabled, refreshKey = refreshKey) {
-                            if (!awaitingContent || showSkeleton) PhoneMediaCollectionGrid(
-                                collections = state.collectionsSection.entries,
-                                gridState = hubGrid,
-                                loading = state.collectionsSection.loading && (!refreshing || state.collectionsSection.entries.isEmpty()),
-                                problem = state.collectionsSection.problem,
-                                hasMore = state.collectionsSection.hasMore && !refreshing && !state.interactionBlocked,
-                                imageLoader = imageLoader,
-                                onAction = onAction,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
+                if (browse != null) {
+                    MediaBrowsePagerContent(browse, browseSource, state, enabled, onAction,
+                        Modifier.fillMaxSize().hazeSource(homeHazeState).padding(top = topBarHeight)) { target, projection, interactive ->
+                        val selected = target == browse.active
+                        MediaBrowseGrid(target, projection, browseSource, interactive, selected, selected && refreshing,
+                            onRefresh, imageLoader, columns, spec.pageInset, navBottom, canvasWidth, onAction)
                     }
                 } else {
                 val edgeToEdgeHero = immersive || isPhoneImmersive
-                val horizontalInset = if (page == PhoneMediaPage.HOME && isLightTheme) {
+                val horizontalInset = if (isLightTheme) {
                     if (canvasWidth >= 600.dp) 24.dp else 16.dp
-                } else {
-                    spec.pageInset
-                }
-                FilewayRefresh(refreshing, { onRefresh?.invoke() }, Modifier.fillMaxSize().clipToBounds().then(swipeTabsModifier),
+                } else spec.pageInset
+                FilewayRefresh(refreshing, { onRefresh?.invoke() }, Modifier.fillMaxSize().clipToBounds(),
                     indicatorTopInset = topBarHeight, refreshLabel = refreshLabel,
                     enabled = refreshEnabled, refreshKey = refreshKey) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
-                    modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
+                    modifier = Modifier.fillMaxSize().hazeSource(homeHazeState),
                     contentPadding = PaddingValues(start = horizontalInset, end = horizontalInset,
-                        top = if (edgeToEdgeHero) 0.dp else topBarHeight + (if (page == PhoneMediaPage.HOME) 10.dp else 4.dp), bottom = 24.dp + navBottom),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (compactHero && page == PhoneMediaPage.HOME) 10.dp else 14.dp)) {
-                    if (page != PhoneMediaPage.HOME) {
-                        item(key = "browse-toolbar", span = { GridItemSpan(maxLineSpan) }) {
-                            Column(Modifier.requiredWidth(canvasWidth)) {
-                                MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
-                                androidx.compose.animation.AnimatedVisibility(state.filtersExpanded && !state.collectionsSelected) {
-                                    PhoneMediaInlineFilters(state.selection, state.queryCapabilities, state.facets,
-                                        state.facetsLoading, state.facetsProblem,
-                                        onRetry = { onAction(PhoneMediaAction.Retry("facets")) },
-                                        onChange = { onAction(PhoneMediaAction.BrowseSelection(it)) })
-                                }
-                            }
-                        }
-                    }
+                        top = if (edgeToEdgeHero) 0.dp else topBarHeight + 10.dp, bottom = 24.dp + navBottom),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (compactHero) 10.dp else 14.dp)) {
                     state.problem?.let { issue -> item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
                         MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("home")) })
                     } }
@@ -509,7 +437,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             if (state.canManage) "创建媒体库" else null,
                             if (state.canManage) ({ onAction(PhoneMediaAction.CreateLibrary) }) else null)
                     }
-                    if (page == PhoneMediaPage.HOME) {
                         state.display.homeSectionOrder.filter(state.display::isHomeSectionVisible).forEach { section ->
                             when (section) {
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
@@ -616,33 +543,6 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 }
                             }
                         }
-                    } else {
-                        val details = state.view == PhoneMediaView.DETAILS
-                        if (showSkeleton && state.catalog.loading && catalog.isEmpty()) gridItems(List(if (details) 6 else columns * 2) { it }, key = { "skeleton/$it" }) {
-                            if (details) PhonePosterRowSkeleton() else PhonePosterSkeleton()
-                        }
-                        gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }, contentType = { if (details) "detail-row" else "poster" }) { entry ->
-                            if (state.view == PhoneMediaView.DETAILS) MediaPosterListRow(entry, imageLoader, state.display.showCardRatings) {
-                                onAction(PhoneMediaAction.OpenItem(entry.id))
-                            } else MediaPosterCard(entry, imageLoader, state.display.showCardRatings) { onAction(PhoneMediaAction.OpenItem(entry.id)) }
-                        }
-                        if (state.problem == null && state.libraryExists && catalog.isEmpty() && !state.catalog.loading && !state.catalog.hasMore && state.catalog.problem == null) {
-                            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                                FilewayEmptyState(R.drawable.ic_video, "没有符合条件的影视",
-                                    if (state.selection.filtered) "可以调整或清除筛选条件。" else "扫描完成后，已收录的作品会出现在这里。",
-                                    if (state.selection.filtered) "清除筛选" else null,
-                                    if (state.selection.filtered) ({ onAction(PhoneMediaAction.BrowseSelection(state.selection.clearFilters())) }) else null)
-                            }
-                        }
-                        state.catalog.problem?.let { issue ->
-                            item(key = "catalog-error", span = { GridItemSpan(maxLineSpan) }) {
-                                MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
-                            }
-                        }
-                        if (state.catalog.problem == null && (catalog.isNotEmpty() || state.catalog.hasMore)) item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
-                            MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
-                        }
-                    }
                 }
                 }
                 }
@@ -660,7 +560,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                     phoneTopBar(Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeightPx = it.height })
                 }
             }
-            if (sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)
+            if (showSort && sortOpen) PhoneMediaViewSortSheet(state, { sortOpen = false }, onAction)
         }
     }
 }
@@ -669,82 +569,6 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val title = name.trim().ifBlank { "媒体库" }
     val type = mediaLibraryKindLabel(kind)
     return if (title == type) listOf(title) else listOf(title, type)
-}
-
-private data class BrowseChoice(val key: String, val label: String, val active: Boolean, val open: () -> Unit)
-
-@Composable private fun MediaBrowseToolbar(state: PhoneMediaHomeState, page: PhoneMediaPage,
-    libraries: List<MediaLibrarySummary>, selectedLibrary: String?, onLibrary: (String?) -> Unit,
-    onAction: (PhoneMediaAction) -> Unit, preferences: PhoneMediaDisplayPreferences) {
-    val byId = libraries.associateBy { it.id }
-    val shortcuts = preferences.visibleLibraryIds(libraries.map { it.id }).mapNotNull(byId::get)
-    val phone = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact
-    val choices = buildList {
-        if (page == PhoneMediaPage.LIBRARIES) {
-            add(BrowseChoice("all", "全部", !state.collectionsSelected && selectedLibrary == null) { onLibrary(null) })
-            if (selectedLibrary != null && shortcuts.none { it.id == selectedLibrary }) {
-                add(BrowseChoice("selected-library", "${byId[selectedLibrary]?.name ?: "当前媒体库"} · 清除",
-                    !state.collectionsSelected) { onLibrary(null) })
-            }
-            shortcuts.forEach { library ->
-                add(BrowseChoice("lib/${library.id}", library.name, !state.collectionsSelected && selectedLibrary == library.id) {
-                    onLibrary(library.id)
-                })
-            }
-        } else {
-            state.categories.forEach { category ->
-                add(BrowseChoice("category/${category.id}", category.label, !state.collectionsSelected && state.selectedCategory == category.id) {
-                    onAction(PhoneMediaAction.Category(category.id))
-                })
-            }
-        }
-        if (state.canSearchCollections) {
-            add(BrowseChoice("collections", "系列合集", state.collectionsSelected) { onAction(PhoneMediaAction.Collections) })
-        }
-    }
-    val count = state.collectionsSection.entries.size
-    val countLabel = when {
-        !state.collectionsSelected || count == 0 -> null
-        state.collectionsSection.hasMore || state.collectionsSection.loading || state.collectionsSection.problem != null -> "已加载 $count 个"
-        else -> "共 $count 个合集"
-    }
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = if (phone) 6.dp else PhoneMediaSpace.gutterTablet, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (phone) {
-                FilewayPhoneTabs(choices.map { it.label }, choices.indexOfFirst { it.active }, Modifier.weight(1f),
-                    pinned = choices.indexOfFirst { it.key == "collections" }) { choices[it].open() }
-            } else {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    items(choices, key = { it.key }) { MediaBrowseTab(it.label, it.active, it.open) }
-                }
-            }
-            if (!state.collectionsSelected) {
-                IconToggleButton(checked = state.filtersExpanded, onCheckedChange = { onAction(PhoneMediaAction.Filters) },
-                    modifier = Modifier.size(48.dp).semantics { contentDescription = if (state.filtersExpanded) "收起影片筛选" else "展开影片筛选" }) {
-                    FilewayIcon(Art.drawable.fileway_ic_filter, null, Modifier.size(24.dp),
-                        tint = if (state.filtersExpanded || state.selection.filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else if (!phone && countLabel != null) {
-                Text(countLabel, Modifier.padding(end = 12.dp), style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (phone && countLabel != null) {
-            Text(countLabel, Modifier.padding(start = 16.dp, top = 4.dp), style = PhoneMediaType.secondary,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable private fun MediaBrowseTab(label: String, selected: Boolean, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        TextButton(onClick, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-            Text(label, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                style = PhoneMediaType.action, maxLines = 1)
-        }
-        Box(Modifier.width(20.dp).height(3.dp).background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-            MaterialTheme.shapes.small))
-    }
 }
 
 @Composable internal fun rememberMediaShimmerBrush(): Brush {
@@ -767,7 +591,7 @@ private data class BrowseChoice(val key: String, val label: String, val active: 
     )
 }
 
-@Composable private fun PhonePosterRowSkeleton() {
+@Composable internal fun PhonePosterRowSkeleton() {
     val shimmer = rememberMediaShimmerBrush()
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically) {

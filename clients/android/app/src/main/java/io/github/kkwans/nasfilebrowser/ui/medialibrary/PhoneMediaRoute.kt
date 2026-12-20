@@ -120,8 +120,6 @@ internal fun PhoneMediaRoute(
         previousLifecycle = lifecycle
     }
     val binding = remember(session, repository) { MediaArtworkBinding(session, repository) }
-    var filter by rememberSaveable(session.owner) { mutableStateOf("all") }
-    var selectedLibrary by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var libraryCollectionsActive by rememberSaveable(session.owner) { mutableStateOf(false) }
     var categoryCollectionsActive by rememberSaveable(session.owner) { mutableStateOf(false) }
     val navigationScope = repository.scope.account.let { "${it.profileId}/${it.sourceRevision}/${it.accountKey}/${it.userId}" }
@@ -164,12 +162,7 @@ internal fun PhoneMediaRoute(
     var librarySelection by rememberSaveable(navigationScope, stateSaver = browseSaver) { mutableStateOf(PhoneMediaBrowseSelection()) }
     var categorySelection by rememberSaveable(navigationScope, stateSaver = browseSaver) { mutableStateOf(PhoneMediaBrowseSelection()) }
     val view = display.catalogView
-    var libraryAnchor by rememberSaveable(navigationScope) { mutableStateOf<String?>(null) }
-    var libraryAnchorOffset by rememberSaveable(navigationScope) { mutableStateOf(0) }
-    var categoryAnchor by rememberSaveable(navigationScope) { mutableStateOf<String?>(null) }
-    var categoryAnchorOffset by rememberSaveable(navigationScope) { mutableStateOf(0) }
-    var restoringLibraryAnchor by remember(route) { mutableStateOf(libraryAnchor) }
-    var restoringCategoryAnchor by remember(route) { mutableStateOf(categoryAnchor) }
+    val browseHistory = rememberMediaBrowseHistory(navigationScope)
     val navigationSaver = remember(navigationScope) { PhoneMediaContentNavigation.stateSaver(navigationScope) }
     var navigation by rememberSaveable(navigationScope, stateSaver = navigationSaver) {
         mutableStateOf(PhoneMediaContentNavigation(accountScope = navigationScope))
@@ -182,7 +175,6 @@ internal fun PhoneMediaRoute(
     var settings by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var mediaTab by rememberSaveable(session.owner) { mutableStateOf("home") }
     var settingsReturnTab by rememberSaveable(session.owner) { mutableStateOf("home") }
-    var filtersOpen by rememberSaveable(session.owner) { mutableStateOf(false) }
     var facetGenre by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var facetCountry by rememberSaveable(session.owner) { mutableStateOf<String?>(null) }
     var facetYearFrom by rememberSaveable(session.owner) { mutableStateOf<Int?>(null) }
@@ -204,12 +196,6 @@ internal fun PhoneMediaRoute(
     var downloadPlanGeneration by remember(route) { mutableStateOf(0) }
     var downloadDirectory by rememberSaveable(navigationScope) { mutableStateOf(false) }
     val homeGrid = rememberLazyGridState()
-    val libraryGrid = key("libraries", librarySelection.scrollKey) {
-        rememberLazyGridState()
-    }
-    val categoryGrid = key("categories", categorySelection.scrollKey) {
-        rememberLazyGridState()
-    }
     val pages = rememberSaveableStateHolder()
     val detailDestination = navigation.detail
     val detailId = detailDestination?.itemId
@@ -220,27 +206,27 @@ internal fun PhoneMediaRoute(
     val collectionDestination = navigation.current as? PhoneMediaDestination.Collection
     LaunchedEffect(navigation.current, route.catalogInvalidated, mediaTab) {
         if (navigation.current == null && mediaTab in setOf("home", "libraries", "categories") && route.catalogInvalidated) {
-            restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
+            browseHistory.restoreAfterInvalidation()
             route.refreshInvalidatedCatalog()
         }
     }
     val visiblePosters = remember(route.catalog) { catalogPosters(route.catalog) }
-    val showingCollections = (mediaTab == "libraries" && libraryCollectionsActive) ||
-        (mediaTab == "categories" && categoryCollectionsActive)
-    LaunchedEffect(mediaTab, navigation.current, showingCollections, visiblePosters, route.catalogRefreshing, route.catalogProblem, route.catalogCursor) {
-        if (navigation.current != null || showingCollections || route.catalogRefreshing) return@LaunchedEffect
-        val anchor = when (mediaTab) { "libraries" -> restoringLibraryAnchor; "categories" -> restoringCategoryAnchor; else -> null } ?: return@LaunchedEffect
-        val grid = if (mediaTab == "libraries") libraryGrid else categoryGrid
-        val index = catalogAnchorIndex(anchor, route.catalog, visiblePosters)
-        if (index >= 0) {
-            // The browse toolbar always occupies the first full-span grid item.
-            grid.scrollToItem(index + 1,
-                if (mediaTab == "libraries") libraryAnchorOffset else categoryAnchorOffset)
-            if (mediaTab == "libraries") restoringLibraryAnchor = null else restoringCategoryAnchor = null
-        } else if (!route.catalogLoading && route.catalogProblem == null && route.catalogCursor != null) {
-            route.loadCatalog(reset = false)
-        } else if (!route.catalogLoading && route.catalogProblem == null && route.catalogCursor == null && route.catalog.isNotEmpty()) {
-            if (mediaTab == "libraries") restoringLibraryAnchor = null else restoringCategoryAnchor = null
+    val showingCollections = route.canBrowseCollections &&
+        ((mediaTab == "libraries" && libraryCollectionsActive) || (mediaTab == "categories" && categoryCollectionsActive))
+    val browsePage = mediaBrowsePage(phoneMediaPageForTab(mediaTab), route.libraryFilter, route.filter, showingCollections)
+    val filtersOpen = !showingCollections && route.home?.state != MediaCatalogHomeState.NO_LIBRARIES &&
+        browseHistory.filterReturn.expanded(browsePage, route.selection, route.filterReturnGeneration)
+    fun selectionFor(tab: String) = when (tab) {
+        "libraries" -> librarySelection.takeUnless { selection ->
+            selection.libraryId != null && route.home?.libraries?.none { it.id == selection.libraryId } == true
+        } ?: PhoneMediaBrowseSelection()
+        "categories" -> categorySelection
+        else -> PhoneMediaBrowseSelection()
+    }
+    fun selectRoot(tab: String) {
+        mediaTab = tab
+        if (activeServiceSource == PhoneMediaServiceSource.FILEWAY) {
+            route.chooseSelection(selectionFor(tab), phoneMediaPageForTab(tab))
         }
     }
     fun featuredItem(id: String) = route.home?.hero?.items?.firstOrNull { key(it.ref) == id }
@@ -253,14 +239,17 @@ internal fun PhoneMediaRoute(
     }
     DisposableEffect(route) { onDispose { route.close() } }
     LaunchedEffect(route) {
-        route.start(when (mediaTab) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
+        route.start(selectionFor(mediaTab), phoneMediaPageForTab(mediaTab))
     }
-    LaunchedEffect(route.selection, mediaTab) {
-        when (mediaTab) { "libraries" -> librarySelection = route.selection; "categories" -> categorySelection = route.selection }
+    LaunchedEffect(activeServiceSource) {
+        if (activeServiceSource == PhoneMediaServiceSource.FILEWAY) {
+            route.chooseSelection(selectionFor(mediaTab), phoneMediaPageForTab(mediaTab))
+        }
     }
-    LaunchedEffect(route, route.supported, route.selection.libraryId, showingCollections, route.hubInitialized) {
-        if (showingCollections && route.supported && !route.hubInitialized)
-            route.loadCollectionHub(reset = true)
+    LaunchedEffect(route.selection, mediaTab, activeServiceSource) {
+        if (activeServiceSource == PhoneMediaServiceSource.FILEWAY) {
+            when (mediaTab) { "libraries" -> librarySelection = route.selection; "categories" -> categorySelection = route.selection }
+        }
     }
     LaunchedEffect(route, route.home?.state, lifecycle) {
         if (lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
@@ -348,15 +337,19 @@ internal fun PhoneMediaRoute(
         }
     }
 
+    fun toggleFilters() {
+        browseHistory.toggleFilters(browsePage, route.selection, route.filterReturnGeneration, visiblePosters,
+            leadingItems = if (route.homeProblem != null) 1 else 0)
+    }
+
     fun back() {
         pendingDirectPlay = null
         collectionLookup?.cancel()
-        if (navigation.current == null && filtersOpen && mediaTab != "home") filtersOpen = false
-        else if (route.sourceRef != null) route.closeSources()
+        if (route.sourceRef != null) route.closeSources()
+        else if (navigation.current == null && filtersOpen && mediaTab != "home") toggleFilters()
         else if (navigation.current != null) navigation = navigation.pop()
         else if (mediaTab !in setOf("home", "settings")) {
-            mediaTab = "home"
-            route.chooseSelection(PhoneMediaBrowseSelection())
+            selectRoot("home")
         }
     }
 
@@ -366,8 +359,7 @@ internal fun PhoneMediaRoute(
 
     fun restoreSettingsTab() {
         val target = settingsReturnTab.takeIf { it in setOf("home", "libraries", "categories") } ?: "home"
-        mediaTab = target
-        route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
+        selectRoot(target)
     }
 
     val hasSubpageOverlay = navigation.current == PhoneMediaDestination.Downloads ||
@@ -384,6 +376,15 @@ internal fun PhoneMediaRoute(
 
     val foregroundHub = LocalFilewayPageActive.current && !hasSubpageOverlay &&
         activeServiceSource == PhoneMediaServiceSource.FILEWAY && mediaTab != "settings"
+    DisposableEffect(browseHistory, route, route.home?.libraries,
+        foregroundHub, downloadPlanVisible, downloadDirectory, route.sourceRef, view, display.density) {
+        // Only foreground tabs of this authorized host can retain open panels.
+        onDispose { browseHistory.filterReturn.clear() }
+    }
+    LaunchedEffect(route, foregroundHub, route.supported, route.selection.libraryId, showingCollections, route.hubInitialized) {
+        if (foregroundHub && showingCollections && route.supported && !route.hubInitialized)
+            route.loadCollectionHub(reset = true)
+    }
     val staleNotice = (route.homeStale || route.catalogStale) && !route.homeRefreshing &&
         !route.catalogRefreshing && route.homeProblem == null && route.catalogProblem == null
     var staleShown by remember(route) { mutableStateOf(false) }
@@ -481,14 +482,18 @@ internal fun PhoneMediaRoute(
             PhoneMediaAction.Back -> back()
             PhoneMediaAction.Downloads -> navigation = navigation.push(PhoneMediaDestination.Downloads)
             PhoneMediaAction.ViewFavorites -> {
+                libraryCollectionsActive = false
                 mediaTab = "libraries"
-                route.chooseSelection(PhoneMediaBrowseSelection(favorite = true))
+                route.chooseSelection(PhoneMediaBrowseSelection(favorite = true), PhoneMediaPage.LIBRARIES)
             }
             is PhoneMediaAction.SetView -> scope.launch { preferences.update { it.copy(catalogView = intent.view) } }.let { }
             is PhoneMediaAction.BrowseSelection -> {
-                restoringLibraryAnchor = null; restoringCategoryAnchor = null
-                if (mediaTab == "libraries") libraryAnchor = null else if (mediaTab == "categories") categoryAnchor = null
-                route.chooseSelection(intent.selection)
+                val next = intent.selection
+                val normalized = if (next.kind != "series" && next.sort == MediaCatalogSort.UPDATED)
+                    next.copy(sort = MediaCatalogSort.NEWEST) else next
+                val destination = mediaBrowsePage(phoneMediaPageForTab(mediaTab), normalized.libraryId, normalized.kind, false)
+                if (normalized != route.selection) browseHistory.resetQueryPosition(destination, normalized, filtersOpen)
+                route.chooseSelection(normalized)
             }
             PhoneMediaAction.Search -> navigation = navigation.push(PhoneMediaDestination.Search())
             PhoneMediaAction.Collections -> {
@@ -586,13 +591,6 @@ internal fun PhoneMediaRoute(
                 navigation = navigation.push(PhoneMediaDestination.Match(it.libraryId, it.itemId, refresh = true))
             }
             is PhoneMediaAction.OpenItem -> {
-                if (navigation.current == null) {
-                    val grid = when (mediaTab) { "libraries" -> libraryGrid; "categories" -> categoryGrid; else -> null }
-                    val anchor = grid?.layoutInfo?.visibleItemsInfo?.firstOrNull { it.key.toString().startsWith("poster/") }
-                        ?.key?.toString()?.removePrefix("poster/")
-                    if (mediaTab == "libraries") { libraryAnchor = anchor; libraryAnchorOffset = grid?.firstVisibleItemScrollOffset ?: 0 }
-                    if (mediaTab == "categories") { categoryAnchor = anchor; categoryAnchorOffset = grid?.firstVisibleItemScrollOffset ?: 0 }
-                }
                 val first = route.home?.hero?.items.orEmpty()
                 val homeItems = route.home?.rows.orEmpty().flatMap { it.items }
                 route.catalog.firstNotNullOfOrNull { it.officialCollection?.takeIf { group -> collectionPosterKey(group.ref) == intent.id } }?.let { group ->
@@ -605,18 +603,19 @@ internal fun PhoneMediaRoute(
             }
             is PhoneMediaAction.Category -> {
                 categoryCollectionsActive = false
-                filter = intent.id; selectedLibrary = null; mediaTab = "categories"
-                route.chooseQuery(null, intent.id)
+                mediaTab = "categories"
+                route.chooseSelection(MediaBrowsePage(PhoneMediaPage.CATEGORIES, category = intent.id)
+                    .queryFrom(route.selection), PhoneMediaPage.CATEGORIES)
             }
             PhoneMediaAction.ViewAllCatalog -> {
                 libraryCollectionsActive = false
-                filter = "all"; selectedLibrary = null; mediaTab = "libraries"
-                route.chooseQuery(null, "all")
+                mediaTab = "libraries"
+                route.chooseSelection(PhoneMediaBrowseSelection(), PhoneMediaPage.LIBRARIES)
             }
             PhoneMediaAction.ViewAllSeries -> {
                 categoryCollectionsActive = false
-                filter = "series"; selectedLibrary = null; mediaTab = "categories"
-                route.chooseQuery(null, "series")
+                mediaTab = "categories"
+                route.chooseSelection(PhoneMediaBrowseSelection(kind = "series"), PhoneMediaPage.CATEGORIES)
             }
             is PhoneMediaAction.SetCarouselAutoAdvance -> { scope.launch { preferences.update { it.copy(carouselAutoAdvance = intent.enabled) } } }
             is PhoneMediaAction.SetShowFeatured -> { scope.launch { preferences.update {
@@ -626,7 +625,7 @@ internal fun PhoneMediaRoute(
             is PhoneMediaAction.SetEpisodeNumbers -> scope.launch {
                 if (!preferences.update { it.copy(episodeNumbers = intent.numbers) }) notices.show("选集布局未能保存，请重试")
             }.let { }
-            PhoneMediaAction.Filters -> filtersOpen = !filtersOpen
+            PhoneMediaAction.Filters -> toggleFilters()
             is PhoneMediaAction.SetFacetFilter -> {
                 facetGenre = intent.filter.genre
                 facetCountry = intent.filter.country
@@ -803,9 +802,9 @@ internal fun PhoneMediaRoute(
     fun openLibraryFromSettings(id: String) {
         val role = route.home?.libraries?.firstOrNull { it.id == id }?.role
         if (role != null && mediaLibraryOpenDestination(role) == MediaLibraryOpenDestination.BROWSE) {
-            selectedLibrary = id
+            libraryCollectionsActive = false
             mediaTab = "libraries"
-            route.chooseLibrary(id)
+            route.chooseSelection(PhoneMediaBrowseSelection(libraryId = id), PhoneMediaPage.LIBRARIES)
             route.refreshHome()
         } else openLibraryManager(id)
     }
@@ -854,7 +853,6 @@ internal fun PhoneMediaRoute(
             val home = route.home
             val hasLibrary = route.catalog.isNotEmpty() || home != null && home.state != MediaCatalogHomeState.NO_LIBRARIES
             val page = phoneMediaPageForTab(mediaTab)
-            val grid = when (page) { PhoneMediaPage.HOME -> homeGrid; PhoneMediaPage.LIBRARIES -> libraryGrid; PhoneMediaPage.CATEGORIES -> categoryGrid }
             val navRootModifier = Modifier.fillMaxSize().background(
                 if (mediaTab == "settings") settingsCanvas else MaterialTheme.colorScheme.background
             ).then(if (rootInteractive) Modifier else Modifier.clearAndSetSemantics {})
@@ -866,8 +864,7 @@ internal fun PhoneMediaRoute(
                 selected = mediaTab,
                 onSelect = { target ->
                     if (target == "settings" && mediaTab != "settings") settingsReturnTab = mediaTab
-                    mediaTab = target
-                    route.chooseSelection(when (target) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
+                    selectRoot(target)
                 },
                 onExit = onExit,
                 modifier = navRootModifier,
@@ -903,9 +900,7 @@ internal fun PhoneMediaRoute(
                         session = session,
                         repository = repository,
                         imageLoader = imageLoader,
-                        onBack = {
-                            if (mediaTab != "home") mediaTab = "home"
-                        },
+                        onBack = { if (mediaTab != "home") selectRoot("home") },
                         onPlayback = onUGreenPlayback,
                         initialVideo = ugreenReturnVideo,
                         onInitialVideoConsumed = onUGreenReturnConsumed,
@@ -913,7 +908,9 @@ internal fun PhoneMediaRoute(
                         onEpisodeNumbers = { action(PhoneMediaAction.SetEpisodeNumbers(it)) },
                         embedded = true,
                         activeTab = mediaTab,
-                        onSwitchTab = { mediaTab = it },
+                        hostActive = rootInteractive && activeServiceSource == PhoneMediaServiceSource.UGREEN &&
+                            !downloadPlanVisible && route.sourceRef == null,
+                        onSwitchTab = ::selectRoot,
                         onSelectSource = selectServiceSource,
                         onExit = onExit.takeIf { showPageExit },
                         onSubrouteChanged = { ugreenSubrouteActive = it },
@@ -923,11 +920,6 @@ internal fun PhoneMediaRoute(
                    if (mediaTab == "home") contentModifier
                    else contentModifier.statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)
                ) {
-                val restoring = if (mediaTab == "libraries") restoringLibraryAnchor else if (mediaTab == "categories") restoringCategoryAnchor else null
-                if (restoring != null) Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("正在恢复浏览位置…", Modifier.weight(1f), style = PhoneMediaType.secondary)
-                    androidx.compose.material3.TextButton({ restoringLibraryAnchor = null; restoringCategoryAnchor = null }) { Text("停止恢复") }
-                }
                 val homeIssue = route.homeProblem
                 val sharedFailure = sameMediaFailure(homeIssue, route.catalogProblem) && route.catalog.isEmpty()
                 val listIssue = route.catalogProblem.takeUnless { sharedFailure }
@@ -940,8 +932,33 @@ internal fun PhoneMediaRoute(
                 val target = PhoneMediaRefreshTarget(page, route.selection, showingCollections)
                 val interactive = rootInteractive && foregroundHub && !downloadPlanVisible && route.sourceRef == null
                 val activeTarget by rememberUpdatedState(target.takeIf { interactive })
+                fun stillActive(): Boolean = activeTarget == target && mediaTab != "settings" &&
+                    phoneMediaPageForTab(mediaTab) == page && route.selection == target.selection &&
+                    navigation.current == null && route.sourceRef == null && !downloadPlanVisible
+                val browseSource = MediaBrowseSource(
+                    history = browseHistory,
+                    project = { state, tab ->
+                        val query = browseHistory.query(tab, state.selection)
+                        val expanded = browseHistory.filterReturn.expanded(tab, query, route.previewFilterGeneration(tab, query))
+                        route.browseProjection(state, tab, query, expanded)
+                    },
+                    preview = { tab ->
+                        val neighbor = tab?.takeIf { stillActive() }
+                        route.previewBrowsePage(neighbor, neighbor?.let { browseHistory.query(it, target.selection) })
+                    },
+                    select = { tab ->
+                        if (stillActive() && tab.root == page &&
+                            (tab.library == null || route.home?.libraries?.any { it.id == tab.library } == true) &&
+                            (!tab.collections || route.canBrowseCollections)) {
+                            if (page == PhoneMediaPage.LIBRARIES) libraryCollectionsActive = tab.collections
+                            if (page == PhoneMediaPage.CATEGORIES) categoryCollectionsActive = tab.collections
+                            if (!tab.collections) route.chooseSelection(browseHistory.query(tab, target.selection), page)
+                        }
+                    },
+                    posterIndex = { anchor, posters -> catalogAnchorIndex(anchor, route.catalog, posters) },
+                )
                 PhoneMediaHome(PhoneMediaHomeState(
-                scopeKey = session.owner,
+                scopeKey = "$navigationScope/fileway/${session.owner}",
                 libraryExists = hasLibrary || route.checking,
                 featured = MediaSection(heroPosters, route.checking, route.rowProblem(MediaCatalogRowId.HERO)),
                 updatedSeries = MediaSection(seriesPosters, route.checking, route.rowProblem(MediaCatalogRowId.RECENTLY_UPDATED_SERIES)),
@@ -953,6 +970,7 @@ internal fun PhoneMediaRoute(
                 }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") },
                     watching.hasMore && !route.homeRefreshing),
                 catalog = MediaSection(visiblePosters, route.catalogLoading || route.checking, listIssue, route.catalogCursor != null && !route.catalogRefreshing),
+                catalogRefreshing = route.catalogRefreshing,
                 interactionBlocked = !interactive,
                 categories = if (hasLibrary && route.supported) listOf(
                     MediaCategory("all", "全部"), MediaCategory("movie", "电影"),
@@ -964,15 +982,15 @@ internal fun PhoneMediaRoute(
                 },
                 canManage = home?.actions?.can(MediaCatalogAction.CREATE_LIBRARY) == true,
                 canSearch = home?.capabilities?.get("search") == true,
-                canSearchCollections = home?.capabilities?.get("collections") == true,
+                canSearchCollections = route.canBrowseCollections,
                 carouselAutoAdvance = display.carouselAutoAdvance,
                 showFeatured = display.isHomeSectionVisible(PhoneMediaHomeSection.FEATURED),
                 catalogSort = route.catalogSort,
                 density = display.density,
-                selection = route.selection, view = view, filtersExpanded = filtersOpen,
+                selection = route.selection, view = view, filtersExpanded = hasLibrary && filtersOpen,
                 queryCapabilities = home?.queryCapabilities, facets = route.facets, facetsLoading = route.facetsLoading,
                 facetsProblem = route.facetsProblem, display = display,
-                capabilitiesLoading = home == null && route.homeRefreshing,
+                capabilitiesLoading = home == null && (route.checking || route.homeRefreshing),
                 facetFilter = route.facetFilter,
                 filterSummary = listOfNotNull(
                     if (route.filter != "all") "已筛选" else null,
@@ -991,13 +1009,14 @@ internal fun PhoneMediaRoute(
                     }
                 },
                 collectionsSelected = showingCollections,
-                collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading || route.checking,
+                collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading || !route.hubInitialized || route.checking,
                     route.collectionHubProblem ?: homeIssue, route.collectionHubCursor != null),
-            ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
-                onLibrary = { libraryCollectionsActive = false; selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
+            ), imageLoader, { intent -> if (stillActive()) action(intent) }, Modifier.weight(1f), homeGrid, page,
+                home?.libraries.orEmpty(), route.libraryFilter,
+                browseSource = browseSource, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
                 showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource,
                 refreshing = route.refreshingTarget == target, onRefresh = {
-                    if (activeTarget == target) route.refreshVisible(target)
+                    if (stillActive()) route.refreshVisible(target)
                 })
                }
                }
@@ -1077,7 +1096,6 @@ internal fun PhoneMediaRoute(
                                 navigation = navigation.pop()
                                 if (navigation.detail != null) route.loadDetail()
                                 route.invalidateCatalog()
-                                restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
                                 route.refreshHome()
                             }, initialRefresh = match.refresh)
                         }
@@ -1085,7 +1103,6 @@ internal fun PhoneMediaRoute(
                         val ref = repository.catalogRef(editor.libraryId, editor.itemId)
                         PhoneMediaMetadataEditor(repository, ref, imageLoader, ::back, onSaved = {
                             navigation = navigation.pop(); route.loadDetail(); route.invalidateCatalog(); route.refreshHome()
-                            restoringLibraryAnchor = libraryAnchor; restoringCategoryAnchor = categoryAnchor
                         }, modifier = subpage)
                     } else if (page is MediaOverlay.Manager) {
                         Column(subpage) {
@@ -1094,8 +1111,9 @@ internal fun PhoneMediaRoute(
                                     onProvider = { settings = "provider" },
                                     onReviewItem = { ref -> navigation = navigation.push(PhoneMediaDestination.Match(ref.libraryId, ref.itemId)) },
                                     onBrowse = { id ->
-                                        managing = false; managingLibraryId = null; settings = null; selectedLibrary = id; mediaTab = "libraries"
-                                        route.chooseLibrary(id); route.refreshHome()
+                                        managing = false; managingLibraryId = null; settings = null; libraryCollectionsActive = false; mediaTab = "libraries"
+                                        route.chooseSelection(PhoneMediaBrowseSelection(libraryId = id), PhoneMediaPage.LIBRARIES)
+                                        route.refreshHome()
                                     },
                                     onUGreen = { managing = false; managingLibraryId = null; settings = null; ugreenOpen = true },
                                     createInitially = page.create, initiallySelectedLibraryId = page.library, initialSection = page.section)
