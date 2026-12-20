@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler as BackHandler
@@ -19,7 +20,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.window.Dialog
@@ -30,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayHeightClass
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
 /** One object's foreground. The details owner survives while its child window is shown. */
@@ -91,11 +94,13 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
     val layoutDirection = LocalLayoutDirection.current
     val configuration = LocalConfiguration.current
     val hostSize = LocalWindowInfo.current.containerSize
-    val safeDrawing = WindowInsets.safeDrawing
-    val safeLeft = safeDrawing.getLeft(density, layoutDirection)
-    val safeRight = safeDrawing.getRight(density, layoutDirection)
-    val safeTop = safeDrawing.getTop(density)
-    val safeBottom = safeDrawing.getBottom(density)
+    // The host may be another dialog with its own IME. Only use its fixed
+    // display edges here. The focused window fits the keyboard independently.
+    val displayEdges = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val safeLeft = displayEdges.getLeft(density, layoutDirection)
+    val safeRight = displayEdges.getRight(density, layoutDirection)
+    val safeTop = displayEdges.getTop(density)
+    val safeBottom = displayEdges.getBottom(density)
     val hostWidth = hostSize.width.takeIf { it > 0 } ?: with(density) { configuration.screenWidthDp.dp.roundToPx() }
     val hostHeight = hostSize.height.takeIf { it > 0 } ?: with(density) { configuration.screenHeightDp.dp.roundToPx() }
     val horizontalMargin = with(density) { if (bottomAttached) 0.dp.roundToPx() else 24.dp.roundToPx() }
@@ -133,6 +138,12 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                         WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
                 }
                 attributes.fitFilewayKeyboard(edgeToEdge = bottomAttached)
+                if (bottomAttached && Build.VERSION.SDK_INT >= 30) {
+                    // Compose Dialog(decorFitsSystemWindows = false) clears BOTH
+                    // types and sides. IME in the type mask alone fits no edge.
+                    // Navigation bars stay out of the mask and belong to the footer.
+                    attributes.setFitInsetsSides(android.view.WindowInsets.Side.all())
+                }
                 attributes.gravity = if (bottomAttached) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
                 attributes.x = 0
                 // The parent frame is already inset by the IME. Adding imeBottom
@@ -148,7 +159,15 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
         }
         val localNavigation = WindowInsets.navigationBars.getBottom(density)
         val imeVisible = WindowInsets.isImeVisible
-        val footerBottom = with(density) { if (bottomAttached && !imeVisible) maxOf(safeBottom, localNavigation).toDp() else 0.dp }
+        // A docked keyboard already moves the window off the navigation area.
+        // A floating keyboard may be visible while the gesture bar still overlaps.
+        val footerBottom = with(density) {
+            when {
+                !bottomAttached -> 0.dp
+                imeVisible -> localNavigation.toDp()
+                else -> maxOf(safeBottom, localNavigation).toDp()
+            }
+        }
         var imeDismissRequested by remember { mutableStateOf(false) }
         LaunchedEffect(imeVisible) {
             if (imeVisible && ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
@@ -175,8 +194,12 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
             shadowElevation = if (bottomAttached) 0.dp else 20.dp,
             tonalElevation = 0.dp,
         ) {
-            Column(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(start = if (back) 4.dp else 20.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val compact = imeVisible && windowLayout.heightClass == FilewayHeightClass.COMPACT
+            Column(Modifier.fillMaxWidth().semantics { paneTitle = title }) {
+                OperationPanelHeader(
+                    back = back,
+                    canCollapse = imeVisible && footer != null && !back && headerActions == null && headerDetail == null,
+                ) {
                     if (back) FilewayIconButton(::requestBack, enabled = canDismiss, modifier = Modifier.size(48.dp)) {
                         FilewayIcon(R.drawable.ic_arrow_back, backDescription, Modifier.size(22.dp))
                     }
@@ -195,10 +218,10 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                 Column(Modifier.weight(1f, fill = stableHeight && firstHeight != null).fillMaxWidth().padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
                 if (footer != null) {
-                    HorizontalDivider(Modifier.padding(top = 12.dp), color = FilewayTheme.colors.outlineVariant)
+                    HorizontalDivider(Modifier.padding(top = if (compact) 4.dp else 12.dp), color = FilewayTheme.colors.outlineVariant)
                     Row(Modifier.fillMaxWidth()
                         .padding(bottom = footerBottom)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = if (compact) 4.dp else 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically,
                         content = footer)
                 } else {
@@ -206,6 +229,31 @@ internal val LocalFileOperationWindowMotion = staticCompositionLocalOf<FileOpera
                     if (sheet) Spacer(Modifier.height(footerBottom))
                 }
             }
+        }
+    }
+}
+
+/** Only measure the header adaptively. The editor must retain its composition,
+ * focus and scroll state as the focused window changes height. */
+@Composable private fun OperationPanelHeader(
+    back: Boolean,
+    canCollapse: Boolean,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val modifier = Modifier.fillMaxWidth().padding(
+        start = if (back) 4.dp else 20.dp, end = 4.dp, top = 8.dp, bottom = 4.dp,
+    )
+    if (!canCollapse) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, content = content)
+        return
+    }
+    BoxWithConstraints {
+        val fieldHeight = with(LocalDensity.current) {
+            maxOf(56.dp, MaterialTheme.typography.bodyMedium.lineHeight.toDp() + 32.dp)
+        }
+        // Reserve the 48dp title and action targets with their regular padding.
+        if (maxHeight >= (48.dp + 12.dp) + fieldHeight + (48.dp + 36.dp)) {
+            Row(modifier, verticalAlignment = Alignment.CenterVertically, content = content)
         }
     }
 }
