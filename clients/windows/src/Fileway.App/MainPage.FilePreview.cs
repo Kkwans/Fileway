@@ -5,13 +5,78 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.System;
 
 namespace Fileway.App;
 
 public sealed partial class MainPage
 {
-    private bool _workspacePreviewRequested;
+    // Reserve a stable column before the first selection so opening an item
+    // never shifts its hit target. Explicit show/hide wins across view changes.
+    private bool? _workspacePreviewOverride;
+    private bool _workspacePreviewRequested
+    {
+        get => _workspacePreviewOverride ?? _browserPreferences.ViewMode == BrowserViewMode.Details;
+        set => _workspacePreviewOverride = value;
+    }
+
+    internal void ApplyFileStyle()
+    {
+        UpdateFileCommandLabels();
+        UpdateWorkspacePreviewFromLayout();
+    }
+
+    private void QuickFileAction_IsEnabledChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (!_disposed && IsLoaded && BrowserCommands is not null) UpdateFileCommandLabels();
+    }
+
+    private void FileMore_Opening(object sender, object args)
+    {
+        if (_disposed || sender is not MenuFlyout menu) return;
+        UpdateApplicationMenus();
+        var hasActions = false;
+        MenuFlyoutSeparator? pending = null;
+        foreach (var item in menu.Items)
+        {
+            if (item is MenuFlyoutSeparator separator)
+            {
+                separator.Visibility = Visibility.Collapsed;
+                if (hasActions) pending = separator;
+                continue;
+            }
+            item.Visibility = item.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!item.IsEnabled) continue;
+            if (pending != null) pending.Visibility = Visibility.Visible;
+            pending = null;
+            hasActions = true;
+        }
+    }
+
+    private void BrowserSort_Opening(object sender, object args) => RefreshBrowserSortChoices();
+
+    private void RefreshBrowserSortChoices()
+    {
+        foreach (var choice in SortFields.Children.OfType<ToggleButton>())
+            choice.IsChecked = choice.Tag as string == _browserPreferences.SortBy.ToString();
+        foreach (var choice in SortDirections.Children.OfType<ToggleButton>())
+            choice.IsChecked = (choice.Tag as string == "Descending") == _browserPreferences.Descending;
+    }
+
+    private void BrowserSortOption_Click(object sender, RoutedEventArgs args)
+    {
+        if (_applyingPreferences || !BrowserReady || sender is not ToggleButton { Tag: string key }) return;
+        var next = _browserPreferences;
+        if (key is "Descending" or "Ascending")
+            next = next with { Descending = key == "Descending" };
+        else if (Enum.TryParse<FileSortField>(key, out var field))
+            next = next with { SortBy = field };
+        if (next != _browserPreferences) ChangeBrowserPreferences(next);
+        RefreshBrowserSortChoices();
+        SortBox.Flyout?.Hide();
+    }
+
     private PreviewSelection? _workspacePreviewSelection;
     private CancellationTokenSource? _workspacePreviewRequest;
     private bool _workspacePreviewFailed;
@@ -41,6 +106,7 @@ public sealed partial class MainPage
         _workspacePreviewFailed = false;
         if (WorkspacePreviewImage is null) return;
         WorkspacePreviewImage.Source = null;
+        WorkspacePreviewGlyph.Source = null;
         WorkspacePreviewImage.Visibility = Visibility.Collapsed;
     }
 
@@ -51,6 +117,13 @@ public sealed partial class MainPage
             ActiveFiles.SelectedItem is not FileRow row || row.File.Resource.Account != session.Account)
             return null;
         return new PreviewSelection(row, session.Id, _navigationRevision, _generation, _thumbnails, session.Permissions.Download, CategoryOf(row));
+    }
+
+    private void WorkspaceThumbnailReady(FileRow row)
+    {
+        if (!ReferenceEquals(row, _workspacePreviewSelection?.Row) || _workspacePreviewRequest is not null ||
+            WorkspacePreviewImage.Source is not null || WorkspacePreviewPanel.Visibility != Visibility.Visible) return;
+        UpdateWorkspacePreview();
     }
 
     private void UpdateWorkspacePreviewFromLayout()
@@ -85,6 +158,7 @@ public sealed partial class MainPage
         var fits = WorkspacePreviewFits;
         var visible = ready && fits && _workspacePreviewRequested;
         var wasVisible = WorkspacePreviewPanel.Visibility == Visibility.Visible;
+        if (wasVisible != visible) UpdateFileCommandLabels();
         // Read focus before collapsing the toolbar button; WinUI may move it
         // immediately when visibility changes.
         var focus = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
@@ -96,11 +170,11 @@ public sealed partial class MainPage
             BrowserBody.ActualWidth >= WorkspacePreviewMinWidth ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewToggle.IsChecked = visible;
         WorkspacePreviewToggle.IsEnabled = ready && fits;
-        var title = BrowserText("文件预览");
+        var title = BrowserText("详细信息");
         AutomationProperties.SetName(WorkspacePreviewToggle, title);
-        var tip = BrowserText(fits ? "文件预览" : "请扩大窗口以使用预览");
+        var tip = !fits ? BrowserText("请扩大窗口以使用预览") : visible ? BrowserText("关闭预览") : title;
         ToolTipService.SetToolTip(WorkspacePreviewToggle, tip);
-        var width = visible ? Math.Clamp(Math.Floor(BrowserBody.ActualWidth * .31), 264, 328) : 0;
+        var width = visible ? Math.Clamp(Math.Floor(BrowserBody.ActualWidth * .32), 276, 360) : 0;
         if (WorkspacePreviewColumn.Width.Value != width) WorkspacePreviewColumn.Width = new GridLength(width);
         if (!visible)
         {
@@ -113,11 +187,13 @@ public sealed partial class MainPage
             return;
         }
         WorkspacePreviewPanel.Visibility = Visibility.Visible;
+        if (!wasVisible) Controls.PaneMotion.Reveal(WorkspacePreviewPanel, fromEdge: 1);
         var selection = CurrentWorkspacePreviewSelection();
         if (selection != _workspacePreviewSelection)
         {
             StopWorkspacePreview();
             _workspacePreviewSelection = selection;
+            WorkspacePreviewGlyph.Source = selection?.Row.Artwork;
             if (WorkspacePreviewScroll.VerticalOffset > 0)
                 WorkspacePreviewScroll.ChangeView(null, 0, null, disableAnimation: true);
         }
@@ -129,37 +205,59 @@ public sealed partial class MainPage
         ToolTipService.SetToolTip(WorkspacePreviewClose, close);
         WorkspacePreviewEmptyCard.Visibility = selection is null ? Visibility.Visible : Visibility.Collapsed;
         var multiple = ActiveFiles.SelectedItems.Count > 1;
-        WorkspacePreviewEmpty.Text = BrowserText(LoadingRing.IsActive ? "正在加载目录…" :
-            multiple ? "预览仅支持单个项目" : "选择一个文件或文件夹");
-        WorkspacePreviewEmptyHint.Text = BrowserText(LoadingRing.IsActive ? "目录加载完毕后可查看预览。"
-            : multiple ? "只保留一个选中项目即可查看。" : "在左侧选择一项，查看位置、修改时间和可用预览。");
+        var showFolder = !LoadingRing.IsActive && !multiple && _directory is not null;
+        WorkspaceFolderOverview.Visibility = showFolder ? Visibility.Visible : Visibility.Collapsed;
+        WorkspacePreviewEmpty.Text = showFolder
+            ? _trail.Count <= 1 ? BrowserText("我的文件") : _directory!.DisplayName
+            : BrowserText(LoadingRing.IsActive ? "正在加载目录…" :
+                multiple ? "预览仅支持单个项目" : "选择一个文件或文件夹");
+        WorkspacePreviewEmptyHint.Text = showFolder
+            ? FileStatusText(_rows.Count, 0, false)
+            : BrowserText(LoadingRing.IsActive ? "目录加载完毕后可查看预览。"
+                : multiple ? "只保留一个选中项目即可查看。" : "在左侧选择一项，查看位置、修改时间和可用预览。");
         var openState = GetWorkspacePreviewOpenState(selection);
         var canOpen = openState == WorkspacePreviewOpenState.Available;
         var canLoad = selection is { Category: OpenWithCategory.Image, CanDownload: true, Service: not null };
+        // Share only a displayed, bounded thumbnail. No speculative download:
+        // the dedicated image request remains an explicit action on a miss.
+        if (canOpen && selection is { Category: OpenWithCategory.Image or OpenWithCategory.Video, Service: { } service } &&
+            _workspacePreviewRequest is null && WorkspacePreviewImage.Source is null &&
+            _thumbnailController.DisplayedPreview(selection.Row, selection.SessionId, service) is { } preview)
+        {
+            if (WorkspacePreviewLoad.FocusState != FocusState.Unfocused)
+                WorkspacePreviewOpen.Focus(WorkspacePreviewLoad.FocusState);
+            _workspacePreviewFailed = false;
+            WorkspacePreviewImage.Source = preview;
+            WorkspacePreviewImage.Visibility = Visibility.Visible;
+        }
         if (focus is not null &&
-            ((!canOpen && IsWithinPreviewControl(focus, WorkspacePreviewOpen)) ||
-             (!canLoad && IsWithinPreviewControl(focus, WorkspacePreviewLoad))))
+            ((!canOpen && IsWithinPreviewControl(focus, WorkspacePreviewActions)) ||
+             (!canLoad && IsWithinPreviewControl(focus, WorkspacePreviewLoad)) ||
+             (IsWithinPreviewControl(focus, WorkspaceVideoPlay) &&
+                 (!canOpen || selection?.Category != OpenWithCategory.Video || WorkspacePreviewImage.Source is null))))
             WorkspacePreviewClose.Focus(FocusState.Keyboard);
         WorkspacePreviewItem.Visibility = selection is null ? Visibility.Collapsed : Visibility.Visible;
         if (selection is not { Row: var row }) return;
 
         WorkspacePreviewName.Text = row.Name;
         ToolTipService.SetToolTip(WorkspacePreviewName, row.Name);
-        var kind = selection.Category switch
-        {
-            OpenWithCategory.Markdown => "Markdown",
-            OpenWithCategory.Pdf => "PDF",
-            OpenWithCategory.Archive => "ZIP",
-            _ => row.Kind,
-        };
-        WorkspacePreviewKind.Text = row.File.IsDirectory ? kind : $"{kind} · {row.Size}";
+        WorkspacePreviewKind.Text = row.File.IsDirectory ? row.Kind : $"{row.TypeLabel} · {row.Size}";
         WorkspacePreviewDateLabel.Text = BrowserText("修改时间");
         WorkspacePreviewDate.Text = row.Modified;
         WorkspacePreviewPathLabel.Text = BrowserText("位置");
-        WorkspacePreviewPath.Text = row.File.Resource.DisplayPath;
+        var location = _directory?.DisplayPath ?? row.File.Resource.DisplayPath;
+        WorkspacePreviewPath.Text = location == "/" ? BrowserText("我的文件") : location;
         ToolTipService.SetToolTip(WorkspacePreviewPath, row.File.Resource.DisplayPath);
         LayoutWorkspacePreviewDetails(_browserTextSettings.TextScaleFactor);
-        WorkspacePreviewOpen.Content = BrowserText("打开");
+        var video = selection.Category == OpenWithCategory.Video;
+        var openLabel = video ? (_browserEnglish ? "Play" : "播放") : BrowserText("打开");
+        WorkspacePreviewOpenText.Text = openLabel;
+        WorkspacePreviewOpenIcon.Glyph = video ? "\uE768" : "\uE8A7";
+        AutomationProperties.SetName(WorkspacePreviewOpen, openLabel);
+        AutomationProperties.SetName(WorkspaceVideoPlay, openLabel);
+        ToolTipService.SetToolTip(WorkspaceVideoPlay, openLabel);
+        WorkspaceVideoPlay.Visibility = video && canOpen && WorkspacePreviewImage.Source is not null
+            ? Visibility.Visible : Visibility.Collapsed;
         // Open and the requested thumbnail use the same canonical file category.
         WorkspacePreviewOpen.IsEnabled = canOpen;
         WorkspacePreviewActions.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -167,9 +265,6 @@ public sealed partial class MainPage
         var pending = _workspacePreviewRequest is not null;
         WorkspacePreviewLoadText.Text = BrowserText(pending ? "正在加载…" : _workspacePreviewFailed ? "重试缩略图" : "加载缩略图");
         AutomationProperties.SetName(WorkspacePreviewLoad, WorkspacePreviewLoadText.Text);
-        var showArtwork = canLoad && (!_workspacePreviewFailed || WorkspacePreviewImage.Source is not null);
-        WorkspacePreviewArtwork.Visibility = showArtwork ? Visibility.Visible : Visibility.Collapsed;
-        WorkspacePreviewGlyph.IconName = row.IconName;
         WorkspacePreviewGlyph.Visibility = !pending && WorkspacePreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewProgress.IsActive = pending;
         WorkspacePreviewProgress.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
@@ -183,7 +278,7 @@ public sealed partial class MainPage
             _ => pending ? string.Empty
                 : _workspacePreviewFailed ? BrowserText("缩略图加载失败，可重试或直接打开图片。")
                 : isImage && !canLoad ? BrowserText("当前连接不提供缩略图，可直接打开图片。")
-                : !isImage ? BrowserText("仅显示文件信息。") : string.Empty,
+                : string.Empty,
         };
         var changed = !string.Equals(WorkspacePreviewStatus.Text, message, StringComparison.Ordinal);
         if (changed) WorkspacePreviewStatus.Text = message;
@@ -208,9 +303,21 @@ public sealed partial class MainPage
             Grid.SetRow(WorkspacePreviewArtwork, compact ? 2 : 0);
         }
 
-        // Preserve the actual artwork frame and the complete, uncropped image.
-        var hasImage = WorkspacePreviewImage.Source is not null;
-        WorkspacePreviewArtwork.Height = compact && !hasImage ? 56 : (WorkspacePreviewColumn.Width.Value - 17) * 10 / 16;
+        // The browser already decoded these pixels. Fit both axes to the
+        // resulting aspect ratio, including panoramas and vertical photos.
+        var available = Math.Max(1, WorkspacePreviewColumn.Width.Value - 17);
+        if (WorkspacePreviewImage.Source is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } bitmap)
+        {
+            var fit = Math.Min(available / bitmap.PixelWidth, available * .86 / bitmap.PixelHeight);
+            WorkspacePreviewArtwork.Width = Math.Max(1, bitmap.PixelWidth * fit);
+            WorkspacePreviewArtwork.Height = Math.Max(1, bitmap.PixelHeight * fit);
+        }
+        else
+        {
+            WorkspacePreviewGlyph.Width = WorkspacePreviewGlyph.Height = compact ? 42 : 84;
+            WorkspacePreviewArtwork.Width = double.NaN;
+            WorkspacePreviewArtwork.Height = compact ? 56 : Math.Round(available * .69);
+        }
         if (_workspacePreviewStacked == stacked) return;
         _workspacePreviewStacked = stacked;
         WorkspacePreviewActions.Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal;
@@ -218,9 +325,9 @@ public sealed partial class MainPage
         fields.RowDefinitions.Clear();
         for (var i = 0; i < (stacked ? 4 : 2); i++)
             fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        fields.ColumnDefinitions[0].Width = stacked ? new GridLength(0) : GridLength.Auto;
+        fields.ColumnDefinitions[0].Width = stacked ? new GridLength(0) : new GridLength(88);
         fields.ColumnSpacing = stacked ? 0 : 10;
-        fields.RowSpacing = stacked ? 4 : 8;
+        fields.RowSpacing = stacked ? 4 : 16;
         foreach (var (element, row, column) in new[]
         {
             (WorkspacePreviewDateLabel, 0, 0), (WorkspacePreviewDate, stacked ? 1 : 0, 1),

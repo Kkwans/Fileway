@@ -19,6 +19,7 @@ public sealed partial class MainPage
     private ElementTheme _applicationTheme = UiPreferences.LoadTheme();
     private bool _applicationMenusReady;
     private WeakReference<FileRow>? _menuReturnRow;
+    private WeakReference<Control>? _menuReturnControl;
     private readonly List<(UIElement Element, long Token)> _applicationMenuViews = [];
 
     private void InitializeApplicationMenus()
@@ -28,7 +29,7 @@ public sealed partial class MainPage
         var menuKey = new KeyboardAccelerator { Key = VirtualKey.F10 };
         menuKey.Invoked += (_, args) =>
         {
-            if (!CanOpenWelcomeMenu()) return;
+            if (!CanOpenApplicationMenu()) return;
             args.Handled = true;
             ToggleApplicationMenus(FocusState.Keyboard);
         };
@@ -41,7 +42,7 @@ public sealed partial class MainPage
             var shortcut = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Menu };
             shortcut.Invoked += (_, args) =>
             {
-                if (!CanOpenWelcomeMenu() || ApplicationMenus.Visibility == Visibility.Visible || !item.IsEnabled) return;
+                if (!CanOpenApplicationMenu() || ApplicationMenus.Visibility == Visibility.Visible || !item.IsEnabled) return;
                 args.Handled = true;
                 ShowApplicationMenus(true);
                 ApplicationMenus.UpdateLayout();
@@ -71,16 +72,16 @@ public sealed partial class MainPage
         _applicationMenuViews.Clear();
     }
 
-    private bool CanOpenWelcomeMenu() =>
+    private bool CanOpenApplicationMenu() =>
         !_disposed && !IsStartupFailure && ApplicationMenuButton.IsLoaded && ApplicationMenuButton.Visibility == Visibility.Visible &&
-        !_composingConnectionField && XamlRoot is { } root &&
+        !_composingConnectionField && !_browserSearchComposing && XamlRoot is { } root &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 
     // Keep the original WinUI menu and its access keys, not a second set of commands.
     private void MenuKeyTips_Changed(object? sender, object args)
     {
         if (_disposed || !ApplicationMenuButton.IsLoaded || ApplicationMenuButton.Visibility != Visibility.Visible) return;
-        if (AccessKeyManager.IsDisplayModeEnabled && CanOpenWelcomeMenu()) ShowApplicationMenus(true);
+        if (AccessKeyManager.IsDisplayModeEnabled && CanOpenApplicationMenu()) ShowApplicationMenus(true);
         else DismissMenusWhenFocusLeaves();
     }
 
@@ -92,40 +93,49 @@ public sealed partial class MainPage
         if (IsStartupFailure) return;
         var show = ApplicationMenus.Visibility != Visibility.Visible;
         ShowApplicationMenus(show);
-        if (show) ApplicationMenus.Items[0].Focus(focus);
+        if (show)
+        {
+            ApplicationMenus.UpdateLayout();
+            ApplicationMenus.Items[0].Focus(focus);
+        }
         else ApplicationMenuButton.Focus(focus);
     }
 
     private void ShowApplicationMenus(bool show)
     {
         if (_disposed || IsStartupFailure || ApplicationMenuButton.Visibility != Visibility.Visible || show == (ApplicationMenus.Visibility == Visibility.Visible)) return;
+        _menuReturnControl = show && XamlRoot is { } root &&
+            FocusManager.GetFocusedElement(root) is Control control and not SelectorItem &&
+            control != ApplicationMenuButton ? new(control) : null;
         if (show) UpdateApplicationMenus();
         ApplicationMenus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        RefreshCaptionNavigation(BrowserReady && _currentPane == MainPane.Browser);
+        if (show) PaneMotion.Reveal(ApplicationMenus, compact: true);
         AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText(show ? "已展开" : "已收起"));
     }
 
     private void ApplicationCommands_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Handled || args.Key != VirtualKey.Escape || ApplicationMenus.Visibility != Visibility.Visible) return;
-        if (ApplicationMenuButton.Visibility == Visibility.Visible)
-        {
-            args.Handled = true;
-            ShowApplicationMenus(false);
-            ApplicationMenuButton.Focus(FocusState.Keyboard);
-            return;
-        }
+        if (args.Handled || args.Key != VirtualKey.Escape || ApplicationMenus.Visibility != Visibility.Visible ||
+            XamlRoot is not { } root || VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
+                .Any(p => p.IsOpen && p.Child is not ToolTip)) return;
 
-        // The first Escape belongs to the flyout. On the bare menu bar,
-        // return to the invoking file only if its container is still current.
-        if (args.OriginalSource is not MenuBarItem || !BrowserReady || LoadingRing.IsActive || _currentPane != MainPane.Browser ||
-            (_sidebarOverlay && _sidebarOpen) || _browserSearchComposing || PathBox.Visibility == Visibility.Visible ||
-            _browserDialog is not null || _storageDialog is not null || XamlRoot is not { } root ||
-            VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip) ||
-            _menuReturnRow is not { } target) return;
+        // Closing a submenu is handled by WinUI. Closing the command strip
+        // restores the invoking file only if its container still represents it.
+        var target = _menuReturnRow;
+        var previousControl = _menuReturnControl;
         _menuReturnRow = null;
-        if (target.TryGetTarget(out var row) && ActiveFiles.ContainerFromItem(row) is SelectorItem item &&
-            item.IsLoaded && ReferenceEquals(ActiveFiles.ItemFromContainer(item), row))
-            args.Handled = item.Focus(FocusState.Keyboard);
+        args.Handled = true;
+        ShowApplicationMenus(false);
+        if (BrowserReady && !LoadingRing.IsActive && _currentPane == MainPane.Browser &&
+            !IsSidebarModal && !_browserSearchComposing && PathBox.Visibility != Visibility.Visible &&
+            target is not null && target.TryGetTarget(out var row) &&
+            ActiveFiles.ContainerFromItem(row) is SelectorItem item && item.IsLoaded &&
+            ReferenceEquals(ActiveFiles.ItemFromContainer(item), row) && item.Focus(FocusState.Keyboard)) return;
+        if (!IsSidebarModal && previousControl is not null && previousControl.TryGetTarget(out var previous) &&
+            previous.IsLoaded && previous.IsEnabled && previous.Visibility == Visibility.Visible &&
+            previous.Focus(FocusState.Keyboard)) return;
+        ApplicationMenuButton.Focus(FocusState.Keyboard);
     }
 
     private void ApplicationCommands_LostFocus(object sender, RoutedEventArgs args) => DismissMenusWhenFocusLeaves();
@@ -252,13 +262,7 @@ public sealed partial class MainPage
         }
         var connectionView = ConnectionPanel.Visibility == Visibility.Visible;
         _applicationTitleBar?.SetWelcomeMode(connectionView);
-        var compact = connectionView ? Visibility.Visible : Visibility.Collapsed;
-        if (ApplicationMenuButton.Visibility != compact)
-        {
-            ApplicationMenuButton.Visibility = compact;
-            ApplicationMenus.Visibility = connectionView ? Visibility.Collapsed : Visibility.Visible;
-            AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText("已收起"));
-        }
+        ApplicationMenuButton.Visibility = Visibility.Visible;
         var browser = BrowserReady && !connectionView;
         if (!browser || LoadingRing.IsActive) _menuReturnRow = null;
         var selected = SelectedRows();
@@ -318,7 +322,8 @@ public sealed partial class MainPage
         RefreshCloseBehavior();
 
         PathLocationHost.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
-        NavigationCommands.Visibility = NavigationHeader.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
+        NavigationCommands.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
+        RefreshCaptionNavigation(browser);
         WorkspaceTitle.Visibility = Visibility.Collapsed;
         WorkspaceTitle.Text = connectionView ? "连接服务器" : LocalServerPane.Visibility == Visibility.Visible ? "本地服务端"
             : RecentPane.Visibility == Visibility.Visible ? "最近访问"
@@ -335,6 +340,9 @@ public sealed partial class MainPage
     private void UpdateSidebarCurrent(bool connectionView, bool browser)
     {
         SetSidebarCurrent(MyFilesButton, browser);
+        SetSidebarCurrent(CinemaButton, false);
+        SetSidebarCurrent(ConnectionButton, false);
+        SetSidebarCurrent(StorageToolsButton, _currentPane == MainPane.Storage);
         SetSidebarCurrent(RecentAccessButton, !connectionView && RecentPane.Visibility == Visibility.Visible);
         SetSidebarCurrent(TransferCenterButton, !connectionView && TransfersPanel.Visibility == Visibility.Visible);
         SetSidebarCurrent(NasTasksButton, !connectionView && NasTasksPane.Visibility == Visibility.Visible);
@@ -345,7 +353,9 @@ public sealed partial class MainPage
 
     private void SetSidebarCurrent(Button button, bool current)
     {
-        button.Style = (Style)Resources[current ? "SidebarSelectedNavigationButtonStyle" : "SidebarNavigationButtonStyle"];
+        var key = current ? "ModernRailSelection" : "ModernRailAction";
+        var style = (Style)Resources[key];
+        if (!ReferenceEquals(button.Style, style)) button.Style = style;
         AutomationProperties.SetItemStatus(button, current ? BrowserText("当前位置") : "");
     }
 

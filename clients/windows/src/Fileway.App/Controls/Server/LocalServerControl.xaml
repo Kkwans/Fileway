@@ -4,7 +4,7 @@
              xmlns:ui="using:Fileway.App.Controls"
              AutomationProperties.Name="本地服务端" SizeChanged="Panel_SizeChanged">
  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
- <Grid Padding="20,12" RowSpacing="12">
+ <Grid x:Name="CaptionHost" Padding="24,16" RowSpacing="16">
   <Grid.RowDefinitions>
    <RowDefinition Height="Auto"/>
    <RowDefinition Height="Auto"/>
@@ -13,7 +13,7 @@
    <RowDefinition Height="*"/>
   </Grid.RowDefinitions>
 
-  <ui:FwPageHeader Title="本地服务端" Subtitle="连接本机现有服务，或部署由此客户端管理的服务端。">
+  <ui:FwPageHeader x:Name="ServerHeader" Title="本地服务端" Subtitle="管理这台电脑上的文件服务">
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
     <ProgressRing x:Name="BusyRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center"/>
@@ -24,6 +24,11 @@
   </ui:FwPageHeader>
 
   <StackPanel Grid.Row="1" Spacing="12">
+   <StackPanel Orientation="Horizontal" Spacing="6">
+    <ToggleButton x:Name="OverviewTab" Content="概览" Click="Section_Click" Style="{StaticResource FwSegmentedChoiceStyle}" ToolTipService.ToolTip="查看服务状态、启动选项和账号"/>
+    <ToggleButton x:Name="SharingTab" Content="共享设置" Click="Section_Click" Style="{StaticResource FwSegmentedChoiceStyle}" ToolTipService.ToolTip="设置访问范围、共享目录和管理员"/>
+    <ToggleButton x:Name="LogsTab" Content="日志" Click="Section_Click" Style="{StaticResource FwSegmentedChoiceStyle}" ToolTipService.ToolTip="查看本机服务日志"/>
+   </StackPanel>
    <!-- 本机已有服务端：不论是谁启动的，先如实回显再决定动作 -->
    <Border x:Name="DetectionCard" Style="{StaticResource FwFormCardStyle}" Visibility="Collapsed">
     <StackPanel Spacing="10">
@@ -53,16 +58,17 @@
 
    <!-- 状态卡片：图标块 + 状态标题 + 等宽详情行 + 右侧动作（主按钮永远在最右） -->
    <Border x:Name="StatusCard" Style="{StaticResource FwFormCardStyle}" Visibility="Collapsed">
-    <Grid ColumnSpacing="14">
+    <Grid ColumnSpacing="14" RowSpacing="10">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Border Width="36" Height="36" CornerRadius="10" Style="{StaticResource FwIconTileStyle}" VerticalAlignment="Center">
       <ui:LucideIcon x:Name="StatusIcon" IconName="server" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
      </Border>
-     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+     <StackPanel x:Name="StatusCopy" Grid.Column="1" Spacing="4" VerticalAlignment="Center">
       <TextBlock x:Name="StatusTitle" Text="正在读取状态…" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
       <TextBlock x:Name="StatusDetail" Style="{StaticResource FwCodeCaptionTextStyle}" TextWrapping="Wrap"/>
      </StackPanel>
-     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+     <StackPanel x:Name="StatusActions" Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <Button x:Name="OpenWebButton" Content="打开 Web 端" Click="OpenWeb_Click" Style="{StaticResource FwSecondaryButtonStyle}" IsEnabled="False" AutomationProperties.Name="在浏览器打开本地服务端网页"/>
       <Button x:Name="StopButton" Content="停止服务" Click="Stop_Click" Style="{StaticResource FwSecondaryButtonStyle}" IsEnabled="False" AutomationProperties.Name="停止本地服务端"/>
       <Button x:Name="PrimaryButton" Content="启动服务" Click="Primary_Click" Style="{StaticResource FwPrimaryButtonStyle}" IsEnabled="False" AutomationProperties.Name="启动本地服务端"/>
@@ -81,7 +87,7 @@
    </Border>
   </StackPanel>
 
-  <!-- 未部署时若已有服务，收起表单并在标题区说明；解除阻断后恢复原输入。 -->
+  <!-- Keep both scope choices visible before deployment. -->
   <Border Grid.Row="2" x:Name="DeployCard" Style="{StaticResource FwFormCardStyle}" Visibility="Collapsed">
    <Grid ColumnSpacing="12">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -92,6 +98,26 @@
      <TextBlock x:Name="DeploymentBlockReason" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="LocalServerDeploymentBlockReason"/>
     </StackPanel>
     <StackPanel x:Name="DeploymentForm" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,14,0,0" Spacing="14">
+     <Grid x:Name="ScopeChoices" ColumnSpacing="16" RowSpacing="14">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <StackPanel x:Name="AccessChoices" Spacing="5">
+       <TextBlock Text="访问范围" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+       <RadioButton x:Name="LoopbackOption" GroupName="ServerAccess" Content="仅本机" IsChecked="True" ToolTipService.ToolTip="只接受这台电脑发起的连接"/>
+       <RadioButton x:Name="LanCheck" GroupName="ServerAccess" Content="允许局域网访问" AutomationProperties.Name="允许局域网访问" ToolTipService.ToolTip="监听所有 IPv4 网络接口，实际可达范围取决于网络和防火墙"/>
+      </StackPanel>
+      <StackPanel x:Name="MountChoices" Grid.Column="1" Spacing="5">
+       <TextBlock Text="共享内容" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+       <RadioButton x:Name="RestrictRootCheck" GroupName="ServerMount" Content="只共享指定文件夹" Checked="RestrictRoot_Changed" Unchecked="RestrictRoot_Changed" AutomationProperties.Name="只共享指定文件夹"/>
+       <RadioButton x:Name="AllDrivesOption" GroupName="ServerMount" Content="所有盘符" IsChecked="True" ToolTipService.ToolTip="共享整台电脑的可访问盘符"/>
+      </StackPanel>
+     </Grid>
+     <Grid x:Name="RestrictRootRow" ColumnSpacing="12" Visibility="Collapsed">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBox x:Name="RootBox" Height="36" MinHeight="36" PlaceholderText="输入完整文件夹路径" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="要共享的文件夹路径"/>
+      <Button x:Name="BrowseRootButton" Grid.Column="1" Content="更换文件夹" Click="BrowseRoot_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="选择要共享的文件夹"/>
+     </Grid>
+     <Border Style="{StaticResource FwDividerStyle}" Height="1"/>
      <Grid ColumnSpacing="12">
       <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <StackPanel Spacing="6">
@@ -103,10 +129,6 @@
        <TextBox x:Name="AccountBox" Height="36" MinHeight="36" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="管理员用户名"/>
       </StackPanel>
      </Grid>
-     <StackPanel Spacing="3">
-      <CheckBox x:Name="LanCheck" Content="允许局域网访问（绑定 0.0.0.0）" AutomationProperties.Name="允许局域网访问"/>
-      <TextBlock Text="开启后，局域网设备可访问共享内容。请核对共享范围并允许防火墙入站。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Margin="28,0,0,0"/>
-     </StackPanel>
      <Grid ColumnSpacing="12" RowSpacing="6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="36"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -118,29 +140,20 @@
       </StackPanel>
       <TextBlock x:Name="DeployHint" Grid.Row="2" Grid.ColumnSpan="2" Text="密码按当前 Windows 用户加密，部署后可在「启动与账号」查看。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
      </Grid>
-     <ui:FwDisclosure x:Name="AdvancedDisclosure" Header="高级：限定共享范围">
-      <ui:FwDisclosure.SectionContent>
-       <StackPanel Spacing="10">
-        <StackPanel Spacing="3">
-         <CheckBox x:Name="RestrictRootCheck" Content="只共享指定文件夹" Checked="RestrictRoot_Changed" Unchecked="RestrictRoot_Changed" AutomationProperties.Name="只共享指定文件夹"/>
-         <TextBlock Text="默认共享整台电脑的所有盘符；勾选后只共享所选文件夹。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Margin="28,0,0,0"/>
-        </StackPanel>
-        <Grid x:Name="RestrictRootRow" ColumnSpacing="12" RowSpacing="6" Visibility="Collapsed">
-         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="36"/></Grid.RowDefinitions>
-         <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="文件夹路径"/>
-         <TextBox x:Name="RootBox" Grid.Row="1" Height="36" MinHeight="36" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="要共享的文件夹路径"/>
-         <Button x:Name="BrowseRootButton" Grid.Row="1" Grid.Column="1" Content="选择…" Click="BrowseRoot_Click" Style="{StaticResource FwSecondaryButtonStyle}" VerticalAlignment="Center" AutomationProperties.Name="选择要共享的文件夹"/>
-        </Grid>
-       </StackPanel>
-      </ui:FwDisclosure.SectionContent>
-     </ui:FwDisclosure>
      <StackPanel x:Name="DeployNotes" Spacing="4" Visibility="Collapsed">
       <TextBlock x:Name="CredentialStateText" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="CredentialStateText"/>
       <TextBlock x:Name="LanEndpointsText" Style="{StaticResource FwCodeCaptionTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="LanEndpointsText"/>
      </StackPanel>
     </StackPanel>
-    <Button x:Name="DeployButton" Grid.Row="2" Grid.Column="1" Margin="0,14,0,0" Content="部署并启动" Click="Deploy_Click" Style="{StaticResource FwPrimaryButtonStyle}" IsEnabled="False" VerticalAlignment="Center" HorizontalAlignment="Right" AutomationProperties.Name="部署并启动本地服务端"/>
+    <Grid Grid.Row="2" Grid.ColumnSpan="2" Padding="14,12" CornerRadius="8" Background="{ThemeResource FwNavSelectedBackgroundBrush}" Margin="0,16,0,0" RowSpacing="10" ColumnSpacing="12">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBlock x:Name="ScopeSummary" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="ServerScopeSummary" AutomationProperties.LiveSetting="Polite"/>
+     <StackPanel x:Name="DeployActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button x:Name="DiscardButton" Content="取消更改" Click="Discard_Click" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="恢复上一次保存的设置"/>
+      <Button x:Name="DeployButton" Content="部署并启动" Click="Deploy_Click" Style="{StaticResource FwPrimaryButtonStyle}" IsEnabled="False" AutomationProperties.Name="部署并启动本地服务端"/>
+     </StackPanel>
+    </Grid>
    </Grid>
   </Border>
 
@@ -201,7 +214,8 @@
   <Border x:Name="LogsCard" Grid.Row="4" Style="{StaticResource FwFormCardStyle}" Padding="16,12" MinHeight="190" Visibility="Collapsed">
    <Grid RowSpacing="10">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid ColumnSpacing="8">
+    <Grid x:Name="LogToolbar" ColumnSpacing="8" RowSpacing="8">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <ui:LucideIcon IconName="terminal" Width="18" Height="18" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
@@ -212,8 +226,8 @@
       <ToggleButton x:Name="ErrorLogsTab" Content="仅错误" Width="96" Click="ErrorLogs_Click" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="只显示错误日志"/>
      </StackPanel>
      <TextBlock x:Name="LogSummary" Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="12,0,0,0"/>
-     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <CheckBox x:Name="FollowCheck" Content="自动跟随" IsChecked="True" AutomationProperties.Name="自动跟随最新日志"/>
+     <StackPanel x:Name="LogFilters" Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+      <CheckBox x:Name="FollowCheck" Content="自动跟随" Click="Follow_Click" IsChecked="True" AutomationProperties.Name="自动跟随最新日志"/>
       <TextBox x:Name="LogQueryBox" Width="180" Height="36" MinHeight="36" PlaceholderText="筛选日志…" TextChanged="Query_Changed" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="按关键字筛选日志"/>
       <Button x:Name="ReloadLogsButton" Click="RefreshLogs_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="重新读取日志" AutomationProperties.Name="重新读取日志"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
      </StackPanel>

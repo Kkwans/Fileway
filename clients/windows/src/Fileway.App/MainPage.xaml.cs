@@ -41,6 +41,7 @@ public sealed partial class MainPage : Page, IDisposable
     private ContentDialog? _storageDialog;
     private StorageSettingsControl? _storageControl;
     private ConnectionProfile? _selectedProfile;
+    private string? _workspaceAlias;
     private CancellationTokenSource? _connectionCancellation;
     private bool _refreshingSavedConnections;
     private Task _connectionOperation = Task.CompletedTask;
@@ -104,6 +105,7 @@ public sealed partial class MainPage : Page, IDisposable
         });
         InitializeConnectionForm();
         _thumbnailController = new BrowserThumbnailController(_lifetime.Token, FileList, FileGrid);
+        _thumbnailController.PreviewReady += WorkspaceThumbnailReady;
         CollectionsPanel.CloseRequested += (_, _) => HideCollections();
         CollectionsPanel.OpenResourceAsync = OpenCollectionResourceAsync;
         CollectionsPanel.SnapshotChanged += (_, snapshot) =>
@@ -312,6 +314,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         FileGrid.LayoutUpdated -= FileGrid_LayoutUpdated;
+        _thumbnailController.PreviewReady -= WorkspaceThumbnailReady;
         DetachFileListViewport();
         _history.Clear(); _pendingVisit = null;
         Localization.CultureChanged -= ApplyLocalization;
@@ -353,19 +356,26 @@ public sealed partial class MainPage : Page, IDisposable
         var compact = args.NewSize.Height < 610;
         var shortWindow = args.NewSize.Height < 690;
         int inset = compact ? 16 : shortWindow ? 24 : 36;
-        var brandWidth = wide ? Math.Clamp(width * 0.32, 344, 456) : 0;
-        var gap = wide ? 28 : 0;
+        var brandWidth = wide ? Math.Clamp(width * .39, 350, 540) : 0;
+        var gap = wide ? Math.Clamp(width * .05, 32, 72) : 0;
         var side = width < 440 ? 12 : 20;
-        var cardWidth = Math.Clamp(width - brandWidth - gap - 2 * side, 0, 496);
+        var cardWidth = Math.Clamp(width - brandWidth - gap - 2 * side, 0, 536);
         ConnectionBrandHost.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
         ConnectionBrandColumn.Width = new GridLength(brandWidth);
         ConnectionCardColumn.Width = new GridLength(cardWidth);
         ConnectionFormGrid.ColumnSpacing = gap;
-        var artSize = compact ? 224 : shortWindow ? 272 : 320;
+        ConnectionGlow.Visibility = ConnectionBrandHost.Visibility;
+        var artSize = compact ? 240 : shortWindow ? 310 : Math.Min(420, brandWidth);
+        bool stackActions = cardWidth < 425 || _browserTextSettings.TextScaleFactor > 1.2;
+        WelcomeActionDivider.Visibility = stackActions ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumnSpan(LocalServerFromConnectionButton, stackActions ? 3 : 1);
+        Grid.SetColumnSpan(LocalMediaButton, stackActions ? 3 : 1);
+        Grid.SetRow(LocalMediaButton, stackActions ? 1 : 0);
+        Grid.SetColumn(LocalMediaButton, stackActions ? 0 : 2);
         ConnectionWelcomeArt.Width = ConnectionWelcomeArt.Height = artSize;
         // The source illustration has transparent upper/lower insets. Compensate
         // within its own stack so the image and headline read as one group.
-        var opticalInset = compact ? 32 : shortWindow ? 40 : 48;
+        var opticalInset = Math.Round(artSize * .15);
         ConnectionWelcomeArt.Margin = new Thickness(0, -opticalInset, 0, -opticalInset);
         var outer = compact ? 8 : shortWindow ? 12 : 16;
         ConnectionFormGrid.Margin = new Thickness(side, outer, side, outer);
@@ -412,15 +422,15 @@ public sealed partial class MainPage : Page, IDisposable
             ? saved with { DisplayName = displayName, BaseAddress = address, Network = network,
                 SourceRevision = saved.BaseAddress.AbsoluteUri == address.AbsoluteUri && saved.Network == network ? saved.SourceRevision : Guid.NewGuid() }
             : new ConnectionProfile(Guid.NewGuid(), Guid.NewGuid(), displayName, address, network, new ProxyPolicy(ProxyMode.Direct));
-        await RunConnectionAsync(token => _connection.ConnectAsync(profile, login, token), profile.Id);
+        await RunConnectionAsync(token => _connection.ConnectAsync(profile, login, token), profile.Id, alias: displayName);
     }
 
     private Task RunConnectionAsync(Func<CancellationToken, Task<ConnectionSession>> connect, Guid profileId,
-        bool restoring = false, bool silent = false, bool openingOnly = false)
-        => _connectionOperation = RunConnectionCoreAsync(connect, profileId, restoring, silent, openingOnly);
+        bool restoring = false, bool silent = false, bool openingOnly = false, string? alias = null)
+        => _connectionOperation = RunConnectionCoreAsync(connect, profileId, restoring, silent, openingOnly, alias);
 
     private async Task RunConnectionCoreAsync(Func<CancellationToken, Task<ConnectionSession>> connect, Guid profileId,
-        bool restoring, bool silent, bool openingOnly)
+        bool restoring, bool silent, bool openingOnly, string? alias)
     {
         if (_connection is null || _files is null || _connecting || _disposed || _connectionDraftDialog) return;
         if (!openingOnly && _session is not null && ConnectionDrafts() is { Length: > 0 } drafts)
@@ -466,6 +476,7 @@ public sealed partial class MainPage : Page, IDisposable
                 ClearActiveWorkspace();
             }
             _session = openingSession = await connect(token);
+            if (!openingOnly) _workspaceAlias = alias;
             _savedConnectionRecovery.Remove(profileId);
             PasswordBox.Password = "";
             _sessionPasswordMinimum = Math.Clamp(_session.Capabilities.MinimumPasswordLength, 1, 128);
@@ -498,7 +509,7 @@ public sealed partial class MainPage : Page, IDisposable
                 workspaceShown = true;
                 _workspaceRetrySession = null;
                 LoginNotice.IsOpen = false;
-                ConnectionLabel.Text = _session.DisplayName; SidebarConnectionActionLabel.Text = "切换连接";
+                ConnectionLabel.Text = _workspaceAlias ?? BrowserText("我的文件"); SidebarConnectionActionLabel.Text = "切换连接";
                 LogoutButton.Visibility = Visibility.Visible;
                 SetConnectionView(false);
                 NavigationCommands.IsEnabled = !_connecting;
@@ -586,7 +597,7 @@ public sealed partial class MainPage : Page, IDisposable
         UpdateThumbnailContext();
         NewConnectionButton.IsEnabled = !connecting && _connection is not null;
         ForgetSavedButton.IsEnabled = SavedConnectionBox.IsEnabled = !connecting;
-        ConnectionNameBox.IsEnabled = ServerBox.IsEnabled = AuthenticationBox.IsEnabled = !connecting;
+        LocalMediaButton.IsEnabled = ConnectionNameBox.IsEnabled = ServerBox.IsEnabled = AuthenticationBox.IsEnabled = !connecting;
         UpdateNetworkPane();
         UsernameBox.IsEnabled = PasswordBox.IsEnabled = KeepSignedInBox.IsEnabled = !connecting;
         CancelConnectionButton.Visibility = connecting ? Visibility.Visible : Visibility.Collapsed;
@@ -664,7 +675,7 @@ public sealed partial class MainPage : Page, IDisposable
         // Manual actions use the currently observed network readiness.
         if (!silent && !ConnectionNetworkReady) return;
         await RunConnectionAsync(token => _connection.RestoreAsync(choice.Saved.Profile.Id, token),
-            choice.Saved.Profile.Id, restoring: true, silent: silent);
+            choice.Saved.Profile.Id, restoring: true, silent: silent, alias: choice.DisplayName);
     }
 
     private void NewConnection_Click(object sender, RoutedEventArgs args)
@@ -754,6 +765,7 @@ public sealed partial class MainPage : Page, IDisposable
         UpdateThumbnailContext();
         _items.Clear(); _sortedItems = null; _rows.Clear(); _trail.Clear(); ClearFolderHistory(); SearchBox.Text = "";
         NavigationCommands.IsEnabled = false; LogoutButton.Visibility = DismissConnection.Visibility = Visibility.Collapsed;
+        _workspaceAlias = null;
         ConnectionLabel.Text = "尚未连接"; SidebarConnectionActionLabel.Text = "连接服务器"; PathBox.Text = "尚未连接";
         UpdateBreadcrumbs(); ResetOperationContext();
         _loadStateTitle = _loadStateDescription = null;
@@ -767,10 +779,12 @@ public sealed partial class MainPage : Page, IDisposable
             if (session.Permissions != _session.Permissions)
             {
                 _pendingVisit = null;
+                StopWorkspacePreview();
                 CloseCinema();
             }
             _session = session;
-            ConnectionLabel.Text = session.DisplayName;
+            UpdateThumbnailContext();
+            ConnectionLabel.Text = _workspaceAlias ?? BrowserText("我的文件");
             UpdateSelection();
         }
     });
@@ -832,6 +846,10 @@ public sealed partial class MainPage : Page, IDisposable
             var query = Query();
             string? cursor = null;
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+            // Show page one immediately, then coalesce fast pages before sorting and
+            // rebuilding virtualized rows. Slow responses still make visible progress.
+            long nextVisibleCount = 1;
+            long lastPublished = Environment.TickCount64;
             do
             {
                 var page = await _files.ListAsync(directory, query with { Cursor = cursor }, token);
@@ -843,9 +861,15 @@ public sealed partial class MainPage : Page, IDisposable
                     throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "目录已变化，请重新打开。"));
                 _items.AddRange(page.Items); _sortedItems = null; cursor = page.NextCursor;
                 if (cursor is not null && !seenCursors.Add(cursor)) throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "服务器返回了重复的分页标记。"));
-                ApplyFilter();
-                firstPageReady?.Invoke();
-                firstPageReady = null;
+                if (cursor is null || firstPageReady != null || _items.Count >= nextVisibleCount ||
+                    Environment.TickCount64 - lastPublished >= 500)
+                {
+                    ApplyFilter();
+                    firstPageReady?.Invoke();
+                    firstPageReady = null;
+                    nextVisibleCount = Math.Max(1, (long)_items.Count * 2);
+                    lastPublished = Environment.TickCount64;
+                }
             } while (cursor is not null);
             loaded = true;
             if (CurrentLoad() && _files is INavigationStateService navigation)
@@ -997,12 +1021,16 @@ public sealed partial class MainPage : Page, IDisposable
         {
             foreach (var row in _rows) row.RefreshDisplayLanguage();
             if (ActiveFiles.SelectedItems.Count == 1 && ActiveFiles.SelectedItem is FileRow selected)
-                DetailsKindText.Text = selected.Kind;
+                DetailsKindText.Text = selected.TypeLabel;
         }
         string T(string key) => BrowserText(key);
         ConnectionBrandTitle.Text = T("连接你的文件空间");
         ConnectionBrandDescription.Text = T("浏览、整理和播放服务器里的文件。");
         ConnectionDeployLabel.Text = T("部署本地服务端");
+        LocalMediaLabel.Text = Localization.IsEnglish ? "Play local media" : "打开本机媒体";
+        AutomationProperties.SetName(LocalMediaButton, Localization.IsEnglish ? "Open local media" : "打开本机媒体文件");
+        ToolTipService.SetToolTip(LocalMediaButton, Localization.IsEnglish
+            ? "Play a local video or audio file without connecting" : "无需连接服务器，直接播放本机视频或音频");
         AutomationProperties.SetName(LocalServerFromConnectionButton, T("打开本地服务端页面"));
         ToolTipService.SetToolTip(LocalServerFromConnectionButton, T("在这台电脑上配置和管理共享服务"));
         LocalizeApplicationMenus();
@@ -1014,6 +1042,10 @@ public sealed partial class MainPage : Page, IDisposable
         StatusText.Text = _session is null ? T("尚未连接") :
             FileStatusText(_rows.Count, ActiveFiles.SelectedItems.Count, LoadingRing.IsActive);
         LocalizeBrowserCommands();
+        AutomationProperties.SetName(QuickList, T("详细列表"));
+        AutomationProperties.SetName(QuickGrid, T("详细网格"));
+        ToolTipService.SetToolTip(ViewOptionsButton, T("文件布局"));
+        ToolTipService.SetToolTip(StatusText, T("双击或按 Enter 打开"));
         UpdateWorkspacePreview();
         if (DownloadHistoryButton is not null) DownloadHistoryButton.Text = T("下载记录");
         if (UploadHistoryButton is not null) UploadHistoryButton.Text = T("上传记录");
@@ -1172,6 +1204,7 @@ public sealed partial class MainPage : Page, IDisposable
         SidebarCollections.IsEnabled = !_disposed && !_connecting && CollectionsPanel.CanNavigate;
         FavoriteActionButton.IsEnabled = TagActionButton.IsEnabled = DetailsFavoriteButton.IsEnabled = DetailsTagButton.IsEnabled = enabled;
         var favorite = CollectionsPanel.IsCurrentResourceFavorite;
+        WorkspaceFavoriteStar.Glyph = favorite ? "\uE735" : "\uE734";
         FavoriteActionButton.Text = BrowserText(favorite ? "取消收藏" : "收藏");
         ToolTipService.SetToolTip(DetailsFavoriteButton, favorite ? "取消收藏" : "收藏");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DetailsFavoriteButton, favorite ? "取消收藏" : "收藏");
@@ -1263,7 +1296,14 @@ public sealed partial class MainPage : Page, IDisposable
         if (SortBox is not null)
         {
             label = BrowserText(label);
-            SortBox.Content = label + (_browserPreferences.Descending ? " ↓" : " ↑");
+            var arrow = _browserPreferences.Descending ? " ↓" : " ↑";
+            SortBox.Content = label + arrow;
+            string Header(string key, FileSortField field) =>
+                BrowserText(key) + (_browserPreferences.SortBy == field ? arrow : "");
+            ListNameHeader.Text = Header("名称", FileSortField.Name);
+            ListTypeHeader.Text = Header("类型", FileSortField.Type);
+            ListSizeHeader.Text = Header("大小", FileSortField.Size);
+            ListModifiedHeader.Text = Header("修改时间", FileSortField.Modified);
             var direction = BrowserText(_browserPreferences.Descending ? "降序" : "升序");
             var tip = _browserEnglish ? $"Sort by {label}, {direction}" : $"排序：{label}{direction}";
             ToolTipService.SetToolTip(SortBox, tip);
@@ -1315,6 +1355,15 @@ public sealed partial class MainPage : Page, IDisposable
     private async void DetailsOpen_Click(object sender, RoutedEventArgs e) { SetDetailsVisible(false); await OpenSelectedAsync(); }
     private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // Restore operations suspend commands, but must still update the
+        // visual marks for both visible and virtualized list rows.
+        if (ReferenceEquals(sender, FileList))
+        {
+            foreach (var removed in e.RemovedItems)
+                if (removed is FileRow previous) previous.SetListMark(false);
+            foreach (var added in e.AddedItems)
+                if (added is FileRow current) current.SetListMark(true);
+        }
         if (StatusText is not null && !_changingView && ReferenceEquals(sender, ActiveFiles))
         {
             _pendingVisit = null;
@@ -1328,7 +1377,9 @@ public sealed partial class MainPage : Page, IDisposable
         if (loading) return BrowserText("正在加载目录…") + " · " + items;
         if (total == 0) return items;
         var selection = selected > 0 ? " · " + string.Format(culture, BrowserText("已选择 {0} 个"), selected) : "";
-        return items + selection + (selected <= 1 ? " · " + BrowserText("双击或按 Enter 打开") : "");
+        return selected == 1 && ActiveFiles.SelectedItem is FileRow { File.IsDirectory: false } row
+            ? $"{items}{selection} · {row.Size}"
+            : items + selection;
     }
 
     private void UpdateSelection()
@@ -1339,7 +1390,7 @@ public sealed partial class MainPage : Page, IDisposable
         var row = count == 1 ? ActiveFiles.SelectedItem as FileRow : null;
         StatusText.Text = FileStatusText(_rows.Count, count, LoadingRing.IsActive);
         DetailsName.Text = row?.Name ?? (count > 1 ? $"已选择 {count} 个项目" : "选择一个项目");
-        DetailsKindText.Text = row?.Kind ?? (count > 1 ? $"{count} 个项目" : "—");
+        DetailsKindText.Text = row?.TypeLabel ?? (count > 1 ? $"{count} 个项目" : "—");
         DetailsSizeText.Text = row?.Size ?? "—";
         bool folder = row?.File.IsDirectory == true;
         DetailsSizeText.Visibility = row is not null && !folder ? Visibility.Visible : Visibility.Collapsed;
@@ -1355,7 +1406,8 @@ public sealed partial class MainPage : Page, IDisposable
             DetailsScroll.ChangeView(null, 0, null, disableAnimation: true);
         DetailsPath.Text = path;
         DetailsOpenButton.IsEnabled = row is not null && !_connecting;
-        DetailsFileIcon.IconName = row?.IconName ?? "file";
+        if (_detailsVisible)
+            DetailsFileIcon.Source = row?.Artwork ?? FileTypePresentation.Artwork("", false);
         DetailsCopyButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Copy);
         DetailsCutButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Move);
         DetailsRenameButton.IsEnabled = row is not null && CanWrite(p => p.Rename);
@@ -1372,6 +1424,13 @@ public sealed partial class MainPage : Page, IDisposable
     private void ViewMode_Click(object sender, RoutedEventArgs e)
     {
         if (_applyingPreferences || sender is not FrameworkElement { Tag: string mode } || !Enum.TryParse<BrowserViewMode>(mode, out var view)) return;
+        if (sender is ToggleButton && ViewOptionsButton.Flyout is Flyout { IsOpen: true } menu)
+            menu.Hide();
+        if (view == _browserPreferences.ViewMode)
+        {
+            if (sender is ToggleButton choice) choice.IsChecked = true;
+            return;
+        }
         ChangeBrowserPreferences(_browserPreferences with { ViewMode = view });
     }
     private void IconSize_Click(object sender, RoutedEventArgs e)
@@ -1412,11 +1471,14 @@ public sealed partial class MainPage : Page, IDisposable
                 _ => "BrowserGridItemStyle",
             }];
             MosaicViewItem.IsChecked = mode == BrowserViewMode.Mosaic; CompactGridViewItem.IsChecked = mode == BrowserViewMode.CompactGrid; WindowsIconsViewItem.IsChecked = mode == BrowserViewMode.WindowsIcons; DetailsViewItem.IsChecked = mode == BrowserViewMode.Details; CompactListViewItem.IsChecked = mode == BrowserViewMode.CompactList;
+            QuickList.IsChecked = mode == BrowserViewMode.Details;
+            QuickGrid.IsChecked = mode == BrowserViewMode.Mosaic;
             IconSizesMenu.Visibility = mode is BrowserViewMode.CompactGrid or BrowserViewMode.WindowsIcons ? Visibility.Visible : Visibility.Collapsed;
             var size = mode == BrowserViewMode.WindowsIcons ? _browserPreferences.WindowsIconSize : _browserPreferences.CompactGridSize;
             SmallIconItem.IsChecked = size == BrowserIconSize.Small; MediumIconItem.IsChecked = size == BrowserIconSize.Medium; LargeIconItem.IsChecked = size == BrowserIconSize.Large; ExtraLargeIconItem.IsChecked = size == BrowserIconSize.ExtraLarge;
             UpdateTypeFilterMenu();
             UpdateViewLabel();
+            UpdateFileCommandLabels();
             UpdateSortMenu();
             ActiveFiles.SelectedItems.Clear();
             foreach (var row in _rows.Where(row => selected.Contains(row.File.Resource))) ActiveFiles.SelectedItems.Add(row);
@@ -1445,6 +1507,7 @@ public sealed partial class MainPage : Page, IDisposable
     private void BrowserTextScaleChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
     {
         if (_disposed) return;
+        RefreshCaptionNavigation(BrowserReady);
         UpdateFileCommandLabels();
         UpdateBrowserDetailsLayout();
         UpdateWorkspacePreview();
@@ -1484,7 +1547,7 @@ public sealed partial class MainPage : Page, IDisposable
         {
             BrowserViewMode.CompactList => (64d, 36d),
             BrowserViewMode.Mosaic => (178d, 48d),
-            _ => (visual + 96, 40d),
+            _ => (visual + 80, 40d),
         };
         panel.ItemHeight = mode == BrowserViewMode.WindowsIcons
             ? visual + 48 + MeasureUnboundedNameHeight(panel.ItemWidth, textScale)
@@ -1632,20 +1695,56 @@ public sealed partial class MainPage : Page, IDisposable
         var stackFilterCount = width < 430 + (textScale - 1) * 270;
         Grid.SetRow(BrowserActiveNameFilterCount, stackFilterCount ? 1 : 0);
         Grid.SetColumn(BrowserActiveNameFilterCount, stackFilterCount ? 0 : 1);
-        BrowserSearchLabel.Visibility = width >= 700 + (textScale - 1) * 275 ? Visibility.Visible : Visibility.Collapsed;
         // The widest English selectors are Modified, Config files and Windows
         // icons. Reserve the scaled label runs as well as the fixed icon slots.
         var scaleDelta = textScale - 1;
         // Leave a deliberate gap between creation/transfer and display controls;
         // both groups begin on the workspace axis when they must use two rows.
-        var wrap = width > 0 && width < (_browserEnglish ? 528 + scaleDelta * 232 : 510 + scaleDelta * 225);
+        var wrap = width > 0 && width < (_browserEnglish ? 548 + scaleDelta * 232 : 532 + scaleDelta * 225);
         Grid.SetRow(BrowserCommands, wrap ? 1 : 0);
         Grid.SetColumn(BrowserCommands, wrap ? 0 : 1);
         Grid.SetColumnSpan(BrowserCommands, wrap ? 2 : 1);
         BrowserCommands.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        NewButtonLabel.Visibility = width >= 542 + scaleDelta * (_browserEnglish ? 268 : 250) ? Visibility.Visible : Visibility.Collapsed;
+        // Each group has an independent fallback. Compact layouts retain the
+        // five-mode selector, menu commands and keyboard shortcuts.
+        var room = width - scaleDelta * (_browserEnglish ? 390 : 320) - (_browserEnglish ? 72 : 0);
+        // A compact or unbounded view keeps its full localized menu label
+        // alongside the shortcuts, in place of the small layout chevron.
+        var standardView = _browserPreferences.ViewMode is BrowserViewMode.Details or BrowserViewMode.Mosaic;
+        var commandRoom = room - (standardView ? 0 : _browserEnglish ? 94 : 60);
+        var shortcuts = commandRoom >= 750;
+        var edit = commandRoom >= 865;
+        var expanded = commandRoom >= 955;
+        var showSymbols = room >= 690;
+        if (!shortcuts && (QuickList.FocusState == FocusState.Keyboard || QuickGrid.FocusState == FocusState.Keyboard))
+            ViewOptionsButton.Focus(FocusState.Keyboard);
+        BrowserViewShortcuts.Visibility = shortcuts ? Visibility.Visible : Visibility.Collapsed;
+        ViewOptionsButton.ContentTemplate = shortcuts && standardView
+            ? (DataTemplate)Resources["BrowserLayoutChevron"] : null;
+        SortBox.ContentTemplate = showSymbols ? (DataTemplate)Resources["BrowserSortLabel"] : null;
+        TypeFilterBox.ContentTemplate = showSymbols ? (DataTemplate)Resources["BrowserFilterLabel"] : null;
+
+        // Only display actions the current selection can use. The same menu
+        // items remain reachable through More, including in narrow windows.
+        bool Show(Button button, bool fits)
+        {
+            bool visible = fits && button.IsEnabled;
+            if (!visible && button.FocusState == FocusState.Keyboard)
+                MoreBrowserActionsButton.Focus(FocusState.Keyboard);
+            button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            return visible;
+        }
+        var any = Show(QuickCut, edit);
+        any |= Show(QuickCopy, edit);
+        any |= Show(QuickTrash, edit);
+        any |= Show(QuickPaste, expanded || commandRoom >= 790 && !any);
+        QuickFileActions.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        var trailing = _workspacePreviewRequested && WorkspacePreviewFits
+            ? Math.Clamp(Math.Floor((commandRoom - 920) * .65), 0, 144) : 0;
+        BrowserCommands.Margin = new Thickness(0, 0, trailing, 0);
+        NewButtonLabel.Visibility = width >= 600 + scaleDelta * (_browserEnglish ? 268 : 250) ? Visibility.Visible : Visibility.Collapsed;
         UploadFileButtonLabel.Visibility = DownloadFileButtonLabel.Visibility =
-            width >= 670 + scaleDelta * (_browserEnglish ? 372 : 320) ? Visibility.Visible : Visibility.Collapsed;
+            width >= 700 + scaleDelta * (_browserEnglish ? 372 : 320) ? Visibility.Visible : Visibility.Collapsed;
     }
 }
 
@@ -1707,11 +1806,36 @@ public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = n
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, Localization.T("{0} 文件", english), extension.TrimStart('.').ToUpperInvariant());
         }
     }
+    public string TypeLabel
+    {
+        get
+        {
+            var extension = Path.GetExtension(Name);
+            if (File.IsDirectory || extension.Length is < 2 or > 9) return Kind;
+            var type = extension[1..].ToUpperInvariant();
+            if (IsImage || IsMedia) return $"{type} {Kind}";
+            var english = Localization.IsEnglish;
+            return type switch
+            {
+                "MD" or "MDOWN" or "MARKDOWN" => english ? "Markdown document" : "Markdown 文档",
+                "PDF" => english ? "PDF document" : "PDF 文档",
+                "XLS" or "XLSX" => english ? "Excel worksheet" : "Excel 工作表",
+                "DOC" or "DOCX" => english ? "Word document" : "Word 文档",
+                "ZIP" or "7Z" or "RAR" or "TAR" => english ? $"{type} archive" : "压缩文件",
+                _ => IsText ? $"{type} {Kind}" : Kind,
+            };
+        }
+    }
     public string Size => File.IsDirectory ? "—" : FormatSize(File.Size);
-    public string MosaicTail => File.IsDirectory ? Kind : Size;
-    public string Summary => File.IsDirectory ? Kind : $"{Kind} · {Size}";
-    public string Metadata => $"{Kind} · {Size} · {Modified}";
-    public Visibility GridMetadataVisibility => _presentation.ViewMode == BrowserViewMode.Mosaic ? Visibility.Visible : Visibility.Collapsed;
+    public string MosaicMetadata => File.IsDirectory ? Modified : $"{Size} · {Modified}";
+    public Visibility VideoBadgeVisibility => IsVideo ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ListMarkVisibility { get; private set; } = Visibility.Collapsed;
+    internal void SetListMark(bool selected)
+    {
+        ListMarkVisibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ListMarkVisibility)));
+    }
+    public string Metadata => File.IsDirectory ? $"{Kind} · {Modified}" : $"{TypeLabel} · {Size} · {Modified}";
     public double VisualSize => IconSize(_presentation.ViewMode, _presentation.ViewMode == BrowserViewMode.WindowsIcons ? _presentation.WindowsIconSize : _presentation.CompactGridSize);
     public override string ToString() => Name;
     public static double IconSize(BrowserViewMode mode, BrowserIconSize size) => mode == BrowserViewMode.Mosaic ? 72 : mode == BrowserViewMode.WindowsIcons

@@ -29,7 +29,10 @@ public sealed partial class MainPage
     {
         _applicationTitleBar = titleBar;
         Shell.Children.Remove(ApplicationCommandHost);
-        titleBar.SetBrowserMenu(ApplicationCommandHost, [PaneButton, ApplicationMenuButton, ApplicationMenus], showBrand: true);
+        _captionLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _captionLayout.ColumnDefinitions.Add(new ColumnDefinition());
+        _captionLayout.Children.Add(ApplicationCommandHost);
+        AttachWorkspaceNavigation(titleBar);
         titleBar.SetWelcomeMode(ConnectionPanel.Visibility == Visibility.Visible);
         _compactNoticeLayer = compactNoticeLayer;
         AddNavigationAccelerators(titleBar);
@@ -145,7 +148,7 @@ public sealed partial class MainPage
         var layout = (BrowserDetailsLayout)Resources["BrowserDetailsColumns"];
         layout.Update(width, _browserTextSettings.TextScaleFactor);
         var gutter = width > 0 ? Math.Max(0, FileList.ActualWidth - width) : 0;
-        var margin = new Thickness(0, 8, gutter, 3);
+        var margin = new Thickness(0, 0, gutter, 4);
         if (!ListHeader.Margin.Equals(margin)) ListHeader.Margin = margin;
         ListHeader.Visibility = _rows.Count > 0 && !LoadingRing.IsActive && layout.DetailVisibility == Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
@@ -209,6 +212,7 @@ public sealed partial class MainPage
             Sidebar.Visibility = Visibility.Collapsed;
             SidebarResize.Visibility = Visibility.Collapsed;
             SidebarDismiss.Visibility = Visibility.Collapsed;
+            UpdateCaptionLayout(shellWidth ?? Shell.ActualWidth, 0);
             return;
         }
         var widthAvailable = shellWidth ?? Shell.ActualWidth;
@@ -225,6 +229,7 @@ public sealed partial class MainPage
         }
         var rail = !_sidebarOverlay && _sidebarCollapsed;
         var width = SidebarWidthFor(widthAvailable, rail);
+        UpdateCaptionLayout(widthAvailable, _sidebarOverlay ? 0 : width);
         SidebarColumn.Width = new GridLength(_sidebarOverlay ? 0 : width);
         Sidebar.Width = _sidebarOverlay ? width : double.NaN;
         Sidebar.HorizontalAlignment = _sidebarOverlay ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
@@ -233,10 +238,7 @@ public sealed partial class MainPage
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
         CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionLabel.Visibility = SidebarCollections.Visibility = BrowserRailLabel.Visibility =
-            BrowserRailToolsLabel.Visibility = labelVisibility;
-        BrowserRailLabel.Text = BrowserText("文件空间");
-        BrowserRailToolsLabel.Text = BrowserText("管理与任务");
+        ConnectionLabel.Visibility = SidebarCollections.Visibility = labelVisibility;
         foreach (var (button, label, _) in SidebarCommands())
         {
             var tip = button == CinemaButton ? BrowserText("在独立窗口打开影视中心") : label.Text;
@@ -299,6 +301,7 @@ public sealed partial class MainPage
         _sidebarReturnFocus = origin is not null && !InSidebar(origin) ? new(origin) : null;
         _sidebarOpen = true;
         UpdateSidebarLayout();
+        PaneMotion.Reveal(Sidebar, fromEdge: -1);
         if (FocusSidebarEntry(state)) return;
         // Newly visible controls may not have reached their first layout.
         DispatcherQueue.TryEnqueue(() =>
@@ -563,9 +566,15 @@ public sealed class BrowserDetailsLayout : INotifyPropertyChanged
     private int _mode;
     private double _textScale = 1;
 
-    private static double KindColumnWidth(double scale) => 12 + 86 * scale;
+    private static double KindColumnWidth(double scale) => 12 + 76 * scale;
     private static double SizeColumnWidth(double scale) => 12 + 78 * scale;
-    private static double ModifiedColumnWidth(double scale) => 12 + 130 * scale;
+    private static double ModifiedColumnWidth(double scale) => 32 + 120 * scale;
+    private static double NameColumnMinimum(double scale) => 152 + 42 * (scale - 1);
+
+    // The type column may borrow surplus width only after the name has its
+    // scaled minimum. Inline metadata gives the full remaining width back.
+    public double NameMinimum => _mode == 0 ? 0 : NameColumnMinimum(_textScale);
+    public GridLength TypeGutter => _mode == 2 ? new GridLength(0.8, GridUnitType.Star) : new GridLength(0);
 
     public GridLength KindWidth => new(_mode == 2 ? KindColumnWidth(_textScale) : 0);
     public GridLength SizeWidth => new(_mode != 0 ? SizeColumnWidth(_textScale) : 0);
@@ -579,11 +588,11 @@ public sealed class BrowserDetailsLayout : INotifyPropertyChanged
 
     internal void Update(double viewportWidth, double textScale)
     {
-        // 16 DIP insets, 44 DIP icon column and a 12 DIP gap in each metadata
+        // 10+16 insets, a 28 DIP check gutter, 54 DIP artwork and a gap in each metadata
         // column. Give the name 152 DIP + 42 DIP per added scale unit of text.
         var scale = Math.Max(1, textScale);
-        var nameFloor = 152 + 42 * (scale - 1);
-        var withDetails = 32 + 44 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale);
+        var nameFloor = NameColumnMinimum(scale);
+        var withDetails = 26 + 28 + 54 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale);
         var mode = viewportWidth >= withDetails + KindColumnWidth(scale) ? 2
             : viewportWidth >= withDetails ? 1
             : 0;

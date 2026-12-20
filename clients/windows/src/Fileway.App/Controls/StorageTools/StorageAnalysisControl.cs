@@ -53,6 +53,8 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     private readonly ToggleButton _analysisTabButton = new() { Content = "容量分析", Width = 120, HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly ToggleButton _duplicatesTabButton = new() { Content = "重复文件", Width = 120, HorizontalContentAlignment = HorizontalAlignment.Center };
 
+    internal FwPageHeader CaptionHeader { get; }
+
     public StorageAnalysisControl()
     {
         _token = _lifetime.Token;
@@ -120,7 +122,8 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         var back = new Button { Content = "返回文件", Style = (Style)resources["FwSecondaryButtonStyle"], VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(back, "离开存储工具，返回文件");
         back.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
-        root.Children.Add(new FwPageHeader { Title = "存储工具", Subtitle = "在服务器后台统计容量和重复文件。", Actions = back });
+        CaptionHeader = new FwPageHeader { BodyHost = root, Title = "存储工具", Subtitle = "在服务器后台统计容量和重复文件。", Actions = back };
+        root.Children.Add(CaptionHeader);
         void SelectTab(int selected)
         {
             analysisHost.Visibility = selected == 0 ? Visibility.Visible : Visibility.Collapsed;

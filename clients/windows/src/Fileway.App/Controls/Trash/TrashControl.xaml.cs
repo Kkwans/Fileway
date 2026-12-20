@@ -13,6 +13,7 @@ namespace Fileway.App.Controls.Trash;
 
 public sealed partial class TrashControl : UserControl, IDisposable
 {
+    internal FwPageHeader CaptionHeader => TrashHeader;
     private readonly TrashListController _controller = new();
     private TrashRow[] _rows = [];
     private readonly ObservableCollection<TrashOperationRow> _unknown = [];
@@ -33,6 +34,8 @@ public sealed partial class TrashControl : UserControl, IDisposable
     public TrashControl()
     {
         InitializeComponent();
+        TrashHeader.BodyHost = CaptionHost;
+        TrashHeader.KeyDown += Panel_KeyDown;
         FloatingNotice.Attach(Notice, automatic: false);
         FloatingNotice.Attach(StatusToast, automatic: false);
         Records.ItemsSource = _rows; UnknownRecords.ItemsSource = _unknown;

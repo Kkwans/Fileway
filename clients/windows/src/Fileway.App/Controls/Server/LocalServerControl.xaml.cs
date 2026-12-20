@@ -15,6 +15,7 @@ public sealed record LocalServerConnectRequest(string Endpoint, string? Username
 /// <summary>Deployment, lifecycle, boot settings and log inspection for the managed local server.</summary>
 public sealed partial class LocalServerControl : UserControl, IDisposable
 {
+    internal FwPageHeader CaptionHeader => ServerHeader;
     private const double NarrowDetailsWidth = 900;
     private static readonly string MaskedSecret = new('•', 16);
 
@@ -27,7 +28,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     private nint _ownerHwnd;
     private LocalServerStatus? _status;
     private LocalServerCredential? _credential;
-    private IReadOnlyList<DetectedRow>? _detectionRows;
+    private List<DetectedRow>? _detectionRows;
     private string? _revealedSecret;
     private bool _errorsOnly;
     private bool _loading;
@@ -36,6 +37,10 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     private bool _hasLocalLogs;
     private bool _editDirty;
     private bool _renderingDeployment;
+    private bool _disposed;
+    private int _logRequest;
+    private int _section = -1;
+    private ContentDialog? _scopeConfirmation;
     private LocalServerDefaults? _deploymentDefaults;
 
     public event EventHandler? CloseRequested;
@@ -45,6 +50,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     public LocalServerControl()
     {
         InitializeComponent();
+        ServerHeader.BodyHost = CaptionHost;
         PortBox.TextChanged += (_, _) =>
         {
             if (_renderingDeployment) return;
@@ -61,13 +67,15 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         {
             // Status ticks are de-duplicated in the service, so the uptime line is refreshed here instead.
             if (_status is not null) StatusDetail.Text = DetailFor(_status);
-            await ReloadLogsAsync();
+            if (_section == 2 && FollowCheck.IsChecked == true) await ReloadLogsAsync();
         };
         Unloaded += (_, _) => Dispose();
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _followTimer.Stop();
         _queryDebounce.Cancel();
         SuspendView();
@@ -93,11 +101,18 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         }
         ArrangeDetails(ActualWidth);
         await RefreshAsync();
-        if (FollowCheck.IsChecked == true) _followTimer.Start();
+        if (_attached) _followTimer.Start();
     }
 
     public void SuspendView()
     {
+        _scopeConfirmation?.Hide();
+        _logRequest++;
+        _revealedSecret = null;
+        SecretValue.Text = MaskedSecret;
+        SecretBox.PasswordRevealMode = PasswordRevealMode.Hidden;
+        ToolTipService.SetToolTip(RevealStoredButton, "显示密码");
+        ToolTipService.SetToolTip(RevealSecretButton, "显示密码");
         _followTimer.Stop();
         if (_attached && _service is not null)
         {
@@ -121,6 +136,23 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     {
         if (width <= 0) return;
         bool narrow = width < NarrowDetailsWidth;
+        bool compact = width < 660;
+        Grid.SetRow(MountChoices, compact ? 1 : 0);
+        Grid.SetColumn(MountChoices, compact ? 0 : 1);
+        Grid.SetColumnSpan(AccessChoices, compact ? 2 : 1);
+        Grid.SetColumnSpan(MountChoices, compact ? 2 : 1);
+        Grid.SetRow(DeployActions, compact ? 1 : 0);
+        Grid.SetColumn(DeployActions, compact ? 0 : 1);
+        Grid.SetColumnSpan(ScopeSummary, compact ? 2 : 1);
+        Grid.SetColumnSpan(DeployActions, compact ? 2 : 1);
+        Grid.SetRow(StatusActions, compact ? 1 : 0);
+        Grid.SetColumn(StatusActions, compact ? 0 : 2);
+        Grid.SetColumnSpan(StatusActions, compact ? 3 : 1);
+        Grid.SetColumnSpan(StatusCopy, compact ? 2 : 1);
+        Grid.SetRow(LogFilters, narrow ? 1 : 0);
+        Grid.SetColumn(LogFilters, narrow ? 0 : 3);
+        Grid.SetColumnSpan(LogFilters, narrow ? 4 : 1);
+        LogSummary.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         Grid.SetColumn(StartupCard, narrow ? 0 : 1);
         Grid.SetRow(StartupCard, narrow ? 1 : 0);
         Grid.SetColumnSpan(StartupCard, narrow ? 2 : 1);
@@ -129,7 +161,30 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     }
 
     private void Status_Changed(object? sender, LocalServerStatus status) =>
-        DispatcherQueue.TryEnqueue(async () => await RenderAsync(status));
+        DispatcherQueue.TryEnqueue(async () => { if (_attached && !_disposed) await RenderAsync(status); });
+
+    private async void Section_Click(object sender, RoutedEventArgs e)
+    {
+        _section = ReferenceEquals(sender, OverviewTab) ? 0 : ReferenceEquals(sender, SharingTab) ? 1 : 2;
+        RenderSections();
+        if (_section == 2) await ReloadLogsAsync();
+    }
+
+    private void RenderSections()
+    {
+        bool deployed = _status?.Deployment is not null;
+        if (_section < 0 || !deployed && _section == 0) _section = deployed ? 0 : 1;
+        OverviewTab.IsEnabled = deployed;
+        OverviewTab.IsChecked = _section == 0;
+        SharingTab.IsChecked = _section == 1;
+        LogsTab.IsChecked = _section == 2;
+        DeployCard.Visibility = _section == 1 ? Visibility.Visible : Visibility.Collapsed;
+        DetailGrid.Visibility = _section == 0 && deployed ? Visibility.Visible : Visibility.Collapsed;
+        LogsCard.Visibility = _section == 2 ? Visibility.Visible : Visibility.Collapsed;
+        DetectionCard.Visibility = (_section == 0 || !deployed) && _detectionRows?.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_section != 0) { _revealedSecret = null; SecretValue.Text = MaskedSecret; }
+        if (_section != 1) SecretBox.PasswordRevealMode = PasswordRevealMode.Hidden;
+    }
 
     private void PrefillDeployment(LocalServerDefaults defaults)
     {
@@ -138,6 +193,8 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         try
         {
             PortBox.Text = defaults.Port.ToString(CultureInfo.InvariantCulture);
+            LoopbackOption.IsChecked = true;
+            AllDrivesOption.IsChecked = defaults.MountsWholeComputer;
             RestrictRootCheck.IsChecked = !defaults.MountsWholeComputer;
             RestrictRootRow.Visibility = defaults.MountsWholeComputer ? Visibility.Collapsed : Visibility.Visible;
             RootBox.Text = defaults.FilesRoot;
@@ -146,11 +203,13 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         }
         finally { _renderingDeployment = false; }
         _editDirty = false;
+        UpdateScopeSummary();
     }
 
     private void MarkDeploymentEdited()
     {
         if (_renderingDeployment) return;
+        UpdateScopeSummary();
         bool restricted = RestrictRootCheck.IsChecked == true;
         bool lan = LanCheck.IsChecked == true;
         if (_status?.Deployment is { } deployed)
@@ -198,6 +257,8 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
 
     private async Task RenderAsync(LocalServerStatus status)
     {
+        if (_disposed || !_attached) return;
+        if (_status?.Deployment != status.Deployment) { _credential = null; _revealedSecret = null; }
         _status = status;
         bool deployed = status.State != LocalServerState.NotDeployed;
         bool busy = status.State is LocalServerState.Starting or LocalServerState.Stopping || _loading;
@@ -218,13 +279,15 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
                 AccountBox.Text = edit.AdminUsername;
                 SecretBox.Password = string.Empty;
                 LanCheck.IsChecked = edit.Address == "0.0.0.0";
+                LoopbackOption.IsChecked = edit.Address != "0.0.0.0";
+                AllDrivesOption.IsChecked = edit.MountsWholeComputer;
                 RestrictRootCheck.IsChecked = !edit.MountsWholeComputer;
                 RestrictRootRow.Visibility = edit.MountsWholeComputer ? Visibility.Collapsed : Visibility.Visible;
                 RootBox.Text = edit.MountsWholeComputer ? _service?.GetDefaults().FilesRoot ?? string.Empty : edit.FilesRoot;
             }
             finally { _renderingDeployment = false; }
         }
-        RenderDeployment(status, deployed, IsBlockedByOtherServer(status, LocalServerPort()));
+        RenderDeployment(status, status.Deployment is not null, IsBlockedByOtherServer(status, LocalServerPort()));
         ArrangeDetails(ActualWidth);
 
         StatusIcon.IconName = status.State switch
@@ -257,15 +320,14 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         ErrorCard.Visibility = status.LastError is null ? Visibility.Collapsed : Visibility.Visible;
         if (status.LastError is not null) ErrorText.Text = status.LastError.Message;
         RenderFacts(status);
-        UpdateLogsVisibility();
-
-        await ReloadLogsAsync();
+        RenderSections();
+        if (_section == 2) await ReloadLogsAsync();
         await LoadCredentialAsync(status);
     }
 
     private void RenderDeployment(LocalServerStatus status, bool deployed, bool blocked)
     {
-        DeployTitle.Text = deployed ? "部署设置" : "部署本地服务端";
+        DeployTitle.Text = deployed ? "访问与共享" : "部署本地服务端";
         DeployButton.Content = deployed ? "保存并重启" : "部署并启动";
         AutomationProperties.SetName(DeployButton, deployed ? "保存部署设置并重启本地服务端" : "部署并启动本地服务端");
         DeploymentDescription.Text = deployed
@@ -275,12 +337,9 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         DeploymentBlockReason.Text = "所选端口已被其他服务端占用，请更换端口或停止占用它的服务。";
         DeploymentBlockReason.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
         DeploymentForm.Visibility = Visibility.Visible;
-        Grid.SetColumnSpan(DeploymentHeader, blocked ? 1 : 2);
-        Grid.SetRow(DeployButton, blocked ? 0 : 2);
-        DeployButton.Margin = blocked ? new Thickness(0) : new Thickness(0, 14, 0, 0);
-        DeployButton.Style = (Style)Application.Current.Resources[blocked ? "FwSecondaryButtonStyle" : "FwPrimaryButtonStyle"];
+        UpdateScopeSummary();
         DeployButton.IsEnabled = CanDeploy(status);
-        DeployCard.Visibility = Visibility.Visible;
+        DiscardButton.IsEnabled = !_loading;
     }
 
     private int LocalServerPort() =>
@@ -344,7 +403,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     {
         LocalServerDeployment? deployment = status.Deployment;
         AddressValue.Text = status.Endpoint ?? string.Empty;
-        FilesValue.Text = deployment?.FilesRoot ?? "—";
+        FilesValue.Text = deployment?.MountsWholeComputer == true ? "整台电脑的所有盘符" : deployment?.FilesRoot ?? "—";
         DataValue.Text = deployment?.DataDirectory ?? "—";
         LogsValue.Text = deployment?.LogDirectory ?? "—";
         VersionValue.Text = status.ServerVersion is null ? "回执缺失" : "Fileway-" + status.ServerVersion;
@@ -367,7 +426,9 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         string credentialText = string.Empty;
         try
         {
-            _credential = await _service.ReadCredentialAsync(_lifetime.Token);
+            var credential = await _service.ReadCredentialAsync(_lifetime.Token);
+            if (!_attached || !ReferenceEquals(status, _status)) return;
+            _credential = credential;
             RenderFacts(status);
             if (status.State == LocalServerState.Running)
             {
@@ -379,6 +440,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
                     _ => "暂时无法核对凭据（服务端未就绪或结果未知）。",
                 };
                 var lan = await _service.GetLanEndpointsAsync(_lifetime.Token);
+                if (!_attached || !ReferenceEquals(status, _status)) return;
                 string lanText = lan.Count > 0
                     ? "局域网地址：" + string.Join("  ", lan)
                     : status.Deployment?.Address == "0.0.0.0"
@@ -524,9 +586,48 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
 
     private void Close_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
 
+    private static string ScopeText(bool lan, bool whole, string path, string account, int port) =>
+        $"{(lan ? "允许局域网访问" : "仅本机访问")}  ·  端口 {(port == 0 ? "待填写" : port.ToString(CultureInfo.InvariantCulture))}  ·  管理员 {(account.Length == 0 ? "待填写" : account)}\n" +
+        (whole ? "共享整台电脑的所有盘符" : path.Length == 0 ? "请选择共享文件夹" : "仅共享 " + path);
+
+    private void UpdateScopeSummary() =>
+        ScopeSummary.Text = ScopeText(LanCheck.IsChecked == true, RestrictRootCheck.IsChecked != true,
+            RootBox.Text.Trim(), AccountBox.Text.Trim(), LocalServerPort());
+
+    private async void Discard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading || _status is null) return;
+        _editDirty = false;
+        if (_status.Deployment is null && _deploymentDefaults is { } defaults) PrefillDeployment(defaults);
+        await RenderAsync(_status);
+    }
+
+    private async Task<bool> ConfirmSharingAsync(LocalServerDeployment? before, bool lan, bool whole, string path, string account, int port)
+    {
+        bool addedAccess = lan && before?.Address != "0.0.0.0";
+        bool changedFiles = whole ? before?.MountsWholeComputer != true :
+            before is { MountsWholeComputer: false } && !string.Equals(before.FilesRoot, path, StringComparison.OrdinalIgnoreCase);
+        bool changedAccount = before is not null && before.AdminUsername != account;
+        if (!addedAccess && !changedFiles && !changedAccount) return true;
+        string prior = before is null ? "尚未部署" : ScopeText(before.Address == "0.0.0.0", before.MountsWholeComputer,
+            before.FilesRoot, before.AdminUsername, before.Port);
+        string network = lan ? "服务将监听所有 IPv4 网络接口。实际能连接的设备取决于网络和防火墙。" : "服务仅接受本机连接。";
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = "确认共享范围",
+            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = $"当前设置\n{prior}\n\n应用后\n{ScopeText(lan, whole, path, account, port)}\n\n{network}登录后可访问的内容取决于账号权限。" },
+            PrimaryButtonText = before is null ? "确认部署并启动" : "确认保存并重启", CloseButtonText = "返回修改",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        _scopeConfirmation = dialog;
+        try { return await dialog.ShowAsync() == ContentDialogResult.Primary; }
+        catch (Exception) { ShowNotice("无法打开确认窗口，未应用更改。", InfoBarSeverity.Warning); return false; }
+        finally { _scopeConfirmation = null; }
+    }
+
     private async void Deploy_Click(object sender, RoutedEventArgs e)
     {
-        if (_service is null || !CanDeploy(_status)) return;
+        if (_service is null || !CanDeploy(_status) || _scopeConfirmation is not null) return;
         if (!int.TryParse(PortBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int port) || port is < 1024 or > 65535)
         {
             ShowNotice("端口需要是 1024-65535 之间的数字。", InfoBarSeverity.Warning);
@@ -544,23 +645,40 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         string address = LanCheck.IsChecked == true ? "0.0.0.0" : "127.0.0.1";
         ILocalServerManagementService service = _service;
         DeployButton.IsEnabled = false;
+        DeploymentForm.IsHitTestVisible = false;
         try
         {
+            var before = _status?.Deployment;
+            string account = AccountBox.Text.Trim();
+            if (!await ConfirmSharingAsync(before, address == "0.0.0.0", !restrict, files, account, port)) return;
+            if (!_attached || _disposed || _status?.Deployment != before || !CanDeploy(_status) || port != LocalServerPort() ||
+                files != RootBox.Text.Trim() || account != AccountBox.Text.Trim() || restrict != (RestrictRootCheck.IsChecked == true) ||
+                (address == "0.0.0.0") != (LanCheck.IsChecked == true))
+            {
+                ShowNotice("部署状态已更新，请核对设置后重新确认。", InfoBarSeverity.Warning);
+                return;
+            }
+            bool saved;
             if (_status is { Deployment: { } deployment })
             {
-                string account = AccountBox.Text.Trim();
                 var reconfigure = new LocalServerReconfigureRequest(port, address, !restrict, restrict ? files : string.Empty,
                     string.Equals(account, deployment.AdminUsername, StringComparison.Ordinal) ? null : account,
                     SecretBox.Password.Length > 0 ? SecretBox.Password : null);
-                await RunAsync(token => service.ReconfigureAsync(reconfigure, token), "保存部署设置失败。", clearEditsOnSuccess: true);
+                saved = await RunAsync(token => service.ReconfigureAsync(reconfigure, token), "保存部署设置失败。", clearEditsOnSuccess: true);
             }
             else
             {
                 var request = new LocalServerDeploymentRequest(port, !restrict, restrict ? files : string.Empty, AccountBox.Text.Trim(), SecretBox.Password, address);
-                await RunAsync(token => service.DeployAndStartAsync(request, token), "部署本地服务端失败。", clearEditsOnSuccess: true);
+                saved = await RunAsync(token => service.DeployAndStartAsync(request, token), "部署本地服务端失败。", clearEditsOnSuccess: true);
+            }
+            if (saved && _status?.State == LocalServerState.Running)
+            {
+                _section = 0;
+                RenderSections();
+                ShowNotice("共享设置已生效。", InfoBarSeverity.Success);
             }
         }
-        finally { DeployButton.IsEnabled = CanDeploy(_status); }
+        finally { DeploymentForm.IsHitTestVisible = true; DeployButton.IsEnabled = CanDeploy(_status); }
     }
 
     private async void BrowseRoot_Click(object sender, RoutedEventArgs e)
@@ -586,7 +704,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     private void RevealSecret_Click(object sender, RoutedEventArgs e)
     {
         SecretBox.PasswordRevealMode = SecretBox.PasswordRevealMode == PasswordRevealMode.Hidden
-            ? PasswordRevealMode.Peek : PasswordRevealMode.Hidden;
+            ? PasswordRevealMode.Visible : PasswordRevealMode.Hidden;
         ToolTipService.SetToolTip(RevealSecretButton, SecretBox.PasswordRevealMode == PasswordRevealMode.Hidden ? "显示密码" : "隐藏密码");
     }
 
@@ -613,8 +731,12 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         if (string.IsNullOrEmpty(text)) return;
         var package = new DataPackage();
         package.SetText(text);
-        Clipboard.SetContent(package);
-        ShowNotice("已复制到剪贴板。", InfoBarSeverity.Success);
+        try
+        {
+            bool copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions { IsAllowedInHistory = false, IsRoamable = false });
+            ShowNotice(copied ? "已复制到剪贴板。" : "未能复制，请重试。", copied ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        }
+        catch (Exception) { ShowNotice("剪贴板暂不可用，请稍后重试。", InfoBarSeverity.Warning); }
     }
 
     private async void OpenLogs_Click(object sender, RoutedEventArgs e)
@@ -646,7 +768,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
 
     private async void AllLogs_Click(object sender, RoutedEventArgs e)
     {
-        if (!_errorsOnly) return;
+        if (!_errorsOnly) { AllLogsTab.IsChecked = true; return; }
         _errorsOnly = false;
         ErrorLogsTab.IsChecked = false;
         AllLogsTab.IsChecked = true;
@@ -655,7 +777,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
 
     private async void ErrorLogs_Click(object sender, RoutedEventArgs e)
     {
-        if (_errorsOnly) return;
+        if (_errorsOnly) { ErrorLogsTab.IsChecked = true; return; }
         _errorsOnly = true;
         AllLogsTab.IsChecked = false;
         ErrorLogsTab.IsChecked = true;
@@ -667,6 +789,8 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     /// <summary>The error card lands the reader on the failing lines, not merely on the log panel.</summary>
     private async void ErrorLog_Click(object sender, RoutedEventArgs e)
     {
+        _section = 2;
+        RenderSections();
         if (!_errorsOnly)
         {
             _errorsOnly = true;
@@ -681,24 +805,19 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
 
     private void Follow_Click(object sender, RoutedEventArgs e)
     {
-        if (FollowCheck.IsChecked == true) _followTimer.Start();
-        else _followTimer.Stop();
+        if (FollowCheck.IsChecked == true) _ = ReloadLogsAsync();
     }
-
-    private void UpdateLogsVisibility() =>
-        LogsCard.Visibility = _status?.Deployment is not null || _hasLocalLogs
-            ? Visibility.Visible : Visibility.Collapsed;
 
     private async Task ReloadLogsAsync()
     {
-        if (_service is null) return;
+        if (_service is null || !_attached || _section != 2) return;
+        int request = ++_logRequest;
         try
         {
             var filter = new LocalServerFilter(_errorsOnly, LogQueryBox.Text.Trim());
             LocalServerLogPage page = await _service.ReadLogsAsync(filter, 240, _lifetime.Token);
-            if (_lifetime.IsCancellationRequested) return;
+            if (_lifetime.IsCancellationRequested || request != _logRequest || _section != 2) return;
             _hasLocalLogs = page.TotalCount > 0;
-            UpdateLogsVisibility();
             ApplyLogRows(page.Lines.Select(LogRow.From).ToList());
             LogSummary.Text = page.TotalCount == 0
                 ? string.Empty
@@ -720,7 +839,11 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         }
         catch (Exception error) when (error is FilewayException or OperationCanceledException)
         {
-            _ = error; // Log reading is best-effort; the status card still reports the lifecycle.
+            if (request == _logRequest && _attached && error is FilewayException)
+            {
+                LogSummary.Text = "读取失败，请刷新";
+                if (_logRows.Count == 0) { LogsEmptyTitle.Text = "未能读取日志"; LogsEmptyBody.Text = "请检查本机服务状态后重试。"; }
+            }
         }
     }
 

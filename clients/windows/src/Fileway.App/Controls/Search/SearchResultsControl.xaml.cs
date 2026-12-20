@@ -14,6 +14,7 @@ namespace Fileway.App.Controls.Search;
 /// <summary>A read-only streaming search view; displayed paths never establish resource identity.</summary>
 public sealed partial class SearchResultsControl : UserControl, IDisposable
 {
+    internal FwPageHeader CaptionHeader => SearchHeader;
     private const int MaximumRowsPerRender = 128;
     private readonly SearchResultsController _controller = new();
     private readonly ObservableCollection<SearchResultRow> _rows = [];
@@ -40,6 +41,8 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     public SearchResultsControl()
     {
         InitializeComponent();
+        SearchHeader.BodyHost = CaptionHost;
+        SearchHeader.KeyDown += Panel_KeyDown;
         SearchNotice.Closed += (_, _) => SearchNotice.Visibility = Visibility.Collapsed;
         SearchRecords.ItemsSource = _rows;
         _controller.Changed += Controller_Changed;

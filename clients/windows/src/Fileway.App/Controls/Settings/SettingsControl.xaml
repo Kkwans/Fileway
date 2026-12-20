@@ -84,7 +84,7 @@
  </UserControl.Resources>
  <Grid x:Name="SettingsRoot" SizeChanged="SettingsRoot_SizeChanged">
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SettingsRail" Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-  <Grid Background="{ThemeResource FwRailGlazeBrush}" Padding="12,12,12,20" RowSpacing="16">
+  <Grid Background="{ThemeResource FwRailMaterialBrush}" Padding="12,12,12,20" RowSpacing="16">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
    <Button x:Name="LeaveSettings" Padding="16,0" Style="{StaticResource FwTextIconButtonStyle}" Click="Close_Click" AutomationProperties.Name="离开设置">
     <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/><TextBlock x:Name="LeaveLabel" Text="返回"/></StackPanel>
@@ -125,12 +125,12 @@
         viewport must use the same width when a wide window is restored. -->
    <Grid x:Name="SettingsPage" MaxWidth="860" HorizontalAlignment="Center" RowSpacing="20">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <Grid x:Name="SettingsHeader" ColumnSpacing="16" RowSpacing="8" Margin="0,0,8,0" Padding="0,0,0,14" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <TextBlock x:Name="GroupTitle" Text="外观与交互" Style="{StaticResource FwPageTitleStyle}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-    <TextBox x:Name="FindPreference" Grid.Column="1" Width="190" HorizontalAlignment="Right" PlaceholderText="搜索设置" AutomationProperties.Name="搜索设置" TextChanged="FindPreference_Changed" Style="{StaticResource FwTextBoxStyle}"/>
-   </Grid>
+   <ui:FwPageHeader x:Name="SettingsHeader" Title="外观与交互">
+    <ui:FwPageHeader.Actions>
+     <TextBox x:Name="FindPreference" Width="220" PlaceholderText="搜索设置" AutomationProperties.Name="搜索设置"
+              ToolTipService.ToolTip="搜索设置 (Ctrl+F)" TextChanged="FindPreference_Changed" Style="{StaticResource FwTextBoxStyle}"/>
+    </ui:FwPageHeader.Actions>
+   </ui:FwPageHeader>
    <Grid Grid.Row="1">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <InfoBar x:Name="PopupMaterialError" IsOpen="False" IsClosable="True" Severity="Error" Title="设置未保存" Message="请检查本机设置的写入权限。" AutomationProperties.AutomationId="PopupMaterialSaveError"/>

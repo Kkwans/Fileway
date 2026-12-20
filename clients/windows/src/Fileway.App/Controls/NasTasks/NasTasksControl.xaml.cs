@@ -15,6 +15,7 @@ namespace Fileway.App.Controls.NasTasks;
 /// <summary>Native own-account server tasks. All task authority stays in NasTaskListController.</summary>
 public sealed partial class NasTasksControl : UserControl, IDisposable
 {
+    internal FwPageHeader CaptionHeader => TaskPageHeader;
     private readonly NasTaskListController _controller = new();
     private readonly ObservableCollection<NasTaskRow> _tasks = [];
     private readonly ObservableCollection<NasTaskOperationRow> _operations = [];
@@ -47,6 +48,8 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     public NasTasksControl()
     {
         InitializeComponent(); Fileway.App.Controls.FloatingNotice.Attach(Notice);
+        TaskPageHeader.BodyHost = CaptionHost;
+        TaskPageHeader.KeyDown += Panel_KeyDown;
         Fileway.App.Controls.SurfaceStyles.Attach(MoreCommandsButton.Flyout);
         TaskRecords.ItemsSource = _tasks; OperationRecords.ItemsSource = _operations; OperationItems.ItemsSource = _operationItems;
         _visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>

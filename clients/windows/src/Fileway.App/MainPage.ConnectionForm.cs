@@ -315,6 +315,34 @@ public sealed partial class MainPage
             });
     }
 
+    private async void OpenLocalMedia_Click(object sender, RoutedEventArgs args)
+    {
+        if (_disposed || _connecting || _storageOwnerHwnd == 0 || _playback is null || !LocalMediaButton.IsEnabled) return;
+        LocalMediaButton.IsEnabled = false;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.VideosLibrary,
+                CommitButtonText = Localization.IsEnglish ? "Play" : "播放",
+            };
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, _storageOwnerHwnd);
+            foreach (var extension in FileTypePresentation.VideoExtensions.Concat(FileRow.AudioExtensions))
+                picker.FileTypeFilter.Add(extension);
+            var file = await picker.PickSingleFileAsync().AsTask(_lifetime.Token);
+            if (file == null || _disposed || _connecting || _currentPane != MainPane.Connection) return;
+            if (!Path.IsPathFullyQualified(file.Path) || file.Path.StartsWith(@"\\", StringComparison.Ordinal) || !File.Exists(file.Path))
+            {
+                LoginError("请选择本机可直接读取的媒体文件。");
+                return;
+            }
+            await _playback.OpenAsync(new PlaybackOpenRequest(new LocalPlaybackInput(file.Path, file.Name)), _lifetime.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { if (!_disposed) LoginError(error is FilewayException known ? known.Error.Message : "本机文件未能打开，请重新选择。"); }
+        finally { if (!_disposed) LocalMediaButton.IsEnabled = !_connecting; }
+    }
+
     private void FocusConnectionForm()
     {
         if (!ConnectionNetworkReady)

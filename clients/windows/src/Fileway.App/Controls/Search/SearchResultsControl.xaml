@@ -3,7 +3,7 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:search="using:Fileway.App.Controls.Search">
- <Grid Padding="24,16,24,12" RowSpacing="10" SizeChanged="Panel_SizeChanged" KeyDown="Panel_KeyDown">
+ <Grid x:Name="CaptionHost" Padding="24,16,24,12" RowSpacing="10" SizeChanged="Panel_SizeChanged" KeyDown="Panel_KeyDown">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <ui:FwPageHeader x:Name="SearchHeader" Title="搜索服务器文件">
    <ui:FwPageHeader.Actions>

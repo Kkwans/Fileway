@@ -25,6 +25,9 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
     private bool _isAdmin => IsCurrent;
 
     private readonly ListView _adminList = new() { SelectionMode = ListViewSelectionMode.Single };
+    private readonly TextBox _accountFilter = new() { PlaceholderText = "搜索用户名或目录范围" };
+    private readonly ComboBox _roleFilter = new() { MinWidth = 142 };
+    private IReadOnlyList<AdminUser> _allUsers = [];
     private readonly Dictionary<ulong, ListViewItem> _rows = [];
     private readonly TextBlock _listSummary = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _listState = new()
@@ -46,6 +49,8 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
     internal event EventHandler? CloseRequested;
     internal bool IsCurrent => !_disposed && _isCurrent();
 
+    internal FwPageHeader CaptionHeader { get; }
+
     internal ServerUserManagementControl(IAdminUserService service, ConnectionSession session, Func<bool> isCurrent,
         Func<ContentDialog, Task<ContentDialogResult>> showDialog)
     {
@@ -64,6 +69,21 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         AutomationProperties.SetAutomationId(_feedback, "ServerUsersFeedback");
         _listSummary.Style = SurfaceGeometry.Style("FwCaptionTextStyle");
         _listState.Style = SurfaceGeometry.Style("FwCaptionTextStyle");
+        _accountFilter.Style = SurfaceGeometry.Style("FwTextBoxStyle");
+        AutomationProperties.SetName(_accountFilter, "搜索用户名或目录范围");
+        AutomationProperties.SetAutomationId(_accountFilter, "ServerUserFilter");
+        AutomationProperties.SetName(_roleFilter, "按用户角色或密码锁定状态筛选");
+        AutomationProperties.SetAutomationId(_roleFilter, "ServerUserRoleFilter");
+        foreach (string role in new[] { "全部用户", "管理员", "普通用户", "密码已锁定" }) _roleFilter.Items.Add(role);
+        _roleFilter.SelectedIndex = 0;
+        var filters = new Grid { ColumnSpacing = 12 };
+        filters.ColumnDefinitions.Add(new ColumnDefinition());
+        filters.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        filters.Children.Add(_accountFilter);
+        Grid.SetColumn(_roleFilter, 1);
+        filters.Children.Add(_roleFilter);
+        _accountFilter.TextChanged += (_, _) => FilterUsers();
+        _roleFilter.SelectionChanged += (_, _) => FilterUsers();
 
         _back = CreateUserButton("返回设置", "BackFromServerUsers");
         _back.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -82,6 +102,10 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         _adminDelete = AddAction("删除用户…", "StorageAdminDelete", MutationKind.Delete);
         _more.Flyout = _adminActions;
         SurfaceStyles.Attach(_adminActions);
+        ToolTipService.SetToolTip(_adminCreate, "在当前服务器新建用户");
+        ToolTipService.SetToolTip(_adminPolicy, "编辑所选用户的目录范围、权限和路径规则");
+        ToolTipService.SetToolTip(_adminRefresh, "刷新用户列表，保留筛选条件");
+        ToolTipService.SetToolTip(_more, "重置密码、更改管理员权限、锁定密码或删除用户");
 
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 6 };
         foreach (var button in new[] { _adminCreate, _adminPolicy, _adminRefresh, _more })
@@ -121,18 +145,21 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         body.Children.Add(_adminList);
         body.Children.Add(_listState);
         body.Children.Add(_feedback);
-        var layout = new Grid { Padding = new Thickness(20, 12, 20, 12), RowSpacing = 12, MaxWidth = 1120 };
-        for (int i = 0; i < 3; i++) layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var layout = new Grid { Padding = new Thickness(24, 16, 24, 16), RowSpacing = 14, MaxWidth = 1120 };
+        for (int i = 0; i < 4; i++) layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        layout.Children.Add(new FwPageHeader
+        CaptionHeader = new FwPageHeader
         {
-            Title = "用户管理", Subtitle = "管理当前服务器的用户、权限与规则。", Actions = _back,
-        });
+            BodyHost = layout, Title = "用户管理", Subtitle = "当前服务器", Actions = _back,
+        };
+        layout.Children.Add(CaptionHeader);
         Grid.SetRow(commands, 1);
         layout.Children.Add(commands);
-        Grid.SetRow(_adminNotice, 2);
+        Grid.SetRow(filters, 2);
+        layout.Children.Add(filters);
+        Grid.SetRow(_adminNotice, 3);
         layout.Children.Add(_adminNotice);
-        Grid.SetRow(body, 3);
+        Grid.SetRow(body, 4);
         layout.Children.Add(body);
         Content = layout;
         UpdateAdminButtons();
@@ -176,7 +203,8 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
 
     private void UpdateAdminButtons()
     {
-        bool ready = IsCurrent && !_busy && !_refreshing;
+        bool ready = IsCurrent && !_busy && !_refreshing && _activeDialog is null;
+        _accountFilter.IsEnabled = _roleFilter.IsEnabled = ready;
         var user = SelectedAdminUser();
         bool canEdit = ready && user is not null;
         _adminCreate.IsEnabled = _adminRefresh.IsEnabled = ready;
@@ -204,10 +232,10 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         {
             var users = await _adminUsers.ListAsync(_account, _token);
             if (!IsCurrent) return;
-            ApplyRows(users);
+            _allUsers = users;
             _hasList = true;
+            FilterUsers();
             if (_adminNotice.IsOpen && _adminNotice.Title == "用户列表未能读取") _adminNotice.IsOpen = false;
-            ShowListState(_rows.Count == 0 ? "当前服务器没有用户。" : "");
         }
         catch (OperationCanceledException)
         {
@@ -216,6 +244,12 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         catch (Exception error)
         {
             if (!IsCurrent) return;
+            if (error is FilewayException { Error.Code: ErrorCode.PermissionDenied or ErrorCode.AuthenticationExpired or ErrorCode.SourceChanged })
+            {
+                _hasList = false;
+                _allUsers = [];
+                ApplyRows([]);
+            }
             if (!_hasList) ShowListState("用户列表暂不可用。请选择「刷新列表」重试。");
             PresentAdminError("用户列表未能读取", error is FilewayException known ? known.Error.Message : "请检查服务器连接后刷新列表。", InfoBarSeverity.Error);
         }
@@ -224,10 +258,27 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
             _refreshing = false;
             if (IsCurrent)
             {
-                _listSummary.Text = _hasList ? $"共 {_rows.Count} 位用户" : "用户列表";
+                _listSummary.Text = _hasList ? UserCountText() : "用户列表";
                 UpdateAdminButtons();
             }
         }
+    }
+
+    private string UserCountText() => _rows.Count == _allUsers.Count ? $"共 {_rows.Count} 位用户" :
+        $"显示 {_rows.Count} / {_allUsers.Count} 位用户";
+
+    private void FilterUsers()
+    {
+        if (!_hasList || !IsCurrent) return;
+        string term = _accountFilter.Text.Trim();
+        var shown = _allUsers.Where(user =>
+            (user.Username.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             user.Scope.Contains(term, StringComparison.OrdinalIgnoreCase)) &&
+            (_roleFilter.SelectedIndex switch { 1 => user.IsAdmin, 2 => !user.IsAdmin, 3 => user.LockPassword, _ => true })).ToArray();
+        ApplyRows(shown);
+        _listSummary.Text = UserCountText();
+        ShowListState(_allUsers.Count == 0 ? "当前服务器没有用户。" : shown.Length == 0 ? "没有匹配的用户，请更换关键词或角色。" : "");
+        UpdateAdminButtons();
     }
 
     private void ApplyRows(IReadOnlyList<AdminUser> users)
@@ -249,7 +300,8 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
                 _adminList.Items.Insert(index, item);
             }
             if (item.Tag is not AdminUser previous || previous.Username != user.Username ||
-                previous.IsAdmin != user.IsAdmin || previous.LockPassword != user.LockPassword)
+                previous.IsAdmin != user.IsAdmin || previous.LockPassword != user.LockPassword ||
+                previous.Scope != user.Scope || previous.Permissions != user.Permissions)
                 RenderUser(item, user);
             item.Tag = user;
             if (index < _adminList.Items.Count && ReferenceEquals(_adminList.Items[index], item)) continue;
@@ -260,16 +312,22 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
             _adminList.SelectedItem = selection;
     }
 
-    private static void RenderUser(ListViewItem item, AdminUser user)
+    private void RenderUser(ListViewItem item, AdminUser user)
     {
         var role = user.IsAdmin ? "管理员" : "普通用户";
-        var summary = user.LockPassword ? $"{role} · 密码已锁定" : role;
-        var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(10, 8, 10, 8) };
+        var summary = role + (IsOwnAccount(user) ? " · 当前账号" : "") + (user.LockPassword ? " · 密码已锁定" : "");
+        var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(10, 10, 10, 10) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var name = new TextBlock { Text = user.Username, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         ToolTipService.SetToolTip(name, user.Username);
-        row.Children.Add(name);
+        var labels = new StackPanel { Spacing = 3 };
+        labels.Children.Add(name);
+        string scope = string.IsNullOrWhiteSpace(user.Scope) ? "未指定单独目录" : user.Scope;
+        var line = new TextBlock { Text = scope, TextTrimming = TextTrimming.CharacterEllipsis, Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
+        ToolTipService.SetToolTip(line, scope);
+        labels.Children.Add(line);
+        row.Children.Add(labels);
         var status = new TextBlock { Text = summary, Style = SurfaceGeometry.Style("FwCaptionTextStyle"), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(status, 1);
         row.Children.Add(status);
@@ -340,10 +398,19 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         var modify = new CheckBox { Content = "修改" };
         var rename = new CheckBox { Content = "重命名" };
         var delete = new CheckBox { Content = "删除" };
-        var execute = new CheckBox { Content = "执行命令" };
-        var permissions = new StackPanel { Spacing = 4 };
+        var execute = new CheckBox { Content = "执行命令", IsEnabled = _enableExec != false };
+        ToolTipService.SetToolTip(execute, _enableExec == false ? "服务器未启用执行命令" : "是否允许该账号执行服务器配置的命令");
+        var permissions = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        permissions.ColumnDefinitions.Add(new ColumnDefinition());
+        permissions.ColumnDefinitions.Add(new ColumnDefinition());
         foreach (var permission in new[] { download, share, create, modify, rename, delete, execute })
+        {
+            int index = permissions.Children.Count;
+            if (index % 2 == 0) permissions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(permission, index % 2);
+            Grid.SetRow(permission, index / 2);
             permissions.Children.Add(permission);
+        }
         var panel = new StackPanel { Spacing = 10, MinWidth = 320 };
         panel.Children.Add(username);
         panel.Children.Add(password);
@@ -372,8 +439,9 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         finally { password.Password = ""; }
 
         string name = username.Text.Trim();
-        var adminPassword = _adminRequiresPassword
-            ? await ConfirmAdminActionAsync($"创建用户 {name}", "创建", "在当前服务器创建此用户。")
+        var adminPassword = _adminRequiresPassword || admin.IsChecked == true
+            ? await ConfirmAdminActionAsync($"创建用户 {name}", "创建", admin.IsChecked == true
+                ? "此用户将获得当前服务器的管理员权限，可以管理其他用户和服务器设置。" : "在当前服务器创建普通用户。")
             : "";
         if (adminPassword is null || !IsCurrent) return;
         SetBusy(true);
@@ -492,6 +560,7 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         _activeDialog?.Hide();
         _adminActions.Hide();
         _adminList.Items.Clear();
+        _allUsers = [];
         _rows.Clear();
         _adminNotice.IsOpen = _feedback.IsOpen = false;
         FloatingNotice.Detach(_adminNotice);

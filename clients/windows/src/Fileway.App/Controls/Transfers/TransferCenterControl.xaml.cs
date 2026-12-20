@@ -14,6 +14,7 @@ namespace Fileway.App.Controls.Transfers;
 /// <summary>Presentation only. Page navigation and record selection never execute transfer work.</summary>
 public sealed partial class TransferCenterControl : UserControl, IDisposable
 {
+    internal FwPageHeader CaptionHeader => TransfersHeader;
     private TransferDirection _direction = TransferDirection.Download;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _clock;
     private ObservableCollection<TransferCenterRow>? _rows;
@@ -37,6 +38,8 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
     public TransferCenterControl()
     {
         InitializeComponent(); Fileway.App.Controls.FloatingNotice.Attach(LoadError);
+        TransfersHeader.BodyHost = HistoryHeader;
+        TransfersHeader.KeyDown += Panel_KeyDown;
         _grouped.Source = _sections;
         Records.ItemsSource = _grouped.View;
         Records.ContainerContentChanging += Records_ContainerContentChanging;

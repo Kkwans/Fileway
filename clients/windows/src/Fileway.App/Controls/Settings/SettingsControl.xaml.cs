@@ -11,7 +11,14 @@ internal readonly record struct SettingsAccess(
 
 public sealed partial class SettingsControl : UserControl
 {
+    internal FwPageHeader CaptionHeader => SettingsHeader;
     private bool _loading;
+    internal static (double Rail, double Gutter, double Lane) ReadingLayout(double width)
+    {
+        var rail = width < 960 ? 176d : 224d;
+        var gutter = width < 960 ? 22d : 32d;
+        return (rail, gutter, Math.Clamp(width - rail - 2 * gutter, 1, 860));
+    }
 
     public event EventHandler? CloseRequested;
     internal event EventHandler? OpenConnectionRequested;
@@ -31,6 +38,7 @@ public sealed partial class SettingsControl : UserControl
     public SettingsControl()
     {
         InitializeComponent();
+        SettingsHeader.BodyHost = SettingsPage;
         ActualThemeChanged += (_, _) =>
         {
             if (LightPreview.Content != null) UpdatePreviews();
@@ -374,6 +382,7 @@ public sealed partial class SettingsControl : UserControl
         _lastGroup = Groups.SelectedIndex;
         FindPreference.Text = "";
         UpdateSections();
+        PaneMotion.Reveal(Body, compact: true);
     }
 
     private void FindPreference_Changed(object sender, TextChangedEventArgs args)
@@ -436,7 +445,7 @@ public sealed partial class SettingsControl : UserControl
         _updatingGroups = true;
         try { Groups.SelectedIndex = searching ? -1 : _lastGroup; }
         finally { _updatingGroups = false; }
-        GroupTitle.Text = searching ? "设置搜索" : Headings[_lastGroup];
+        SettingsHeader.Title = searching ? "设置搜索" : Headings[_lastGroup];
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var matches = new bool[sections.Length];
         foreach (var item in SearchRows())
@@ -489,21 +498,15 @@ public sealed partial class SettingsControl : UserControl
     private void UpdateReadingLayout(double width, double textScale)
     {
         if (width <= 0 || SettingsPage is null || ThumbnailRowValueLane is null) return;
-        var rail = width < 960 ? 176d : 224d;
-        var gutter = width < 960 ? 22d : 32d;
+        var (rail, gutter, lane) = ReadingLayout(width);
         SettingsRail.Width = new GridLength(rail);
         SettingsCanvas.Padding = new Thickness(gutter, 14, gutter, 16);
-        var lane = Math.Min(860, Math.Max(1, width - rail - 2 * gutter));
         SettingsPage.Width = lane;
         if (TintSearchHeading.Visibility == Visibility.Visible) Tint.Width = Math.Min(360, Math.Max(1, lane - 16));
         var stacked = lane < 620 || textScale > 1.3;
         if (_stackedRows == stacked) return;
         _stackedRows = stacked;
-        Grid.SetRow(FindPreference, stacked ? 1 : 0);
-        Grid.SetColumn(FindPreference, stacked ? 0 : 1);
-        Grid.SetColumnSpan(FindPreference, stacked ? 2 : 1);
-        FindPreference.Width = stacked ? double.NaN : 190;
-        FindPreference.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        FindPreference.Width = stacked ? 178 : 254;
         ThemeGallery.ColumnSpacing = stacked ? 8 : 14;
         foreach (var (row, value) in new (Grid Row, FrameworkElement Value)[]
         {

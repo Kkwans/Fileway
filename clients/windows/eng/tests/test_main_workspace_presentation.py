@@ -26,24 +26,44 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         self.assertEqual(holder.tag.rsplit("}", 1)[-1], "BrowserDetailsLayout")
         header = self.node("ListHeader")
         row = self.node("FileList").find(N + "ListView.ItemTemplate").find(N + "DataTemplate").find(N + "Grid")
-        self.assertEqual([n.get("Width") for n in header.find(N + "Grid.ColumnDefinitions")],
-                         [n.get("Width") for n in row.find(N + "Grid.ColumnDefinitions")])
-        self.assertEqual(header.get("Padding").split(",")[0], row.get("Padding").split(",")[0])
-        for idx in ("2", "3", "4"):
-            h = next(n for n in header.findall(N + "TextBlock") if n.get("Grid.Column") == idx)
-            r = next(n for n in row.findall(N + "TextBlock") if n.get("Grid.Column") == idx)
-            for prop in ("Margin", "TextAlignment", "Visibility"):
+        def columns(grid):
+            return [dict(n.attrib) for n in grid.find(N + "Grid.ColumnDefinitions")]
+        self.assertEqual(columns(header), columns(row))
+        self.assertEqual(len(columns(row)), 7)
+        for grid in (header, row):
+            self.assertEqual(grid.get("Padding").split(",")[::2], ["10", "16"])
+            self.assertEqual([c["Width"] for c in columns(grid)[:3]], ["28", "54", "2*"])
+            self.assertEqual(columns(grid)[2]["MinWidth"], "{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}")
+            for idx, key in enumerate(("KindWidth", "TypeGutter", "SizeWidth", "ModifiedWidth"), 3):
+                self.assertEqual(columns(grid)[idx]["Width"], "{Binding " + key + ", Source={StaticResource BrowserDetailsColumns}}")
+        self.assertEqual(self.node("ListNameHeader").get("Grid.Column"), "1")
+        self.assertEqual(self.node("ListNameHeader").get("Grid.ColumnSpan"), "2")
+        for name, column, text in (("ListTypeHeader", "3", "{x:Bind TypeLabel, Mode=OneWay}"),
+                                   ("ListSizeHeader", "5", "{x:Bind Size}"),
+                                   ("ListModifiedHeader", "6", "{x:Bind Modified}")):
+            h = self.node(name)
+            r = next(n for n in row.findall(N + "TextBlock") if n.get("Text") == text)
+            self.assertEqual(h.get("Grid.Column"), column)
+            for prop in ("Grid.Column", "Grid.ColumnSpan", "Margin", "TextAlignment", "Visibility"):
                 self.assertEqual(h.get(prop), r.get(prop))
+            self.assertEqual(h.get("Grid.ColumnSpan", "1"), "2" if column == "3" else "1")
         self.assertIn("INotifyPropertyChanged", self.cs)
         self.assertIn("PropertyChanged?.Invoke(this", self.cs)
 
     def test_narrow_and_standard_mode_keep_metadata_visible_without_more_tabbing(self):
         row = self.node("FileList").find(N + "ListView.ItemTemplate").find(N + "DataTemplate").find(N + "Grid")
-        identity = next((n for n in row.findall(N + "StackPanel") if n.get("Grid.Column") == "1"), None)
+        check = next(n for n in row.findall(N + "Border") if "ListMarkVisibility" in n.get("Visibility", ""))
+        self.assertEqual(check.get("Grid.Column", "0"), "0")
+        self.assertEqual(check.get("IsHitTestVisible"), "False")
+        self.assertEqual(check.get("AutomationProperties.AccessibilityView"), "Raw")
+        self.assertIn("e.AddedItems", self.main)
+        self.assertIn("current.SetListMark(true)", self.main)
+        self.assertIn("previous.SetListMark(false)", self.main)
+        identity = next((n for n in row.findall(N + "StackPanel") if n.get("Grid.Column") == "2"), None)
         self.assertIsNotNone(identity, "No visible inline metadata mode for narrow details")
         texts = identity.findall(N + "TextBlock")
         self.assertEqual(texts[0].get("Text"), "{x:Bind Name}")
-        self.assertEqual(texts[1].get("Text"), "{x:Bind Kind, Mode=OneWay}")
+        self.assertEqual(texts[1].get("Text"), "{x:Bind TypeLabel, Mode=OneWay}")
         self.assertIn("InlineKindVisibility", texts[1].get("Visibility"))
         self.assertEqual(texts[2].get("Text"), "{x:Bind Metadata, Mode=OneWay}")
         self.assertIn("SummaryVisibility", texts[2].get("Visibility"))
@@ -55,7 +75,9 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         self.assertEqual(control.get("DoubleTapped"), "FileList_DoubleTapped")
         self.assertEqual(control.get("KeyDown"), "FileList_KeyDown")
         self.assertEqual(self.node("SortBox").get("AutomationProperties.Name"), "文件排序")
-        self.assertIn("ChangeBrowserPreferences(_browserPreferences with { SortBy = field, Descending = descending });", self.main)
+        self.assertIsNone(row.find(".//" + N + "Button"))
+        self.assertIsNone(row.find(".//" + N + "CheckBox"))
+        self.assertIn("private void ChangeBrowserPreferences(BrowserPreferences preferences)", self.main)
 
     def test_name_space_never_traded_away_at_responsive_boundaries(self):
         def pair(name):
@@ -63,17 +85,31 @@ class MainWorkspacePresentationTests(unittest.TestCase):
             self.assertIsNotNone(source, f"{name} column still has no adaptive width rule")
             return tuple(map(int, source.groups()))
         kind, size, date = map(pair, ("Kind", "Size", "Modified"))
-        model = re.search(r"var nameFloor = (\d+) \+ (\d+) \* \(scale - 1\);", self.cs)
+        model = re.search(r"double NameColumnMinimum\(double scale\) => (\d+) \+ (\d+) \* \(scale - 1\);", self.cs)
+        self.assertIsNotNone(model)
         name, grow = map(int, model.groups())
+        self.assertEqual((name, grow), (152, 42))
+        self.assertIn("var nameFloor = NameColumnMinimum(scale);", self.cs)
+        self.assertIn("NameMinimum => _mode == 0 ? 0 : NameColumnMinimum(_textScale)", self.cs)
+        self.assertIn("TypeGutter => _mode == 2 ? new GridLength(0.8, GridUnitType.Star) : new GridLength(0)", self.cs)
+        self.assertIn("26 + 28 + 54 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale)", self.cs)
+        header = self.node("ListHeader")
+        columns = header.find(N + "Grid.ColumnDefinitions")
+        insets = sum(map(int, header.get("Padding").split(",")[::2]))
+        leading = insets + sum(int(c.get("Width")) for c in columns[:2])
+        gutter_cap = float(columns[4].get("MaxWidth"))
+        self.assertEqual(leading, 108)
         for scale in (1, 1.25, 1.5, 2, 2.25):
             cols = [gap + factor * scale for gap, factor in (kind, size, date)]
             name_floor = name + grow * (scale - 1)
-            normal_cut = 32 + 44 + name_floor + sum(cols[1:])
+            normal_cut = leading + name_floor + sum(cols[1:])
             wide_cut = normal_cut + cols[0]
-            for viewport in (438, 448, 582, 712, 800, 1120, normal_cut - 1, normal_cut, wide_cut - 1, wide_cut):
+            for viewport in (438, 448, 582, 712, 800, 1120, 1920, normal_cut - 1, normal_cut, wide_cut - 1, wide_cut, wide_cut + 1):
                 fixed = 0 if viewport < normal_cut else sum(cols[1:]) if viewport < wide_cut else sum(cols)
-                name_width = viewport - 32 - 44 - fixed
-                self.assertGreaterEqual(name_width, name_floor, (scale, viewport))
+                flexible = viewport - leading - fixed
+                gutter = 0 if viewport < wide_cut else min(gutter_cap, flexible * .8 / 2.8, flexible - name_floor)
+                self.assertGreaterEqual(gutter, 0, (scale, viewport))
+                self.assertGreaterEqual(flexible - gutter, name_floor, (scale, viewport))
         self.assertIn("withDetails + KindColumnWidth(scale)", self.cs)
         self.assertIn("viewportWidth >= withDetails ? 1", self.cs)
 

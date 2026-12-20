@@ -238,6 +238,7 @@ public sealed partial class MainPage
         {
             if (_currentPane == MainPane.Settings)
             {
+                ShowApplicationMenus(false);
                 args.Handled = FocusSettingsSearch();
                 return;
             }

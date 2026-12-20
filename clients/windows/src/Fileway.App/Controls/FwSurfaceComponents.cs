@@ -37,13 +37,59 @@ public sealed class FwPageHeader : UserControl
     private readonly ContentPresenter _actions = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
 
     public static readonly DependencyProperty TitleProperty = SurfaceGeometry.Text<FwPageHeader>(nameof(Title), static (header, text) => SurfaceGeometry.SetText(header._title, text));
-    public static readonly DependencyProperty SubtitleProperty = SurfaceGeometry.Text<FwPageHeader>(nameof(Subtitle), static (header, text) => SurfaceGeometry.SetText(header._subtitle, text));
+    public static readonly DependencyProperty SubtitleProperty = SurfaceGeometry.Text<FwPageHeader>(nameof(Subtitle), static (header, text) => header.SetSubtitle(text));
     public static readonly DependencyProperty ActionsProperty = DependencyProperty.Register(nameof(Actions), typeof(UIElement), typeof(FwPageHeader),
         new PropertyMetadata(null, static (owner, args) => ((FwPageHeader)owner)._actions.Content = args.NewValue));
 
     public string Title { get => (string)GetValue(TitleProperty); set => SetValue(TitleProperty, value); }
     public string Subtitle { get => (string)GetValue(SubtitleProperty); set => SetValue(SubtitleProperty, value); }
     public UIElement? Actions { get => (UIElement?)GetValue(ActionsProperty); set => SetValue(ActionsProperty, value); }
+
+    internal FrameworkElement ActionRegion => _actions;
+    // A ScrollViewer can defer creation of the visual parent until its first
+    // layout. Use the actual panel that owns the child even before that pass.
+    internal Panel? BodyHost { private get; set; }
+    private bool _largeCaptionText;
+
+    private void SetSubtitle(string text)
+    {
+        SurfaceGeometry.SetText(_subtitle, _largeCaptionText ? "" : text);
+        AutomationProperties.SetHelpText(_title, _largeCaptionText ? text : "");
+    }
+
+    // Standalone panels retain their in-page header. The main window hosts
+    // that same header in its caption, with the original buttons and handlers.
+    internal void MoveToCaption(Grid caption)
+    {
+        if (BodyHost is { } owner)
+        {
+            owner.Children.Remove(this);
+            BodyHost = null;
+            _title.FontSize = 19;
+            _title.LineHeight = 0;
+            _title.TextWrapping = TextWrapping.NoWrap;
+            _subtitle.TextWrapping = TextWrapping.NoWrap;
+            _subtitle.MaxLines = 1;
+            if (_title.Parent is StackPanel labels) labels.Spacing = 0;
+            AutomationProperties.SetHeadingLevel(_title, AutomationHeadingLevel.Level1);
+            AutomationProperties.SetAutomationId(_title, "WorkspacePageTitle");
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(this, 1);
+            Grid.SetRow(this, 0);
+        }
+        caption.Children.Add(this);
+    }
+
+    internal void UpdateCaption(double leftInset, double textScale)
+    {
+        Margin = new Thickness(leftInset, 0, 14, 0);
+        // At large text sizes the title needs the whole caption height.
+        // Keep the secondary information available to assistive technology.
+        if (_largeCaptionText == (textScale > 1.15)) return;
+        _largeCaptionText = textScale > 1.15;
+        SetSubtitle(Subtitle);
+    }
 
     public FwPageHeader()
     {

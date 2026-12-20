@@ -52,6 +52,8 @@ public sealed partial class WindowTitleBar : UserControl
     public FrameworkElement MaximizeButtonElement => MaximizeButton;
     private IReadOnlyList<FrameworkElement> _browserMenuRegions = [];
     private FrameworkElement? _noticeRegion;
+    private FrameworkElement? _pageActions;
+    private IReadOnlyList<FrameworkElement>? _navigationRegions;
     public IReadOnlyList<FrameworkElement> InteractiveRegions { get; private set; } = [];
     public double MinimumWindowWidth { get; private set; }
     public double MinimumWindowHeight { get; private set; }
@@ -105,6 +107,17 @@ public sealed partial class WindowTitleBar : UserControl
         _browserMenuRegions = InteractiveRegions = interactiveRegions;
     }
 
+    internal void SetWorkspaceFrame(bool modern, double railWidth)
+    {
+        WorkspaceCaption.Visibility = modern ? Visibility.Visible : Visibility.Collapsed;
+        if (CaptionRail.Width != Math.Max(0, railWidth))
+        {
+            CaptionRail.Width = Math.Max(0, railWidth);
+            CaptionContentSurface.Margin = new Thickness(CaptionRail.Width, 0, 0, 0);
+        }
+        Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = modern ? 56 : 50;
+    }
+
     internal void SetWelcomeMode(bool visible) =>
         WelcomeBackdrop.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
@@ -112,7 +125,25 @@ public sealed partial class WindowTitleBar : UserControl
     {
         if (ReferenceEquals(_noticeRegion, notice)) return;
         _noticeRegion = notice;
-        InteractiveRegions = notice is null ? _browserMenuRegions : [.. _browserMenuRegions, notice];
+        UpdateInputRegions();
+    }
+
+    internal void SetPageActions(FrameworkElement? actions, IReadOnlyList<FrameworkElement>? navigation)
+    {
+        if (ReferenceEquals(_pageActions, actions) && ReferenceEquals(_navigationRegions, navigation)) return;
+        _pageActions = actions;
+        _navigationRegions = navigation;
+        UpdateInputRegions();
+    }
+
+    private void UpdateInputRegions()
+    {
+        var regions = new List<FrameworkElement>(_browserMenuRegions.Count + 2);
+        regions.AddRange(_browserMenuRegions);
+        if (_navigationRegions is not null) regions.AddRange(_navigationRegions);
+        if (_pageActions is not null) regions.Add(_pageActions);
+        if (_noticeRegion is not null) regions.Add(_noticeRegion);
+        InteractiveRegions = regions;
     }
 
     internal Rect GetNoticeSlot(FrameworkElement layer)
@@ -121,7 +152,10 @@ public sealed partial class WindowTitleBar : UserControl
         if (!IsLoaded || Visibility != Visibility.Visible)
             return new Rect(margin, margin, Math.Max(0, layer.ActualWidth - 2 * margin), 32);
 
-        var left = _browserMenuRegions.Where(element => element.IsLoaded && element.Visibility == Visibility.Visible)
+        // A secondary page owns the right end of the caption. Put transient
+        // feedback below it instead of covering search or destructive actions.
+        if (_pageActions != null) return new Rect(margin, ActualHeight + margin, Math.Max(0, ActualWidth - margin * 2), 36);
+        var left = InteractiveRegions.Where(element => element != _noticeRegion && element.IsLoaded && element.Visibility == Visibility.Visible)
             .Select(element => Bounds(element).Right).DefaultIfEmpty(0).Max() + margin;
         var right = Bounds(MinimizeButton).Left - margin;
         if (right - left < 260)

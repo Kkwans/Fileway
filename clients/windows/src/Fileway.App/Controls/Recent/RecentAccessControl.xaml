@@ -10,8 +10,8 @@
  </UserControl.Resources>
  <Grid Padding="24,16,24,12" RowSpacing="12" SizeChanged="Panel_SizeChanged">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel Spacing="12">
-   <ui:FwPageHeader Title="最近访问" AutomationProperties.HelpText="当前账号的服务器访问记录，最多 100 条。观看进度和本机历史单独管理。">
+  <StackPanel x:Name="CaptionHost" Spacing="12">
+   <ui:FwPageHeader x:Name="RecentHeader" Title="最近访问" AutomationProperties.HelpText="当前账号的服务器访问记录，最多 100 条。观看进度和本机历史单独管理。">
     <ui:FwPageHeader.Actions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <Button x:Name="OpenSelectedButton" Content="打开" IsEnabled="False" Click="Open_Click" Style="{StaticResource FwPrimaryButtonStyle}" Height="Auto" ToolTipService.ToolTip="打开选中资源 (Enter)" AutomationProperties.Name="打开选中的最近访问资源"/>

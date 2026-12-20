@@ -8,9 +8,10 @@
     <ResourceDictionary x:Key="Default">
       <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF8B9DB4" />
       <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
-      <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FF1B1D21"/>
+      <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FF181B21"/>
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="#FF111318"/>
-      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FF191B20"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FF14171D"/>
+      <SolidColorBrush x:Key="FwRailMaterialBrush" Color="#AD101621"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#18FFFFFF"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#354356" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#40516A" />
@@ -28,7 +29,7 @@
       <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#B3FFFFFF" />
       <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="#26FFFFFF" />
       <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#59FFFFFF" />
-      <Color x:Key="FwShellNeutralColor">#FF202124</Color>
+      <Color x:Key="FwShellNeutralColor">#FF111318</Color>
       <Color x:Key="FwShellWarmColor">#FF242220</Color>
       <Color x:Key="FwShellCoolColor">#FF1F252D</Color>
       <Color x:Key="FwShellCustomBaseColor">#FF181818</Color>
@@ -42,13 +43,13 @@
       <SolidColorBrush x:Key="FwPopupPresenterBrush" Color="#6624272C"/>
       <SolidColorBrush x:Key="FwAcrylicPopupPresenterBrush" Color="#A624272C"/>
       <x:Double x:Key="FwShellCustomMix">0.08</x:Double>
-      <SolidColorBrush x:Key="FwCanvasBrush" Color="#FF0B0C0F" />
-      <SolidColorBrush x:Key="FwSurfaceBrush" Color="#FF17191D" />
-      <SolidColorBrush x:Key="FwSurfaceRaisedBrush" Color="#FF1F2228" />
+      <SolidColorBrush x:Key="FwCanvasBrush" Color="#FF111318" />
+      <SolidColorBrush x:Key="FwSurfaceBrush" Color="#FF181B21" />
+      <SolidColorBrush x:Key="FwSurfaceRaisedBrush" Color="#FF22262E" />
       <SolidColorBrush x:Key="FwSurfaceHoverBrush" Color="#FF2A2E36" />
       <SolidColorBrush x:Key="FwStrokeBrush" Color="#1FFFFFFF" />
       <SolidColorBrush x:Key="FwStrokeStrongBrush" Color="#33FFFFFF" />
-      <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FFF4F6F8" />
+      <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FFF0F2F5" />
       <SolidColorBrush x:Key="FwMenuHoverBrush" Color="#FF2A323D"/>
       <SolidColorBrush x:Key="FwMenuPressBrush" Color="#FF333D4B"/>
       <SolidColorBrush x:Key="FwMenuChosenBrush" Color="#FF33465D"/>
@@ -59,30 +60,32 @@
       <StaticResource x:Key="FwMenuHoverTextBrush" ResourceKey="FwTextPrimaryBrush"/>
       <StaticResource x:Key="FwMenuChosenTextBrush" ResourceKey="FwTextPrimaryBrush"/>
       <Thickness x:Key="FwMenuKeyboardFocusThickness">1</Thickness>
-      <SolidColorBrush x:Key="FwTextSecondaryBrush" Color="#FFA8AEB8" />
+      <SolidColorBrush x:Key="FwTextSecondaryBrush" Color="#FFABB4C2" />
       <SolidColorBrush x:Key="FwTextTertiaryBrush" Color="#FF939BA7" />
       <SolidColorBrush x:Key="FwScrimTextBrush" Color="#FFFFFFFF" />
       <SolidColorBrush x:Key="FwScrimMutedBrush" Color="#FFC9CED6" />
       <SolidColorBrush x:Key="FwDangerBrush" Color="#FFFF6B6B" />
       <SolidColorBrush x:Key="FwShadowBrush" Color="#66000000" />
-      <AcrylicBrush x:Key="FwChromeBrush" TintColor="#14161A" TintOpacity="0.55" TintLuminosityOpacity="0.72" FallbackColor="#E614161A" />
-      <AcrylicBrush x:Key="FwPanelBrush" TintColor="#1B1E23" TintOpacity="0.72" TintLuminosityOpacity="0.82" FallbackColor="#F21B1E23" />
+      <AcrylicBrush x:Key="FwChromeBrush" TintColor="#14161A" TintOpacity="0.55" TintLuminosityOpacity="0.72" FallbackColor="#FF14161A" />
+      <AcrylicBrush x:Key="FwPanelBrush" TintColor="#1B1E23" TintOpacity="0.72" TintLuminosityOpacity="0.82" FallbackColor="#FF1B1E23" />
       <AcrylicBrush x:Key="FwScrimBrush" TintColor="#0E1013" TintOpacity="0.72" TintLuminosityOpacity="0.78" FallbackColor="#E60E1013" />
       <SolidColorBrush x:Key="FwGlassBrush" Color="#B3121519" />
       <SolidColorBrush x:Key="FwGlassStrokeBrush" Color="#26FFFFFF" />
       <SolidColorBrush x:Key="FwGlassHoverBrush" Color="#33FFFFFF" />
-      <SolidColorBrush x:Key="FwSelectionBrush" Color="#3369A8FF" />
-      <SolidColorBrush x:Key="FwSelectionStrokeBrush" Color="#8069A8FF" />
+      <SolidColorBrush x:Key="FwSelectionBrush" Color="#2E72A9FF" />
+      <SolidColorBrush x:Key="FwSelectionStrokeBrush" Color="#7072A9FF" />
       <Thickness x:Key="FwItemBorderThickness">1</Thickness>
       <StaticResource x:Key="FwChoiceSelectionBrush" ResourceKey="FwSelectionBrush" />
-      <StaticResource x:Key="FwPrimaryButtonBackgroundBrush" ResourceKey="AccentFillColorDefaultBrush" />
-      <StaticResource x:Key="FwPrimaryButtonHoverBrush" ResourceKey="AccentFillColorSecondaryBrush" />
-      <StaticResource x:Key="FwPrimaryButtonPressedBrush" ResourceKey="AccentFillColorTertiaryBrush" />
-      <StaticResource x:Key="FwPrimaryButtonForegroundBrush" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
+      <SolidColorBrush x:Key="FwPrimaryButtonBackgroundBrush" Color="#FF72A9FF" />
+      <SolidColorBrush x:Key="FwPrimaryButtonHoverBrush" Color="#FF91BBFF" />
+      <SolidColorBrush x:Key="FwPrimaryButtonPressedBrush" Color="#FF5897F3" />
+      <SolidColorBrush x:Key="FwPrimaryButtonForegroundBrush" Color="#FF101F35" />
       <StaticResource x:Key="FwCheckBoxCheckedBrush" ResourceKey="AccentFillColorDefaultBrush" />
       <StaticResource x:Key="FwCheckBoxGlyphBrush" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
       <Thickness x:Key="FwCheckBoxBorderThickness">1</Thickness>
       <SolidColorBrush x:Key="FwNavSelectedBackgroundBrush" Color="#FF2A303A" />
+      <SolidColorBrush x:Key="FwCurrentRailFill" Color="#304F91E9"/>
+      <SolidColorBrush x:Key="FwCurrentRailText" Color="#FFAACDFF"/>
       <SolidColorBrush x:Key="FwNavSelectedBorderBrush" Color="#596FA4F1" />
       <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
@@ -91,7 +94,8 @@
       <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FFFFFFFF"/>
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="#FFF5F7FA"/>
-      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FFF5F6F8"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FFF5F7FA"/>
+      <SolidColorBrush x:Key="FwRailMaterialBrush" Color="#ABECF4FF"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#10000000"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#E7EDF5" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#DCE5F1" />
@@ -109,7 +113,7 @@
       <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#B3000000" />
       <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="#26000000" />
       <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#59000000" />
-      <Color x:Key="FwShellNeutralColor">#FFE8E8E8</Color>
+      <Color x:Key="FwShellNeutralColor">#FFF5F7FA</Color>
       <Color x:Key="FwShellWarmColor">#FFEEEAE5</Color>
       <Color x:Key="FwShellCoolColor">#FFE6EBF0</Color>
       <Color x:Key="FwShellCustomBaseColor">#FFE1E1E1</Color>
@@ -123,13 +127,13 @@
       <SolidColorBrush x:Key="FwPopupPresenterBrush" Color="#66F9FAFC"/>
       <SolidColorBrush x:Key="FwAcrylicPopupPresenterBrush" Color="#A6F9FAFC"/>
       <x:Double x:Key="FwShellCustomMix">0.1</x:Double>
-      <SolidColorBrush x:Key="FwCanvasBrush" Color="#FFF3F4F6" />
+      <SolidColorBrush x:Key="FwCanvasBrush" Color="#FFF5F7FA" />
       <SolidColorBrush x:Key="FwSurfaceBrush" Color="#FFFFFFFF" />
       <SolidColorBrush x:Key="FwSurfaceRaisedBrush" Color="#FFFFFFFF" />
       <SolidColorBrush x:Key="FwSurfaceHoverBrush" Color="#FFF0F2F6" />
       <SolidColorBrush x:Key="FwStrokeBrush" Color="#14000000" />
       <SolidColorBrush x:Key="FwStrokeStrongBrush" Color="#29000000" />
-      <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FF1B1F24" />
+      <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FF19212D" />
       <SolidColorBrush x:Key="FwMenuHoverBrush" Color="#FFEDF1F6"/>
       <SolidColorBrush x:Key="FwMenuPressBrush" Color="#FFE3EAF3"/>
       <SolidColorBrush x:Key="FwMenuChosenBrush" Color="#FFDDEBFC"/>
@@ -140,30 +144,32 @@
       <StaticResource x:Key="FwMenuHoverTextBrush" ResourceKey="FwTextPrimaryBrush"/>
       <StaticResource x:Key="FwMenuChosenTextBrush" ResourceKey="FwTextPrimaryBrush"/>
       <Thickness x:Key="FwMenuKeyboardFocusThickness">1</Thickness>
-      <SolidColorBrush x:Key="FwTextSecondaryBrush" Color="#FF5C6470" />
+      <SolidColorBrush x:Key="FwTextSecondaryBrush" Color="#FF596575" />
       <SolidColorBrush x:Key="FwTextTertiaryBrush" Color="#FF606B77" />
-      <SolidColorBrush x:Key="FwScrimTextBrush" Color="#FF1B1F24" />
-      <SolidColorBrush x:Key="FwScrimMutedBrush" Color="#FF5C6470" />
+      <SolidColorBrush x:Key="FwScrimTextBrush" Color="#FF19212D" />
+      <SolidColorBrush x:Key="FwScrimMutedBrush" Color="#FF596575" />
       <SolidColorBrush x:Key="FwDangerBrush" Color="#FFC42B1C" />
       <SolidColorBrush x:Key="FwShadowBrush" Color="#33000000" />
-      <AcrylicBrush x:Key="FwChromeBrush" TintColor="#F7F8FA" TintOpacity="0.62" TintLuminosityOpacity="0.85" FallbackColor="#E6F7F8FA" />
-      <AcrylicBrush x:Key="FwPanelBrush" TintColor="#FBFCFD" TintOpacity="0.80" TintLuminosityOpacity="0.90" FallbackColor="#F2FBFCFD" />
+      <AcrylicBrush x:Key="FwChromeBrush" TintColor="#F7F8FA" TintOpacity="0.62" TintLuminosityOpacity="0.85" FallbackColor="#FFF7F8FA" />
+      <AcrylicBrush x:Key="FwPanelBrush" TintColor="#FBFCFD" TintOpacity="0.80" TintLuminosityOpacity="0.90" FallbackColor="#FFFBFCFD" />
       <AcrylicBrush x:Key="FwScrimBrush" TintColor="#F2F4F7" TintOpacity="0.70" TintLuminosityOpacity="0.86" FallbackColor="#E6F2F4F7" />
       <SolidColorBrush x:Key="FwGlassBrush" Color="#CCF7F8FA" />
       <SolidColorBrush x:Key="FwGlassStrokeBrush" Color="#1A000000" />
       <SolidColorBrush x:Key="FwGlassHoverBrush" Color="#22000000" />
-      <SolidColorBrush x:Key="FwSelectionBrush" Color="#2E2563EB" />
-      <SolidColorBrush x:Key="FwSelectionStrokeBrush" Color="#802563EB" />
+      <SolidColorBrush x:Key="FwSelectionBrush" Color="#1C1767E8" />
+      <SolidColorBrush x:Key="FwSelectionStrokeBrush" Color="#5A1767E8" />
       <Thickness x:Key="FwItemBorderThickness">1</Thickness>
       <StaticResource x:Key="FwChoiceSelectionBrush" ResourceKey="FwSelectionBrush" />
-      <StaticResource x:Key="FwPrimaryButtonBackgroundBrush" ResourceKey="AccentFillColorDefaultBrush" />
-      <StaticResource x:Key="FwPrimaryButtonHoverBrush" ResourceKey="AccentFillColorSecondaryBrush" />
-      <StaticResource x:Key="FwPrimaryButtonPressedBrush" ResourceKey="AccentFillColorTertiaryBrush" />
-      <StaticResource x:Key="FwPrimaryButtonForegroundBrush" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
+      <SolidColorBrush x:Key="FwPrimaryButtonBackgroundBrush" Color="#FF1767E8" />
+      <SolidColorBrush x:Key="FwPrimaryButtonHoverBrush" Color="#FF135CCF" />
+      <SolidColorBrush x:Key="FwPrimaryButtonPressedBrush" Color="#FF104FB5" />
+      <SolidColorBrush x:Key="FwPrimaryButtonForegroundBrush" Color="#FFFFFFFF" />
       <StaticResource x:Key="FwCheckBoxCheckedBrush" ResourceKey="AccentFillColorDefaultBrush" />
       <StaticResource x:Key="FwCheckBoxGlyphBrush" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
       <Thickness x:Key="FwCheckBoxBorderThickness">1</Thickness>
       <SolidColorBrush x:Key="FwNavSelectedBackgroundBrush" Color="#FFE7EDF5" />
+      <SolidColorBrush x:Key="FwCurrentRailFill" Color="#1B1767E8"/>
+      <SolidColorBrush x:Key="FwCurrentRailText" Color="#FF0B54BC"/>
       <SolidColorBrush x:Key="FwNavSelectedBorderBrush" Color="#4B466DA8" />
       <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
@@ -181,6 +187,7 @@
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FwRailGlazeBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+      <StaticResource x:Key="FwRailMaterialBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SystemColorHighlightColorBrush" />
       <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SystemColorHighlightColorBrush" />
@@ -230,6 +237,8 @@
       <StaticResource x:Key="FwCheckBoxGlyphBrush" ResourceKey="SystemColorWindowColorBrush" />
       <Thickness x:Key="FwCheckBoxBorderThickness">2</Thickness>
       <SolidColorBrush x:Key="FwNavSelectedBackgroundBrush" Color="Transparent" />
+      <StaticResource x:Key="FwCurrentRailFill" ResourceKey="SystemColorHighlightColorBrush"/>
+      <StaticResource x:Key="FwCurrentRailText" ResourceKey="SystemColorHighlightTextColorBrush"/>
       <StaticResource x:Key="FwNavSelectedBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
       <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
@@ -284,7 +293,9 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
   <Style x:Key="FwPageTitleStyle" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="22"/>
+    <Setter Property="FontSize" Value="24"/>
+    <Setter Property="LineHeight" Value="32"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
   </Style>
@@ -948,14 +959,14 @@
   </Style>
 
   <!-- Tooltips share the frosted popup language with dialogs and menus. -->
-  <Style TargetType="ToolTip">
+  <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">
     <Setter Property="Background" Value="{ThemeResource FwSurfaceRaisedBrush}" />
     <Setter Property="ctl:SurfaceStyles.UsePopupMaterial" Value="True" />
     <Setter Property="BorderBrush" Value="{ThemeResource FwStrokeStrongBrush}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="10,6" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="11,7" />
+    <Setter Property="FontSize" Value="13" />
     <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}" />
     <Setter Property="MaxWidth" Value="360" />
   </Style>

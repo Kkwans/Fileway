@@ -1,25 +1,30 @@
 <UserControl x:Class="Fileway.App.Controls.Collections.ResourceCollectionsControl" xmlns:ui="using:Fileway.App.Controls"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Fileway.App.Controls.Collections">
  <UserControl.Resources>
+  <Style x:Key="CollectionsListItem" TargetType="ListViewItem" BasedOn="{StaticResource FwListRecordItemStyle}">
+   <Setter Property="CornerRadius" Value="8"/><Setter Property="Background" Value="Transparent"/><Setter Property="Margin" Value="0,1"/>
+  </Style>
   <DataTemplate x:Key="GroupChoiceTemplate"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Label}"/></DataTemplate>
   <DataTemplate x:Key="TagColorTemplate"><StackPanel Orientation="Horizontal" Spacing="10"><Ellipse Width="14" Height="14" Fill="{Binding Brush}" VerticalAlignment="Center"/><TextBlock Text="{Binding Name}" VerticalAlignment="Center"/></StackPanel></DataTemplate>
  <DataTemplate x:Key="CollectionTemplate" x:DataType="local:CollectionRow">
-   <Grid Padding="10,8" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Grid Padding="12,10" ColumnSpacing="12" AutomationProperties.Name="{x:Bind AccessibleName}"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <ui:LucideIcon IconName="{x:Bind IconName}" Width="22" Height="22" VerticalAlignment="Center" Visibility="{x:Bind IconVisibility}"/>
     <Ellipse Width="12" Height="12" Fill="{x:Bind TagColorBrush}" Visibility="{x:Bind TagColorVisibility}" VerticalAlignment="Center"/>
     <StackPanel Grid.Column="1" Spacing="3">
      <TextBlock Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/>
-     <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Detail}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Detail}"/>
+     <TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="{x:Bind Detail}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Detail}"/>
      <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind State}" TextWrapping="Wrap" Visibility="{x:Bind StateVisibility}"/>
     </StackPanel>
    </Grid>
   </DataTemplate>
  </UserControl.Resources>
- <Grid Padding="20,12" RowSpacing="12">
+ <Grid x:Name="CaptionHost" Padding="24,16,24,12" RowSpacing="12" SizeChanged="Collections_SizeChanged" KeyDown="Collections_KeyDown">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <ui:FwPageHeader x:Name="CollectionsHeader" Title="收藏与标签" Subtitle="管理当前账号的收藏、分组与标签。">
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+    <ProgressRing x:Name="Activity" Width="18" Height="18" IsActive="False" Visibility="Collapsed" AutomationProperties.Name="正在更新收藏与标签"/>
+    <Button x:Name="ManageButton" Content="管理标签" Click="Manage_Click" Visibility="Collapsed" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="返回标签与关联资源列表"/>
     <Button x:Name="RefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="刷新" AutomationProperties.Name="刷新"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
     <Button x:Name="AddFavoriteButton" Click="AddFavorite_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="收藏选中资源" AutomationProperties.Name="收藏选中资源"><ui:LucideIcon IconName="heart" Width="18" Height="18"/></Button>
     <Button x:Name="ResourceTagsButton" Click="ResourceTags_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="设置资源标签" AutomationProperties.Name="设置资源标签"><ui:LucideIcon IconName="tag" Width="18" Height="18"/></Button>
@@ -30,11 +35,17 @@
     </StackPanel>
    </ui:FwPageHeader.Actions>
   </ui:FwPageHeader>
-  <Grid x:Name="ManagementSelection" Grid.Row="1" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <ui:ChoiceBox x:Name="ModeBox" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="Mode_Changed" AutomationProperties.Name="收藏或标签"><ComboBoxItem Content="收藏"/><ComboBoxItem Content="标签"/></ui:ChoiceBox>
+  <Grid x:Name="ManagementSelection" Grid.Row="1" ColumnSpacing="8" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="0,0,0,8">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel Orientation="Horizontal" Spacing="4">
+    <ToggleButton x:Name="FavoritesTab" IsChecked="True" Content="收藏" Style="{StaticResource FwSegmentedChoiceStyle}" Click="Tab_Click" ToolTipService.ToolTip="按分组查看收藏" AutomationProperties.Name="收藏"/>
+    <ToggleButton x:Name="TagsTab" Content="标签" Style="{StaticResource FwSegmentedChoiceStyle}" Click="Tab_Click" ToolTipService.ToolTip="管理标签与关联资源" AutomationProperties.Name="标签"/>
+   </StackPanel>
    <Grid Grid.Column="1" HorizontalAlignment="Left" ColumnSpacing="4">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <ui:ChoiceBox x:Name="GroupBox" Width="192" ItemTemplate="{StaticResource GroupChoiceTemplate}" SelectionChanged="Group_Changed" AutomationProperties.Name="收藏分组"/>
+    <ui:ChoiceBox x:Name="GroupBox" Width="164" ItemTemplate="{StaticResource GroupChoiceTemplate}" SelectionChanged="Group_Changed" AutomationProperties.Name="收藏分组"/>
+    <Button x:Name="NewTag" Content="新建标签" Click="CreateTag_Click" Style="{StaticResource FwTextIconButtonStyle}" ToolTipService.ToolTip="添加一个可重复使用的标签" Visibility="Collapsed"/>
     <Button x:Name="GroupMoreButton" Grid.Column="1" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="分组操作" AutomationProperties.Name="更多分组操作"><ui:LucideIcon IconName="dots-three" Width="18" Height="18"/><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="EditGroupButton" Text="编辑当前分组" Click="EditGroup_Click"/><MenuFlyoutItem x:Name="RemoveGroupButton" Text="删除当前分组" Click="RemoveGroup_Click"/></MenuFlyout></Button.Flyout></Button>
    </Grid>
    <StackPanel x:Name="SelectionCommands" Grid.Column="2" Orientation="Horizontal" Spacing="4">
@@ -44,13 +55,18 @@
    </StackPanel>
   </Grid>
   <Grid Grid.Row="2" RowSpacing="8"><Grid.RowDefinitions><RowDefinition x:Name="RecordsRow" Height="*"/><RowDefinition x:Name="TagResourcesRow" Height="0"/></Grid.RowDefinitions>
-   <ListView x:Name="Records" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource FwListRecordItemStyle}" SelectionChanged="Record_Changed" DoubleTapped="Records_DoubleTapped" KeyDown="Records_KeyDown" AutomationProperties.Name="收藏或标签列表">
+   <Grid.ColumnDefinitions><ColumnDefinition x:Name="RecordsColumn" Width="*"/><ColumnDefinition x:Name="TagResourcesColumn" Width="0"/></Grid.ColumnDefinitions>
+   <ListView x:Name="Records" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource CollectionsListItem}" SelectionChanged="Record_Changed" DoubleTapped="Records_DoubleTapped" KeyDown="Records_KeyDown" AutomationProperties.Name="收藏或标签列表">
     <ListView.ContextFlyout><MenuFlyout><MenuFlyoutItem x:Name="ContextOpen" Text="打开选中资源" Click="Open_Click"/><MenuFlyoutItem x:Name="ContextEdit" Text="编辑选中记录" Click="Edit_Click"/><MenuFlyoutItem x:Name="ContextRemove" Text="移除选中记录" Click="Remove_Click"/></MenuFlyout></ListView.ContextFlyout>
    </ListView>
-   <ui:FwEmptyState x:Name="EmptyHost" IconName="heart" Title="暂无记录" Description="添加收藏或标签后会显示在这里。"/>
+   <ui:FwEmptyState x:Name="EmptyHost" IconName="heart" Title="暂无记录" Description="添加收藏或标签后会显示在这里。">
+    <ui:FwEmptyState.Action><Button x:Name="EmptyAction" Content="收藏选中资源" Click="EmptyAction_Click" Style="{StaticResource FwSecondaryButtonStyle}"/></ui:FwEmptyState.Action>
+   </ui:FwEmptyState>
    <Grid x:Name="TagResourcesArea" Grid.Row="1" Visibility="Collapsed">
-    <ListView x:Name="TagResources" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource FwListRecordItemStyle}" SelectionChanged="TagResource_Changed" DoubleTapped="TagResources_DoubleTapped" KeyDown="TagResources_KeyDown" AutomationProperties.Name="标签关联资源"/>
-    <ui:FwEmptyState x:Name="TagEmptyHost" IconName="tag" Title="选择标签" Description="选择标签以查看关联资源。"/>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <TextBlock x:Name="TagResourceHeading" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="12,4,12,8"/>
+    <ListView x:Name="TagResources" Grid.Row="1" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource CollectionsListItem}" SelectionChanged="TagResource_Changed" DoubleTapped="TagResources_DoubleTapped" KeyDown="TagResources_KeyDown" AutomationProperties.Name="标签关联资源"/>
+    <ui:FwEmptyState x:Name="TagEmptyHost" Grid.Row="1" IconName="tag" Title="选择标签" Description="选择标签以查看关联资源。"/>
    </Grid>
   </Grid>
   <StackPanel x:Name="CollectionStatusHost" Grid.Row="3">

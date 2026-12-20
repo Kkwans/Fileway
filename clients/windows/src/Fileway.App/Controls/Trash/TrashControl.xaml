@@ -1,7 +1,7 @@
 ﻿<UserControl x:Class="Fileway.App.Controls.Trash.TrashControl" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Fileway.App.Controls.Trash" xmlns:ui="using:Fileway.App.Controls" KeyDown="Panel_KeyDown">
- <Grid Padding="24,16,24,12" RowSpacing="12" SizeChanged="Panel_SizeChanged">
+ <Grid x:Name="CaptionHost" Padding="24,16,24,12" RowSpacing="12" SizeChanged="Panel_SizeChanged">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <ui:FwPageHeader Title="回收站">
+  <ui:FwPageHeader x:Name="TrashHeader" Title="回收站">
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
      <ProgressRing x:Name="BusyRing" Width="20" Height="20" IsActive="False"/>

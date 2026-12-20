@@ -29,7 +29,8 @@ public sealed partial class MainPage
     {
         if (_disposed || Workspace is null || ConnectionPanel is null ||
             IsStartupFailure && pane != MainPane.StartupFailure) return;
-        var collectionStatusChanged = _currentPane != pane &&
+        bool changed = _currentPane != pane;
+        var collectionStatusChanged = changed &&
             (_currentPane == MainPane.Collections || pane == MainPane.Collections);
         if (_currentPane != pane && pane is MainPane.Search or MainPane.Trash)
         {
@@ -39,6 +40,7 @@ public sealed partial class MainPage
         }
         if (_currentPane != pane)
         {
+            ShowApplicationMenus(false);
             ++_navigationRevision;
             if (_currentPane == MainPane.Browser) EndPathEdit();
         }
@@ -89,6 +91,23 @@ public sealed partial class MainPage
         UpdateNetworkPane();
         UpdateThumbnailContext();
         UpdateSelection();
+        if (changed && IsLoaded)
+            Controls.PaneMotion.Reveal(pane switch
+            {
+                MainPane.Connection => ConnectionPanel,
+                MainPane.Browser => Workspace,
+                MainPane.Recent => RecentPane,
+                MainPane.Search => SearchPane,
+                MainPane.Tasks => NasTasksPane,
+                MainPane.Trash => TrashPane,
+                MainPane.Transfers => TransfersPanel,
+                MainPane.Storage => StorageToolsHost,
+                MainPane.Collections => CollectionsPanel,
+                MainPane.LocalServer => LocalServerPane,
+                MainPane.Settings => SettingsPane,
+                MainPane.ServerUsers => ServerUsersHost,
+                _ => null,
+            });
     }
 
     private void ReturnToBrowserOrConnection() =>

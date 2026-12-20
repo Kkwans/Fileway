@@ -8,7 +8,7 @@ APP = Path(__file__).resolve().parents[2] / "src" / "Fileway.App"
 XAML_NS = "{http://schemas.microsoft.com/winfx/2006/xaml}"
 UI_NS = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
 ROWS = {
-    "SortBox": ("Sort_Click", 8),
+    "SortBox": ("BrowserSortOption_Click", 6),
     "TypeFilterBox": ("TypeFilter_Click", 8),
     "ViewOptionsButton": (None, 9),
 }
@@ -65,6 +65,34 @@ class ChoiceInteractionContracts(unittest.TestCase):
         all_page_choices = [n for n in page.iter(UI_NS + "ToggleButton")
                             if n.attrib.get("Style") == "{StaticResource FwBrowserMenuChoiceStyle}"]
         self.assertEqual(all_page_choices, all_opted_in)
+
+    def test_sort_keeps_all_eight_combinations_and_marks_both_groups(self):
+        page = ET.parse(APP / "MainPage.xaml").getroot()
+        sort = element(page, "DropDownButton", "SortBox", "Name")
+        self.assertEqual(next(sort.iter(UI_NS + "Flyout")).get("Opening"), "BrowserSort_Opening")
+        def tags(group):
+            choices = element(sort, "StackPanel", group, "Name").findall(UI_NS + "ToggleButton")
+            return [choice.get("Tag") for choice in choices]
+        fields = tags("SortFields")
+        directions = tags("SortDirections")
+        self.assertEqual(fields, ["Name", "Type", "Size", "Modified"])
+        self.assertEqual(directions, ["Ascending", "Descending"])
+        self.assertEqual(len({(f, d) for f in fields for d in directions}), 8)
+        source = (APP / "MainPage.FilePreview.cs").read_text(encoding="utf-8")
+        refresh = source.split("private void RefreshBrowserSortChoices()", 1)[1].split("private void BrowserSortOption_Click", 1)[0]
+        self.assertIn("SortFields.Children.OfType<ToggleButton>()", refresh)
+        self.assertIn("SortDirections.Children.OfType<ToggleButton>()", refresh)
+        self.assertIn("_browserPreferences.SortBy.ToString()", refresh)
+        self.assertIn('_browserPreferences.Descending', refresh)
+        click = source.split("private void BrowserSortOption_Click", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("var next = _browserPreferences;", click)
+        self.assertIn('next = next with { Descending = key == "Descending" };', click)
+        self.assertIn("Enum.TryParse<FileSortField>(key, out var field)", click)
+        self.assertIn("next = next with { SortBy = field };", click)
+        self.assertIn("ChangeBrowserPreferences(next);", click)
+        self.assertIn("SortBox.Flyout?.Hide();", click)
+        checked_label = element(page, "DataTemplate", "CheckedBrowserTypeLabel")
+        self.assertEqual(list(checked_label.iter(UI_NS + "FontIcon")), [], "Filter check is already painted by the shared menu style")
 
     def test_selected_and_pressed_share_painter_without_hiding_text_or_touch_target(self):
         style = element(self.design, "Style", "FwBrowserMenuChoiceStyle")

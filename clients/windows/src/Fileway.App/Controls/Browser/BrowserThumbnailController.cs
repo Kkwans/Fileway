@@ -49,7 +49,8 @@ internal sealed class BrowserThumbnailController : IDisposable
 
     public void SetContext(IThumbnailContentService? service, ConnectionSession? session)
     {
-        if (_disposed || ReferenceEquals(_service, service) && _session?.Id == session?.Id && _session?.Account == session?.Account) return;
+        if (_disposed || ReferenceEquals(_service, service) && _session?.Id == session?.Id &&
+            _session?.Account == session?.Account && _session?.Permissions == session?.Permissions) return;
         _service = service; _session = session;
         Invalidate(dropPreviews: true);
     }
@@ -187,11 +188,27 @@ internal sealed class BrowserThumbnailController : IDisposable
         return false;
     }
 
-    private static void ShowPreview(ContainerState state, WriteableBitmap source)
+    internal event Action<FileRow>? PreviewReady;
+
+    // Read only the bitmap attached to this exact realized row. A cache hit
+    // by path alone could outlive a reload, changed permissions or a new login.
+    internal WriteableBitmap? DisplayedPreview(FileRow row, Guid sessionId, IThumbnailContentService service)
+    {
+        if (_disposed || _session is not { Permissions.Download: true } session || session.Id != sessionId ||
+            session.Account != row.File.Resource.Account || !ReferenceEquals(service, _service)) return null;
+        foreach (var state in _containers.Values)
+            if (ReferenceEquals(state.Row, row) && ReferenceEquals(state.Container.Content, row) &&
+                state.Image is { Visibility: Visibility.Visible, Source: WriteableBitmap source } && IsVisible(state))
+                return source;
+        return null;
+    }
+
+    private void ShowPreview(ContainerState state, WriteableBitmap source)
     {
         state.Image!.Source = source;
         state.Image.Visibility = Visibility.Visible;
         state.Icon!.Visibility = Visibility.Collapsed;
+        PreviewReady?.Invoke(state.Row);
     }
 
     private static bool IsVisible(ContainerState state)

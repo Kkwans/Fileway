@@ -12,6 +12,7 @@ namespace Fileway.App.Controls.Recent;
 /// <summary>A read-only server history view. Selection and refreshing never record an open.</summary>
 public sealed partial class RecentAccessControl : UserControl, IDisposable
 {
+    internal FwPageHeader CaptionHeader => RecentHeader;
     private readonly RecentAccessListController _controller = new();
     private readonly ObservableCollection<RecentAccessRow> _rows = [];
     private bool _disposed;
@@ -26,6 +27,8 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
     public RecentAccessControl()
     {
         InitializeComponent(); Fileway.App.Controls.FloatingNotice.Attach(RecentError); RecentRecords.ItemsSource = _rows;
+        RecentHeader.BodyHost = CaptionHost;
+        RecentHeader.KeyDown += Page_KeyDown;
         _ready = true;
         Render();
     }
