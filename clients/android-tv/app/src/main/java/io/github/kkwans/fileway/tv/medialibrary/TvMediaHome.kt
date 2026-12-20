@@ -520,8 +520,9 @@ private fun CinemaHome(
                     Text(error, Modifier.weight(1f), style = MediaType.secondary, color = colors.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) TvLoadingLabel("正在加载收藏")
-                    Spacer(Modifier.weight(1f))
+                    if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
+                        TvLoadingLabel("正在加载收藏", Modifier.weight(1f), inline = true)
+                    } else Spacer(Modifier.weight(1f))
                 }
                 if (count > 1 || shelf.hasMore) {
                     Text((index + 1).toString().padStart(2, '0'), style = MediaType.itemTitle, color = colors.text)

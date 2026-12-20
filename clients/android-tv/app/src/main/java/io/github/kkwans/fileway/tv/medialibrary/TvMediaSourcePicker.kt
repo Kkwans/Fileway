@@ -207,7 +207,7 @@ fun TvMediaSourcePicker(
                         }
                     }
                     if (state.loading && sources.isNotEmpty()) item("loading-more", contentType = "loading") {
-                        if (delayedBusy(true)) TvLoadingLabel("正在加载更多片源")
+                        MediaLoadingStatus("正在加载更多片源", compact = true)
                     }
                     if (onMore != null && state.error == null && !state.loading && !state.applying)
                         item("more", contentType = "action") { MediaAction("加载更多片源", onMore) }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -107,9 +108,14 @@ internal fun MediaPageTail(
     retry: (() -> Unit)?, more: (() -> Unit)?, leave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (loading || error == null && !paused) {
+        Box(modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+            if (delayedBusy(true)) TvLoadingLabel(message)
+        }
+        return
+    }
     Column(modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
-            loading || error == null && !paused -> if (delayedBusy(true)) TvLoadingLabel(message)
             error != null -> {
                 Text(error, style = MediaType.secondary, color = LocalMediaColors.current.text)
                 if (retry != null) MediaAction("重试", { leave(); retry() }, icon = Art.drawable.fileway_ic_refresh)

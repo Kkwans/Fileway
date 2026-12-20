@@ -391,7 +391,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                             else "默认 30 分钟。从退出播放开始计时，重开后再次退出时重新计时。",
                                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             TvCacheMinutesRow("自定义退出保留时间", retention.exitMinutes, 43200, retention.exitForever) { saveExit(it) }
-                                            if (delayedBusy(savingExit)) TvLoadingLabel("正在保存退出保留时间")
+                                            if (delayedBusy(savingExit)) TvLoadingLabel("正在保存退出保留时间", Modifier.fillMaxWidth(), inline = true)
                                             else exitError?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.error) }
                                         }
@@ -405,7 +405,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                                 cacheOperation { model.media.cache.resumePrefetch() }
                                             })
                                         }
-                                        if (delayedBusy(cache.clearing)) TvLoadingLabel("正在清理视频缓存")
+                                        if (delayedBusy(cache.clearing)) TvLoadingLabel("正在清理视频缓存", Modifier.fillMaxWidth(), inline = true)
                                         else (cacheError ?: cache.feedback)?.let { message ->
                                             Text(message, style = MaterialTheme.typography.bodyMedium,
                                                 color = if (cache.error != null) MaterialTheme.colorScheme.error else LocalTvSurfaces.current.secondaryText)
@@ -461,7 +461,11 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                         val details = info
                                         if (details != null) {
                                             Text(details, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
-                                        } else if (interactive && delayedBusy(true)) TvLoadingLabel("正在读取设备信息")
+                                        } else if (interactive) {
+                                            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                                                if (delayedBusy(true)) TvLoadingLabel("正在读取设备信息")
+                                            }
+                                        }
                                     }
                                 }
                             }

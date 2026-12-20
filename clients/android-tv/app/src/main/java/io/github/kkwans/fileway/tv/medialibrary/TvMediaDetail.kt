@@ -152,6 +152,7 @@ fun TvMediaDetail(
     val hasEpisodes = onAllEpisodes != null || state.seasons.isNotEmpty() || state.seasonsHasMore ||
         state.episodes.isNotEmpty() || state.episodesLoading || state.episodesError != null ||
         state.seasonsLoading || state.seasonsError != null
+    val episodeSkeleton = hasEpisodes && state.needsEpisodeSkeleton(onMoreEpisodes != null)
     val cold = state.loading && !item.canPlay && state.people.isEmpty() && !hasEpisodes &&
         item.backdrop == null && item.poster == null && item.metadataLabel.isBlank() && state.error == null
     var info by rememberSaveable(state.scopeKey, item.id) { mutableStateOf("") }
@@ -207,7 +208,7 @@ fun TvMediaDetail(
                             Modifier.then(if (!playable && !selectEpisodes && onSources == null) Modifier.focusRequester(hero) else Modifier)
                                 .tvMediaReturnFocus(item.id, "detail-back"))
                         Spacer(Modifier.weight(1f))
-                        if (delayedBusy(state.userStateBusy || state.loading)) {
+                        if (delayedBusy(state.userStateBusy || (state.loading && !episodeSkeleton))) {
                             TvLoadingLabel(if (state.userStateBusy) "正在更新观看状态" else "正在更新影视资料")
                         }
                     }
@@ -307,11 +308,11 @@ fun TvMediaDetail(
             }
             if (hasEpisodes) item(key = "episodes", contentType = "episodes") {
                 Column {
-                    val loading = state.needsEpisodeSkeleton(onMoreEpisodes != null)
+                    val loading = episodeSkeleton
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).padding(horizontal = safe.horizontal),
                         verticalAlignment = Alignment.CenterVertically) {
                         SeasonStrip(state, seasonListState, onSeason, onMoreSeasons, Modifier.weight(1f),
-                            onRetrySeasons, seasonFocus, ::returnToAction)
+                            onRetrySeasons, seasonFocus, loading, ::returnToAction)
                         Spacer(Modifier.width(8.dp))
                         if (onJumpEpisode != null) MediaQuietAction("跳集", { jumpOpen = true },
                             enabled = state.selectedSeasonId != null && !state.episodesLoading, icon = Art.drawable.fileway_ic_skip_next)
@@ -506,13 +507,17 @@ fun TvMediaCredits(
                     overflow = TextOverflow.Ellipsis)
             }
         }
+        if (loading && people.isEmpty() && error == null) {
+            MediaLoadingStatus("正在加载演职人员")
+            return@Column
+        }
         LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 160.dp), state = gridState,
             contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
                 bottom = LocalTvLayout.current.vertical + 12.dp), horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             items(people, key = { it.id }, contentType = { "person" }) { person -> TvCreditCard(person, imageLoader, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
             if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                Text("正在加载演职人员…", style = MediaType.body, color = colors.secondary)
+                MediaLoadingStatus("正在加载演职人员", compact = true)
             }
             if (error != null) item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -521,7 +526,7 @@ fun TvMediaCredits(
                 }
             }
             if (hasMore) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
-                MediaAction(if (loading) "正在加载…" else "加载更多演职人员", onMore, enabled = !loading)
+                MediaAction("加载更多演职人员", onMore, enabled = !loading)
             }
             if (people.isEmpty() && !hasMore && !loading && error == null) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                 Text("暂无演职员资料", style = MediaType.body, color = colors.secondary)

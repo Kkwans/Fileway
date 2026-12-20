@@ -87,7 +87,9 @@ import io.github.kkwans.nasfilebrowser.data.*
                     Text("在客厅电视上打开家里的影音、相册和音乐。", style = MaterialTheme.typography.bodyLarge,
                         color = LocalTvSurfaces.current.secondaryText)
                     if (state.restoring) {
-                        if (delayedBusy(true)) TvLoadingLabel("正在连接家庭存储")
+                        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                            if (delayedBusy(true)) TvLoadingLabel("正在连接家庭存储")
+                        }
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             TvButton("连接家庭存储", { page = "servers" }, Modifier.focusRequester(connect),

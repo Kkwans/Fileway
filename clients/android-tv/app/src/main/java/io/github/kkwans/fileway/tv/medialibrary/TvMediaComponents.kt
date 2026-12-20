@@ -12,7 +12,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
@@ -38,17 +37,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -71,9 +66,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeader
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSpace
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.delayedBusy
-import io.github.kkwans.fileway.tv.rememberTvLoadingPhase
 import io.github.kkwans.fileway.tv.tvTouch
-import kotlinx.coroutines.delay
 import io.github.kkwans.fileway.design.R as Art
 
 internal data class TvMediaFocusBinding(
@@ -337,8 +330,10 @@ internal fun MediaShelf(
         MediaSectionTitle(shelf.title)
         if (shelf.error != null) MediaStatus(shelf.error, onRetry = onRetry?.let { { it(shelf.id) } }, compact = true)
         if (shelf.loading && shelf.items.isEmpty()) {
-            if (shelf.error == null) MediaSkeletonStatus()
-            MediaShelfSkeletonRow()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                MediaShelfSkeletonRow()
+                if (shelf.error == null) MediaSkeletonStatus()
+            }
         } else if (shelf.loading) MediaInlineLoading(if (shelf.hasMore) "正在加载更多…" else "正在加载…")
         if (shelf.items.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = mediaCardWidth(maxWidth, 128.dp, 6)
@@ -347,7 +342,7 @@ internal fun MediaShelf(
                 items(shelf.items, key = { it.id }) { item -> MediaPoster(item, imageLoader, { onItem(item.id) }, width = width) }
             }
         }
-        if (shelf.hasMore && onMore != null) MediaAction(if (shelf.loading) "正在加载…" else "加载更多",
+        if (shelf.hasMore && onMore != null) MediaAction("加载更多",
             onMore, Modifier.padding(horizontal = MediaLayout.pageInset), enabled = !shelf.loading)
     }
 }
@@ -355,26 +350,34 @@ internal fun MediaShelf(
 /** One status per request, outside the grid so lazy cards never own animation clocks. */
 @Composable
 internal fun MediaSkeletonStatus() {
-    Box(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = MediaLayout.pageInset)) {
+    Box(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = MediaLayout.pageInset), contentAlignment = Alignment.Center) {
         if (delayedBusy(true)) TvLoadingLabel("正在加载作品")
     }
 }
 
 @Composable
-private fun MediaShelfSkeletonRow() {
+internal fun MediaWorksSkeletonCard(modifier: Modifier = Modifier) {
     val colors = LocalMediaColors.current
+    val density = LocalDensity.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(colors.raised, MediaLayout.shape))
+        Box(Modifier.fillMaxWidth().height(with(density) { MediaType.itemTitle.lineHeight.toDp() })
+            .background(colors.raised, RoundedCornerShape(4.dp)))
+        Box(Modifier.fillMaxWidth(.55f).height(with(density) { MediaType.secondary.lineHeight.toDp() })
+            .background(colors.raised, RoundedCornerShape(4.dp)))
+    }
+}
+
+@Composable
+private fun MediaShelfSkeletonRow() {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = mediaCardWidth(maxWidth, 128.dp, 6)
         val columns = ((maxWidth - MediaLayout.pageInset * 2 + MediaLayout.itemGap) /
             (width + MediaLayout.itemGap)).toInt().coerceAtLeast(1)
-        Row(Modifier.fillMaxWidth().padding(horizontal = MediaLayout.pageInset),
+        Row(Modifier.fillMaxWidth().padding(MediaLayout.rowPadding),
             horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
             repeat(columns) {
-                Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.fillMaxWidth().height(width * 1.5f).background(colors.raised, MediaLayout.shape))
-                    Box(Modifier.fillMaxWidth().height(56.dp).background(colors.raised, RoundedCornerShape(4.dp)))
-                    Box(Modifier.fillMaxWidth(.48f).height(24.dp).background(colors.raised, RoundedCornerShape(4.dp)))
-                }
+                MediaWorksSkeletonCard(Modifier.width(width))
             }
         }
     }
@@ -424,48 +427,19 @@ internal fun MediaStatus(message: String, onRetry: (() -> Unit)? = null, compact
 
 @Composable
 internal fun MediaInlineLoading(message: String, modifier: Modifier = Modifier) {
-    if (!delayedBusy(true)) return
-    val colors = LocalMediaColors.current
-    Row(modifier.padding(horizontal = MediaLayout.pageInset),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        MediaLoadingRing(16.dp)
-        Text(message, style = MediaType.secondary, color = colors.secondary)
+    Box(modifier.fillMaxWidth().height(28.dp).padding(horizontal = MediaLayout.pageInset), contentAlignment = Alignment.Center) {
+        if (delayedBusy(true)) TvLoadingLabel(message, inline = true)
     }
 }
 
 /** The caller keeps this in the loading branch so completion/disposal cancels the pending cue. */
 @Composable
 internal fun MediaLoadingStatus(message: String, compact: Boolean = false) {
-    var visible by remember(message) { mutableStateOf(false) }
-    LaunchedEffect(message) { delay(300); visible = true }
-    if (!visible) return
-    val colors = LocalMediaColors.current
-    Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 88.dp else 360.dp)
-        .padding(horizontal = MediaLayout.pageInset, vertical = 24.dp)
-        .semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            MediaLoadingRing(if (compact) 28.dp else 44.dp)
-            Text(message, style = if (compact) MediaType.body else MediaType.sectionTitle, color = colors.text)
+    val slot = if (compact) Modifier.fillMaxWidth().height(48.dp) else Modifier.fillMaxSize()
+    Box(slot, contentAlignment = Alignment.Center) {
+        key(message) {
+            if (delayedBusy(true)) TvLoadingLabel(message)
         }
-    }
-}
-
-@Composable private fun MediaLoadingRing(size: Dp) {
-    val colors = LocalMediaColors.current
-    var visible by remember { mutableStateOf(false) }
-    val phase = rememberTvLoadingPhase(visible, 900)
-    Canvas(Modifier.size(size).onVisibilityChanged { visible = it }
-        .graphicsLayer { rotationZ = phase.floatValue * 360f }) {
-        val stroke = 3.dp.toPx()
-        val inset = stroke / 2f
-        drawArc(color = colors.secondary.copy(alpha = .18f), startAngle = 0f, sweepAngle = 360f,
-            useCenter = false, topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-            size = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round))
-        drawArc(color = colors.accent, startAngle = 0f, sweepAngle = 270f,
-            useCenter = false, topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-            size = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round))
     }
 }
 

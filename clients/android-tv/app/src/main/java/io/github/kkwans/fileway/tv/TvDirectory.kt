@@ -249,7 +249,7 @@ internal fun TvDirectorySkeleton(grid: Boolean, columns: Int) {
         Row(horizontalArrangement = Arrangement.spacedBy(19.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight().tvDirectoryPane().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvLoadingLabel("正在加载")
+                TvLoadingLabel("正在加载", Modifier.fillMaxWidth())
                 repeat(if (grid) 3 else 8) {
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (grid) repeat(columns) { Box(Modifier.weight(1f).aspectRatio(1.6f).background(shade, TvShape)) }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -467,7 +466,7 @@ internal fun TvMediaWorksPage(
             onRetry = onRetry,
             onMore = onMore,
             moreLabel = "加载更多作品",
-            modifier = Modifier.weight(1f).fillMaxWidth().testTag("media-works-results"),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         )
     }
 }
@@ -505,37 +504,30 @@ private fun TvMediaWorksGrid(
             seeking || gridState.nearResultEnd(cards.size, columns)
         }
     }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        state = gridState,
-        modifier = modifier,
-        contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
-            top = MediaLayout.focusGutter, bottom = layout.vertical + MediaLayout.focusGutter),
-        horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        if (skeleton) {
-            items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaWorksSkeletonCard() }
-        }
-        items(cards, key = { it.id }, contentType = { "work" }) { card ->
-            MediaPoster(card, imageLoader, { onItem(card.id) }, mounted.anchor(card.id), width = width)
-        }
-        if (!skeleton && (loading || error != null || hasMore)) {
-            item(key = "tail", contentType = "tail", span = { GridItemSpan(maxLineSpan) }) {
-                ResultTail("正在加载作品…", moreLabel, loading, error, hasMore, paused, budget, tail, onRetry, onMore) {
-                    if (!mounted.restore()) onReturn()
+    Box(modifier, contentAlignment = Alignment.Center) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().testTag("media-works-results"),
+            contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
+                top = MediaLayout.focusGutter, bottom = layout.vertical + MediaLayout.focusGutter),
+            horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            if (skeleton) {
+                items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaWorksSkeletonCard() }
+            }
+            items(cards, key = { it.id }, contentType = { "work" }) { card ->
+                MediaPoster(card, imageLoader, { onItem(card.id) }, mounted.anchor(card.id), width = width)
+            }
+            if (!skeleton && (loading || error != null || hasMore)) {
+                item(key = "tail", contentType = "tail", span = { GridItemSpan(maxLineSpan) }) {
+                    ResultTail("正在加载作品…", moreLabel, loading, error, hasMore, paused, budget, tail, onRetry, onMore) {
+                        if (!mounted.restore()) onReturn()
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MediaWorksSkeletonCard() {
-    val colors = LocalMediaColors.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(colors.raised, MediaLayout.shape))
-        Box(Modifier.fillMaxWidth().height(56.dp).background(colors.raised, RoundedCornerShape(4.dp)))
-        Box(Modifier.fillMaxWidth(.55f).height(24.dp).background(colors.raised, RoundedCornerShape(4.dp)))
+        if (skeleton) MediaSkeletonStatus()
     }
 }

@@ -134,7 +134,7 @@ internal fun seasonSlots(available: Int, preferred: Int, items: Int): SeasonSlot
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SeasonStrip(state: TvMediaDetailState, list: LazyListState, onSeason: ((String) -> Unit)?,
-    onMore: (() -> Unit)?, modifier: Modifier, retry: (() -> Unit)?, focus: MediaPageFocus, fallback: () -> Unit) {
+    onMore: (() -> Unit)?, modifier: Modifier, retry: (() -> Unit)?, focus: MediaPageFocus, episodeSkeleton: Boolean, fallback: () -> Unit) {
     val binding = LocalTvMediaFocusBinding.current
     val target = binding?.targetId?.takeIf { binding.targetOrigin == "season" }
     val selected = state.seasons.indexOfFirst { it.id == (target ?: state.selectedSeasonId) }
@@ -161,7 +161,7 @@ internal fun SeasonStrip(state: TvMediaDetailState, list: LazyListState, onSeaso
             if (first != list.firstVisibleItemIndex || list.firstVisibleItemScrollOffset != 0) list.scrollToItem(first)
         }
         CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
-            SeasonButtons(state, list, onSeason, onMore, retry, focus, fallback, focusedId,
+            SeasonButtons(state, list, onSeason, onMore, retry, focus, fallback, episodeSkeleton, focusedId,
                 with(density) { slots.width.toDp() }, with(density) { slots.viewport.toDp() })
         }
     }
@@ -171,7 +171,7 @@ internal fun SeasonStrip(state: TvMediaDetailState, list: LazyListState, onSeaso
 @Composable
 private fun SeasonButtons(state: TvMediaDetailState, list: LazyListState, onSeason: ((String) -> Unit)?,
     onMore: (() -> Unit)?, retry: (() -> Unit)?, focus: MediaPageFocus, fallback: () -> Unit,
-    focusedId: MutableState<String?>, slot: Dp, viewport: Dp) {
+    episodeSkeleton: Boolean, focusedId: MutableState<String?>, slot: Dp, viewport: Dp) {
     LazyRow(Modifier.width(viewport).focusGroup(), state = list, verticalAlignment = Alignment.CenterVertically,
         flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start)) {
         if (state.seasons.isEmpty()) item("empty", contentType = "heading") {
@@ -196,7 +196,7 @@ private fun SeasonButtons(state: TvMediaDetailState, list: LazyListState, onSeas
             when {
                 state.seasonsLoading || state.seasonsError == null && !state.seasonsPaused ->
                     Box(Modifier.width(slot).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        if (delayedBusy(true)) TvLoadingLabel("加载中")
+                        if (!episodeSkeleton && delayedBusy(true)) TvLoadingLabel("加载中")
                     }
                 state.seasonsError != null -> {
                     if (retry != null) MediaQuietAction("重试", { leave(); retry() },
@@ -318,7 +318,7 @@ fun TvMediaEpisodes(
                             preview != null && episodeFocus.focus(preview.id)
                     }, verticalAlignment = Alignment.CenterVertically) {
                         SeasonStrip(state, seasons, onSeason, onMoreSeasons, Modifier.weight(1f),
-                            onRetrySeasons, seasonFocus) { if (state.seasons.isEmpty()) back.requestFocus() else mode.requestFocus() }
+                            onRetrySeasons, seasonFocus, skeleton) { if (state.seasons.isEmpty()) back.requestFocus() else mode.requestFocus() }
                         if (compactCount && total != null)
                             Text(total, style = MediaType.secondary, color = TvRibbonColors.secondary, maxLines = 1)
                         Spacer(Modifier.width(8.dp))
@@ -335,11 +335,15 @@ fun TvMediaEpisodes(
                         horizontalArrangement = Arrangement.spacedBy(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (skeleton) items(if (numbers) 16 else 4, key = { "placeholder/$it" },
                             contentType = { "episode-placeholder" }) { index ->
-                            if (numbers) Spacer(Modifier.fillMaxWidth().height(57.dp).background(TvRibbonColors.surface, MediaLayout.shape))
-                            else Row(Modifier.fillMaxWidth().padding(5.dp), verticalAlignment = Alignment.CenterVertically,
+                            if (numbers) {
+                                Box(Modifier.fillMaxWidth().height(57.dp).background(TvRibbonColors.surface, MediaLayout.shape),
+                                    contentAlignment = Alignment.Center) {
+                                    if (index == 0 && delayedBusy(true)) TvLoadingLabel("加载中")
+                                }
+                            } else Row(Modifier.fillMaxWidth().padding(5.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Spacer(Modifier.width(119.dp).aspectRatio(16f / 9f).background(TvRibbonColors.surface, MediaLayout.shape))
-                                if (index == 0 && delayedBusy(true)) TvLoadingLabel("正在加载")
+                                if (index == 0 && delayedBusy(true)) TvLoadingLabel("正在加载", Modifier.weight(1f))
                                 else Spacer(Modifier.fillMaxWidth(.65f).height(12.dp).background(TvRibbonColors.surface, CircleShape))
                             }
                         }

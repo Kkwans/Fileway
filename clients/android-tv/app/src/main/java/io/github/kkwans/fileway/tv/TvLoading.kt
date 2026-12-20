@@ -1,11 +1,11 @@
 package io.github.kkwans.fileway.tv
 
 import android.os.SystemClock
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -28,7 +28,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import io.github.kkwans.fileway.tv.medialibrary.CinemaHomeLayout
@@ -50,14 +51,6 @@ internal enum class TvSkeleton(val title: Rect? = null) {
 private const val CONTENT_WIDTH = 864f
 private const val CONTENT_HEIGHT = 435f
 private const val CONTENT_TOP = 78f
-
-// Keep the label centred on the preview even when the user scales text or removes motion.
-private fun previewCenter(x: Float, y: Float) = Alignment { label, viewport, _ ->
-    IntOffset(
-        (viewport.width * x / CONTENT_WIDTH - label.width / 2f).roundToInt(),
-        (viewport.height * (y - CONTENT_TOP) / CONTENT_HEIGHT - label.height / 2f).roundToInt(),
-    )
-}
 
 /** The last frame of an iteration may be one Float below 1. Avoid inverting a cubic there. */
 internal fun tvSweepPosition(fraction: Float): Float {
@@ -95,8 +88,7 @@ internal fun rememberTvLoadingPhase(visible: Boolean, periodMillis: Int): FloatS
     return phase
 }
 
-// At each handoff the two neighbouring marks share one highlight. Their
-// combined width stays constant, including when the last hands off to the first.
+// The three fixed segments share one highlight, including across the loop boundary.
 internal fun tvLoadingHighlight(phase: Float, index: Int): Float {
     val distance = abs(phase * 3f - index)
     return tvSweepPosition(1f - minOf(distance, 3f - distance))
@@ -105,19 +97,16 @@ internal fun tvLoadingHighlight(phase: Float, index: Int): Float {
 /** A separate draw layer keeps the three changing marks out of the static skeleton. */
 @Composable
 private fun TvLoadingPulse(color: Color, phase: FloatState) {
-    Spacer(Modifier.size(58.dp, 12.dp)
+    Spacer(Modifier.size(56.dp, 5.dp)
         .graphicsLayer().drawBehind {
             val t = phase.floatValue
-            val unit = size.width / 58f
+            val unit = size.width / 56f
             val radius = CornerRadius(size.height / 2f)
-            var x = 0f
             repeat(3) { i ->
                 val light = tvLoadingHighlight(t, i)
-                val width = (10f + 16f * light) * unit
-                val height = (8f + 4f * light) * unit
-                drawRoundRect(color, Offset(x, (size.height - height) / 2f), Size(width, height),
-                    radius, alpha = .34f + .66f * light)
-                x += width + 6f * unit
+                val height = size.height * (.55f + .45f * light)
+                drawRoundRect(color, Offset(i * 20f * unit, (size.height - height) / 2f),
+                    Size(16f * unit, height), radius, alpha = .28f + .72f * light)
             }
         })
 }
@@ -149,19 +138,38 @@ private fun TvTitleLight(title: Rect, phase: FloatState, measuredTop: Float?) {
 
 /** Call inside the owning request's delayed busy branch. No focus or input target. */
 @Composable
-internal fun TvLoadingLabel(message: String) {
+internal fun TvLoadingLabel(message: String, modifier: Modifier = Modifier, inline: Boolean = false) {
     var visible by remember { mutableStateOf(false) }
-    TvLoadingLabel(message, Modifier.onVisibilityChanged { visible = it }, LocalTvRibbonDark.current,
-        rememberTvLoadingPhase(visible, 1500))
+    TvLoadingLabel(message, modifier.onVisibilityChanged { visible = it }, LocalTvRibbonDark.current,
+        rememberTvLoadingPhase(visible, 1500), inline)
 }
 
 @Composable
-private fun TvLoadingLabel(message: String, modifier: Modifier, dark: Boolean, phase: FloatState) {
+private fun TvLoadingLabel(
+    message: String, modifier: Modifier, dark: Boolean, phase: FloatState, inline: Boolean = false,
+) {
     val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
-    Row(modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(message, style = tvTextStyle(17, 24), color = palette.text, maxLines = 1)
-        if (!LocalTvMotion.current.reduced) TvLoadingPulse(palette.accent, phase)
+    val reduced = LocalTvMotion.current.reduced
+    // Wrap in toolbars. Standalone slots can supply their own width without stretching the text.
+    Box(modifier.semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center) {
+            val space = if (inline) Modifier.padding(horizontal = 20.dp) else Modifier.padding(bottom = 8.dp)
+            Text(message, space, style = tvTextStyle(17, 24), color = palette.text, maxLines = 1,
+                textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+            if (!reduced && inline) {
+                // A shelf heading has one line of height. Mirror the two marks around the text.
+                Spacer(Modifier.matchParentSize().graphicsLayer().drawBehind {
+                    val light = tvSweepPosition(1f - abs(phase.floatValue * 2f - 1f))
+                    val radius = (2.5f + 2f * light).dp.toPx()
+                    val inset = 6.dp.toPx()
+                    val alpha = .35f + .65f * light
+                    drawCircle(palette.accent, radius, Offset(inset, center.y), alpha)
+                    drawCircle(palette.accent, radius, Offset(size.width - inset, center.y), alpha)
+                })
+            } else if (!reduced) {
+                Box(Modifier.align(Alignment.BottomCenter)) { TvLoadingPulse(palette.accent, phase) }
+            }
+        }
     }
 }
 
@@ -200,10 +208,11 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
         val tiles = Path()
         val sx = if (measuredTop != null) density else size.width / CONTENT_WIDTH
         val sy = if (search || measuredTop != null) sx else size.height / CONTENT_HEIGHT
-        val statusHeight = if (search) 34.dp.toPx() else 0f
+        // The status overlays results, so only reserve the live grid's content padding.
+        val gridInset = if (search) 4.dp.toPx() else 0f
         val origin = measuredTop ?: if (search) 0f else CONTENT_TOP
         fun block(x: Float, y: Float, w: Float, h: Float, radius: Float = 6f, tile: Boolean = false) {
-            val top = statusHeight + (y - origin) * sy
+            val top = gridInset + (y - origin) * sy
             if (top >= size.height || top + h * sy <= 0f) return
             val rect = RoundRect(x * sx, top, (x + w) * sx, top + h * sy,
                 CornerRadius(radius * minOf(sx, sy)))
@@ -324,23 +333,17 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
     }) {
         key(layout) {
             if (delayedBusy(true)) {
-                // Keep the status in the hero's open space or inside a large preview,
-                // away from the live navigation, detail back action and search keyboard.
-                val anchor = when (layout) {
-                    TvSkeleton.HOME, TvSkeleton.DETAIL -> BiasAlignment(.45f, -.45f)
-                    TvSkeleton.LIBRARY -> BiasAlignment(.45f, -.64f)
-                    TvSkeleton.EPISODES -> BiasAlignment(-.50f, -.31f)
-                    TvSkeleton.FILES -> previewCenter(717f, 227f)
-                    TvSkeleton.PHOTOS -> previewCenter(232f, 300.5f)
-                    TvSkeleton.FAVORITES -> previewCenter(177f, 242f)
-                    TvSkeleton.MEDIA_FAVORITES -> Alignment.Center
-                    TvSkeleton.HISTORY -> Alignment.BottomCenter
-                    TvSkeleton.SEARCH -> Alignment.TopStart
-                }
                 var visible by remember { mutableStateOf(false) }
                 val phase = rememberTvLoadingPhase(visible, 1500)
-                TvLoadingLabel(message, Modifier.align(anchor).onVisibilityChanged { visible = it }, dark, phase)
                 if (!LocalTvMotion.current.reduced) title?.let { TvTitleLight(it, phase, measuredTop) }
+                // This Box already excludes chrome (or is the search result viewport).
+                // A small static scrim keeps the caption legible across card and row seams.
+                val canvas = if (dark) TvRibbonColors.background else TvRibbonColors.lightBackground
+                TvLoadingLabel(message, Modifier.align(Alignment.Center)
+                    .onVisibilityChanged { visible = it }
+                    .background(canvas.copy(alpha = .82f), RoundedCornerShape(12.dp))
+                    // Balance the 8dp reserved below the text so the line itself stays centred.
+                    .padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 6.dp), dark, phase)
             }
         }
     }

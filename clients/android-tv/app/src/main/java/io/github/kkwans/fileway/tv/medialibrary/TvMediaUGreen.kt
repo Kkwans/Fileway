@@ -281,7 +281,7 @@ import kotlinx.coroutines.launch
                         MediaAction("刷新", ::loadLibraries)
                         MediaAction("重新配置", { read?.cancel(); loading = false; editing = true })
                     }
-                    if (loading) MediaStatus("正在读取媒体库")
+                    if (loading) MediaLoadingStatus("正在读取媒体库")
                     else if (error != null) MediaStatus(error!!, ::loadLibraries)
                     else if (libraries.isEmpty()) MediaStatus("还没有可浏览的绿联媒体库。")
                     else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -455,7 +455,7 @@ private fun UGreenGrid(
         }
         if (hasMore) item(span = { GridItemSpan(maxLineSpan) }) {
             when {
-                loading -> MediaLoadingStatus("正在加载更多…")
+                loading -> MediaLoadingStatus("正在加载更多", compact = true)
                 error != null -> MediaStatus(error, onMore)
                 else -> MediaAction("加载更多", onMore)
             }
