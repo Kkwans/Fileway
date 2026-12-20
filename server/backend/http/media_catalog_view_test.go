@@ -40,11 +40,13 @@ func catalogFixtureWrite(t *testing.T, f *mediaScanHTTPFixture, name, content st
 	}
 }
 
-func TestCatalogDeviceCredentialDoesNotAdvertiseManagement(t *testing.T) {
-	f := newMediaScanHTTPFixture(t)
-	catalogFixtureWrite(t, f, "video.mkv", "video")
-	library, source := f.libraryAndSource(t)
-	scanFixtureLibrary(t, f, library, source, "catalog-device-scan")
+type catalogDeviceCredential struct {
+	Token     string `json:"token"`
+	SessionID string `json:"sessionId"`
+}
+
+func (f *mediaScanHTTPFixture) catalogDeviceLogin(t *testing.T, actor uint) catalogDeviceCredential {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +62,7 @@ func TestCatalogDeviceCredentialDoesNotAdvertiseManagement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.h.storage.Devices.Approve(pair.ID, deviceID, public, f.owner.ID); err != nil {
+	if err = f.h.storage.Devices.Approve(pair.ID, deviceID, public, actor); err != nil {
 		t.Fatal(err)
 	}
 	identity, err := f.h.storage.Devices.Identity()
@@ -73,25 +75,47 @@ func TestCatalogDeviceCredentialDoesNotAdvertiseManagement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential, err := f.h.storage.Devices.Exchange(pair.ID, nonce, base64.RawURLEncoding.EncodeToString(signature))
-	if err != nil {
-		t.Fatal(err)
+	response := f.call(t, 0, http.MethodPost, "/api/device-auth/exchange", map[string]string{
+		"id": pair.ID, "nonce": nonce, "proof": base64.RawURLEncoding.EncodeToString(signature),
+	})
+	var credential catalogDeviceCredential
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &credential) != nil || credential.Token == "" || credential.SessionID == "" {
+		t.Fatalf("device exchange failed: %d", response.Code)
 	}
+	return credential
+}
+
+func (f *mediaScanHTTPFixture) invalidCatalogDeviceToken(t *testing.T, sessionID string, actor uint, scope string) string {
+	t.Helper()
 	signing, err := f.h.storage.Devices.SigningKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	claims := authToken{User: userInfo{ID: f.owner.ID}, DeviceSession: credential.Session.ID, Scope: "media", RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}}
+	claims := authToken{User: userInfo{ID: actor}, DeviceSession: sessionID, Scope: scope, RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	token.Header["kid"] = "fileway.device.v1"
 	signed, err := token.SignedString(signing)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/media-library/v1/catalog/items", nil)
+	return signed
+}
+
+func (f *mediaScanHTTPFixture) catalogDeviceGet(signed, target string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodGet, target, nil)
 	request.Header.Set("X-Auth", signed)
 	response := httptest.NewRecorder()
 	f.router.ServeHTTP(response, request)
+	return response
+}
+
+func TestCatalogDeviceCredentialDoesNotAdvertiseManagement(t *testing.T) {
+	f := newMediaScanHTTPFixture(t)
+	catalogFixtureWrite(t, f, "video.mkv", "video")
+	library, source := f.libraryAndSource(t)
+	scanFixtureLibrary(t, f, library, source, "catalog-device-scan")
+	signed := f.catalogDeviceLogin(t, f.owner.ID).Token
+	response := f.catalogDeviceGet(signed, "/api/media-library/v1/catalog/items")
 	var page catalogCardPage
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &page) != nil || len(page.Items) != 1 {
 		t.Fatalf("device catalog: %d %s", response.Code, response.Body)
@@ -115,10 +139,7 @@ func TestCatalogDeviceCredentialDoesNotAdvertiseManagement(t *testing.T) {
 	if deviceMediaRoute(http.MethodPatch, statePath+"/other", f.owner.ID) || deviceMediaRoute(http.MethodPost, statePath, f.owner.ID) {
 		t.Fatal("device state write scope widened")
 	}
-	homeRequest := httptest.NewRequest(http.MethodGet, "/api/media-library/v1/home", nil)
-	homeRequest.Header.Set("X-Auth", signed)
-	homeResponse := httptest.NewRecorder()
-	f.router.ServeHTTP(homeResponse, homeRequest)
+	homeResponse := f.catalogDeviceGet(signed, "/api/media-library/v1/home")
 	var home catalogHome
 	if homeResponse.Code != http.StatusOK || json.Unmarshal(homeResponse.Body.Bytes(), &home) != nil || home.CanActions["createLibrary"] || home.ActionReasons["createLibrary"] != "not_granted" {
 		t.Fatal("device home advertised library management")
