@@ -436,7 +436,7 @@ private fun TvRewindSettings(retention: TvRemoteRewind, pending: Boolean, update
         }
     }
     val current = retention.selectedMinutes?.let { "$it 分钟" } ?: "永久"
-    TvRemoteChoices("回退保留 · $current", retention.selectedMinutes, options, pending) {
+    TvRemoteChoices("播放中回退保留 · $current", retention.selectedMinutes, options, pending) {
         update(retention.payload(it))
     }
     val description = when (retention.forever) {
@@ -445,12 +445,64 @@ private fun TvRewindSettings(retention: TvRemoteRewind, pending: Boolean, update
         false -> {
             val protection = if (retention.minutes == 0) "不保留回退时长，跳过和未看的片段仍会保留。"
                 else "保留最近 $current 的缓存，以及跳过和未看的片段。"
-            protection + "缓存满且仍需预缓冲时，才从保护范围外最早看完的整段开始清理。没有可清理的片段时，预缓冲会等待。"
+            "默认保护最近 2 分钟。" + protection + "缓存满且仍需预缓冲时，才从保护范围外最早看完的整段开始清理。没有可清理的片段时，预缓冲会等待。"
         }
     }
     Text(description,
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     TvRemoteCacheMinutes("自定义回退（分钟）", retention.minutes, 30, pending,
+        allowSame = retention.forever == true) { update(retention.payload(it)) }
+}
+
+/** A missing Boolean is an older TV. Zero minutes still expires on exit. */
+internal data class TvRemoteExitRetention(val minutes: Int, val forever: Boolean?) {
+    val selectedMinutes: Int? get() = minutes.takeUnless { forever == true }
+
+    fun payload(next: Int?): JSONObject {
+        if (next == null) {
+            require(forever != null)
+            return JSONObject().put("key", "cacheExitForever").put("value", true)
+        }
+        require(next in 0..MAX_MINUTES)
+        return JSONObject().put("key", "cacheExitMinutes").put("value", next)
+    }
+
+    companion object {
+        const val MAX_MINUTES = 43200
+
+        fun from(cache: JSONObject): TvRemoteExitRetention? {
+            val minutes = (cache.opt("exitMinutes") as? Number)?.toDouble()
+                ?.takeIf { it in 0.0..MAX_MINUTES.toDouble() && it % 1.0 == 0.0 } ?: return null
+            return TvRemoteExitRetention(minutes.toInt(), cache.opt("exitForever") as? Boolean)
+        }
+    }
+}
+
+@Composable
+private fun TvExitRetentionSettings(retention: TvRemoteExitRetention, pending: Boolean, update: (JSONObject) -> Unit) {
+    val supported = retention.forever != null
+    val options = remember(supported) {
+        buildList<Pair<Int?, String>> {
+            add(0 to "立即到期")
+            add(30 to "30 分钟")
+            if (supported) add(null to "永久")
+        }
+    }
+    val current = when (val minutes = retention.selectedMinutes) {
+        null -> "永久"
+        0 -> "立即到期"
+        else -> "$minutes 分钟"
+    }
+    TvRemoteChoices("退出后保留 · $current", retention.selectedMinutes, options, pending) {
+        update(retention.payload(it))
+    }
+    val hint = when (retention.forever) {
+        null -> "从退出播放开始计时，0 分钟表示立即到期。"
+        true -> "永久不按时间清理。缓存满时，仍会为正在播放的新视频腾出空间。"
+        false -> "默认 30 分钟。从退出播放开始计时，重开后再次退出时重新计时。"
+    }
+    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TvRemoteCacheMinutes("自定义（分钟）", retention.minutes, TvRemoteExitRetention.MAX_MINUTES, pending,
         allowSame = retention.forever == true) { update(retention.payload(it)) }
 }
 
@@ -507,10 +559,9 @@ private fun TvRewindSettings(retention: TvRemoteRewind, pending: Boolean, update
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 TvRewindSettings(retention, pending) { change("app.setPreference", it) }
             }
-            if (cache.has("exitMinutes") && !cache.isNull("exitMinutes")) {
-                TvRemoteCacheMinutes("退出后保留（分钟）", cache.optInt("exitMinutes"), 1440, pending) {
-                    change("app.setPreference", JSONObject().put("key", "cacheExitMinutes").put("value", it))
-                }
+            TvRemoteExitRetention.from(cache)?.let { retention ->
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TvExitRetentionSettings(retention, pending) { change("app.setPreference", it) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilewayOutlinedButton(onClick = { confirm = true }, enabled = !pending && !clearing) { Text("清理 TV 缓存") }
@@ -538,7 +589,7 @@ private fun TvRewindSettings(retention: TvRemoteRewind, pending: Boolean, update
     var input by remember(value, allowSame) { mutableStateOf(value.toString()) }
     val minutes = input.toIntOrNull()?.takeIf { it in 0..maximum }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(input, { input = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f),
+        OutlinedTextField(input, { input = it.filter(Char::isDigit) }, Modifier.weight(1f),
             shape = TvRemoteStyle.shape, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             enabled = !pending, isError = input.isNotEmpty() && minutes == null, label = { Text(label) })
         FilewayButton(onClick = { minutes?.let(save) }, enabled = !pending && minutes != null && (allowSame || minutes != value)) {

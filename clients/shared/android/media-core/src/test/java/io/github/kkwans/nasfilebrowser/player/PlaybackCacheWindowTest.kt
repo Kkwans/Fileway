@@ -129,20 +129,83 @@ class PlaybackCacheWindowTest {
         assertEquals(listOf(0L), removed)
     }
 
-    @Test fun lowDiskDoesNotTriggerRollingAndInactiveCacheMustExpireFirst() {
+    @Test fun lowDiskAndUnconfirmedRetirementNeverPermitEviction() {
         evictor.activate(cache, "active:")
         val retained = CacheSpan("other:file", 0, 8)
         evictor.onSpanAdded(cache, retained)
         evictor.onSpanAdded(cache, CacheSpan(key, 8, 8))
+        evictor.retainedPrefixes(cache, mapOf("other:" to 100L))
         evictor.nativeWindow(cache, key, 16, 16, 32, listOf(8L until 16L))
         assertFalse(evictor.updateWriteBudget(cache, 96, 128))
         assertEquals(0L, evictor.beginWrite(cache, key, 16, 8))
+        evictor.retainedPrefixes(cache, emptyMap())
         evictor.nativeWindow(cache, key, 8, 16, 32, listOf(8L until 16L))
         assertTrue(evictor.updateWriteBudget(cache, 160, 128))
         assertEquals(0L, evictor.beginWrite(cache, key, 16, 8))
         assertTrue(removed.isEmpty())
         evictor.onSpanRemoved(cache, retained)
         assertEquals(8L, evictor.beginWrite(cache, key, 16, 8))
+        assertTrue(removed.isEmpty())
+    }
+
+    @Test fun oldestDrainedMoviePrecedesPlayedHistoryAndHonoursPinsAndSlack() {
+        evictor.activate(cache, "active:")
+        evictor.onSpanAdded(cache, CacheSpan("z:file", 30, 4))
+        evictor.onSpanAdded(cache, CacheSpan("z:file", 34, 4))
+        evictor.onSpanAdded(cache, CacheSpan("a:file", 10, 4))
+        evictor.retainedPrefixes(cache, mapOf("a:" to 200L, "z:" to 100L))
+        evictor.nativeWindow(cache, key, 4, 4, 20, listOf(0L until 4))
+        assertEquals(4L, evictor.beginWrite(cache, key, 4, 8))
+        evictor.endWrite(cache)
+        evictor.onSpanAdded(cache, CacheSpan(key, 0, 4))
+        evictor.pin(cache, Any(), "z:file", 31, 1)
+        assertEquals(4L, evictor.beginWrite(cache, key, 4, 8))
+        assertTrue(removed.isEmpty())
+        evictor.onStartFile(cache, key, 4, 4)
+        assertEquals(listOf(34L), removed)
+    }
+
+    @Test fun fullRetainedCacheMakesRoomForFirstForegroundHoleButNeverCurrentHistory() {
+        evictor.activate(cache, "active:")
+        evictor.onSpanAdded(cache, CacheSpan("old:file", 40, 16))
+        evictor.retainedPrefixes(cache, mapOf("old:" to 1L))
+        evictor.nativeWindow(cache, key, 0, 8, 24)
+        assertEquals(16L, evictor.beginWrite(cache, key, 0, 16, allowEviction = false))
+        evictor.onStartFile(cache, key, 0, 16)
+        evictor.onSpanAdded(cache, CacheSpan(key, 0, 16))
+        evictor.endWrite(cache)
+        evictor.nativeWindow(cache, key, 16, 16, 32, listOf(0L until 16))
+        assertEquals(0L, evictor.beginWrite(cache, key, 16, 4, allowEviction = false))
+        assertEquals(listOf(40L), removed)
+    }
+
+    @Test fun probeAbortedWriteLatePinAndReopenCannotDiscardRetainedContent() {
+        evictor.activate(cache, "active:")
+        evictor.onSpanAdded(cache, CacheSpan("old:video", 0, 16))
+        evictor.retainedPrefixes(cache, mapOf("old:" to 1L))
+        evictor.hlsWindow(cache, 0, 0, mapOf(key to CachedPlaybackRange(0, 100)), emptySet())
+        assertTrue(evictor.canProbe(cache, key))
+        assertEquals(4L, evictor.beginWrite(cache, key, 0, 4))
+        evictor.endWrite(cache)
+        val reader = Any()
+        var current = true
+        for (step in 0..2) {
+            assertEquals(4L, evictor.beginWrite(cache, key, 0, 4) { current })
+            when (step) {
+                0 -> current = false
+                1 -> evictor.pin(cache, reader, "old:video", 1, 1)
+                2 -> evictor.protectPrefix(cache, "old:")
+            }
+            assertTrue(runCatching { evictor.onStartFile(cache, key, 0, 4) }.exceptionOrNull() is PlaybackCacheFull)
+            evictor.endWrite(cache)
+            current = true
+            evictor.unpin(cache, reader)
+        }
+        assertFalse(evictor.canProbe(cache, key))
+        evictor.activate(cache, "old:")
+        evictor.retainedPrefixes(cache, mapOf("old:" to 1L))
+        evictor.nativeWindow(cache, "old:video", 0, 16, 32)
+        assertEquals(0L, evictor.beginWrite(cache, "old:video", 16, 4))
         assertTrue(removed.isEmpty())
     }
 
@@ -165,6 +228,8 @@ class PlaybackCacheWindowTest {
         evictor.nativeWindow(cache, key, 16, 20, 36, listOf(4L until 20))
         evictor.pin(cache, Any(), key, 4, 1)
         assertEquals(4L, evictor.beginWrite(cache, key, 20, 16))
+        assertTrue(removed.isEmpty())
+        evictor.onStartFile(cache, key, 20, 4)
         assertEquals(listOf(8L), removed)
     }
 
@@ -179,6 +244,7 @@ class PlaybackCacheWindowTest {
         assertEquals(0L, evictor.beginWrite(cache, key, 16, 4))
         assertTrue(removed.isEmpty())
         assertEquals(8L, evictor.beginWrite(cache, key, 20, 8))
+        evictor.onStartFile(cache, key, 20, 8)
         assertEquals(listOf(0L), removed)
     }
 
@@ -211,6 +277,7 @@ class PlaybackCacheWindowTest {
         assertTrue(evictor.canProbe(cache, next))
         assertTrue(removed.isEmpty())
         assertEquals(12L, evictor.beginWrite(cache, next, 0, 16))
+        evictor.onStartFile(cache, next, 0, 12)
         assertEquals(listOf(4L), removed)
     }
 
@@ -262,8 +329,8 @@ class PlaybackCacheWindowTest {
                 evictor.nativeWindow(cache, key, advanced - rewind, advanced, end, listOf(0L until advanced))
                 assertEquals(step, removed.size)
                 assertEquals(gib, evictor.beginWrite(cache, key, next, 2 * gib))
-                assertEquals(step * gib, removed.last())
                 evictor.onStartFile(cache, key, next, gib)
+                assertEquals(step * gib, removed.last())
                 evictor.onSpanAdded(cache, CacheSpan(key, next, gib))
                 evictor.endWrite(cache)
             }
@@ -286,6 +353,7 @@ class PlaybackCacheWindowTest {
         assertEquals(0L, evictor.beginWrite(cache, key, 20, 4))
         evictor.nativeWindow(cache, key, 16, 20, 36, watched)
         assertEquals(4L, evictor.beginWrite(cache, key, 20, 4))
+        evictor.onStartFile(cache, key, 20, 4)
         assertEquals(listOf(12L), removed)
     }
 
@@ -303,7 +371,77 @@ class PlaybackCacheWindowTest {
         evictor.unpinFile(cache, token)
         assertEquals(listOf(8L), removed)
         assertEquals(8L, evictor.beginWrite(cache, key, 8, 8))
+        evictor.onStartFile(cache, key, 8, 8)
         assertEquals(listOf(8L, 0L), removed)
+    }
+
+    @Test fun failedOpenChangedWindowAndLateReaderKeepPlayedHistory() {
+        fill()
+        val token = Any()
+        for (step in 0..3) {
+            evictor.nativeWindow(cache, key, 16, 20, 36, listOf(4L until 20))
+            var valid = true
+            assertEquals(4L, evictor.beginWrite(cache, key, 20, 8) { valid })
+            when (step) {
+                0 -> Unit // HTTP failed before file open
+                1 -> valid = false
+                2 -> evictor.invalidatePlayed(cache)
+                3 -> evictor.pin(cache, token, key, 4, 1)
+            }
+            if (step != 0) assertTrue(runCatching {
+                evictor.onStartFile(cache, key, 20, 4)
+            }.exceptionOrNull() is PlaybackCacheFull)
+            evictor.endWrite(cache)
+            evictor.unpin(cache, token)
+        }
+        assertTrue(removed.isEmpty())
+    }
+
+    @Test fun shrinkWaitsForDrainedAndUnpinnedMoviesBeforeTouchingCurrentHistory() {
+        evictor.activate(cache, "active:")
+        evictor.onSpanAdded(cache, CacheSpan(key, 0, 4))
+        evictor.nativeWindow(cache, key, 4, 4, 20, listOf(0L until 4))
+        evictor.onSpanAdded(cache, CacheSpan("a:file", 10, 4))
+        evictor.onSpanAdded(cache, CacheSpan("z:file", 20, 4))
+        evictor.onSpanAdded(cache, CacheSpan("busy:file", 30, 4))
+        val token = Any()
+        evictor.pin(cache, token, "busy:file", 31, 1)
+        evictor.retainedPrefixes(cache, mapOf("a:" to 200L, "z:" to 100L))
+        evictor.resize(cache, 4)
+        assertEquals(listOf(20L, 10L), removed)
+        evictor.retainedPrefixes(cache, mapOf("busy:" to 300L))
+        assertEquals(listOf(20L, 10L), removed)
+        evictor.unpin(cache, token)
+        assertEquals(listOf(20L, 10L, 30L), removed)
+    }
+
+    @Test fun interruptedShrinkResumesOnlyAfterStartupSweepAndWaitsForExitEvidence() {
+        val mib = 1L shl 20
+        evictor = PlaybackCacheEvictor(500 * mib, true)
+        repeat(6) { evictor.onSpanAdded(cache, CacheSpan("old:file", it * 100 * mib, 100 * mib)) }
+        evictor.retainedPrefixes(cache, emptyMap())
+        evictor.resumePendingShrink(cache)
+        assertTrue(removed.isEmpty())
+        evictor.retainedPrefixes(cache, mapOf("old:" to 100L))
+        assertEquals(listOf(0L), removed)
+        evictor.activate(cache, "active:")
+        evictor.nativeWindow(cache, key, 0, 0, 500 * mib)
+        assertEquals(mib, evictor.beginWrite(cache, key, 0, mib))
+        evictor.onStartFile(cache, key, 0, mib)
+        assertEquals(listOf(0L, 100 * mib), removed)
+    }
+
+    @Test fun stoppedMovieOnlyYieldsAfterBothDeactivationAndReaderDrain() {
+        evictor.activate(cache, "active:")
+        evictor.onSpanAdded(cache, CacheSpan(key, 0, 16))
+        evictor.resize(cache, 8)
+        evictor.deactivate(cache, "active:")
+        assertTrue(removed.isEmpty())
+        evictor.retainedPrefixes(cache, mapOf("active:" to 1L))
+        assertEquals(listOf(0L), removed)
+        evictor.activate(cache, "new:")
+        evictor.deactivate(cache, "active:")
+        assertEquals(4L, evictor.beginWrite(cache, "new:file", 0, 4))
     }
 
     @Test fun historyTracksContinuousSourceTimeAndNeverBridgesSeekPauseOrClockGaps() {

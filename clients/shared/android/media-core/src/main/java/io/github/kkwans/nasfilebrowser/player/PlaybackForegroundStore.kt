@@ -151,11 +151,13 @@ internal class PlaybackForegroundStore(
                 continue
             }
             if (run == 0L) return
-            val count = evictor.beginWrite(cache, key, at, -run, allowEviction = false)
-            if (count == 0L) return
+            val hole = cache.startReadWriteNonBlocking(key, at, -run) ?: return
+            if (hole.isCached) continue
             try {
-                val hole = cache.startReadWriteNonBlocking(key, at, count) ?: return
-                if (hole.isCached) continue
+                val count = evictor.beginWrite(cache, key, at, minOf(-run, hole.length), allowEviction = false) {
+                    active() && block.generation == epoch()
+                }
+                if (count == 0L) return
                 try {
                     val file = cache.startFile(key, at, count)
                     var committed = false
@@ -168,12 +170,12 @@ internal class PlaybackForegroundStore(
                         if (!committed) file.delete()
                     }
                 } finally {
-                    cache.releaseHoleSpan(hole)
+                    evictor.endWrite(cache)
                 }
+                at += count
             } finally {
-                evictor.endWrite(cache)
+                cache.releaseHoleSpan(hole)
             }
-            at += count
         }
     }
 

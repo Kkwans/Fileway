@@ -85,6 +85,26 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var clearConfirm by remember { mutableStateOf(false) }
     var cacheError by remember { mutableStateOf<String?>(null) }
+    var savingExit by remember { mutableStateOf(false) }
+    var exitError by remember { mutableStateOf<String?>(null) }
+
+    fun saveExit(minutes: Int?) {
+        if (savingExit) return
+        savingExit = true
+        exitError = null
+        scope.launch {
+            try {
+                if (minutes == null) model.media.cache.setRetentionConfirmed(exitForever = true)
+                else model.media.cache.setRetentionConfirmed(exitMinutes = minutes)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                exitError = failure.message ?: "未能保存退出保留时间，请重试"
+            } finally {
+                savingExit = false
+            }
+        }
+    }
 
     fun cacheOperation(action: suspend () -> Unit) {
         scope.launch {
@@ -323,8 +343,18 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                             }
                                             cacheOperation { model.media.cache.setLimitConfirmed(mib) }
                                         }
-                                        cache.retention?.let { retention ->
-                                            Text("回退保护时间", style = MaterialTheme.typography.bodyLarge)
+                                        TvField("自定义容量（MB）", cacheInput, { cacheInput = it }, options = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                        cacheLimitError?.let { message ->
+                                            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                                        }
+                                        TvButton("应用容量", { cacheLimitMib?.let { mib ->
+                                            cacheOperation { model.media.cache.setLimitConfirmed(mib) }
+                                        } }, enabled = cacheLimitValid)
+                                    }
+                                }
+                                cache.retention?.let { retention ->
+                                    item(key = "rewind-retention", contentType = "rewind-retention") {
+                                        TvSettingsGroup("播放中回退保护") {
                                             FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 listOf(1, 2, 5, 10).forEach { minutes ->
                                                     CacheChoice("$minutes 分钟", !retention.rewindForever && retention.rewindMinutes == minutes) {
@@ -335,22 +365,36 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                                     cacheOperation { model.media.cache.setRetentionConfirmed(rewindForever = true) }
                                                 }
                                             }
-                                            Text("播放时缓存满了，只清理保护期外已看完的片段。未看或跳过的片段保留。永久保护不自动清理。空间不足时预缓冲会等待。",
+                                            Text("默认保护最近 2 分钟。缓存满时只清理保护期外已看完的片段，未看或跳过的片段保留。永久保护不自动清理，空间不足时预缓冲会等待。",
                                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             TvCacheMinutesRow("自定义回退时间", retention.rewindMinutes, 30, retention.rewindForever) { minutes ->
                                                 cacheOperation { model.media.cache.setRetentionConfirmed(rewindMinutes = minutes) }
                                             }
-                                            TvCacheMinutesRow("退出后保留", retention.exitMinutes, 1440) { minutes ->
-                                                cacheOperation { model.media.cache.setRetentionConfirmed(exitMinutes = minutes) }
+                                        }
+                                    }
+                                    item(key = "exit-retention", contentType = "exit-retention") {
+                                        TvSettingsGroup("退出后保留") {
+                                            FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                for (minutes in listOf(0, 30)) {
+                                                    val selected = !retention.exitForever && retention.exitMinutes == minutes
+                                                    CacheChoice(if (minutes == 0) "立即到期" else "30 分钟", selected) {
+                                                        if (!selected) saveExit(minutes)
+                                                    }
+                                                }
+                                                CacheChoice("永久", retention.exitForever) {
+                                                    if (!retention.exitForever) saveExit(null)
+                                                }
                                             }
+                                            Text(if (retention.exitForever)
+                                                "永久不按时间清理。缓存满时，仍会为正在播放的新视频腾出空间。"
+                                            else "默认 30 分钟。从退出播放开始计时，重开后再次退出时重新计时。",
+                                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            TvCacheMinutesRow("自定义退出保留时间", retention.exitMinutes, 43200, retention.exitForever) { saveExit(it) }
+                                            if (delayedBusy(savingExit)) TvLoadingLabel("正在保存退出保留时间")
+                                            else exitError?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.error) }
                                         }
-                                        TvField("自定义容量（MB）", cacheInput, { cacheInput = it }, options = KeyboardOptions(keyboardType = KeyboardType.Number))
-                                        cacheLimitError?.let { message ->
-                                            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                                        }
-                                        TvButton("应用容量", { cacheLimitMib?.let { mib ->
-                                            cacheOperation { model.media.cache.setLimitConfirmed(mib) }
-                                        } }, enabled = cacheLimitValid)
                                     }
                                 }
                                 item(key = "maintenance", contentType = "maintenance") {
@@ -497,7 +541,7 @@ private fun CacheChoice(label: String, checked: Boolean, choose: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         TvRemoteDialogKeys(onDismiss)
         Surface(shape = TvShape) {
-            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(20.dp),
+            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(label, style = MaterialTheme.typography.titleLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -508,8 +552,10 @@ private fun CacheChoice(label: String, checked: Boolean, choose: () -> Unit) {
                     TvButton("增大", { input = ((draft ?: value) + 1).coerceAtMost(maximum).toString() },
                         Modifier.focusProperties { if (canSave) down = confirm })
                 }
-                TvField("分钟（0–$maximum）", input, { input = it.filter(Char::isDigit).take(4) },
+                TvField("分钟（0–$maximum）", input, { input = it.filter(Char::isDigit) },
                     options = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (draft == null) Text("请输入 0–$maximum 分钟", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TvButton("取消", onDismiss)
                     TvButton("保存", { draft?.let(save) }, Modifier.focusRequester(confirm), enabled = canSave)

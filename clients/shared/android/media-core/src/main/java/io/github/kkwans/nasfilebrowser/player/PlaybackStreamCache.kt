@@ -74,17 +74,20 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     private val persistLimit:Boolean=true,
     initialPrefetchEnabled:Boolean=true,
     private val boundForegroundRanges: Boolean = false,
+    private val onExpiryDeadline: ((Long?) -> Unit)? = null,
 ) {
     private val app=context.applicationContext
     private val prefs=app.getSharedPreferences(preferencesName,0)
     private val retentionPrefs = app.getSharedPreferences("$preferencesName-retired", 0)
     private var expiryJob: Job? = null
+    private var expiryGeneration = 0L
     private val root=File(app.cacheDir,directoryName)
     private val mutable=MutableStateFlow(PlaybackCacheState((if (persistLimit) prefs.getLong("limit",limits.defaultBytes) else limits.defaultBytes).coerceIn(limits.minimumBytes,limits.maximumBytes),
         retention = limits.retention?.let {
             PlaybackCacheRetention(prefs.getInt("rewindMinutes", it.rewindMinutes).coerceIn(0,30),
                 prefs.getInt("exitMinutes", it.exitMinutes).coerceIn(0,43200),
-                prefs.getBoolean("rewindForever", it.rewindForever))
+                prefs.getBoolean("rewindForever", it.rewindForever),
+                prefs.getBoolean("exitForever", it.exitForever))
         }, prefetchEnabled = initialPrefetchEnabled))
     val state=mutable.asStateFlow()
     // The settings floor limits user input, while low disk space only limits the effective cache.
@@ -183,22 +186,28 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 // Only this component's root is opened; no settings/fonts or
                 // other cache directories are removed after an interrupted run.
                 if (limits.retention == null) created.keys.toList().forEach(created::removeResource)
-                else synchronized(lifecycle) { sweepRetainedLocked(created) }
+                else synchronized(lifecycle) {
+                    sweepRetainedLocked(created)
+                    if (limits.trimForNextWriteOnly) evictor.resumePendingShrink(created)
+                }
                 disk=created;database=provider;created
             }catch(failure:Exception){runCatching{created.release()};provider.close();throw failure}
         }
     }
 
     suspend fun prepare(owner:String,identity:String,resource:String,url:String,fileBytes:Long,job:String?,offset:Long,duration:Long,
-        ready:()->Boolean,playbackPosition:()->Long, verifyRawVersion: Boolean = false):DataSource.Factory {
+        ready:()->Boolean,playbackPosition:()->Long, verifyRawVersion: Boolean = false,
+        ownsPlayback: () -> Boolean = { true }):DataSource.Factory {
         val version = if (verifyRawVersion && job == null) PlaybackSourceVersion() else null
+        if (!ownsPlayback()) throw CancellationException("Playback owner retired")
         check(!closing&&scope.isActive){"Playback cache is closing"}
         val cache=try{storage()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){
-            if(closing||!scope.isActive)throw CancellationException("Playback cache is closing")
+            if(closing||!scope.isActive||!ownsPlayback())throw CancellationException("Playback cache is closing")
             mutable.update{it.copy(error="视频缓存暂不可用，正在直接播放",bytesPerSecond=0,ranges=emptyList())}
             val direct = DefaultHttpDataSource.Factory()
             return version?.guard(direct) ?: direct
         }
+        if (!ownsPlayback()) throw CancellationException("Playback owner retired")
         val number=sequence.incrementAndGet()
         val identitySeed="$owner\u0000$identity\u0000$resource\u0000${job?:"native"}"
         val hash=MessageDigest.getInstance("SHA-256").digest(identitySeed.toByteArray()).joinToString(""){"%02x".format(it)}
@@ -282,10 +291,18 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 override fun addTransferListener(listener:TransferListener){listeners+=listener;source?.addTransferListener(listener)}
                 override fun open(spec:DataSpec):Long {
                     synchronized(lifecycle){
-                        if(reading.retired||closing||reading.serial<=stopFence||reading.serial<lastOpened)throw IOException("Playback generation retired")
+                        if(!ownsPlayback()||reading.retired||closing||reading.serial<=stopFence||reading.serial<lastOpened)throw IOException("Playback generation retired")
                         if (limits.retention != null && !reading.opened.get()) {
+                            if (limits.trimForNextWriteOnly) evictor.protectPrefix(cache, reading.prefix)
                             // Expired data must not be revived by reopening before the timer runs.
-                            if (readings.values.none { it.prefix == reading.prefix }) sweepRetainedLocked(cache)
+                            if (readings.values.none { it.prefix == reading.prefix }) {
+                                sweepRetainedLocked(cache, opening = reading.prefix)
+                            } else if (limits.trimForNextWriteOnly && readings.values.none {
+                                    it.prefix == reading.prefix && !it.retired
+                                } && checkNotNull(mutable.value.retention).plan(System.currentTimeMillis(),
+                                    setOf(reading.prefix), emptySet(), retentionPrefs.all).expired.isNotEmpty()) {
+                                throw IOException("Expired playback cache is still in use")
+                            }
                             // A process death has no retirement callback. Keep a
                             // real last-use timestamp rather than an unowned zero.
                             retentionPrefs.edit().putLong(reading.prefix, System.currentTimeMillis()).commit()
@@ -297,7 +314,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     openedAt = at
                     readEpoch = reading.readEpoch.get()
                     return try{
-                        if(!activate(reading)){retire(reading);throw IOException("Playback generation retired")}
+                        if(!ownsPlayback()||!activate(reading)){retire(reading);throw IOException("Playback generation retired")}
                         val delegate=if(!prefetchEnabled || reading.hls&&spec.uri.lastPathSegment?.endsWith(".m3u8")==true)reading.foreground.createDataSource() else playback.createDataSource()
                         source=delegate;listeners.forEach(delegate::addTransferListener)
                         evictor.pin(cache,token,cacheKey,at,limits.readGuardBytes)
@@ -407,6 +424,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             if(closing||reading.retired||reading.serial<=stopFence||reading.serial<lastOpened)return false
             if(!reading.opened.compareAndSet(false,true))return true
             reading.activatedAtMs = SystemClock.elapsedRealtime()
+            if (limits.trimForNextWriteOnly) displayed?.takeIf { it !== reading }?.let { retire(it) }
             lastOpened=reading.serial;displayed=reading
             releaseFence = null
             if (pausedMedia != reading.media) pausedMedia = null
@@ -582,7 +600,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                             evictor.hlsWindow(reading.cache,evictBeforeMs,sourcePositionMs,bounds,initializations,watched)
                             true
                         }) continue
-                        prefetchHls(reading,position,buffer)
+                        prefetchHls(reading,position,buffer,windowEpoch)
                     }else{
                         if(reading.size<=0){
                             reading.size=resourceLength(reading,Uri.parse(reading.url))
@@ -619,7 +637,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                         }) continue
                         reading.foregroundStore?.drain(reading.cache, evictor)
                         val start = forwardStart(reading, anchor, end, capacity)
-                        if (end > start) prefetch(reading, Uri.parse(reading.url), reading.nativeKey, start, end, buffer)
+                        if (end > start) prefetch(reading, Uri.parse(reading.url), reading.nativeKey, start, end, buffer, windowEpoch)
                         else false
                     }
                     reading.activity = when {
@@ -673,7 +691,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     }
 
     /** CacheWriter only receives a reserved missing chunk, never the whole file. */
-    private suspend fun prefetch(reading:Reading,uri:Uri,key:String,start:Long,end:Long,buffer:ByteArray):Boolean {
+    private suspend fun prefetch(reading:Reading,uri:Uri,key:String,start:Long,end:Long,buffer:ByteArray,windowEpoch:Long):Boolean {
         var position=start
         while(position<end){
             currentCoroutineContext().ensureActive()
@@ -690,7 +708,11 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             val wanted = minOf(-cached, chunk, end - position)
             val safe = if (boundForegroundRanges && !reading.hls) reading.request.beforeRequest(position, wanted) else wanted
             if (safe <= 0L || reading.foregroundStore?.overlaps(position, safe) == true) return false
-            val count=evictor.beginWrite(reading.cache,key,position,safe)
+            val count = evictor.beginWrite(reading.cache,key,position,safe, stillCurrent = {
+                !limits.trimForNextWriteOnly || (displayed === reading && !reading.retired && !closing &&
+                    foreground && prefetchEnabled && pausedMedia != reading.media &&
+                    reading.windowEpoch.get() == windowEpoch && reading.pendingSeek.get() == null)
+            })
             if(count==0L){reading.waitingForSpace=true;return false}
             try{
                 val spec=DataSpec.Builder().setUri(uri).setPosition(position).setLength(count).setFlags(DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build()
@@ -709,7 +731,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
         }
         return false
     }
-    private suspend fun prefetchHls(reading:Reading,position:Long,buffer:ByteArray):Boolean {
+    private suspend fun prefetchHls(reading:Reading,position:Long,buffer:ByteArray,windowEpoch:Long):Boolean {
         for(part in reading.parts){
             if(!part.permanent&&part.end<=reading.offset+position)continue
             if(part.length<0){
@@ -718,7 +740,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 part.length=resourceLength(reading,part.uri)-part.position
             }
             if(part.length<=0)continue
-            if(prefetch(reading,part.uri,part.key,part.position,add(part.position,part.length),buffer))return true
+            if(prefetch(reading,part.uri,part.key,part.position,add(part.position,part.length),buffer,windowEpoch))return true
         }
         return false
     }
@@ -935,13 +957,17 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     }
 
     suspend fun setRetentionConfirmed(rewindMinutes: Int? = null, exitMinutes: Int? = null,
-                                      rewindForever: Boolean? = null) = withContext(Dispatchers.IO) {
+                                      rewindForever: Boolean? = null, exitForever: Boolean? = null) = withContext(Dispatchers.IO) {
         workerLock.withLock {
             check(!closing)
             val current = checkNotNull(mutable.value.retention)
-            val next = current.updated(rewindMinutes, exitMinutes, rewindForever)
+            val next = current.updated(rewindMinutes, exitMinutes, rewindForever, exitForever)
+            if (limits.trimForNextWriteOnly && (exitMinutes != null || exitForever != null)) {
+                val cache = storage()
+                synchronized(lifecycle) { sweepRetainedLocked(cache) }
+            }
             check(prefs.edit().putInt("rewindMinutes", next.rewindMinutes).putInt("exitMinutes", next.exitMinutes)
-                .putBoolean("rewindForever", next.rewindForever).commit()) {
+                .putBoolean("rewindForever", next.rewindForever).putBoolean("exitForever", next.exitForever).commit()) {
                 "无法保存缓存保留时间"
             }
             mutable.update { it.copy(retention = next) }
@@ -992,38 +1018,49 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
     }
     fun foreground(){foreground=true;scope.launch(Dispatchers.IO){workerLock.withLock{val reading=current;if(!closing&&foreground&&prefetchEnabled&&reading!=null&&reading===displayed&&!reading.retired&&worker?.isActive!=true){stopWorker();startWorker(reading)}}}}
 
-    private fun retire(reading:Reading){synchronized(reading){
-        if (!reading.retired) {
-            reading.retired = true
-            reading.retiredAtMs = System.currentTimeMillis()
+    private fun retire(reading: Reading, at: Long = System.currentTimeMillis()) {
+        synchronized(lifecycle) {
+            if (!reading.retired) {
+                reading.retired = true
+                reading.retiredAtMs = at
+                // An old reader may close after a newer visit to the same film.
+                // Closing a handle must never rewrite that visit's exit time.
+                if (limits.trimForNextWriteOnly && readings.values.none {
+                        it.prefix == reading.prefix && it.serial > reading.serial
+                    }) retentionPrefs.edit().putLong(reading.prefix, at).apply()
+            }
         }
-    };scheduleCleanup(reading)}
+        scheduleCleanup(reading)
+    }
 
     /** Runs under lifecycle so open, retirement and expiry share one key owner. */
-    private fun sweepRetainedLocked(cache: SimpleCache) {
+    private fun sweepRetainedLocked(cache: SimpleCache, opening: String? = null) {
         val retention = mutable.value.retention ?: return
         val now = System.currentTimeMillis()
-        val grace = retention.exitMinutes * 60_000L
         val live = readings.values.mapTo(mutableSetOf()) { it.prefix }
         val present = cache.keys.mapTo(mutableSetOf()) { it.substringBefore(':') + ":" }
         val records = retentionPrefs.all
-        val expired = present.filterTo(mutableSetOf()) { prefix ->
-            prefix !in live && (prefix.startsWith("temporary-") ||
-                (records[prefix] as? Long)?.let { it > 0 && now - it < grace } != true)
+        val previous = retention.plan(now, present, live, records)
+        val expired = previous.expired
+        val plan = if (opening == null || opening !in previous.retained) previous
+            else retention.plan(now, present - expired, live + opening, records)
+        synchronized(cache) {
+            evictor.expirePrefixes(cache, expired)
+            if (limits.trimForNextWriteOnly) evictor.retainedPrefixes(cache, plan.retained)
         }
-        evictor.expirePrefixes(cache, expired)
         val edits = retentionPrefs.edit()
         records.keys.filter { it !in live && (it !in present || it in expired) }.forEach(edits::remove)
         edits.apply()
         expiryJob?.cancel()
-        val next = present.asSequence().filter { it !in live && it !in expired }
-            .mapNotNull { records[it] as? Long }.minOrNull()
-        expiryJob = next?.takeUnless { closing }?.let { retiredAt ->
+        val generation = ++expiryGeneration
+        onExpiryDeadline?.invoke(plan.nextDeadlineMs)
+        expiryJob = plan.nextDeadlineMs?.takeUnless { closing }?.let { deadline ->
             cleanupScope.launch {
-                delay((retiredAt + grace - now).coerceAtLeast(1L))
+                delay((deadline - System.currentTimeMillis()).coerceAtLeast(1L))
                 synchronized(lifecycle) {
+                    if (closing || expiryGeneration != generation) return@launch
                     expiryJob = null
-                    if (!closing) sweepRetainedLocked(cache)
+                    sweepRetainedLocked(cache)
                 }
                 if (!closing) refreshTelemetry(cache, displayed)
             }
@@ -1039,7 +1076,7 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                     if (limits.retention == null) reading.cache.keys.filter{it.startsWith(reading.prefix)}.forEach(reading.cache::removeResource)
                     else synchronized(lifecycle) {
                         readings.remove(reading.serial, reading)
-                        if (readings.values.none { it.prefix == reading.prefix }) {
+                        if (!limits.trimForNextWriteOnly && readings.values.none { it.prefix == reading.prefix }) {
                             retentionPrefs.edit().putLong(reading.prefix, reading.retiredAtMs).commit()
                         }
                         sweepRetainedLocked(reading.cache)
@@ -1061,18 +1098,34 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             }
         }
     }
-    suspend fun stop(){
-        val (fence, retired) = workerLock.withLock {
+    suspend fun stop() = stopThrough(sequence.incrementAndGet(), System.currentTimeMillis())
+
+    /** A process-owned cache outlives its TV player. Capture the fence before
+     * dispatching cleanup so a recreated activity keeps its newer session. */
+    fun detachPlayback() {
+        val fence = sequence.incrementAndGet()
+        val at = System.currentTimeMillis()
+        cleanupScope.launch { stopThrough(fence, at) }
+    }
+
+    private suspend fun stopThrough(fence: Long, at: Long) {
+        val retired = workerLock.withLock {
             val batch = synchronized(lifecycle) {
-                val fence = sequence.incrementAndGet()
+                if (fence <= stopFence) return
                 stopFence = fence
-                displayed = null
-                pausedMedia = null
-                mutable.update { it.copy(bytesPerSecond = 0, ranges = emptyList(), prefetchPaused = false, io = PlaybackIo()) }
-                fence to readings.values.toList().also { it.forEach(::retire) }
+                if (lastOpened < fence) {
+                    displayed = null
+                    pausedMedia = null
+                    mutable.update { it.copy(bytesPerSecond = 0, ranges = emptyList(), prefetchPaused = false, io = PlaybackIo()) }
+                }
+                readings.values.filter { it.serial < fence }.also { batch -> batch.forEach { retire(it, at) } }
             }
-            stopWorker();current=null
-            transferSample = null
+            if ((current?.serial ?: 0L) < fence) {
+                stopWorker()
+                if (limits.trimForNextWriteOnly) current?.let { evictor.deactivate(it.cache, it.prefix) }
+                current=null
+                transferSample = null
+            }
             if (closing) { telemetry?.cancel(); telemetry = null }
             batch
         }
@@ -1092,7 +1145,8 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
             }
         }
     }
-    fun inspect(){scope.launch(Dispatchers.IO){
+    fun inspect(){scope.launch(Dispatchers.IO){ inspectNow() }}
+    suspend fun inspectNow(): Boolean = withContext(Dispatchers.IO) {
         try {
             workerLock.withLock {
                 val cache = storage()
@@ -1105,9 +1159,10 @@ class PlaybackStreamCache(context:Context,private val scope:CoroutineScope,
                 }
                 refreshTelemetry(cache, displayed)
             }
+            true
         }
-        catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){mutable.update{it.copy(error="视频缓存暂不可用")}}
-    }}
+        catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){mutable.update{it.copy(error="视频缓存暂不可用")}; false}
+    }
     fun release(){
         synchronized(lifecycle) {
             if (closing) return
