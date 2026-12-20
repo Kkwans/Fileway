@@ -48,10 +48,12 @@ public sealed partial class MainPage
         UpdateDownloadAvailability();
 
         Describe(BackButton, "返回", BrowserText("返回") + " (Alt+Left)");
-        Describe(ForwardButton, "前进", BrowserText("前进") + " (Alt+Right)");
+        ForwardButton.Text = BrowserText("前进");
+        AutomationProperties.SetName(ForwardButton, ForwardButton.Text);
         Describe(UpButton, "上一级", BrowserText("上一级") + " (Alt+Up)");
         Describe(RefreshFolderButton, "刷新目录", BrowserText("刷新") + " (F5)");
         Describe(EditPathButton, "编辑路径", BrowserText("编辑路径") + " (Ctrl+L)");
+        Describe(PathEditSurface, "编辑路径", BrowserText("编辑路径") + " (Ctrl+L)");
         Describe(PathBox, "目录路径，按 Enter 导航，Esc 取消", BrowserText("Enter 导航，Esc 取消"));
         PathBox.PlaceholderText = BrowserText("输入目录路径");
         AutomationProperties.SetName(PathBreadcrumb, BrowserText("目录导航"));

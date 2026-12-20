@@ -3,7 +3,7 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:search="using:Fileway.App.Controls.Search">
- <Grid x:Name="CaptionHost" Padding="24,16,24,12" RowSpacing="10" SizeChanged="Panel_SizeChanged" KeyDown="Panel_KeyDown">
+ <Grid x:Name="CaptionHost" Padding="24,16,24,12" SizeChanged="Panel_SizeChanged" KeyDown="Panel_KeyDown">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <ui:FwPageHeader x:Name="SearchHeader" Title="搜索服务器文件">
    <ui:FwPageHeader.Actions>
@@ -13,7 +13,7 @@
     </StackPanel>
    </ui:FwPageHeader.Actions>
   </ui:FwPageHeader>
-  <Grid Grid.Row="1" x:Name="QuerySurface" AutomationProperties.AutomationId="ServerSearchSurface">
+  <Grid Grid.Row="1" x:Name="QuerySurface" Margin="0,0,0,10" AutomationProperties.AutomationId="ServerSearchSurface">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid ColumnSpacing="8">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -45,7 +45,7 @@
     </ui:ChoiceBox>
    </Grid>
   </Grid>
-  <InfoBar x:Name="SearchNotice" Grid.Row="2" Visibility="Collapsed" IsOpen="False" IsClosable="True" Severity="Informational"/>
+  <InfoBar x:Name="SearchNotice" Grid.Row="2" Margin="0,0,0,10" Visibility="Collapsed" IsOpen="False" IsClosable="True" Severity="Informational"/>
   <Grid Grid.Row="3" x:Name="ResultArea" SizeChanged="ResultArea_SizeChanged">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="InspectorColumn" Width="0"/></Grid.ColumnDefinitions>
    <Grid>
@@ -75,7 +75,7 @@
       </DataTemplate>
      </ListView.ItemTemplate>
     </ListView>
-    <ui:FwEmptyState x:Name="SearchEmptyState" Grid.RowSpan="2" IconName="magnifying-glass" Title="搜索服务器文件"/>
+    <ui:FwEmptyState x:Name="SearchEmptyState" Grid.RowSpan="2" IconName="magnifying-glass" Visibility="Collapsed"/>
    </Grid>
    <Border x:Name="Inspector" Grid.Column="1" Visibility="Collapsed" Padding="14,0,0,0"
            BorderThickness="1,0,0,0" BorderBrush="{ThemeResource FwStrokeBrush}">
@@ -106,6 +106,6 @@
     </Grid>
    </Border>
   </Grid>
-  <TextBlock x:Name="SearchCount" Grid.Row="4" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" TextWrapping="Wrap" AutomationProperties.AutomationId="SearchCount"/>
+  <TextBlock x:Name="SearchCount" Grid.Row="4" Margin="0,10,0,0" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" TextWrapping="Wrap" AutomationProperties.AutomationId="SearchCount"/>
  </Grid>
 </UserControl>

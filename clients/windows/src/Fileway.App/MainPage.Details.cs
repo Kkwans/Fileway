@@ -1,60 +1,136 @@
 using System.Globalization;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Fileway.App;
 
 public sealed partial class MainPage
 {
-    private RemoteResourceRef? _folderStatsSource;
-    private CancellationTokenSource? _folderStatsRequest;
+    private readonly BrowserDetailsReader _detailsReader = new();
+    private CancellationTokenSource? _refreshMetadataRequest;
+    private bool _calculationFromPreview;
 
-    private void UpdateFolderStatsContext(RemoteResourceRef? source)
+    private BrowserDetailsTarget? CurrentDetailsTarget()
     {
-        if (DetailsFolderStats is null) return;
-        if (!_detailsVisible || _connecting || _files is not IDirectoryStatisticsService) source = null;
-        if (ReferenceEquals(source, _folderStatsSource)) return;
-        _folderStatsRequest?.Cancel();
-        _folderStatsRequest = null;
-        _folderStatsSource = source;
-        DetailsFolderStats.Visibility = source is null ? Visibility.Collapsed : Visibility.Visible;
-        DetailsFolderStatsStatus.Text = "仅统计当前账号可见的文件和子文件夹。";
-        DetailsFolderStatsButton.Content = "统计";
-        DetailsFolderStatsButton.IsEnabled = true;
+        if (!BrowserReady || _currentPane != MainPane.Browser || LoadingRing.IsActive ||
+            _files is not { } files || _session is not { } session || _directory is not { } directory ||
+            directory.Account != session.Account) return null;
+        var preview = WorkspacePreviewPanel.Visibility == Visibility.Visible;
+        var count = ActiveFiles.SelectedItems.Count;
+        RemoteFile? entry = null;
+        if (count == 1 && (preview || _detailsVisible) && ActiveFiles.SelectedItem is FileRow row &&
+            row.File.Resource.Account == session.Account)
+            entry = row.File;
+        else if (count != 0 || !preview || (_loadStateTitle is not null && _items.Count == 0)) return null;
+        return new(files, session.Id, session.Permissions, _navigationRevision, _generation, entry?.Resource ?? directory, entry);
+    }
+
+    private async void UpdateFileDetailsContext()
+    {
+        if (_disposed || DetailsFolderStats is null || WorkspacePreviewPanel is null) return;
+        var target = CurrentDetailsTarget();
+        if (!_detailsVisible || target != _detailsReader.Target)
+        {
+            var obsolete = _refreshMetadataRequest;
+            _refreshMetadataRequest = null;
+            obsolete?.Cancel();
+        }
+        if (_detailsReader.Calculating && (_calculationFromPreview
+            ? WorkspacePreviewPanel.Visibility != Visibility.Visible : !_detailsVisible))
+            _detailsReader.CancelCalculation();
+        var read = _detailsReader.BindAsync(target, _lifetime.Token);
+        RenderFileDetails();
+        if (read.IsCompletedSuccessfully) return;
+        await read;
+        if (!_disposed && target == _detailsReader.Target && target == CurrentDetailsTarget()) RenderFileDetails();
     }
 
     private async void DetailsFolderStats_Click(object sender, RoutedEventArgs e)
     {
-        if (_folderStatsSource is not { } source || _files is not IDirectoryStatisticsService service) return;
-        if (_folderStatsRequest is { } current) { current.Cancel(); return; }
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _folderStatsRequest = request;
-        DetailsFolderStatsButton.Content = "取消";
-        DetailsFolderStatsStatus.Text = "正在统计…";
-        try
+        var preview = ReferenceEquals(sender, WorkspacePreviewCalculate);
+        if (_disposed || (preview ? WorkspacePreviewPanel.Visibility != Visibility.Visible : !_detailsVisible) ||
+            !_detailsReader.CanCalculate || _detailsReader.Target is not { } target || target != CurrentDetailsTarget() ||
+            (!preview && target.Entry is null)) return;
+        if (_detailsReader.Calculating)
         {
-            var stats = await service.ReadDirectoryStatisticsAsync(source, request.Token);
-            if (ReferenceEquals(_folderStatsRequest, request) && !request.IsCancellationRequested)
-                DetailsFolderStatsStatus.Text = string.Create(CultureInfo.CurrentCulture,
-                    $"{stats.Files:N0} 个文件 · {stats.Directories:N0} 个子文件夹\n总大小 {DownloadPresentationPolicy.FormatBytes(stats.Bytes)}（{stats.Bytes:N0} 字节）");
+            _detailsReader.CancelCalculation();
+            RenderFileDetails();
+            return;
         }
-        catch (Exception error)
-        {
-            if (ReferenceEquals(_folderStatsRequest, request))
-                DetailsFolderStatsStatus.Text = request.IsCancellationRequested
-                    ? "统计已取消。"
-                    : error is FilewayException { Error.Code: ErrorCode.ResponseTooLarge }
-                        ? "目录内容较多，请使用存储工具进行后台分析。"
-                        : "未能统计此文件夹，请重试。";
-        }
-        finally
-        {
-            if (ReferenceEquals(_folderStatsRequest, request))
+        _calculationFromPreview = preview;
+        var request = _detailsReader.CalculateAsync(_lifetime.Token);
+        RenderFileDetails();
+        await request;
+        if (!_disposed && target == _detailsReader.Target && target == CurrentDetailsTarget()) RenderFileDetails();
+    }
+
+    private void RenderFileDetails()
+    {
+        var target = _detailsReader.Target;
+        var selected = target?.Entry is not null;
+        DetailsRefreshButton.IsEnabled = selected && !_detailsReader.Loading && _refreshMetadataRequest is null;
+        var unavailable = _browserEnglish ? "Unavailable" : "不可用";
+        string DateText(DateTimeOffset? value) =>
+            value?.LocalDateTime.ToString("yyyy/M/d HH:mm:ss", CultureInfo.CurrentCulture)
+                ?? (_detailsReader.Loading ? "…" : unavailable);
+        var created = DateText(_detailsReader.Created);
+        var modified = DateText(_detailsReader.Modified);
+        var canCalculate = _detailsReader.CanCalculate;
+        CreatedField.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        DetailsCreatedText.Text = selected ? created : "—";
+        DetailsModifiedText.Text = selected ? modified : "—";
+        DetailsFolderStats.Visibility = selected && canCalculate ? Visibility.Visible : Visibility.Collapsed;
+        if (target is null) return;
+
+        WorkspacePreviewCreated.Text = created;
+        WorkspacePreviewDate.Text = modified;
+        WorkspacePreviewSizeLabel.Text = target.IsDirectory ? (_browserEnglish ? "Total size" : "总大小") : BrowserText("大小");
+        var stats = _detailsReader.Statistics;
+        var error = _detailsReader.StatisticsError;
+        var calculating = _detailsReader.Calculating;
+        var size = _detailsReader.FileSize is { } bytes
+            ? (_browserEnglish ? $"{bytes:N0} bytes" : $"{bytes:N0} 字节")
+            : !canCalculate ? unavailable
+            : calculating ? (_browserEnglish ? "Calculating…" : "计算中…")
+            : stats is not null ? DownloadPresentationPolicy.FormatBytes(stats.Bytes)
+            : error switch
             {
-                _folderStatsRequest = null;
-                if (request.IsCancellationRequested) DetailsFolderStatsStatus.Text = "统计已取消。";
-                DetailsFolderStatsButton.Content = "重新统计";
-            }
+                null => "",
+                ErrorCode.Canceled => _browserEnglish ? "Canceled" : "已取消",
+                ErrorCode.ResponseTooLarge => _browserEnglish ? "Too many items. Use Storage tools." : "项目过多，请使用存储工具",
+                ErrorCode.PermissionDenied => _browserEnglish ? "Access denied" : "无权访问",
+                _ => _browserEnglish ? "Calculation failed" : "计算失败",
+            };
+        var counts = stats is null ? "" : _browserEnglish
+            ? $"{stats.Directories:N0} {(stats.Directories == 1 ? "folder" : "folders")} · {stats.Files:N0} {(stats.Files == 1 ? "file" : "files")}"
+            : $"{stats.Directories:N0} 个子文件夹 · {stats.Files:N0} 个文件";
+        WorkspacePreviewSize.Text = size;
+        WorkspacePreviewSize.Visibility = size.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WorkspacePreviewSizeLabel.VerticalAlignment = size.Length == 0 ? VerticalAlignment.Center : VerticalAlignment.Top;
+        WorkspacePreviewCounts.Text = counts;
+        WorkspacePreviewCounts.Visibility = stats is null ? Visibility.Collapsed : Visibility.Visible;
+        var exact = stats is null ? null : _browserEnglish ? $"{stats.Bytes:N0} bytes" : $"{stats.Bytes:N0} 字节";
+        ToolTipService.SetToolTip(WorkspacePreviewSize, exact);
+        WorkspacePreviewCalculate.Visibility = canCalculate ? Visibility.Visible : Visibility.Collapsed;
+        if (!canCalculate) return;
+
+        var action = calculating ? BrowserText("取消")
+            : error is not null and not ErrorCode.Canceled ? (_browserEnglish ? "Retry" : "重试")
+            : stats is not null ? (_browserEnglish ? "Recalculate" : "重新计算")
+            : _browserEnglish ? "Calculate size" : "计算大小";
+        var tip = calculating ? (_browserEnglish ? "Cancel calculation" : "取消计算") :
+            _browserEnglish ? "Sum visible files, including subfolders" : "统计当前账号可见的文件，包含子文件夹";
+        WorkspacePreviewCalculateText.Text = action;
+        AutomationProperties.SetName(WorkspacePreviewCalculate, action);
+        ToolTipService.SetToolTip(WorkspacePreviewCalculate, tip);
+        if (selected)
+        {
+            DetailsFolderStatsButton.Content = action;
+            ToolTipService.SetToolTip(DetailsFolderStatsButton, tip);
+            DetailsFolderStatsStatus.Text = stats is null ? size : $"{counts}\n{size} ({exact})";
+            DetailsFolderStatsStatus.Visibility = size.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -76,15 +152,20 @@ public sealed partial class MainPage
 
     private async void DetailsRefreshMetadata_Click(object sender, RoutedEventArgs e)
     {
-        if (_disposed || _connecting || _session is not { } session || _files is null || ActiveFiles.SelectedItem is not FileRow row) return;
-        var source = row.File.Resource;
-        var generation = _generation;
+        if (_disposed || !_detailsVisible || _refreshMetadataRequest is not null || _detailsReader.Loading ||
+            _detailsReader.Target is not { Entry: { } entry } target || target != CurrentDetailsTarget()) return;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _refreshMetadataRequest = request;
+        DetailsRefreshButton.IsEnabled = false;
+        bool Current() => !_disposed && _detailsVisible && !request.IsCancellationRequested &&
+            _refreshMetadataRequest == request && ReferenceEquals(target, _detailsReader.Target) && target == CurrentDetailsTarget();
         try
         {
-            var metadata = await _files.GetAsync(source, _lifetime.Token);
-            if (_disposed || _generation != generation || _session?.Id != session.Id) return;
-            var index = _items.FindIndex(item => item.Resource.WirePath == source.WirePath && item.Resource.Account == source.Account);
-            if (index < 0) return;
+            var metadata = await target.Files.GetAsync(target.Resource, request.Token);
+            if (!Current()) return;
+            var index = _items.IndexOf(entry);
+            if (metadata.MediaType is null) metadata = metadata with { MediaType = entry.MediaType };
+            if (index < 0 || !_detailsReader.ApplyRefresh(target, metadata)) return;
             _items[index] = metadata;
             _sortedItems = null;
             ApplyFilter();
@@ -93,7 +174,15 @@ public sealed partial class MainPage
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (_generation == generation) SetNotice("元数据刷新失败", ErrorMessage(error), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning);
+            if (Current()) SetNotice("元数据刷新失败", ErrorMessage(error), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            if (_refreshMetadataRequest == request)
+            {
+                _refreshMetadataRequest = null;
+                if (!_disposed) RenderFileDetails();
+            }
         }
     }
 }

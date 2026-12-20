@@ -67,7 +67,8 @@ class FixedRefreshSlotContract(unittest.TestCase):
         self.assertIn("HistoryLoadingRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;", transfer)
         self.assertIn("HistoryRefreshGlyph.Visibility = HistoryLoadingRing.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;", transfer)
         self.assertIn('EmptyState.Title = loading ? "正在读取记录"', transfer)
-        self.assertIn('EmptyState.Description = loading ? "已有任务会继续执行，请稍候。"', transfer)
+        self.assertIn('EmptyState.Description = loading ? ""', transfer)
+        self.assertIn('重试只读取记录，不会重新提交任务。', transfer)
 
 
 if __name__ == "__main__":

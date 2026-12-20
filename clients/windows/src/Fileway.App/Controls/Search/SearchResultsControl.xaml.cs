@@ -80,8 +80,9 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
             UpdateSubmittedSummary();
         }
         else if (permissionChanged) ResetRows();
-        SearchHeader.Subtitle = baseDirectory is null ? "尚未连接" : "起始目录  " + baseDirectory.DisplayPath;
-        ToolTipService.SetToolTip(SearchHeader, baseDirectory?.DisplayPath);
+        var scopeHint = baseDirectory is null ? "尚未连接" : $"起始目录：{baseDirectory.DisplayPath}";
+        AutomationProperties.SetHelpText(ScopeBox, scopeHint);
+        ToolTipService.SetToolTip(ScopeBox, scopeHint);
         // A repeated context refresh must leave the user's unsubmitted query/scope untouched.
         QueueRender();
     });
@@ -220,22 +221,23 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         SearchNotice.Visibility = SearchNotice.IsOpen ? Visibility.Visible : Visibility.Collapsed;
 
         SearchHeaders.Visibility = hasRows ? Visibility.Visible : Visibility.Collapsed;
-        SearchEmptyState.Visibility = hasRows ? Visibility.Collapsed : Visibility.Visible;
+        bool idle = HasContext && !busy && _submittedSearch is null && status is null && state.End is null;
+        SearchEmptyState.Visibility = hasRows || idle ? Visibility.Collapsed : Visibility.Visible;
         (SearchEmptyState.Title, SearchEmptyState.Description) = !HasContext
-            ? ("连接服务器后搜索", "连接服务器后，输入条件并选择搜索范围。")
-            : state.IsSearching ? ("正在搜索服务器", "结果会逐步显示，你可以随时取消。")
+            ? ("尚未连接服务器", "")
+            : state.IsSearching ? ("正在搜索…", "")
             : items.Count > 0 && ResultType.SelectedIndex > 0 ? ("已加载结果中没有此类型", "选择全部类型可查看其他搜索结果。")
             : status is { } emptyStatus ? (emptyStatus.Title, emptyStatus.Description)
             : state.End?.Reason == SearchEndReason.Completed ? ("没有找到匹配项", _submittedSearch?.Scope == SearchScope.Current
                 ? "可调整搜索条件，或选择含子目录后重新搜索。" : "可调整搜索条件后重新搜索。")
-            : ("搜索服务器文件", "输入关键词并选择范围，按 Enter 搜索。");
+            : ("等待搜索结果", "");
 
         SearchCount.Text = ResultType.SelectedIndex > 0 ? $"筛选已加载结果 · 显示 {_rows.Count} / 已收到 {items.Count} 项"
             : items.Count > _processed ? $"已显示 {_rows.Count} / 已收到 {items.Count} 项"
             : state.End?.Reason == SearchEndReason.Completed ? $"{items.Count} 项结果" : $"已收到 {items.Count} 项";
         if (state.End?.ServerCount is { } serverCount && serverCount != items.Count)
             SearchCount.Text += $" · 服务器报告 {serverCount} 项";
-        SearchCount.Visibility = state.IsSearching && items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SearchCount.Visibility = idle || !HasContext || state.IsSearching && items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         UpdateCommands(state);
         if (_viewActive && !_suspended && _processed < items.Count) QueueRender();
     }

@@ -186,7 +186,8 @@ public sealed partial class StorageAnalysisControl
             _cleanupSelection.Visibility = _keepChoices.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             _cleanupSelection.Text = !_canDownload ? "缺少下载权限，无法清理。"
                 : !_canDelete ? "缺少删除权限，无法移入回收站。"
-                : $"已选 {selected:N0} 组";
+                : selected == 0 ? "未选择重复文件组"
+                : $"已选 {selected:N0} 组。每组保留所选副本，其余副本将移入回收站。";
         }
     }
 

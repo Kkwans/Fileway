@@ -24,7 +24,7 @@ public sealed partial class MainPage
     private void UpdateFolderCommands()
     {
         BackButton.IsEnabled = _history.CanGoBack;
-        ForwardButton.IsEnabled = _history.CanGoForward;
+        ForwardButton.IsEnabled = BrowserReady && _history.CanGoForward;
         UpButton.IsEnabled = _trail.Count > 1;
     }
 

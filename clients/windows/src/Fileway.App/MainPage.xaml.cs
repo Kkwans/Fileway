@@ -323,6 +323,7 @@ public sealed partial class MainPage : Page, IDisposable
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
         _remoteClipboard.Clear();
         StopWorkspacePreview();
+        _detailsReader.Dispose();
         DisposePresentation();
         DisposeApplicationMenus();
         DisposeUploadPresentation();
@@ -970,12 +971,9 @@ public sealed partial class MainPage : Page, IDisposable
         bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text) || _typeFilters.Count > 0;
         bool failed = _session is not null && _loadStateTitle is not null;
         bool canClear = _session is not null && !failed && filtering && _items.Count > 0;
-        EmptyState.Title = _session is null ? "你的文件，在这里相遇" :
+        EmptyState.Title = _session is null ? BrowserText("尚未连接") :
             _loadStateTitle ?? BrowserText(canClear ? "没有匹配的文件" : "这个目录还没有文件");
-        EmptyState.Description = _session is null ? "连接服务器后即可浏览文件、打开图片和播放视频。" :
-            _loadStateDescription ?? BrowserText(canClear
-                ? "清除筛选，查看当前目录的全部项目。"
-                : "可以刷新目录，查看服务器上的最新内容。");
+        EmptyState.Description = failed ? _loadStateDescription ?? string.Empty : string.Empty;
         RetryLoadButton.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
         ClearBrowserFiltersButton.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
         BrowserEmptyActions.Visibility = failed || canClear ? Visibility.Visible : Visibility.Collapsed;
@@ -1029,7 +1027,6 @@ public sealed partial class MainPage : Page, IDisposable
         }
         string T(string key) => BrowserText(key);
         ConnectionBrandTitle.Text = T("连接你的文件空间");
-        ConnectionBrandDescription.Text = T("浏览、整理和播放服务器里的文件。");
         ConnectionDeployLabel.Text = T("部署本地服务端");
         LocalMediaLabel.Text = Localization.IsEnglish ? "Play local media" : "打开本机媒体";
         AutomationProperties.SetName(LocalMediaButton, Localization.IsEnglish ? "Open local media" : "打开本机媒体文件");
@@ -1398,13 +1395,8 @@ public sealed partial class MainPage : Page, IDisposable
         DetailsSizeText.Text = row?.Size ?? "—";
         bool folder = row?.File.IsDirectory == true;
         DetailsSizeText.Visibility = row is not null && !folder ? Visibility.Visible : Visibility.Collapsed;
-        CreatedField.Visibility = row?.File.Created is null ? Visibility.Collapsed : Visibility.Visible;
-        UpdateFolderStatsContext(folder ? row?.File.Resource : null);
-        DetailsModifiedText.Text = row?.Modified ?? "—";
-        DetailsCreatedText.Text = row?.File.Created is { } created ? created.LocalDateTime.ToString("yyyy/M/d HH:mm", System.Globalization.CultureInfo.CurrentCulture) : "—";
         DetailsLocationButton.IsEnabled = row is not null && !_connecting;
         DetailsChecksumButton.IsEnabled = CanChecksumSelection;
-        DetailsRefreshButton.IsEnabled = row is not null && !_connecting;
         var path = row?.File.Resource.DisplayPath ?? "";
         if (_detailsVisible && DetailsScroll.VerticalOffset > 0 && DetailsPath.Text != path)
             DetailsScroll.ChangeView(null, 0, null, disableAnimation: true);
@@ -1654,13 +1646,13 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void SetDetailsVisible(bool visible)
     {
-        if (!visible) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; UpdateFolderStatsContext(null); return; }
+        if (!visible) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; UpdateFileDetailsContext(); return; }
         if (_detailsPopup is not null || _storageOwnerHwnd == 0 || XamlRoot is null) return;
         _detailsVisible = true; DetailsPanel.Visibility = Visibility.Visible;
         try
         {
             _detailsPopup = new MediaSurfaces.PlayerSettingsWindow(_storageOwnerHwnd, DetailsPanel, null,
-                () => { _detailsPopup = null; _detailsVisible = false; UpdateFolderStatsContext(null); if (!_disposed) UpdateApplicationMenus(); },
+                () => { _detailsPopup = null; _detailsVisible = false; UpdateFileDetailsContext(); if (!_disposed) UpdateApplicationMenus(); },
                 theme: ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light, wrapContent: false, lightDismiss: false, movable: true);
             _detailsPopup.Title = "详细信息";
             _detailsPopup.ShowCentered();

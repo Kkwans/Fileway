@@ -71,10 +71,6 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         var resources = Application.Current.Resources;
         _start.Style = (Style)resources["FwPrimaryButtonStyle"];
         _duplicateStart.Style = (Style)resources["FwPrimaryButtonStyle"];
-        _scopeBox.Style = (Style)resources["FwTextBoxStyle"];
-        _scopeBox.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _duplicateScopeBox.Style = (Style)resources["FwTextBoxStyle"];
-        _duplicateScopeBox.HorizontalAlignment = HorizontalAlignment.Stretch;
         var analysisRoot = new StackPanel { Spacing = 12 };
         _start.Click += async (_, _) => await StartAsync();
         _capacityRetry.Click += async (_, _) => await ReadCapacityAsync();
@@ -99,18 +95,16 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
                 var notice = (InfoBar)sender;
                 notice.Visibility = notice.IsOpen ? Visibility.Visible : Visibility.Collapsed;
             });
-        analysisRoot.Children.Add(ScanCard(
-            "在服务器后台统计文件、文件夹和大小，并列出占用最多的项目。",
-            "分析范围", _scopeBox, _start, _capacityPermission));
+        analysisRoot.Children.Add(ScanTarget("分析目录", _scopeBox, _start));
+        analysisRoot.Children.Add(_capacityPermission);
         analysisRoot.Children.Add(_notice);
         analysisRoot.Children.Add(_progress);
         analysisRoot.Children.Add(_capacityStale);
         analysisRoot.Children.Add(_results);
 
         _duplicateStart.Click += async (_, _) => await StartDuplicateScanAsync();
-        _duplicatesRoot.Children.Add(ScanCard(
-            "按内容查找重复文件。确认保留的副本后，其余副本移入回收站，可恢复。",
-            "扫描范围", _duplicateScopeBox, _duplicateStart, _duplicatePermission));
+        _duplicatesRoot.Children.Add(ScanTarget("扫描目录", _duplicateScopeBox, _duplicateStart));
+        _duplicatesRoot.Children.Add(_duplicatePermission);
         _duplicatesRoot.Children.Add(_duplicateNotice);
         _duplicatesRoot.Children.Add(_duplicateResults);
 
@@ -123,7 +117,7 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         ToolTipService.SetToolTip(back, "离开存储工具，返回文件");
         AutomationProperties.SetName(back, "离开存储工具，返回文件");
         back.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
-        CaptionHeader = new FwPageHeader { BodyHost = root, Title = "存储工具", Subtitle = "在服务器后台统计容量和重复文件。", Actions = back };
+        CaptionHeader = new FwPageHeader { BodyHost = root, Title = "存储工具", Actions = back };
         root.Children.Add(CaptionHeader);
         void SelectTab(int selected)
         {
@@ -158,6 +152,8 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         _sessionId = session.Id;
         _scopeBox.Text = directory.DisplayPath;
         _duplicateScopeBox.Text = _scopeBox.Text;
+        ToolTipService.SetToolTip(_scopeBox, directory.DisplayPath);
+        ToolTipService.SetToolTip(_duplicateScopeBox, directory.DisplayPath);
         SetPermissions(session.Permissions);
     }
 
@@ -171,7 +167,9 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     {
         _canDownload = permissions.Download;
         _canDelete = permissions.Delete;
-        _capacityPermission.Visibility = _duplicatePermission.Visibility = _canDownload ? Visibility.Collapsed : Visibility.Visible;
+        _capacityPermission.Visibility = _canDownload ? Visibility.Collapsed : Visibility.Visible;
+        _duplicatePermission.Visibility = _canDownload && _duplicates is not null ? Visibility.Collapsed : Visibility.Visible;
+        _duplicatePermission.Text = _canDownload ? "当前服务器不支持重复文件扫描。" : "当前账户缺少下载权限，无法扫描。";
         UpdateCapacityReportVisibility();
         SetBusy(_busy);
     }
@@ -229,33 +227,28 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         _duplicateNotice.IsOpen = true;
     }
 
-    private static Border FormCard(string description, params UIElement[] fields)
+    private static Grid ScanTarget(string label, TextBox path, Button action)
     {
-        var resources = Application.Current.Resources;
-        var content = new StackPanel { Spacing = 8 };
-        var text = new TextBlock { Text = description, FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        text.Style = (Style)resources["FwCaptionTextStyle"];
-        text.FontSize = 13;
-        content.Children.Add(text);
-        foreach (var field in fields) content.Children.Add(field);
-        var card = new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Child = content
-        };
-        card.Style = (Style)resources["FwFormCardStyle"];
-        return card;
-    }
-
-    private static Border ScanCard(string description, string label, TextBox path, Button action, TextBlock permission)
-    {
-        var row = DialogOrdering.FieldRow(label, path, 76);
+        var row = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 4, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var target = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        target.Children.Add(new LucideIcon { IconName = "folder", Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center });
+        target.Children.Add(new TextBlock { Text = label, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(target);
+        path.Style = SurfaceGeometry.Style("FwTextBoxStyle");
+        path.HorizontalAlignment = HorizontalAlignment.Stretch;
+        path.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(path, label);
+        Grid.SetColumn(path, 1);
+        row.Children.Add(path);
         action.HorizontalAlignment = HorizontalAlignment.Right;
         action.VerticalAlignment = VerticalAlignment.Center;
+        action.Height = double.NaN;
         Grid.SetColumn(action, 2);
         row.Children.Add(action);
-        return FormCard(description, row, permission);
+        return row;
     }
 
     private async Task StartAsync()

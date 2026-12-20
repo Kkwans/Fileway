@@ -20,7 +20,7 @@
  </UserControl.Resources>
  <Grid x:Name="CaptionHost" Padding="24,16,24,12" SizeChanged="Collections_SizeChanged" KeyDown="Collections_KeyDown">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <ui:FwPageHeader x:Name="CollectionsHeader" Title="收藏与标签" Subtitle="管理当前账号的收藏、分组与标签。" SizeChanged="Caption_SizeChanged">
+  <ui:FwPageHeader x:Name="CollectionsHeader" Title="收藏与标签" SizeChanged="Caption_SizeChanged">
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
     <Button x:Name="ManageButton" Content="管理标签" Click="Manage_Click" Visibility="Collapsed" Style="{StaticResource FwCaptionBackButtonStyle}" ToolTipService.ToolTip="返回标签与关联资源列表"/>
@@ -73,14 +73,14 @@
    <ListView x:Name="Records" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource CollectionsListItem}" SelectionChanged="Record_Changed" DoubleTapped="Records_DoubleTapped" KeyDown="Records_KeyDown" AutomationProperties.Name="收藏或标签列表">
     <ListView.ContextFlyout><MenuFlyout><MenuFlyoutItem x:Name="ContextOpen" Text="打开选中资源" Click="Open_Click"/><MenuFlyoutItem x:Name="ContextEdit" Text="编辑选中记录" Click="Edit_Click"/><MenuFlyoutItem x:Name="ContextRemove" Text="移除选中记录" Click="Remove_Click"/></MenuFlyout></ListView.ContextFlyout>
    </ListView>
-   <ui:FwEmptyState x:Name="EmptyHost" IconName="heart" Title="暂无记录" Description="添加收藏或标签后会显示在这里。">
+   <ui:FwEmptyState x:Name="EmptyHost" IconName="heart" Title="暂无记录">
     <ui:FwEmptyState.Action><Button x:Name="EmptyAction" Content="收藏选中资源" Click="EmptyAction_Click" Style="{StaticResource FwSecondaryButtonStyle}"/></ui:FwEmptyState.Action>
    </ui:FwEmptyState>
    <Grid x:Name="TagResourcesArea" Grid.Row="1" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <TextBlock x:Name="TagResourceHeading" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="12,4,12,8"/>
     <ListView x:Name="TagResources" Grid.Row="1" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource CollectionsListItem}" SelectionChanged="TagResource_Changed" DoubleTapped="TagResources_DoubleTapped" KeyDown="TagResources_KeyDown" AutomationProperties.Name="标签关联资源"/>
-    <ui:FwEmptyState x:Name="TagEmptyHost" Grid.Row="1" IconName="tag" Title="选择标签" Description="选择标签以查看关联资源。"/>
+    <ui:FwEmptyState x:Name="TagEmptyHost" Grid.Row="1" IconName="tag" Title="选择标签"/>
    </Grid>
   </Grid>
   <StackPanel x:Name="CollectionStatusHost" Grid.Row="3" Margin="0,12,0,0">

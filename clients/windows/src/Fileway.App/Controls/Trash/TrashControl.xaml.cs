@@ -128,8 +128,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
             HeaderRow.Visibility = _rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             EmptyHost.Title = _controller.IsLoading ? "正在读取回收站…" : _session is null ? "连接后查看回收站"
                 : readError is not null ? "无法读取回收站" : _controller.HasLoadedItems ? "暂无回收站项目" : "尚未读取回收站";
-            EmptyHost.Description = readError ?? (_controller.HasLoadedItems && !_controller.IsLoading
-                ? "删除的文件和文件夹会先出现在这里，可在彻底删除前恢复。" : "");
+            EmptyHost.Description = readError ?? "";
             if (_rows.Length == 0 && _controller.Items.Count != 0 && readError is null && !_controller.IsLoading)
             {
                 EmptyHost.Title = "没有匹配的项目";

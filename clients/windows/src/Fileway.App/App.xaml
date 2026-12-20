@@ -39,7 +39,7 @@
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{ThemeResource FwTextSecondaryBrush}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
-        <Setter Property="FocusVisualMargin" Value="-2,-2,-2,-5"/>
+        <Setter Property="FocusVisualMargin" Value="2,2,2,7"/>
         <Setter Property="CornerRadius" Value="7"/>
         <Setter Property="Template">
           <Setter.Value>

@@ -13,7 +13,7 @@
    <RowDefinition Height="*"/>
   </Grid.RowDefinitions>
 
-  <ui:FwPageHeader x:Name="ServerHeader" Title="本地服务端" Subtitle="管理这台电脑上的文件服务">
+  <ui:FwPageHeader x:Name="ServerHeader" Title="本地服务端">
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
     <ProgressRing x:Name="BusyRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center"/>
@@ -97,7 +97,6 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel x:Name="DeploymentHeader" Grid.ColumnSpan="2" Spacing="3" VerticalAlignment="Center">
      <TextBlock x:Name="DeployTitle" Text="部署本地服务端" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.AutomationId="LocalServerDeploymentTitle"/>
-     <TextBlock x:Name="DeploymentDescription" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
      <TextBlock x:Name="DeploymentBlockReason" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="LocalServerDeploymentBlockReason"/>
     </StackPanel>
     <StackPanel x:Name="DeploymentForm" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,14,0,0" Spacing="14">
@@ -141,7 +140,7 @@
        <Button x:Name="RevealSecretButton" Click="RevealSecret_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="显示密码" AutomationProperties.Name="显示管理员密码"><ui:LucideIcon IconName="eye" Width="18" Height="18"/></Button>
        <Button x:Name="RegenerateButton" Click="Regenerate_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="重新生成密码" AutomationProperties.Name="重新生成管理员密码"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
       </StackPanel>
-      <TextBlock x:Name="DeployHint" Grid.Row="2" Grid.ColumnSpan="2" Text="密码按当前 Windows 用户加密，部署后可在「启动与账号」查看。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+      <TextBlock x:Name="DeployHint" Grid.Row="2" Grid.ColumnSpan="2" Text="密码由当前 Windows 用户加密保存。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
      </Grid>
      <StackPanel x:Name="DeployNotes" Spacing="4" Visibility="Collapsed">
       <TextBlock x:Name="CredentialStateText" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="CredentialStateText"/>
@@ -187,13 +186,10 @@
    <Border x:Name="StartupCard" Grid.Column="1" Style="{StaticResource FwFormCardStyle}">
     <StackPanel Spacing="12">
      <TextBlock Text="启动与账号" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
-     <StackPanel Spacing="3">
-      <CheckBox x:Name="AutoStartCheck" Content="登录本 Windows 账户时自动启动" Checked="AutoStart_Changed" Unchecked="AutoStart_Changed" AutomationProperties.Name="开机自动启动本地服务端"/>
-      <TextBlock Text="写入当前用户的启动项，不需要管理员权限；参数与本部署保持一致。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Margin="28,0,0,0"/>
-     </StackPanel>
+     <CheckBox x:Name="AutoStartCheck" Content="登录本 Windows 账户时自动启动" Checked="AutoStart_Changed" Unchecked="AutoStart_Changed" AutomationProperties.Name="开机自动启动本地服务端" ToolTipService.ToolTip="仅写入当前用户的启动项"/>
      <StackPanel Spacing="3">
       <CheckBox x:Name="AutoRestartCheck" Content="服务端意外退出后自动重启" Checked="AutoRestart_Changed" Unchecked="AutoRestart_Changed" AutomationProperties.Name="服务端故障自动重启"/>
-      <TextBlock x:Name="AutoRestartNote" Text="由运行中的栖卷客户端看护，关闭客户端后不再重拉；连续 5 次失败会暂停并在上方提示。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Margin="28,0,0,0"/>
+      <TextBlock x:Name="AutoRestartNote" Visibility="Collapsed" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Margin="28,0,0,0"/>
      </StackPanel>
      <Border Height="1" Style="{StaticResource FwDividerStyle}"/>
      <Grid ColumnSpacing="10" RowSpacing="8">

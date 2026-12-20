@@ -67,7 +67,7 @@
    </ListView>
    <ScrollViewer Grid.RowSpan="2" VerticalContentAlignment="Center" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
                  Visibility="{x:Bind RecentEmptyState.Visibility, Mode=OneWay}">
-    <ui:FwEmptyState x:Name="RecentEmptyState" IconName="clock" Title="暂无最近访问" Description="成功打开远端图片或视频后，可刷新查看服务器记录。"/>
+    <ui:FwEmptyState x:Name="RecentEmptyState" IconName="clock" Title="暂无最近访问"/>
    </ScrollViewer>
   </Grid>
   <Border Grid.Row="2" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}">

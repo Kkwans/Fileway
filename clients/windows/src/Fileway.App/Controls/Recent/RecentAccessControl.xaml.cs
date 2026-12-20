@@ -98,7 +98,7 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         RecentHeaders.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         RecentEmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEmptyState.Title = _controller.IsLoading ? "正在读取最近访问" : viewError is not null ? "记录暂不可用" : "暂无最近访问";
-        RecentEmptyState.Description = viewError is not null ? "可以刷新重试，未确认的资源不会被打开。" : "成功打开远端图片或视频后，可刷新查看服务器记录。";
+        RecentEmptyState.Description = viewError is not null ? "请刷新重试，未确认的资源不会被打开。" : "";
         if (_rows.Count == 0 && _controller.Items.Count > 0 && !_controller.IsLoading && viewError is null)
         {
             RecentEmptyState.Title = "没有匹配的访问记录";

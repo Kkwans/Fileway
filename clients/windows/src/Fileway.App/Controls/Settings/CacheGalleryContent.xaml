@@ -16,8 +16,6 @@
         </Style>
     </UserControl.Resources>
     <StackPanel x:Name="GalleryLayout" Spacing="8" MaxWidth="520" SizeChanged="GalleryLayout_SizeChanged">
-        <TextBlock x:Name="GalleryIntroduction" Text="仅显示当前账号在本机缓存的缩略图。清理不影响服务器原件或已下载文件。"
-                   Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
         <Button x:Name="BackButton" Content="返回图库" Click="Back_Click" Style="{StaticResource GalleryAction}"
                 ToolTipService.ToolTip="返回刚才预览的缩略图 (Esc)"
                 HorizontalAlignment="Left" Visibility="Collapsed" SizeChanged="PreviewHeader_SizeChanged"

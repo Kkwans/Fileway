@@ -213,8 +213,7 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
                 "" => "暂无未分组收藏",
                 _ => "此分组暂无收藏",
             };
-            EmptyHost.Description = TagMode ? "新建标签后，可在文件列表中为文件或文件夹添加标记。"
-                : filter == "*" ? "从文件列表选中一个文件或文件夹，即可添加收藏。" : "切换分组或查看全部收藏。";
+            EmptyHost.Description = "";
             RenderTagResources();
             ApplyPurpose();
             LayoutCollections();
@@ -230,8 +229,12 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
     private void UpdateManagementHeader()
     {
         CollectionsHeader.Title = "收藏与标签";
-        CollectionsHeader.Subtitle = _currentResource is { } resource ? $"选中资源：{resource.DisplayName}" : "管理当前账号的收藏、分组与标签；可从文件列表添加。";
-        ToolTipService.SetToolTip(CollectionsHeader, _currentResource?.DisplayPath);
+        var path = _currentResource?.DisplayPath;
+        AutomationProperties.SetHelpText(CollectionsHeader, path ?? "");
+        ToolTipService.SetToolTip(AddFavoriteButton, path is null ? "收藏选中资源" : $"收藏 {path}");
+        ToolTipService.SetToolTip(ResourceTagsButton, path is null ? "设置资源标签" : $"设置标签 · {path}");
+        foreach (var action in new FrameworkElement[] { AddFavoriteButton, AddFavoriteMenu, ResourceTagsButton, ResourceTagsMenu })
+            AutomationProperties.SetHelpText(action, path ?? "");
     }
     public async Task ShowTagResourcesAsync(string tagId)
     {
@@ -253,16 +256,17 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         if (_snapshot is null)
         {
             CollectionsHeader.Title = "标签资源";
-            CollectionsHeader.Subtitle = "";
-            ToolTipService.SetToolTip(CollectionsHeader, null);
+            AutomationProperties.SetHelpText(CollectionsHeader, "");
             return;
         }
         var tag = Selected?.Tag;
-        CollectionsHeader.Title = tag is null ? "标签不可用" : tag.Name;
-        CollectionsHeader.Subtitle = tag is null ? "此标签已删除或当前账号不可见，请刷新或返回文件。"
-            : tag.Resources.Count == 0 ? "0 个项目"
-            : $"{tag.Resources.Count} 个项目 · 双击或按 Enter 打开";
-        ToolTipService.SetToolTip(CollectionsHeader, tag?.Name);
+        CollectionsHeader.Title = tag?.Name ?? "标签资源";
+        AutomationProperties.SetHelpText(CollectionsHeader, tag is null ? "标签不可用" : $"{tag.Resources.Count} 个项目");
+        if (tag is null)
+        {
+            TagEmptyHost.Title = "标签不可用";
+            TagEmptyHost.Description = "标签已删除或当前账号无权访问，请刷新或返回文件。";
+        }
     }
 
     private void RenderTagResources()
@@ -270,14 +274,15 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         _resources.Clear();
         TagResourceHeading.Text = "关联资源";
         TagEmptyHost.Visibility = Visibility.Visible;
-        TagEmptyHost.Title = "选择标签"; TagEmptyHost.Description = "选择标签以查看关联资源。";
+        TagEmptyHost.Title = "选择标签";
+        TagEmptyHost.Description = "";
         if (Selected?.Tag is not { } tag) return;
         TagResourceHeading.Text = $"{tag.Name} · {tag.Resources.Count} 个关联资源";
         ToolTipService.SetToolTip(TagResourceHeading, tag.Name);
         var index = 0;
         foreach (var reference in tag.Resources)
             _resources.Add(new CollectionRow($"{tag.Id}:{index++}", reference.DisplayPath.TrimEnd('/').Split('/').LastOrDefault() is { Length: > 0 } name ? name : "/", reference.DisplayPath, IdentityState(reference), reference, Tag: tag));
-        TagEmptyHost.Title = "此标签暂无关联资源"; TagEmptyHost.Description = "可用“设置资源标签”绑定当前选中资源。";
+        TagEmptyHost.Title = "此标签暂无关联资源";
         TagEmptyHost.Visibility = _resources.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
     private static string IdentityState(CollectionResource reference) => reference.Resource is null ? "历史记录，资源身份暂不可用" : "";

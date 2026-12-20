@@ -39,8 +39,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         _token = _cancellation.Token;
         InitializeComponent();
-        if (_service is ILocalCacheGalleryCleanupService)
-            GalleryIntroduction.Text = "仅显示当前账号的本机缩略图。点击图片预览，勾选可跨页清理，不影响服务器原件或已下载文件。";
+        AutomationProperties.SetHelpText(GalleryLayout, "当前账号的本机缩略图");
         SortOrder.SelectionChanged += FilterChanged;
         AgeFilter.SelectionChanged += FilterChanged;
         Loaded += OnLoaded;
@@ -138,9 +137,8 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
                     : $"{(gallery.Truncated ? "最近" : "共")} {filtered.Length} 张缩略图";
             if (filtered.Length > 0) _summary += $" · {DownloadPresentationPolicy.FormatBytes(filtered.Sum(item => item.Bytes))}";
             if (pages > 1) _summary += $" · 第 {_page + 1} / {pages} 页";
-            _summaryNote = gallery.Images.Count == 0
-                ? "浏览文件时成功载入的图片缩略图会出现在这里。"
-                : AgeFilter.SelectedIndex > 0 ? $"筛选范围为{(gallery.Truncated ? "最近使用的" : "已列出的")} {gallery.Images.Count} 张缩略图。"
+            _summaryNote = gallery.Images.Count > 0 && AgeFilter.SelectedIndex > 0
+                ? $"筛选范围为{(gallery.Truncated ? "最近使用的" : "已列出的")} {gallery.Images.Count} 张缩略图。"
                 : string.Empty;
             if (missing > 0) _summaryNote += $"本页 {missing} 张已清理或无法读取，请刷新。";
             SetStatus(_summary, _summaryNote);
@@ -333,7 +331,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
 
     private void HideGrid()
     {
-        Tiles.Visibility = GalleryActions.Visibility = GalleryIntroduction.Visibility = Filters.Visibility =
+        Tiles.Visibility = GalleryActions.Visibility = Filters.Visibility =
             SelectionBar.Visibility = RemovalFeedback.Visibility = Visibility.Collapsed;
     }
 
@@ -341,7 +339,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
     {
         Tiles.Visibility = Tiles.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Filters.Visibility = _gallery?.Images.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        GalleryActions.Visibility = GalleryIntroduction.Visibility = RemovalFeedback.Visibility = Visibility.Visible;
+        GalleryActions.Visibility = RemovalFeedback.Visibility = Visibility.Visible;
         UpdateSelection();
     }
 
@@ -462,7 +460,7 @@ public sealed partial class CacheGalleryContent : UserControl, IDisposable
         RemovalReview.Visibility = Progress.Visibility = Visibility.Collapsed;
         ConfirmRemovalButton.IsEnabled = CancelRemovalButton.IsEnabled = true;
         ReviewChanged?.Invoke(false);
-        GalleryIntroduction.Visibility = GalleryActions.Visibility = RemovalFeedback.Visibility = Visibility.Visible;
+        GalleryActions.Visibility = RemovalFeedback.Visibility = Visibility.Visible;
         CancelRemovalButton.Content = "返回选择";
         int remaining = items.Length - removed - skipped - changed - unknown;
         RemovalFeedback.Severity = unknown > 0 ? InfoBarSeverity.Warning :

@@ -23,6 +23,7 @@ public sealed partial class MainPage
     private readonly List<(UIElement Element, long Token)> _applicationMenuViews = [];
 
     private MenuFlyoutSubItem? _menuShortcut;
+    private Button? _menuAnchor;
 
     private void InitializeApplicationMenus()
     {
@@ -61,10 +62,22 @@ public sealed partial class MainPage
         _applicationMenuViews.Clear();
     }
 
+    // A closed drawer still has a visible caption anchor for keyboard access.
+    // PaneButton itself always has just one pointer action, toggling the pane.
+    private Button CurrentMenuAnchor() =>
+        ApplicationMenuButton.Visibility == Visibility.Visible ? ApplicationMenuButton :
+        Sidebar.Visibility == Visibility.Visible && SidebarApplicationMenuButton.Visibility == Visibility.Visible
+            ? SidebarApplicationMenuButton : PaneButton;
+
     private bool CanOpenApplicationMenu() =>
-        !_disposed && !IsStartupFailure && ApplicationMenuButton.IsLoaded && ApplicationMenuButton.Visibility == Visibility.Visible &&
+        !_disposed && !IsStartupFailure && CurrentMenuAnchor() is { IsLoaded: true, Visibility: Visibility.Visible } &&
         !_composingConnectionField && !_browserSearchComposing && XamlRoot is { } root &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
+
+    private void SidebarApplicationMenu_Click(object sender, RoutedEventArgs args)
+    {
+        if (CanOpenApplicationMenu()) OpenApplicationMenu(null);
+    }
 
     private void AddMenuShortcut(VirtualKey key, VirtualKeyModifiers modifiers, MenuFlyoutSubItem? group)
     {
@@ -95,18 +108,20 @@ public sealed partial class MainPage
     private void OpenApplicationMenu(MenuFlyoutSubItem? group)
     {
         _menuShortcut = group;
+        _menuAnchor = CurrentMenuAnchor();
         var focused = FocusManager.GetFocusedElement(XamlRoot);
-        _menuReturnControl = focused is Control control and not SelectorItem && control != ApplicationMenuButton
+        _menuReturnControl = focused is Control control and not SelectorItem && !ReferenceEquals(control, _menuAnchor)
             ? new(control) : null;
         _menuReturnRow = BrowserReady && !LoadingRing.IsActive &&
             focused is SelectorItem item && ItemsControl.ItemsControlFromItemContainer(item) == ActiveFiles &&
             ActiveFiles.ItemFromContainer(item) is FileRow row ? new(row) : null;
-        ApplicationMenus.ShowAt(ApplicationMenuButton);
+        ApplicationMenus.ShowAt(_menuAnchor);
     }
 
     private void ApplicationMenuOpened()
     {
-        AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText("已展开"));
+        _menuAnchor ??= ApplicationMenuButton;
+        UpdateMenuStatus(true);
         var group = _menuShortcut;
         _menuShortcut = null;
         if (group is not null) FocusApplicationGroup(group);
@@ -132,7 +147,9 @@ public sealed partial class MainPage
     private void ApplicationMenuClosed()
     {
         if (_disposed) return;
-        AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText("已收起"));
+        var anchor = _menuAnchor;
+        _menuAnchor = null;
+        UpdateMenuStatus(false);
         var target = _menuReturnRow;
         var previousControl = _menuReturnControl;
         _menuReturnRow = null;
@@ -140,8 +157,8 @@ public sealed partial class MainPage
         _menuShortcut = null;
         // Light dismiss and commands can deliberately move focus elsewhere.
         // Only correct the native fallback to the anchor after keyboard use.
-        if (IsSidebarModal || XamlRoot is null ||
-            !ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), ApplicationMenuButton)) return;
+        if (IsSidebarModal || XamlRoot is null || anchor is null ||
+            !ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), anchor)) return;
         if (BrowserReady && !LoadingRing.IsActive && _currentPane == MainPane.Browser &&
             !_browserSearchComposing && PathBox.Visibility != Visibility.Visible &&
             target is not null && target.TryGetTarget(out var row) &&
@@ -152,6 +169,13 @@ public sealed partial class MainPage
             previous.Focus(FocusState.Keyboard);
     }
 
+    private void UpdateMenuStatus(bool open)
+    {
+        var state = BrowserText(open ? "已展开" : "已收起");
+        AutomationProperties.SetItemStatus(ApplicationMenuButton, state);
+        AutomationProperties.SetItemStatus(SidebarApplicationMenuButton, state);
+    }
+
     // Labels may change while the window is open. Preserve the original menu
     // objects, access keys, selection groups, and command handlers.
     private void LocalizeApplicationMenus()
@@ -159,8 +183,10 @@ public sealed partial class MainPage
         string T(string key) => BrowserText(key);
         AutomationProperties.SetName(ApplicationMenuButton, T("应用菜单"));
         ToolTipService.SetToolTip(ApplicationMenuButton, T("应用菜单") + " (F10)");
-        AutomationProperties.SetItemStatus(ApplicationMenuButton,
-            T(ApplicationMenus.IsOpen ? "已展开" : "已收起"));
+        var sidebarMenu = _browserEnglish ? "Fileway application menu" : "栖卷应用菜单";
+        AutomationProperties.SetName(SidebarApplicationMenuButton, sidebarMenu);
+        ToolTipService.SetToolTip(SidebarApplicationMenuButton, sidebarMenu + " (F10)");
+        UpdateMenuStatus(ApplicationMenus.IsOpen);
 
         FileApplicationMenu.Text = T("文件");
         EditApplicationMenu.Text = T("编辑");
@@ -246,7 +272,6 @@ public sealed partial class MainPage
         }
         var connectionView = ConnectionPanel.Visibility == Visibility.Visible;
         _applicationTitleBar?.SetWelcomeMode(connectionView);
-        ApplicationMenuButton.Visibility = Visibility.Visible;
         var browser = BrowserReady && !connectionView;
         if (!browser || LoadingRing.IsActive) _menuReturnRow = null;
         var selected = SelectedRows();
@@ -276,6 +301,7 @@ public sealed partial class MainPage
         MenuTrashItem.IsEnabled = hasSelection && CanWrite(p => p.Delete);
         MenuSelectAllItem.IsEnabled = browser && _rows.Count > 0;
         MenuClearSelectionItem.IsEnabled = hasSelection;
+        UpdateFolderCommands();
         MenuRefreshItem.IsEnabled = connected && !connectionView;
         MenuDetailsItem.IsEnabled = MenuLayoutItem.IsEnabled = browser;
         MenuDetailsItem.IsChecked = _detailsVisible;
@@ -308,13 +334,6 @@ public sealed partial class MainPage
         PathLocationHost.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
         NavigationCommands.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
         RefreshCaptionNavigation(browser);
-        WorkspaceTitle.Visibility = Visibility.Collapsed;
-        WorkspaceTitle.Text = connectionView ? "连接服务器" : LocalServerPane.Visibility == Visibility.Visible ? "本地服务端"
-            : RecentPane.Visibility == Visibility.Visible ? "最近访问"
-            : SearchPane.Visibility == Visibility.Visible ? "搜索结果" : NasTasksPane.Visibility == Visibility.Visible ? "文件任务"
-            : TrashPane.Visibility == Visibility.Visible ? "回收站"
-            : TransfersPanel.Visibility == Visibility.Visible ? "传输中心" : CollectionsPanel.Visibility == Visibility.Visible ? "收藏与标签"
-            : _currentPane == MainPane.ServerUsers ? "用户管理" : SettingsPane.Visibility == Visibility.Visible ? "设置" : "我的文件";
         BrowserSearchButton.IsEnabled = BrowserCommands.IsEnabled = browser;
         if (!browser) BrowserSearchPopup.IsOpen = false;
         UpdateSidebarCurrent(connectionView, browser);

@@ -184,7 +184,10 @@ public sealed partial class MainPage
 
     private const double SidebarDockMinWidth = 960;
 
-    private double SidebarWidthFor(double width, bool compact) => compact ? 72 :
+    // Expanded rail icons are centered at 12 + 12 + 18/2 DIP. Use the
+    // same axis for the icon rail, its brand and the leading drawer toggle.
+    private const double CompactRailWidth = 66;
+    private double SidebarWidthFor(double width, bool compact) => compact ? CompactRailWidth :
         Math.Clamp(_sidebarWidth, 192, Math.Min(320, Math.Max(192, width - 480)));
 
     private static bool ShouldOverlaySidebar(double shellWidth, bool wasOverlay, bool preservePreview,
@@ -236,6 +239,8 @@ public sealed partial class MainPage
         Grid.SetColumnSpan(Sidebar, _sidebarOverlay ? 2 : 1);
         Sidebar.Visibility = !_sidebarOverlay || _sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
+        SidebarApplicationMenuButton.Visibility = rail || _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
+        SidebarWordmark.Visibility = SidebarMenuChevron.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
         CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
         ConnectionLabel.Visibility = SidebarCollections.Visibility = labelVisibility;
@@ -398,16 +403,16 @@ public sealed partial class MainPage
     private void BeginPathEdit()
     {
         if (_directory is null || _disposed || _connecting || Workspace.Visibility != Visibility.Visible || ConnectionPanel.Visibility == Visibility.Visible) return;
-        PathBox.Text = _directory.DisplayPath;
-        PathBreadcrumb.Visibility = Visibility.Collapsed; PathBox.Visibility = Visibility.Visible;
-        EditPathButton.Visibility = Visibility.Collapsed;
+        if (PathBox.Visibility != Visibility.Visible) PathBox.Text = _directory.DisplayPath;
+        PathBreadcrumb.Visibility = PathEditSurface.Visibility = EditPathButton.Visibility = Visibility.Collapsed;
+        PathBox.Visibility = Visibility.Visible;
         PathBox.Focus(FocusState.Keyboard); PathBox.SelectAll();
     }
     private void EndPathEdit()
     {
         _pathNavigation = null;
-        PathBox.Visibility = Visibility.Collapsed; PathBreadcrumb.Visibility = Visibility.Visible;
-        EditPathButton.Visibility = Visibility.Visible;
+        PathBox.Visibility = Visibility.Collapsed;
+        PathBreadcrumb.Visibility = PathEditSurface.Visibility = EditPathButton.Visibility = Visibility.Visible;
     }
     private void PathBox_LostFocus(object sender, RoutedEventArgs args)
     {

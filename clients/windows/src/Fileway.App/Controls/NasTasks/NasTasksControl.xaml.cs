@@ -191,15 +191,15 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             (EmptyState.Title, EmptyState.Description) = (Busy, Active, hasLoaded, _historyMode, hasFilter) switch
             {
                 (true, _, _, _, _) => ("正在读取服务器记录", ""),
-                (_, false, _, _, _) => ("尚未连接服务器", "连接后可查看当前账号的文件任务。"),
+                (_, false, _, _, _) => ("尚未连接服务器", ""),
                 _ when failure == NasTaskPageFailure.AccessDenied => ("无权读取记录", "请检查当前账号的访问权限。"),
                 _ when failure == NasTaskPageFailure.SignInRequired => ("需要重新登录", "请重新连接服务器，再读取记录。"),
                 _ when failure == NasTaskPageFailure.Unavailable => ("记录暂不可用", "可刷新后重试，不会重新提交任务。"),
                 (_, _, false, _, _) => ("尚未读取任务记录", "可刷新后重试。"),
                 _ when more => ("已加载范围内暂无记录", "还有未读取的记录，请选择“加载更多”。"),
-                (_, _, _, true, _) => ("暂无任务操作记录", "任务操作会记录在这里，结果未确认时可核实。"),
+                (_, _, _, true, _) => ("暂无任务操作记录", ""),
                 (_, _, _, _, true) => ("暂无匹配的文件任务", "调整筛选条件，或刷新任务。"),
-                _ => ("暂无文件任务", "从文件列表发起复制或移动后，任务会显示在这里。"),
+                _ => ("暂无文件任务", ""),
             };
             LoadedText.Text = _historyMode
                 ? _controller.HasLoadedOperations ? $"当前账号 · 已加载 {_operations.Count.ToString(CultureInfo.CurrentCulture)} 条任务操作记录" : "尚未读取操作记录"
@@ -542,7 +542,6 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
 
     private void UpdateHistoryReceiptHint(bool hasMore)
     {
-        const string ordinary = "核实原操作的确认记录，不会重新提交任务。";
         string text = _historyMode ? (_pendingHistoryReceipt, _historyReceiptUnavailable) switch
         {
             (_, true) => "本次操作没有可定位的记录编号。请核对操作记录，不要重复提交。",
@@ -551,9 +550,11 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
                 "尚未找到本次操作记录。可刷新记录重试，不能据此判断原操作结果。",
             (not null, _) when hasMore => "已加载的记录不含本次操作。请选择“加载更多”，不要重复提交。",
             (not null, _) => "尚未找到本次操作记录。不能据此判断原操作结果，请刷新后核实。",
-            _ => ordinary,
-        } : ordinary;
+            _ => "",
+        } : "";
         if (HistoryScope.Text != text) HistoryScope.Text = text;
+        HistoryScope.Visibility = text.Length > 0 && TaskTabs.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ClearHistoryNavigation()
@@ -608,10 +609,11 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         bool keyboardEntry = enteringDetail && source.SelectedItem is { } selected &&
             source.ContainerFromItem(selected) is ListViewItem { FocusState: FocusState.Keyboard };
         TaskPageHeader.Title = fullDetail ? DetailTitle.Text : "文件任务";
-        TaskPageHeader.Subtitle = fullDetail ? _historyMode ? "操作记录详情" : "服务器任务详情" : "";
-        HistoryScope.Visibility = !fullDetail && _historyMode ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetHelpText(TaskPageHeader, fullDetail ? TaskPageHeader.Subtitle :
-            _historyMode ? HistoryScope.Text : "当前账号在服务器上执行的复制和移动任务。");
+        HistoryScope.Visibility = !fullDetail && _historyMode && HistoryScope.Text.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(TaskPageHeader, fullDetail
+            ? _historyMode ? "操作记录详情" : "服务器任务详情"
+            : _historyMode ? "操作记录与核实" : "当前账号的服务器任务");
         bool hasSummary = _historyMode
             ? _operations.Count > 0 || _controller.OperationNextCursor is not null
             : _tasks.Count > 0 || _controller.Total > 0 || _controller.NextCursor is not null;

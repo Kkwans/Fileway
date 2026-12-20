@@ -148,6 +148,40 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         self.assertNotIn("BrowserCommands.Margin =", self.main)
         self.assertEqual(self.node("NavigationHeader").get("Padding").split(",")[0], self.node("Workspace").get("Padding").split(",")[0])
 
+    def test_title_bar_exposes_path_edit_and_reserves_forward_for_history_menu(self):
+        commands = self.node("NavigationCommands")
+        self.assertEqual([n.get(X + "Name") for n in commands.iter(N + "Button")], ["BackButton", "UpButton"])
+        self.assertEqual(self.node("RefreshFolderButton").get("Grid.Column"), "2")
+        self.assertEqual(self.node("SearchCaptionSlot").get("Grid.Column"), "3")
+        self.assertIn(self.node("ForwardButton"), list(self.node("ViewApplicationMenu")))
+        self.assertEqual(self.node("ForwardButton").get("KeyboardAcceleratorTextOverride"), "Alt+Right")
+        self.assertIn("VirtualKey.Right, VirtualKeyModifiers.Menu", self.cs)
+        self.assertIn("NavigateHistoryAsync(forward: true", self.cs)
+        self.assertIn("BrowserReady && _history.CanGoForward",
+                      (APP / "MainPage.Workspace.cs").read_text(encoding="utf8"))
+        for name in ("PathEditSurface", "EditPathButton"):
+            self.assertEqual(self.node(name).get("Click"), "EditPath_Click")
+        self.assertEqual(self.node("PathEditSurface").get("IsTabStop"), "False")
+        self.assertEqual(self.node("PathBreadcrumb").get("ItemClicked"), "Breadcrumb_Click")
+        self.assertIn("PathBox.SelectAll()", self.cs)
+        search = self.node("BrowserSearchButton")
+        self.assertIn("Ctrl+F", search.get("ToolTipService.ToolTip"))
+        self.assertNotIn("Ctrl+F", [n.get("Text") for n in search.iter(N + "TextBlock")])
+
+    def test_drawer_has_an_independent_button_for_the_same_application_menu(self):
+        brand = self.node("WorkspaceIdentity")
+        self.assertEqual([n.get("Text") for n in brand.iter(N + "TextBlock")], ["栖卷"])
+        self.assertEqual(self.node("PaneButton").get("Click"), "Pane_Click")
+        self.assertIsNone(self.node("PaneButton").find(N + "Button.Flyout"))
+        self.assertEqual(self.node("SidebarApplicationMenuButton").get("Click"), "SidebarApplicationMenu_Click")
+        layout = (APP / "MainPage.WorkspaceStyle.cs").read_text(encoding="utf8")
+        self.assertIn("ApplicationMenuButton.Visibility = compact || IsStartupFailure ? Visibility.Collapsed", layout)
+        self.assertIn("SidebarApplicationMenuButton.Visibility = rail || _sidebarOverlay", self.cs)
+        menus = (APP / "MainPage.AppMenus.cs").read_text(encoding="utf8")
+        self.assertIn("AddMenuShortcut(VirtualKey.F10", menus)
+        self.assertIn("SidebarApplicationMenuButton : PaneButton", menus)
+        self.assertIn("ApplicationMenus.ShowAt(_menuAnchor)", menus)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -238,17 +238,18 @@ public sealed partial class SettingsControl : UserControl
         Available(ServerSettingsButton, current && access.CanConfigure);
         Available(ServerUsersButton, current && access.CanManageUsers);
         Available(ServerSharesButton, current && access.CanManageShares);
-        GalleryHint.Text = current ? "当前账号或服务器不支持查看缓存图库。" : "连接有下载权限的账号后，可查看其缓存图库。";
+        GalleryHint.Text = current ? "当前账号或服务器不支持缓存图库。" : "缓存图库需要连接有下载权限的账号。";
         ToolTipService.SetToolTip(Gallery, gallery ? "管理本机缓存缩略图" : null);
         (ConnectionHeading.Text, ConnectionExplanation.Text) = access.Connecting
-            ? ("正在连接服务器", "连接建立后，将按当前账号的权限显示可用工具。")
+            ? ("正在连接服务器", "")
             : current
                 ? tools > 0
-                    ? ("已连接服务器", $"当前账号可使用以下 {tools} 项工具。")
-                    : ("已连接服务器", "当前账号在这台服务器上没有可用的管理工具。")
+                    ? ("已连接服务器", "")
+                    : ("已连接服务器", "当前账号没有可用的管理工具。")
                 : open
-                    ? ("尚未连接服务器", "连接后，可按账号权限使用存储分析、分享与管理工具。")
+                    ? ("尚未连接服务器", "")
                     : ("连接服务暂不可用", "请返回连接页查看连接状态。");
+        Show(ConnectionExplanation, ConnectionExplanation.Text.Length != 0);
         UpdateSections(resetScroll: false);
         if (restoreFocus && Visibility == Visibility.Visible)
         {

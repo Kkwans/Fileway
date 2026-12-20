@@ -46,7 +46,8 @@ public sealed partial class MainPage
     {
         Shell.Children.Remove(NavigationHeader);
         _captionLayout.Children.Add(NavigationHeader);
-        _navigationRegions = [NavigationCommands, PathLocationHost, BrowserSearchButton];
+        _navigationRegions = [NavigationCommands, PathLocationHost, RefreshFolderButton, BrowserSearchButton];
+        BrowserCommands.SizeChanged += BrowserCommands_SizeChanged;
         bar.SetBrowserMenu(_captionLayout, [PaneButton, ApplicationMenuButton]);
         ApplyFileStyle();
         UpdateSidebarLayout();
@@ -78,23 +79,46 @@ public sealed partial class MainPage
         ContentBackdrop.Visibility = _currentPane == MainPane.Settings ? Visibility.Collapsed : Visibility.Visible;
         var compact = !welcome && _currentPane != MainPane.Settings && rail < 178;
         var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
-        _captionHeader?.UpdateCaption(inset, textScale);
-        var wordmark = !compact && textScale <= 1.2;
-        WorkspaceWordmark.Visibility = wordmark ? Visibility.Visible : Visibility.Collapsed;
-        ApplicationMenuChevron.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        // Keep navigation in the leading column on every page. The overlay
-        // drawer gives its space back to the body, not to the caption.
-        ApplicationCommandHost.Width = welcome ? 160 : compact ? Math.Max(72, railWidth) : railWidth;
-        ApplicationMenuButton.Margin = compact ? new Thickness(0) : new Thickness(10, 0, 0, 0);
-        ApplicationMenuButton.Padding = new Thickness(compact ? 4 : 8, 0, compact ? 4 : 8, 0);
-        PaneButton.Width = compact ? 32 : 36;
-        PaneButton.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 8, 0);
-        // Reserve non-client space even with a long, editable breadcrumb.
-        SearchCaptionSlot.Margin = new Thickness(windowWidth >= 1050 ? 76 : 42, 0, 0, 0);
-        var room = windowWidth - ApplicationCommandHost.Width - 138;
-        var wide = room >= 615 + 180 * (textScale - 1);
-        BrowserSearchLabel.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        BrowserSearchButton.Width = wide ? Math.Clamp(room * .3, 186, 312) : 40;
-        RefreshFolderButton.Visibility = room < 575 ? Visibility.Collapsed : Visibility.Visible;
+        _captionHeader?.UpdateCaption(inset);
+        // Keep one control in the leading slot for both compact modes.
+        // The brand menu lives at the top of the drawer or the icon rail.
+        ApplicationCommandHost.Width = welcome ? 160 : compact ? CompactRailWidth : railWidth;
+        ApplicationMenuButton.Visibility = compact || IsStartupFailure ? Visibility.Collapsed : Visibility.Visible;
+        ApplicationMenuButton.Margin = new Thickness(_currentPane == MainPane.Settings ? 13 : 9, 0, 0, 0);
+        WorkspaceWordmark.Visibility = textScale <= 1.5 ? Visibility.Visible : Visibility.Collapsed;
+        PaneButton.Width = compact ? 40 : 36;
+        PaneButton.Margin = new Thickness(0, 0, compact ? (CompactRailWidth - PaneButton.Width) / 2 : 8, 0);
+        if (_currentPane == MainPane.Browser) UpdateFileCaption(windowWidth, railWidth, textScale);
+    }
+
+    // The first artwork in the trailing toolbar is inset from its hit target.
+    // Share its measured axis with the preview and search without putting the
+    // list or its scrollbar in the measurement loop.
+    private double WorkspaceDetailsWidth(double availableWidth)
+    {
+        var measured = BrowserCommands.ActualWidth > 0
+            ? BrowserCommands.ActualWidth - SortBox.Padding.Left - 2 : 326;
+        return Math.Clamp(Math.Round(measured), 276, Math.Clamp(availableWidth - 560, 276, 360));
+    }
+
+    private void BrowserCommands_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (_disposed || _currentPane != MainPane.Browser || args.PreviousSize.Width == args.NewSize.Width) return;
+        if (WorkspacePreviewPanel.Visibility == Visibility.Visible) UpdateWorkspacePreviewFromLayout();
+        UpdateFileCaption(Shell.ActualWidth, SidebarColumn.Width.Value, Math.Max(1, _browserTextSettings.TextScaleFactor));
+    }
+
+    private void UpdateFileCaption(double windowWidth, double railWidth, double textScale)
+    {
+        const double captionButtons = 3 * 46;
+        var room = windowWidth - ApplicationCommandHost.Width - captionButtons;
+        var content = windowWidth - railWidth - Workspace.Padding.Left - Workspace.Padding.Right;
+        var fieldWidth = WorkspaceDetailsWidth(content) - captionButtons;
+        // Keep the gap beside refresh available for native caption dragging.
+        // Collapse the search label before reducing the breadcrumb to a stub.
+        var wide = room >= 660 + 140 * (textScale - 1) && fieldWidth >= 40 + 84 * textScale;
+        SearchCaptionSlot.Margin = new Thickness(wide ? 56 : 36, 0, 0, 0);
+        BrowserSearchText.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        BrowserSearchButton.Width = wide ? fieldWidth : 40;
     }
 }

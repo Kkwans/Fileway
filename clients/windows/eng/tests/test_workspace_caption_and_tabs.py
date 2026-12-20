@@ -13,6 +13,28 @@ def named(root, name):
 
 
 class WorkspaceCaptionAndTabs(unittest.TestCase):
+    def test_page_caption_is_a_single_centered_title(self):
+        source = (APP / "Controls/FwSurfaceComponents.cs").read_text(encoding="utf-8")
+        header = source.split("class FwPageHeader", 1)[1].split("class FwEmptyState", 1)[0]
+        self.assertNotIn("Subtitle", header)
+        self.assertIn("_title.VerticalAlignment = VerticalAlignment.Center", header)
+        self.assertIn("_title.TextWrapping = TextWrapping.NoWrap", header)
+        self.assertIn("root.Children.Add(_title)", header)
+
+    def test_storage_targets_do_not_show_cleanup_instructions_before_a_scan(self):
+        storage = APP / "Controls/StorageTools"
+        view = (storage / "StorageAnalysisControl.cs").read_text(encoding="utf-8")
+        panel = view.split("public StorageAnalysisControl()", 1)[1].split("internal void SetContext", 1)[0]
+        self.assertIn('ScanTarget("分析目录", _scopeBox, _start)', panel)
+        self.assertIn('ScanTarget("扫描目录", _duplicateScopeBox, _duplicateStart)', panel)
+        self.assertNotIn("移入回收站", panel)
+        self.assertNotIn("FwFormCardStyle", panel)
+        self.assertIn("当前账户缺少下载权限", panel)
+        cleanup = (storage / "StorageAnalysisControl.Duplicates.cs").read_text(encoding="utf-8")
+        self.assertIn("其余副本将移入回收站", cleanup)
+        self.assertIn('PrimaryButtonText = "移入回收站"', cleanup)
+        self.assertIn("DialogOrdering.FocusCloseButton(confirm)", cleanup)
+
     def test_compact_navigation_stays_in_the_leading_column_on_page_changes(self):
         page = ET.parse(APP / "MainPage.xaml").getroot()
         commands = named(page, "ApplicationCommandHost")
@@ -94,6 +116,8 @@ class WorkspaceCaptionAndTabs(unittest.TestCase):
         self.assertEqual(values["UseSystemFocusVisuals"], "True")
         indicator = named(tab, "Indicator")
         self.assertTrue(2 <= float(indicator.get("Height")) <= 3)
+        bottom = float(values["FocusVisualMargin"].split(",")[-1])
+        self.assertGreaterEqual(bottom, float(indicator.get("Height")) + 2)
         self.assertIsNone(indicator.get("Width"))
         holder = next(node for node in tab.iter(UI + "Grid") if indicator in list(node))
         self.assertIn(named(tab, "Label"), list(holder))

@@ -430,16 +430,14 @@
   <Grid x:Name="ApplicationCommandHost" VerticalAlignment="Center">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Button x:Name="ApplicationMenuButton" AccessKey="M" Style="{StaticResource FwTextIconButtonStyle}"
-           Height="44" MinHeight="0" MinWidth="0" Padding="8,0" Margin="10,0,0,0"
+           Height="44" MinHeight="0" MinWidth="0" Padding="8,0" Margin="9,0,0,0"
            HorizontalAlignment="Left" CornerRadius="9"
            ToolTipService.ToolTip="应用菜单 (F10)" AutomationProperties.Name="应用菜单" AutomationProperties.AutomationId="ApplicationMenu">
     <Grid x:Name="WorkspaceIdentity" VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
      <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png" Width="32" Height="32" Stretch="Uniform"/>
-     <StackPanel x:Name="WorkspaceWordmark" Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
-      <TextBlock Text="栖卷" Foreground="{ThemeResource FwTextPrimaryBrush}" FontSize="17" FontWeight="Bold" LineHeight="21"/>
-      <TextBlock Text="Fileway" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="11" LineHeight="15" CharacterSpacing="26"/>
-     </StackPanel>
+     <TextBlock x:Name="WorkspaceWordmark" Grid.Column="1" Text="栖卷" FontSize="18" FontWeight="Bold"
+                Margin="10,0,0,2" VerticalAlignment="Center" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
      <ui:LucideIcon x:Name="ApplicationMenuChevron" Grid.Column="2" IconName="caret-down" Width="12" Height="12" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
     </Grid>
     <Button.Flyout>
@@ -470,6 +468,8 @@
        <MenuFlyoutItem x:Name="MenuClearSelectionItem" Text="取消选择" Click="ClearSelection_Click" IsEnabled="False"/>
       </MenuFlyoutSubItem>
       <MenuFlyoutSubItem x:Name="ViewApplicationMenu" AutomationProperties.AutomationId="ViewApplicationMenu" MinWidth="176" Text="视图" AccessKey="V">
+       <MenuFlyoutItem x:Name="ForwardButton" Text="前进" Click="Forward_Click" KeyboardAcceleratorTextOverride="Alt+Right"
+                       AutomationProperties.AutomationId="ForwardButton" AutomationProperties.Name="前进" IsEnabled="False"/>
        <MenuFlyoutItem x:Name="MenuRefreshItem" Text="刷新" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" IsEnabled="False"/>
        <ToggleMenuFlyoutItem x:Name="MenuDetailsItem" Text="详细信息" Click="Details_Click" IsEnabled="False"/>
        <MenuFlyoutSeparator/>
@@ -512,24 +512,22 @@
    <Button x:Name="PaneButton" Grid.Column="1" Margin="0,0,8,0" Style="{StaticResource BrowserActionButtonStyle}" Click="Pane_Click" AutomationProperties.Name="折叠导航侧栏" ToolTipService.ToolTip="折叠导航侧栏 (Ctrl+B)"><ui:LucideIcon IconName="sidebar-simple" Width="16" Height="16"/></Button>
   </Grid>
   <Border x:Name="ContentBackdrop" Grid.Column="1" Grid.RowSpan="2" Background="{ThemeResource FileContentSurfaceBrush}" BorderThickness="0" IsHitTestVisible="False"/>
-  <Grid x:Name="NavigationHeader" Grid.Column="1" Height="56" Padding="16,7" ColumnSpacing="12" BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-    <ContentControl VerticalContentAlignment="Center" VerticalAlignment="Center" x:Name="NavigationCommands" IsEnabled="False" IsTabStop="False"><StackPanel Orientation="Horizontal" Spacing="2">
+  <Grid x:Name="NavigationHeader" Grid.Column="1" Height="56" Padding="16,8" ColumnSpacing="8">
+   <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+   </Grid.ColumnDefinitions>
+   <ContentControl VerticalContentAlignment="Center" VerticalAlignment="Center" x:Name="NavigationCommands" IsEnabled="False" IsTabStop="False">
+    <StackPanel Orientation="Horizontal" Spacing="2">
      <Button x:Name="BackButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Back_Click" IsEnabled="False" AutomationProperties.Name="返回" ToolTipService.ToolTip="返回 (Alt+Left)"><ui:LucideIcon IconName="arrow-left" Width="16" Height="16"/></Button>
-     <Button x:Name="ForwardButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Forward_Click" IsEnabled="False" AutomationProperties.Name="前进" ToolTipService.ToolTip="前进 (Alt+Right)"><ui:LucideIcon IconName="arrow-left" Width="16" Height="16" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon></Button>
-     <Border Width="1" Height="18" Margin="3,0" VerticalAlignment="Center"
-             Background="{ThemeResource FwStrokeBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
      <Button x:Name="UpButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Up_Click" IsEnabled="False" AutomationProperties.Name="上一级" ToolTipService.ToolTip="上一级 (Alt+Up)"><ui:LucideIcon IconName="arrow-up" Width="16" Height="16"/></Button>
-     <Button x:Name="RefreshFolderButton" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Refresh_Click" AutomationProperties.Name="刷新目录" ToolTipService.ToolTip="刷新 (F5)"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button>
-    </StackPanel></ContentControl>
-   </StackPanel>
+    </StackPanel>
+   </ContentControl>
    <Grid Grid.Column="1" MinWidth="120">
-    <Border x:Name="PathLocationHost" SizeChanged="PathLocationHost_SizeChanged" Height="40" Padding="12,0,4,0" Background="{ThemeResource FwWorkspaceFieldBrush}"
-            BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0" CornerRadius="10"
+    <Border x:Name="PathLocationHost" SizeChanged="PathLocationHost_SizeChanged" Height="40" Padding="12,0,4,0" Background="{ThemeResource FileContentSurfaceBrush}"
+            BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}" BorderThickness="1" CornerRadius="10"
             Tapped="PathLocationHost_Tapped" AutomationProperties.AutomationId="PathLocationHost">
-     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <BreadcrumbBar x:Name="PathBreadcrumb" MaxWidth="620" VerticalContentAlignment="Center" MinHeight="0" Padding="2,0"
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <BreadcrumbBar x:Name="PathBreadcrumb" MaxWidth="620" VerticalContentAlignment="Center" MinHeight="0" Padding="0"
                      FontSize="14" ItemClicked="Breadcrumb_Click" VerticalAlignment="Center" AutomationProperties.Name="目录导航">
        <BreadcrumbBar.ItemTemplate>
         <DataTemplate>
@@ -545,15 +543,21 @@
         </DataTemplate>
        </BreadcrumbBar.ItemTemplate>
       </BreadcrumbBar>
-      <TextBox x:Name="PathBox" Grid.ColumnSpan="2" Visibility="Collapsed" Height="32" MinHeight="32" Padding="8,5" Margin="-8,0,0,0" CornerRadius="6"
+      <Button x:Name="PathEditSurface" Grid.Column="1" IsTabStop="False" MinWidth="0" Height="34" Padding="0" CornerRadius="6"
+              Style="{StaticResource FwNavigationButtonStyle}" Click="EditPath_Click" IsEnabled="{x:Bind EditPathButton.IsEnabled, Mode=OneWay}"
+              AutomationProperties.AutomationId="PathEditSurface" AutomationProperties.Name="编辑路径" ToolTipService.ToolTip="编辑路径 (Ctrl+L)"/>
+      <TextBox x:Name="PathBox" Grid.ColumnSpan="3" Visibility="Collapsed" Height="36" MinHeight="32" Padding="12,6" Margin="-12,0,-4,0" CornerRadius="9"
                VerticalAlignment="Center" KeyDown="PathBox_KeyDown" LostFocus="PathBox_LostFocus" AutomationProperties.Name="目录路径，按 Enter 导航，Esc 取消" PlaceholderText="输入目录路径" ToolTipService.ToolTip="Enter 导航，Esc 取消"/>
-      <Button x:Name="EditPathButton" Grid.Column="1" HorizontalAlignment="Right" Margin="4,0,0,0"
+      <Button x:Name="EditPathButton" Grid.Column="2" HorizontalAlignment="Right" Margin="4,0,0,0"
               Style="{StaticResource BrowserNavigationButtonStyle}" Click="EditPath_Click" AutomationProperties.Name="编辑路径" ToolTipService.ToolTip="编辑路径 (Ctrl+L)"><ui:LucideIcon IconName="pencil-simple" Width="15" Height="15" Foreground="{ThemeResource FwTextSecondaryBrush}"/></Button>
      </Grid>
     </Border>
-    <TextBlock x:Name="WorkspaceTitle" Text="连接服务器" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Visibility="Collapsed" TextTrimming="CharacterEllipsis"/>
    </Grid>
-   <Grid x:Name="SearchCaptionSlot" Grid.Column="2" Height="40" VerticalAlignment="Center">
+   <Button x:Name="RefreshFolderButton" Grid.Column="2" Style="{StaticResource BrowserToolbarButtonStyle}" Click="Refresh_Click"
+           IsEnabled="{x:Bind NavigationCommands.IsEnabled, Mode=OneWay}" AutomationProperties.Name="刷新目录" ToolTipService.ToolTip="刷新 (F5)">
+    <ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/>
+   </Button>
+   <Grid x:Name="SearchCaptionSlot" Grid.Column="3" Height="40" VerticalAlignment="Center">
     <Border Background="{ThemeResource FwWorkspaceFieldBrush}" BorderThickness="1"
              BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}" CornerRadius="10" IsHitTestVisible="False"/>
     <Button x:Name="BrowserSearchButton" Style="{StaticResource FwNavigationButtonStyle}" Height="40"
@@ -564,14 +568,8 @@
       <Grid Width="22" Height="22">
        <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
       </Grid>
-      <Grid x:Name="BrowserSearchLabel" Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center" Margin="6,0,2,0">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <TextBlock x:Name="BrowserSearchText" Margin="0,0,0,2" Text="搜索文件" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
-       <Border Grid.Column="1" BorderThickness="1" BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}" Padding="5,1" CornerRadius="4"
-               AutomationProperties.AccessibilityView="Raw">
-        <TextBlock Text="Ctrl+F" FontSize="11" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
-       </Border>
-      </Grid>
+      <TextBlock x:Name="BrowserSearchText" Grid.Column="1" Margin="6,0,2,2" Text="搜索文件" FontSize="14" TextTrimming="CharacterEllipsis"
+                 Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
      </Grid>
     </Button>
    </Grid>
@@ -598,7 +596,6 @@
         <StackPanel Orientation="Horizontal" Spacing="7">
          <ui:LucideIcon IconName="magnifying-glass" Width="14" Height="14" VerticalAlignment="Center"/>
          <TextBlock x:Name="SearchSubfoldersLabel" Text="搜索此处及子目录" VerticalAlignment="Center"/>
-         <TextBlock Text="Enter" FontSize="12" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
         </StackPanel>
        </Button>
       </Grid>
@@ -613,7 +610,20 @@
            IsHitTestVisible="False"/>
    <Border x:Name="SidebarOverlayBackground" Grid.RowSpan="2" Margin="-12,-16,-12,-12" Background="{ThemeResource FwRailGlazeBrush}"
            BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,0,1,0" Visibility="Collapsed" IsHitTestVisible="False"/>
-   <ScrollViewer x:Name="SidebarNavigationScroll" Padding="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="12">
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Button x:Name="SidebarApplicationMenuButton" Style="{StaticResource FwNavigationButtonStyle}" Visibility="Collapsed"
+            Height="44" Padding="5,0" Margin="0,0,0,8" Click="SidebarApplicationMenu_Click"
+            AutomationProperties.AutomationId="SidebarApplicationMenu" AutomationProperties.Name="栖卷应用菜单"
+            ToolTipService.ToolTip="栖卷应用菜单 (F10)">
+     <StackPanel Orientation="Horizontal" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+      <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png" Width="32" Height="32" Stretch="Uniform"/>
+      <TextBlock x:Name="SidebarWordmark" Text="栖卷" FontSize="18" FontWeight="Bold" Margin="10,0,0,2" VerticalAlignment="Center"/>
+      <ui:LucideIcon x:Name="SidebarMenuChevron" IconName="caret-down" Width="12" Height="12" Margin="8,0,0,0"
+                     VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+     </StackPanel>
+    </Button>
+   <ScrollViewer x:Name="SidebarNavigationScroll" Grid.Row="1" Padding="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="12">
     <StackPanel Spacing="4">
      <Button x:Name="MyFilesButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="Root_Click" AutomationProperties.Name="我的文件根目录" ToolTipService.ToolTip="我的文件"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="folder" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=MyFilesButton}"/><TextBlock x:Name="MyFilesLabel" Text="我的文件"/></StackPanel></Button>
      <Button x:Name="RecentAccessButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="RecentAccess_Click" IsEnabled="False" AutomationProperties.Name="最近访问" ToolTipService.ToolTip="最近访问"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="clock" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=RecentAccessButton}"/><TextBlock x:Name="RecentAccessLabel" Text="最近访问"/></StackPanel></Button>
@@ -635,6 +645,7 @@
     </StackPanel>
     <browser:SidebarCollectionsControl x:Name="SidebarCollections" IsEnabled="False"/>
    </StackPanel></ScrollViewer>
+   </Grid>
    <Border Grid.Row="1" BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0"><StackPanel Spacing="2">
     <TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="ConnectionLabel" Text="尚未连接" Margin="12,0,12,4" FontWeight="Bold" MaxLines="1"
                TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="ConnectionLabel"/>
@@ -889,7 +900,7 @@
      <GridView.ItemContainerStyle><StaticResource ResourceKey="BrowserGridItemStyle"/></GridView.ItemContainerStyle>
      <GridView.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="176" ItemHeight="160"/></ItemsPanelTemplate></GridView.ItemsPanel>
     </GridView>
-    <ui:FwEmptyState x:Name="EmptyState" Grid.RowSpan="2" IconName="folder" Title="你的文件，在这里相遇" Description="连接服务器后即可浏览文件、打开图片和播放视频。">
+    <ui:FwEmptyState x:Name="EmptyState" Grid.RowSpan="2" IconName="folder" Title="尚未连接">
      <ui:FwEmptyState.Action>
       <Grid x:Name="BrowserEmptyActions" Visibility="Collapsed">
        <Button x:Name="RetryLoadButton" Content="重新加载" Click="Refresh_Click" Visibility="Collapsed" HorizontalAlignment="Center" Style="{StaticResource FwSecondaryButtonStyle}"/>
@@ -907,6 +918,40 @@
     <Border x:Name="WorkspacePreviewPanel" Grid.Column="1" Visibility="Collapsed" BorderBrush="{ThemeResource FileContentEdgeBrush}"
             BorderThickness="1,0,0,0" Background="{ThemeResource FileContentSurfaceBrush}" KeyDown="WorkspacePreview_KeyDown"
             AutomationProperties.AutomationId="WorkspacePreviewPanel" AutomationProperties.Name="文件预览">
+     <Border.Resources>
+      <ResourceDictionary>
+       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+         <LinearGradientBrush x:Key="FolderPreviewBackground" StartPoint="0,.1" EndPoint="1,.9">
+          <GradientStop Color="#E3EEFF" Offset="0"/>
+          <GradientStop Color="#F2F6FF" Offset=".54"/>
+          <GradientStop Color="#FFF3DD" Offset="1"/>
+         </LinearGradientBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+         <LinearGradientBrush x:Key="FolderPreviewBackground" StartPoint="0,.1" EndPoint="1,.9">
+          <GradientStop Color="#203656" Offset="0"/>
+          <GradientStop Color="#292F3C" Offset=".54"/>
+          <GradientStop Color="#44382B" Offset="1"/>
+         </LinearGradientBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+         <StaticResource x:Key="FolderPreviewBackground" ResourceKey="SystemColorWindowColorBrush"/>
+        </ResourceDictionary>
+       </ResourceDictionary.ThemeDictionaries>
+       <Style x:Key="PreviewFieldLabel" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource FwTextSecondaryBrush}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+       </Style>
+       <Style x:Key="PreviewFieldValue" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="IsTextSelectionEnabled" Value="True"/>
+       </Style>
+      </ResourceDictionary>
+     </Border.Resources>
       <Grid Padding="16,0,0,0">
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
        <Grid MinHeight="42" Padding="0,3" Margin="0,0,0,10">
@@ -921,18 +966,7 @@
       <ScrollViewer x:Name="WorkspacePreviewScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Auto" Padding="0,0,0,12">
        <StackPanel Spacing="10">
-        <Border x:Name="WorkspacePreviewEmptyCard" Padding="0,0,0,12">
-         <StackPanel Spacing="4">
-          <Border x:Name="WorkspaceFolderOverview" Height="92" Visibility="Collapsed" Margin="0,0,0,8">
-           <Image Width="76" Height="76" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
-            <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/FileTypes/folder.svg"/></Image.Source>
-           </Image>
-          </Border>
-          <TextBlock x:Name="WorkspacePreviewEmpty" FontSize="18" FontWeight="Bold" TextAlignment="Center" Foreground="{ThemeResource FwTextPrimaryBrush}"
-                     TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="WorkspacePreviewEmptyHint" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
-         </StackPanel>
-        </Border>
+        <TextBlock x:Name="WorkspacePreviewEmpty" Style="{StaticResource PreviewFieldLabel}" AutomationProperties.LiveSetting="Polite"/>
         <Grid x:Name="WorkspacePreviewItem" Visibility="Collapsed">
          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <Grid.RowDefinitions>
@@ -940,8 +974,8 @@
           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
          </Grid.RowDefinitions>
          <StackPanel x:Name="WorkspacePreviewIdentity" Grid.Row="1" Grid.ColumnSpan="2" Spacing="4" VerticalAlignment="Center" Margin="0,0,0,16">
-          <TextBlock x:Name="WorkspacePreviewName" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource FwTextPrimaryBrush}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="WorkspacePreviewKind" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="WorkspacePreviewName" AutomationProperties.AutomationId="WorkspacePreviewName" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource FwTextPrimaryBrush}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True"/>
+          <TextBlock x:Name="WorkspacePreviewKind" AutomationProperties.AutomationId="WorkspacePreviewKind" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"/>
          </StackPanel>
          <StackPanel x:Name="WorkspacePreviewCommands" Grid.Row="2" Grid.ColumnSpan="2" Spacing="8" Margin="0,0,0,16">
           <StackPanel x:Name="WorkspacePreviewActions" Orientation="Horizontal" Spacing="10">
@@ -978,6 +1012,8 @@
          <Border x:Name="WorkspacePreviewArtwork" Grid.ColumnSpan="2" CornerRadius="10" Margin="0,0,0,16"
                  VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
           <Grid>
+           <Border x:Name="WorkspaceFolderOverview" CornerRadius="10" Background="{ThemeResource FolderPreviewBackground}"
+                   Visibility="Collapsed" IsHitTestVisible="False"/>
            <Image x:Name="WorkspacePreviewGlyph" MaxWidth="88" MaxHeight="88" HorizontalAlignment="Center" VerticalAlignment="Center"
                   Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
            <ProgressRing x:Name="WorkspacePreviewProgress" Width="26" Height="26" Visibility="Collapsed"
@@ -993,13 +1029,23 @@
           </Grid>
          </Border>
          <Border Grid.Row="3" Grid.ColumnSpan="2" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FileContentEdgeBrush}" Padding="0,16,0,0">
-          <Grid x:Name="WorkspacePreviewFields" RowSpacing="8" ColumnSpacing="10">
-           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-           <TextBlock x:Name="WorkspacePreviewDateLabel" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"/>
-           <TextBlock x:Name="WorkspacePreviewDate" Grid.Column="1" TextWrapping="Wrap"/>
-           <TextBlock x:Name="WorkspacePreviewPathLabel" Grid.Row="1" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"/>
-           <TextBlock x:Name="WorkspacePreviewPath" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
+          <Grid x:Name="WorkspacePreviewFields" ColumnSpacing="10">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+           <TextBlock x:Name="WorkspacePreviewCreatedLabel" Style="{StaticResource PreviewFieldLabel}"/>
+           <TextBlock x:Name="WorkspacePreviewCreated" Style="{StaticResource PreviewFieldValue}" AutomationProperties.AutomationId="PreviewCreated"/>
+           <TextBlock x:Name="WorkspacePreviewDateLabel" Style="{StaticResource PreviewFieldLabel}"/>
+           <TextBlock x:Name="WorkspacePreviewDate" Style="{StaticResource PreviewFieldValue}" AutomationProperties.AutomationId="PreviewModified"/>
+           <TextBlock x:Name="WorkspacePreviewPathLabel" Style="{StaticResource PreviewFieldLabel}"/>
+           <TextBlock x:Name="WorkspacePreviewPath" Style="{StaticResource PreviewFieldValue}" AutomationProperties.AutomationId="PreviewLocation"/>
+           <TextBlock x:Name="WorkspacePreviewSizeLabel" Style="{StaticResource PreviewFieldLabel}" AutomationProperties.AutomationId="PreviewSizeLabel"/>
+           <StackPanel x:Name="WorkspacePreviewSizeField" Spacing="6">
+            <TextBlock x:Name="WorkspacePreviewSize" Style="{StaticResource PreviewFieldValue}" AutomationProperties.AutomationId="PreviewSize" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="WorkspacePreviewCounts" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="PreviewDescendants"/>
+            <Button x:Name="WorkspacePreviewCalculate" Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto" MinHeight="32"
+                    Padding="12,4" CornerRadius="7" Click="DetailsFolderStats_Click" AutomationProperties.AutomationId="PreviewCalculateSize">
+             <TextBlock x:Name="WorkspacePreviewCalculateText" TextWrapping="Wrap"/>
+            </Button>
+           </StackPanel>
           </Grid>
          </Border>
         </Grid>
@@ -1057,17 +1103,17 @@
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <StackPanel x:Name="DetailsModified" Spacing="3">
           <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="修改时间"/>
-          <TextBlock x:Name="DetailsModifiedText" Text="—" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+          <TextBlock x:Name="DetailsModifiedText" AutomationProperties.AutomationId="DetailsModifiedText" Text="—" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
          </StackPanel>
          <StackPanel x:Name="CreatedField" Grid.Column="1" Spacing="3">
           <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="创建时间"/>
-          <TextBlock x:Name="DetailsCreatedText" Text="—" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+          <TextBlock x:Name="DetailsCreatedText" AutomationProperties.AutomationId="DetailsCreatedText" Text="—" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
          </StackPanel>
         </Grid>
         <Grid ColumnSpacing="12">
          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <TextBlock Text="位置" Style="{StaticResource FwCaptionTextStyle}" Margin="0,2,0,0"/>
-         <TextBlock Grid.Column="1" x:Name="DetailsPath" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+         <TextBlock Grid.Column="1" x:Name="DetailsPath" AutomationProperties.AutomationId="DetailsPath" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
         </Grid>
         <Grid x:Name="DetailsFolderStats" Visibility="Collapsed" ColumnSpacing="8">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -1075,14 +1121,14 @@
           <TextBlock Text="文件夹统计" Style="{StaticResource FwCaptionTextStyle}"/>
           <TextBlock x:Name="DetailsFolderStatsStatus" FontSize="13" TextWrapping="Wrap" AutomationProperties.AutomationId="FolderStatisticsStatus" AutomationProperties.LiveSetting="Polite"/>
          </StackPanel>
-         <Button x:Name="DetailsFolderStatsButton" Grid.Column="1" Content="统计" Click="DetailsFolderStats_Click" VerticalAlignment="Center"
+         <Button x:Name="DetailsFolderStatsButton" Grid.Column="1" Content="计算大小" Click="DetailsFolderStats_Click" VerticalAlignment="Center"
                  Style="{StaticResource DefaultButtonStyle}" CornerRadius="8" MinHeight="34" Padding="12,4" AutomationProperties.AutomationId="ReadFolderStatistics"/>
         </Grid>
         <Grid ColumnSpacing="6">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <Button x:Name="DetailsLocationButton" Click="DetailsLocation_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="打开所在目录"><TextBlock Text="所在目录" TextWrapping="Wrap" TextAlignment="Center"/></Button>
          <Button x:Name="DetailsChecksumButton" Grid.Column="1" Click="DetailsChecksum_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="校验文件"><TextBlock Text="校验…" TextWrapping="Wrap" TextAlignment="Center"/></Button>
-         <Button x:Name="DetailsRefreshButton" Grid.Column="2" Click="DetailsRefreshMetadata_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.Name="刷新文件元数据"><TextBlock Text="刷新元数据" TextWrapping="Wrap" TextAlignment="Center"/></Button>
+         <Button x:Name="DetailsRefreshButton" Grid.Column="2" Click="DetailsRefreshMetadata_Click" Style="{StaticResource DetailCommandStyle}" AutomationProperties.AutomationId="DetailsRefreshButton" AutomationProperties.Name="刷新文件元数据"><TextBlock Text="刷新元数据" TextWrapping="Wrap" TextAlignment="Center"/></Button>
         </Grid>
         <Border BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
          <StackPanel Spacing="6">
@@ -1189,8 +1235,6 @@
        <TextBlock x:Name="ConnectionBrandTitle" Style="{StaticResource FwTitleTextStyle}" FontSize="32" FontWeight="Bold" HorizontalAlignment="Stretch" TextAlignment="Center"
                   Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.HeadingLevel="Level1"
                   AutomationProperties.AutomationId="ConnectionBrandTitle"/>
-       <TextBlock x:Name="ConnectionBrandDescription" Style="{StaticResource FwBodyTextStyle}" Margin="0,8,0,0" HorizontalAlignment="Stretch" TextAlignment="Center"
-                  Foreground="{ThemeResource FwTextSecondaryBrush}"/>
       </StackPanel>
       <Border x:Name="ConnectionFormCard" Grid.Column="1" Padding="44,36" VerticalAlignment="Center"
               Background="{ThemeResource WelcomeCardBrush}" BorderBrush="{ThemeResource WelcomeLineBrush}" BorderThickness="1"

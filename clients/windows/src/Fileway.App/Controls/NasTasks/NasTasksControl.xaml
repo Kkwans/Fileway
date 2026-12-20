@@ -31,7 +31,7 @@
     </StackPanel>
     <Button Grid.Column="2" SizeChanged="TaskTabs_SizeChanged" x:Name="NextPending" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" Click="NextPending_Click" Style="{StaticResource FwTextIconButtonStyle}" Height="Auto" ToolTipService.ToolTip="定位下一条待核实的已加载记录"/>
    </Grid>
-   <TextBlock x:Name="HistoryScope" Text="核实原操作的确认记录，不会重新提交任务。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="TaskHistoryScope"/>
+   <TextBlock x:Name="HistoryScope" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="TaskHistoryScope"/>
    <Grid x:Name="Filters" SizeChanged="Filters_SizeChanged" ColumnSpacing="10" Margin="0,4,0,0">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -95,7 +95,7 @@
       <TextBlock x:Name="DetailTitle" Text="任务详情" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <StackPanel x:Name="Commands" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
        <Button x:Name="DetailRefreshButton" Click="DetailRefresh_Click" Style="{StaticResource FwIconButtonStyle}" Height="36" Width="36" ToolTipService.ToolTip="刷新详情" AutomationProperties.Name="刷新详情"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button>
-       <Button x:Name="ReconcileButton" Click="Reconcile_Click" Visibility="Collapsed" Style="{StaticResource FwPrimaryButtonStyle}" Height="Auto" ToolTipService.ToolTip="核实选中记录" AutomationProperties.Name="核实记录" Content="核实记录"/>
+       <Button x:Name="ReconcileButton" Click="Reconcile_Click" Visibility="Collapsed" Style="{StaticResource FwPrimaryButtonStyle}" Height="Auto" ToolTipService.ToolTip="查询原操作结果，不会重新提交任务" AutomationProperties.Name="核实记录" AutomationProperties.HelpText="仅查询原操作结果，不会重新提交任务" Content="核实记录"/>
        <Button x:Name="CancelTaskButton" Click="CancelTask_Click" Style="{StaticResource FwIconButtonStyle}" Height="36" Width="36" ToolTipService.ToolTip="请求取消任务" AutomationProperties.Name="请求取消"><ui:LucideIcon IconName="x" Width="16" Height="16"/></Button>
        <Button x:Name="RetryTaskButton" Click="RetryTask_Click" Style="{StaticResource FwIconButtonStyle}" Height="36" Width="36" ToolTipService.ToolTip="重试任务" AutomationProperties.Name="重试"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button>
        <Button x:Name="RelatedHistoryButton" Click="RelatedHistory_Click" Style="{StaticResource FwIconButtonStyle}" Height="36" Width="36" AutomationProperties.Name="查看关联操作记录" ToolTipService.ToolTip="查看关联操作记录"><ui:LucideIcon IconName="clipboard" Width="16" Height="16"/></Button>

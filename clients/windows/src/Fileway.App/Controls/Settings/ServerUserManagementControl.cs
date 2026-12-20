@@ -147,12 +147,13 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         body.Children.Add(_adminList);
         body.Children.Add(_listState);
         body.Children.Add(_feedback);
-        var layout = new Grid { Padding = new Thickness(24, 16, 24, 16), RowSpacing = 14, MaxWidth = 1120 };
+        var layout = new Grid { Padding = new Thickness(24, 16, 24, 16), MaxWidth = 1120 };
+        commands.Margin = filters.Margin = _adminNotice.Margin = new Thickness(0, 0, 0, 14);
         for (int i = 0; i < 4; i++) layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         CaptionHeader = new FwPageHeader
         {
-            BodyHost = layout, Title = "用户管理", Subtitle = "当前服务器", Actions = _back,
+            BodyHost = layout, Title = "用户管理", Actions = _back,
         };
         layout.Children.Add(CaptionHeader);
         Grid.SetRow(commands, 1);

@@ -29,33 +29,19 @@ internal static class SurfaceGeometry
 public sealed class FwPageHeader : UserControl
 {
     private readonly TextBlock _title = new() { Style = SurfaceGeometry.Style("FwPageTitleStyle"), TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _subtitle = new()
-    {
-        Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextWrapping = TextWrapping.Wrap,
-        MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed,
-    };
     private readonly ContentPresenter _actions = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
 
     public static readonly DependencyProperty TitleProperty = SurfaceGeometry.Text<FwPageHeader>(nameof(Title), static (header, text) => SurfaceGeometry.SetText(header._title, text));
-    public static readonly DependencyProperty SubtitleProperty = SurfaceGeometry.Text<FwPageHeader>(nameof(Subtitle), static (header, text) => header.SetSubtitle(text));
     public static readonly DependencyProperty ActionsProperty = DependencyProperty.Register(nameof(Actions), typeof(UIElement), typeof(FwPageHeader),
         new PropertyMetadata(null, static (owner, args) => ((FwPageHeader)owner)._actions.Content = args.NewValue));
 
     public string Title { get => (string)GetValue(TitleProperty); set => SetValue(TitleProperty, value); }
-    public string Subtitle { get => (string)GetValue(SubtitleProperty); set => SetValue(SubtitleProperty, value); }
     public UIElement? Actions { get => (UIElement?)GetValue(ActionsProperty); set => SetValue(ActionsProperty, value); }
 
     internal FrameworkElement ActionRegion => _actions;
     // A ScrollViewer can defer creation of the visual parent until its first
     // layout. Use the actual panel that owns the child even before that pass.
     internal Panel? BodyHost { private get; set; }
-    private bool _largeCaptionText;
-
-    private void SetSubtitle(string text)
-    {
-        SurfaceGeometry.SetText(_subtitle, _largeCaptionText ? "" : text);
-        AutomationProperties.SetHelpText(_title, _largeCaptionText ? text : "");
-    }
 
     // Standalone panels retain their in-page header. The main window hosts
     // that same header in its caption, with the original buttons and handlers.
@@ -68,10 +54,6 @@ public sealed class FwPageHeader : UserControl
             _title.FontSize = 19;
             _title.FontWeight = FontWeights.Bold;
             _title.LineHeight = 0;
-            _title.TextWrapping = TextWrapping.NoWrap;
-            _subtitle.TextWrapping = TextWrapping.NoWrap;
-            _subtitle.MaxLines = 1;
-            if (_title.Parent is StackPanel labels) labels.Spacing = 0;
             AutomationProperties.SetHeadingLevel(_title, AutomationHeadingLevel.Level1);
             AutomationProperties.SetAutomationId(_title, "WorkspacePageTitle");
             HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -82,25 +64,17 @@ public sealed class FwPageHeader : UserControl
         caption.Children.Add(this);
     }
 
-    internal void UpdateCaption(double leftInset, double textScale)
-    {
+    internal void UpdateCaption(double leftInset) =>
         Margin = new Thickness(leftInset, 0, 14, 0);
-        // At large text sizes the title needs the whole caption height.
-        // Keep the secondary information available to assistive technology.
-        if (_largeCaptionText == (textScale > 1.15)) return;
-        _largeCaptionText = textScale > 1.15;
-        SetSubtitle(Subtitle);
-    }
 
     public FwPageHeader()
     {
-        var labels = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        labels.Children.Add(_title);
-        labels.Children.Add(_subtitle);
+        _title.VerticalAlignment = VerticalAlignment.Center;
+        _title.TextWrapping = TextWrapping.NoWrap;
         var root = new Grid { ColumnSpacing = 12, MinHeight = 48 };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.Children.Add(labels);
+        root.Children.Add(_title);
         Grid.SetColumn(_actions, 1);
         root.Children.Add(_actions);
         AutomationProperties.SetAutomationId(_actions, "PageHeaderActions");

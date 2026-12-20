@@ -314,9 +314,10 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         AutoRestartCheck.IsChecked = status.AutoRestartEnabled;
         AutoStartCheck.IsEnabled = deployed && !busy;
         AutoRestartCheck.IsEnabled = deployed && !busy;
+        AutoRestartNote.Visibility = status.AutoRestartEnabled || status.RestartAttempts > 0 ? Visibility.Visible : Visibility.Collapsed;
         AutoRestartNote.Text = status.RestartAttempts > 0
-            ? "由运行中的栖卷客户端看护；本轮已自动重启 " + status.RestartAttempts.ToString(CultureInfo.InvariantCulture) + " 次。"
-            : "由运行中的栖卷客户端看护，关闭客户端后不再重拉；连续 5 次失败会暂停并在上方提示。";
+            ? $"本轮已自动重启 {status.RestartAttempts} 次。连续失败 5 次后暂停。"
+            : "仅在栖卷运行时生效，连续失败 5 次后暂停。";
 
         ErrorCard.Visibility = status.LastError is null ? Visibility.Collapsed : Visibility.Visible;
         if (status.LastError is not null) ErrorText.Text = status.LastError.Message;
@@ -331,10 +332,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         DeployTitle.Text = deployed ? "访问与共享" : "部署本地服务端";
         DeployButton.Content = deployed ? "保存并重启" : "部署并启动";
         AutomationProperties.SetName(DeployButton, deployed ? "保存部署设置并重启本地服务端" : "部署并启动本地服务端");
-        DeploymentDescription.Text = deployed
-            ? "修改由此客户端管理的服务端，保存后将重启服务。"
-            : "新部署使用独立数据库和管理员账号，默认共享整台电脑、仅本机访问。";
-        DeploymentDescription.Visibility = blocked ? Visibility.Collapsed : Visibility.Visible;
+        ToolTipService.SetToolTip(DeployButton, deployed ? "保存设置并重启本地服务端" : "使用独立数据库和管理员账号部署");
         DeploymentBlockReason.Text = "所选端口已被其他服务端占用，请更换端口或停止占用它的服务。";
         DeploymentBlockReason.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
         DeploymentForm.Visibility = Visibility.Visible;
@@ -830,10 +828,11 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
             if (empty)
             {
                 (LogsEmptyTitle.Text, LogsEmptyBody.Text) = !_hasLocalLogs
-                    ? ("还没有日志", "由此客户端管理的服务端启动后，运行与诊断日志会显示在这里。")
+                    ? ("还没有日志", "")
                     : !string.IsNullOrEmpty(filter.Query)
                         ? ("没有匹配的日志", "试试其他关键词，或清空筛选。")
                         : ("没有错误日志", "切换到「全部」查看现有日志。");
+                LogsEmptyBody.Visibility = LogsEmptyBody.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
             else if (FollowCheck.IsChecked == true && _newestArrived)
                 LogList.ScrollIntoView(_logRows[0]);
@@ -843,7 +842,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
             if (request == _logRequest && _attached && error is FilewayException)
             {
                 LogSummary.Text = "读取失败，请刷新";
-                if (_logRows.Count == 0) { LogsEmptyTitle.Text = "未能读取日志"; LogsEmptyBody.Text = "请检查本机服务状态后重试。"; }
+                if (_logRows.Count == 0) { LogsEmptyTitle.Text = "未能读取日志"; LogsEmptyBody.Text = "请检查本机服务状态后重试。"; LogsEmptyBody.Visibility = Visibility.Visible; }
             }
         }
     }

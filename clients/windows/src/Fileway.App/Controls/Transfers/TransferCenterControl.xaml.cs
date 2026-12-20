@@ -119,13 +119,10 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         LoadError.Message = error;
         EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var emptyTitle = _direction == TransferDirection.Upload ? "暂无上传记录" : "暂无下载记录";
-        var emptyHint = _direction == TransferDirection.Upload
-            ? "从文件列表上传文件后，可在这里查看服务器确认进度。"
-            : "从文件列表下载文件后，可在这里查看接收进度与保存位置。";
         EmptyState.Title = loading ? "正在读取记录" : error is not null ? "记录暂不可用" : !hasLoaded ? "等待加载记录"
             : canLoadMore ? "已加载范围内暂无记录" : emptyTitle;
-        EmptyState.Description = loading ? "已有任务会继续执行，请稍候。" : error is not null ? "可以重试读取记录，现有任务不会重新提交。"
-            : canLoadMore && hasLoaded ? "还有未读取的记录，请选择“加载更多”。" : emptyHint;
+        EmptyState.Description = loading ? "" : error is not null ? "重试只读取记录，不会重新提交任务。"
+            : canLoadMore && hasLoaded ? "还有未读取的记录，请选择“加载更多”。" : "";
         if (count == 0 && _total > 0 && StateFilter.SelectedIndex > 0 && !loading && error is null)
         {
             EmptyState.Title = "暂无匹配的传输任务";
