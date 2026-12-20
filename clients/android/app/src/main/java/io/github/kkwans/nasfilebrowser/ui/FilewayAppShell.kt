@@ -49,7 +49,13 @@ internal val LocalFilewayDarkCanvasOwner = staticCompositionLocalOf<(Any, Boolea
 
 /** Drawer chrome exists only around library pages, never around a native content surface. */
 @Composable
-internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () -> Unit, content: @Composable (ClientMainDestination?) -> Unit) {
+internal fun FilewayAppShell(
+    model: ClientModel,
+    state: ClientState,
+    onBack: () -> Unit,
+    openSettings: (ClientDestination) -> Unit,
+    content: @Composable (ClientMainDestination?) -> Unit,
+) {
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = LocalTabletLayoutConfig.current
@@ -62,7 +68,6 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
     val glassStyle = filewayDrawerGlassStyle()
     val isMediaCenter = state.connected && state.destination.main == ClientMainDestination.MEDIA && !state.searchDisplayed
     val gestures = !windowLayout.useNavigationRail && state.destination.main != null && !isMediaCenter && !state.searchDisplayed
-    var about by remember { mutableStateOf(false) }
     val openTvControl = LocalOpenTvControl.current
     val canExpandSidebar = tabletConfig.canToggleExpandedSidebar(windowLayout)
     var largeRailExpanded by remember(windowLayout.windowClass, tabletConfig.sidebarStyle, tabletConfig.resetRevision) {
@@ -89,8 +94,7 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
     val detailFullscreen = localFullscreenOwners.isNotEmpty()
     val useRailBranch = windowLayout.useNavigationRail && state.connected && !isMediaCenter
     val showSideRail = useRailBranch && !detailFullscreen
-    if (about) FilewayAboutDialog { about = false }
-    BackHandler(drawer.isOpen && !about) { scope.launch { drawer.close() } }
+    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -129,7 +133,7 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
                             FilewayDrawerAccount(state, enabled = !navigating,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                                navigate { model.tab("settings") }
+                                navigate { openSettings(ClientDestination.SETTINGS) }
                             }
                             FilewayDrawerItem("连接 TV", Art.drawable.fileway_ic_cast) { navigate(openTvControl) }
                     FilewayDrawerItem("本机文件", R.drawable.ic_folder, state.tab == "local-files") { navigate(model::openLocalDeviceBrowser) }
@@ -181,8 +185,10 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
                                 if (state.permissions.execute) FilewayDrawerItem("命令", R.drawable.ic_terminal) { navigate(model::openShell) }
                             }
                             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                            FilewayDrawerItem("更新", R.drawable.ic_update) { navigate(model::openUpdates) }
-                            FilewayDrawerItem("关于栖卷 · Fileway", R.drawable.ic_info) { about = true }
+                            FilewayDrawerItem("更新", R.drawable.ic_update, state.tab == "updates") { navigate(model::openUpdates) }
+                            FilewayDrawerItem("关于栖卷 · Fileway", R.drawable.ic_info, state.tab == "about") {
+                                navigate { openSettings(ClientDestination.ABOUT) }
+                            }
                         }
                         HorizontalDivider()
                         // ModalDrawerSheet already owns the system-bar insets.
@@ -235,7 +241,7 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
                                         TabletLayoutStore.saveLargeRailExpanded(context, false)
                                     },
                                     onOpenTvControl = openTvControl,
-                                    onOpenAbout = { about = true },
+                                    openSettings = openSettings,
                                 )
                             } else {
                                 FilewayNavigationRail(
@@ -253,7 +259,7 @@ internal fun FilewayAppShell(model: ClientModel, state: ClientState, onBack: () 
                                     onOpenTvControl = openTvControl,
                                     onOpenSettings = {
                                         dismissEmbeddedViewersForSwitch(model)
-                                        model.tab("settings")
+                                        openSettings(ClientDestination.SETTINGS)
                                     },
                                 )
                             }

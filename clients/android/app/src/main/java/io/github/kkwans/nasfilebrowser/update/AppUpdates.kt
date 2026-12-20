@@ -21,9 +21,6 @@ internal data class UpdateState(val phase: UpdatePhase = UpdatePhase.RESTORING, 
     val busy get() = phase in setOf(UpdatePhase.RESTORING, UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING)
 }
 
-internal data class ReleaseHistoryState(val targetTag: String = "", val releases: List<AppRelease> = emptyList(),
-    val loading: Boolean = false, val incomplete: Boolean = false, val message: String? = null)
-
 internal data class InstalledApp(val packageName: String, val versionCode: Long, val certificates: Set<String>)
 internal class UpdatePackages(private val context: Context) {
     @Suppress("DEPRECATION") private fun installedInfo() = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -117,42 +114,17 @@ internal class AppUpdates(
     private var downloadId = -1L
     private var owned: AppUpdate? = null
     private var choices = emptyList<AppUpdate>()
-    private val historyMutable = MutableStateFlow(ReleaseHistoryState())
-    val history = historyMutable.asStateFlow()
-    private var catalog: ReleaseCatalog? = null
-    private var historyTask: Job? = null
-    private var historyRevision = 0L
-
-    private fun historyFor(snapshot: ReleaseCatalog, target: AppRelease): ReleaseHistoryState =
-        runCatching { ReleaseHistoryState(target.tag, UpdatePolicy.history(snapshot.releases + target, installedVersion, target),
-            incomplete = !snapshot.complete, message = snapshot.warning) }.getOrElse {
-            ReleaseHistoryState(target.tag, listOf(target), incomplete = true, message = "无法解析历史版本范围")
-        }
-
-    /** Public release metadata has its own lifetime; it never clears or replaces a download. */
-    fun loadHistory(force: Boolean = false) {
-        val target = mutable.value.update?.release ?: return
-        if (historyTask?.isActive == true && historyMutable.value.targetTag == target.tag) return
-        historyTask?.cancel()
-        val revision = ++historyRevision
-        val cached = catalog
-        if (!force && cached != null) { historyMutable.value = historyFor(cached, target); return }
-        val previous = historyMutable.value.takeIf { it.targetTag == target.tag }
-            ?: ReleaseHistoryState(target.tag, listOf(target), incomplete = true)
-        historyMutable.value = previous.copy(loading = true, message = null)
-        historyTask = scope.launch {
-            try {
-                val result = ReleaseClient(serverBaseUrl(), catalogCache).catalog()
-                if (revision == historyRevision && mutable.value.update?.release?.tag == target.tag) {
-                    catalog = result; historyMutable.value = historyFor(result, target)
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (revision == historyRevision && mutable.value.update?.release?.tag == target.tag)
-                    historyMutable.value = previous.copy(loading = false, incomplete = true, message = "历史说明读取未完成，已保留现有内容")
+    private val records = ReleaseHistory(
+        scope,
+        readCache = { withContext(Dispatchers.IO) { catalogCache.load()?.readRecords().orEmpty() } },
+        fetch = {
+            ReleaseClient(serverBaseUrl(), catalogCache).catalog { status ->
+                if (mutable.value.phase == UpdatePhase.CHECKING) mutable.value = mutable.value.copy(status = status)
             }
-        }
-    }
+        },
+    )
+    val history = records.state
+    fun loadHistory(force: Boolean = false) = records.load(force)
 
     init { task = scope.launch {
         try {
@@ -168,6 +140,7 @@ internal class AppUpdates(
                 }
             }
             val update = owned
+            update?.let { records.restore(it.release) }
             if (update == null) mutable.value = UpdateState(UpdatePhase.IDLE)
             else if (downloadId >= 0) monitor(update)
             else mutable.value = UpdateState(UpdatePhase.FAILED, update, error = "上次下载未能开始，请重试下载")
@@ -177,23 +150,16 @@ internal class AppUpdates(
     fun check() {
         if (task?.isActive == true || mutable.value.phase == UpdatePhase.READY) return
         task = scope.launch {
-            historyTask?.cancel(); historyRevision++; historyMutable.value = ReleaseHistoryState()
             mutable.value = UpdateState(UpdatePhase.CHECKING, status = "正在从 GitHub Releases 获取最新版本…")
             try {
                 withContext(Dispatchers.IO) { if (owned != null) clearDownload() }
-                val snapshot = ReleaseClient(serverBaseUrl(), catalogCache).catalog { status ->
-                    if (mutable.value.phase == UpdatePhase.CHECKING) {
-                        mutable.value = mutable.value.copy(status = status)
-                    }
-                }
-                catalog = snapshot
+                val snapshot = records.checkCatalog()
                 val releases = snapshot.releases
                 check(releases.any { UpdatePolicy.compatible(it, Build.SUPPORTED_ABIS.toList()) != null }) {
-                    if (!snapshot.complete) "更新信息尚未完整读取，请稍后重试" else "暂未找到适合此设备的 Android 安装包，请稍后重试"
+                    "暂未找到适合此设备的 Android 安装包，请稍后重试"
                 }
                 choices = UpdatePolicy.updates(releases, installedVersion, Build.SUPPORTED_ABIS.toList())
                 val update = choices.firstOrNull()
-                check(snapshot.complete || update != null) { "更新信息未完整读取，暂不能确认是否为最新版" }
                 mutable.value = UpdateState(if (update == null) UpdatePhase.CURRENT else UpdatePhase.AVAILABLE, update, choices = choices)
             } catch (error: Exception) { if (error is CancellationException) throw error; failure(error) }
         }

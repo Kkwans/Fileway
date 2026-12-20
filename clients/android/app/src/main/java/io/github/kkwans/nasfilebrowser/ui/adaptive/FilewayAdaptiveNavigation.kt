@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
+import io.github.kkwans.nasfilebrowser.app.ClientDestination
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.LibrarySection
@@ -255,14 +256,16 @@ internal fun FilewayNavigationRail(
                         }
                         if (state.connected) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button, onClickLabel = "打开我的设置", onClick = onOpenSettings),
                             ) {
                                 RailUserAvatar(
                                     initial = railAccountInitial(state),
                                     online = true,
-                                    active = state.tab == "settings",
+                                    active = state.destination.highlightsSettings,
                                     surfaceColor = railSurface,
                                     size = 38.dp,
                                 )
@@ -281,7 +284,7 @@ internal fun FilewayNavigationRail(
                 ) {
                     if (state.connected) {
                         MainNavEntries.forEach { (tab, label, icon) ->
-                            val selected = active == tab && !state.searchDisplayed && state.tab != "settings"
+                            val selected = active == tab && !state.searchDisplayed && !state.destination.highlightsSettings
                             RailNavPill(
                                 label = label,
                                 icon = icon,
@@ -293,7 +296,7 @@ internal fun FilewayNavigationRail(
                                 },
                                 onClick = {
                                     navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }
-                                    if (active != tab || state.searchDisplayed || state.tab == "settings") {
+                                    if (active != tab || state.searchDisplayed || state.destination.highlightsSettings) {
                                         dismissEmbeddedViewersForSwitch(model)
                                     }
                                     model.navigateMain(tab)
@@ -340,7 +343,7 @@ internal fun FilewayNavigationRail(
                             R.drawable.ic_settings,
                             "设置",
                             Modifier.size(22.dp),
-                            tint = if (state.tab == "settings") colors.primary else colors.onSurfaceVariant,
+                            tint = if (state.destination.highlightsSettings) colors.primary else colors.onSurfaceVariant,
                         )
                     }
                 }
@@ -362,7 +365,7 @@ internal fun FilewayExpandedRail(
     state: ClientState,
     onCollapse: () -> Unit,
     onOpenTvControl: () -> Unit,
-    onOpenAbout: () -> Unit,
+    openSettings: (ClientDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
@@ -414,15 +417,15 @@ internal fun FilewayExpandedRail(
                         railSurface = railSurface,
                         onClick = {
                             dismissEmbeddedViewersForSwitch(model)
-                            model.tab("settings")
+                            openSettings(ClientDestination.SETTINGS)
                         },
                     )
 
                     if (state.connected) {
                         MainNavEntries.forEach { (tab, label, icon) ->
-                            val selected = activeMain == tab && !state.searchDisplayed && state.tab != "settings"
+                            val selected = activeMain == tab && !state.searchDisplayed && !state.destination.highlightsSettings
                             SidebarItem(label, icon, selected) {
-                                if (activeMain != tab || state.searchDisplayed || state.tab == "settings") {
+                                if (activeMain != tab || state.searchDisplayed || state.destination.highlightsSettings) {
                                     dismissEmbeddedViewersForSwitch(model)
                                 }
                                 model.navigateMain(tab)
@@ -504,7 +507,10 @@ internal fun FilewayExpandedRail(
                         dismissEmbeddedViewersForSwitch(model)
                         model.openUpdates()
                     }
-                    SidebarItem("关于栖卷 · Fileway", R.drawable.ic_info, false, onOpenAbout)
+                    SidebarItem("关于栖卷 · Fileway", R.drawable.ic_info, state.tab == "about") {
+                        dismissEmbeddedViewersForSwitch(model)
+                        openSettings(ClientDestination.ABOUT)
+                    }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
                 val segTrackColor = if (light) Color(0xFFEAEFF5) else Color(0xFF1A2230)
@@ -619,7 +625,7 @@ private fun ExpandedRailAccountCard(
             RailUserAvatar(
                 initial = railAccountInitial(state),
                 online = state.connected,
-                active = state.tab == "settings",
+                active = state.destination.highlightsSettings,
                 surfaceColor = cardColor,
                 size = 36.dp,
             )

@@ -12,7 +12,22 @@ enum class ClientDestination(val route: String, val main: ClientMainDestination?
     UPLOADS("uploads", ClientMainDestination.TASKS), TASKS("tasks", ClientMainDestination.TASKS),
     HISTORY("history", ClientMainDestination.TASKS), CACHE_IMAGES("cache-images"), SETTINGS("settings"), ACCOUNT("account"),
     ADMIN_USERS("admin-users"), SERVER_SETTINGS("server-settings"), UPDATES("updates"), ABOUT("about"),
+    CACHE_SETTINGS("cache-settings"), PLAYBACK_SETTINGS("playback-settings"),
     SHELL("shell"), SEARCH("search", ClientMainDestination.FILES);
+
+    val initialSettingsCategory: String?
+        get() = when (this) {
+            CACHE_SETTINGS -> "cache"
+            PLAYBACK_SETTINGS -> "playback"
+            ABOUT -> "about"
+            else -> null
+        }
+
+    val highlightsSettings: Boolean
+        get() = this == SETTINGS || this == CACHE_SETTINGS || this == PLAYBACK_SETTINGS
+
+    val isSettingsEntry: Boolean
+        get() = highlightsSettings || this == ABOUT
 
     companion object {
         fun forRoute(route: String, taskSection: TaskCenterSection = TaskCenterSection.DOWNLOADS): ClientDestination? =
@@ -66,6 +81,23 @@ internal class ClientNavigationHistory {
         if (entries.lastOrNull() != entry) entries.addLast(entry)
         while (entries.size > 32) entries.removeFirst()
     }
+    /** Reselecting an ancestor from the rail must not build a settings / updates loop. */
+    fun trimSettingsLoop(scope: String, current: ClientDestination, target: ClientDestination): Boolean {
+        bind(scope)
+        fun ClientDestination.inSettings() = isSettingsEntry || this == ClientDestination.UPDATES
+        if (!current.inSettings() || !target.inSettings()) return false
+        for (index in entries.lastIndex downTo 0) {
+            val entry = entries[index]
+            if (entry.kind != ClientReturnKind.AUXILIARY || entry.point.searchDisplayed) break
+            val source = ClientDestination.forRoute(entry.point.route) ?: break
+            if (!source.inSettings()) break
+            if (source == target) {
+                while (entries.size > index) entries.removeLast()
+                return true
+            }
+        }
+        return false
+    }
     fun peek(scope: String): ClientNavigationReturn? { bind(scope); return entries.lastOrNull() }
     fun pop(scope: String, kind: ClientReturnKind? = null): ClientNavigationReturn? {
         bind(scope)
@@ -78,3 +110,18 @@ internal class ClientNavigationHistory {
 
 /** Length prefixes avoid collisions from separators inside opaque wire identities and queries. */
 internal fun clientPageStateKey(vararg parts: String): String = parts.joinToString("") { "${it.length}:$it" }
+
+internal fun ClientState.connectionDraftKey(): String = clientPageStateKey(
+    "connection", previewScope, editorVersion.toString(), profile?.id.orEmpty(), profile?.sourceRevision.toString(),
+)
+
+/** Only explicit opens advance a visit. Back and configuration changes reuse it. */
+internal fun ClientDestination.settingsPageKey(visits: Map<String, Int>): String {
+    require(isSettingsEntry)
+    return clientPageStateKey(route, (visits[route] ?: 0).toString())
+}
+
+internal fun ClientDestination.nextSettingsVisit(visits: Map<String, Int>): HashMap<String, Int> {
+    require(isSettingsEntry)
+    return HashMap(visits).apply { put(route, (get(route) ?: 0) + 1) }
+}

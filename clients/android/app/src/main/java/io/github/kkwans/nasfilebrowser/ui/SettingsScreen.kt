@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -22,12 +23,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,9 +41,10 @@ import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.ClientDestination
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.destination
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneMath
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayGroupedOptionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
-import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySwitch
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
@@ -137,324 +139,196 @@ import kotlinx.coroutines.launch
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun SettingsScreen(model: ClientModel, state: ClientState, openAbout: Boolean = false, onBack: () -> Unit = { model.back() }) {
-    var profileDetails by remember { mutableStateOf(false) }
-    var licenses by remember { mutableStateOf(false) }
-    var repositoryError by remember { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
-    var networkDetails by remember { mutableStateOf(false) }
-    val network by model.networkState.collectAsStateWithLifecycle()
-    val supportsPictureInPicture = LocalPlayerPictureInPicture.current?.supported == true
-    val windowLayout = LocalFilewayWindowLayout.current
-    val tabletConfig = LocalTabletLayoutConfig.current
-    val predictiveBackEnabled = LocalPredictiveBackEnabled.current
-    var activeCategory by remember(state.connected, openAbout) {
-        mutableStateOf(
-            when {
-                openAbout -> "about"
-                state.connected -> "account"
-                else -> "appearance"
-            }
-        )
-    }
-    LaunchedEffect(openAbout) {
-        if (openAbout) activeCategory = "about"
-    }
-    val singlePaneListState = rememberLazyListState()
-    LaunchedEffect(openAbout, windowLayout.useDualPane) {
-        if (openAbout && !windowLayout.useDualPane) {
-            singlePaneListState.animateScrollToItem(singlePaneListState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SettingsScreen(
+    model: ClientModel,
+    state: ClientState,
+    initialCategory: String? = null,
+    onBack: () -> Unit = { model.back() },
+) {
+    val window = LocalFilewayWindowLayout.current
+    val imeVisible = WindowInsets.isImeVisible
+    val directoryScroll = rememberScrollState()
+    val sidebarScroll = rememberScrollState()
+    val details = rememberSaveableStateHolder()
+    var selected by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
+    var restoreFocus by rememberSaveable { mutableStateOf<String?>(null) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+        // The app rail and cutouts may leave much less space than the window class suggests.
+        val areaWidth = maxWidth.value
+        val spec = SplitPaneSpec(defaultRatio = .27f, minLeftDp = 248f,
+            minRightDp = maxOf(400f, areaWidth - 320f - 12f))
+        val dual = window.useDualPane && areaWidth >= SplitPaneMath.minimumSplitWidthDp(spec)
+        val catalog = remember(dual, state.connected, state.permissions.admin, state.permissions.execute) {
+            SettingsCatalog(state.connected, state.permissions.admin, state.permissions.execute, dual)
         }
-    }
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val skipBottomNav = LocalSkipBottomNavigation.current
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-        bottomBar = { ClientNavigation(model, "settings") },
-        topBar = {
-            if (!windowLayout.useDualPane || !state.connected) {
-                Column(Modifier.statusBarsPadding()) {
-                    if (state.connected) FilewayPageHeader("我的")
-                    else FilewayTopAppBar("本机设置", leadingIcon = R.drawable.ic_arrow_back, leadingDescription = "返回连接页面", onLeadingClick = onBack)
-                    if (windowLayout.useDualPane) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    }
-                }
-            }
-        }) { insets ->
-        if (windowLayout.useDualPane) {
-            val splitState = rememberFilewaySplitWorkspaceState(
-                sceneKey = "settings",
-                spec = SplitPaneSpec(defaultRatio = 0.27f, minLeftDp = 248f, minRightDp = 400f),
-            )
-            val categoryGroups = remember(state.connected, state.permissions.admin, state.permissions.execute) {
-                buildList {
-                    add(
-                        "连接与管理" to buildList {
-                            if (state.connected) add(Triple("account", "服务器与账户", R.drawable.ic_server))
-                            add(Triple("network", "应用内 Tailscale", R.drawable.ic_network))
-                            if (state.connected && (state.permissions.admin || state.permissions.execute)) {
-                                add(Triple("admin", "服务器管理", R.drawable.ic_config))
-                            }
-                        }
-                    )
-                    add(
-                        "体验与存储" to listOf(
-                            Triple("appearance", "外观与平板布局", R.drawable.ic_theme_system),
-                            Triple("playback_cache", "播放与本机缓存", R.drawable.ic_pip),
-                        )
-                    )
-                    add(
-                        "应用" to listOf(
-                            Triple("about", "更新与关于", R.drawable.ic_update),
-                        )
-                    )
-                }
-            }
-            val categories = categoryGroups.flatMap { it.second }
-            if (categories.none { it.first == activeCategory }) {
-                activeCategory = categories.first().first
-            }
-            val sidebarColors = MaterialTheme.colorScheme
-            val lightSidebar = sidebarColors.surface.luminance() > 0.5f
-            FilewaySplitWorkspace(
-                state = splitState,
-                modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
-                listPane = {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = if (lightSidebar) Color(0xFFF1F4F9) else Color(0xFF101521),
-                    ) {
-                        LazyColumn(
-                            Modifier.fillMaxSize().semantics { contentDescription = "设置分类" },
-                            contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 16.dp + navBottom),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (state.connected) {
-                                item(key = "sidebar-title") {
-                                    Text(
-                                        "设置",
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = sidebarColors.onSurface,
-                                        modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 10.dp),
-                                    )
-                                }
-                            }
-                            categoryGroups.forEachIndexed { groupIdx, (groupTitle, itemsInGroup) ->
-                                item(key = "header/$groupTitle") {
-                                    Text(
-                                        groupTitle,
-                                        modifier = Modifier.padding(
-                                            start = 12.dp,
-                                            top = if (groupIdx == 0) 2.dp else 12.dp,
-                                            bottom = 4.dp,
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = sidebarColors.onSurfaceVariant.copy(alpha = 0.80f),
-                                    )
-                                }
-                                items(itemsInGroup.size, key = { itemsInGroup[it].first }) { idx ->
-                                    val (key, title, icon) = itemsInGroup[idx]
-                                    val selected = activeCategory == key
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .selectable(selected = selected, role = Role.Tab) { activeCategory = key },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) {
-                                            sidebarColors.primary.copy(alpha = if (lightSidebar) 0.12f else 0.18f)
-                                        } else {
-                                            Color.Transparent
-                                        },
-                                    ) {
-                                        Row(
-                                            Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(11.dp),
-                                        ) {
-                                            FilewayIcon(
-                                                icon,
-                                                null,
-                                                Modifier.size(20.dp),
-                                                tint = if (selected) sidebarColors.primary else sidebarColors.onSurfaceVariant,
-                                            )
-                                            Text(
-                                                title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                ),
-                                                color = if (selected) sidebarColors.primary else sidebarColors.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                detailPane = {
-                    LazyColumn(
-                        Modifier.fillMaxSize().semantics { contentDescription = "设置内容" },
-                        contentPadding = PaddingValues(start = 28.dp, top = 20.dp, end = 28.dp, bottom = 24.dp + navBottom),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                            when (activeCategory) {
-                                "account" -> if (state.connected) {
-                                    item {
-                                        AccountSettingsGroup(model = model, state = state) { profileDetails = true }
-                                    }
-                                }
-                                "appearance" -> {
-                                    item {
-                                        AppearanceThemeSettingsGroup(model = model)
-                                    }
-                                    item {
-                                        FileListDisplaySettingsGroup(context = context)
-                                    }
-                                    item {
-                                        DirectoryRiskSettingsGroup(context = context)
-                                    }
-                                    item {
-                                        PredictiveBackSettingsGroup(context = context, enabled = predictiveBackEnabled)
-                                    }
-                                    item {
-                                        TabletLayoutCustomizationGroups(context = context, config = tabletConfig)
-                                    }
-                                }
-                                "playback_cache" -> {
-                                    item {
-                                        VideoPlaybackSettingsGroup(
-                                            model = model,
-                                            context = context,
-                                            supportsPictureInPicture = supportsPictureInPicture,
-                                        )
-                                    }
-                                    item { CacheSettingsPanel(model) { message ->
-                                        context.showFilewayFeedback(message)
-                                    } }
-                                }
-                                "network" -> {
-                                    item {
-                                        TailscaleSettingsGroup(model = model, network = network)
-                                    }
-                                }
-                                "admin" -> if (state.permissions.admin || state.permissions.execute) {
-                                    item {
-                                        AdminSettingsGroup(model = model, state = state, compact = false)
-                                    }
-                                }
-                                else -> {
-                                    item(key = "embedded-updates") {
-                                        EmbeddedAppUpdatesSection(model)
-                                    }
-                                    item(key = "about-card") {
-                                        AboutFilewayCard(
-                                            repositoryError = repositoryError,
-                                            onOpenRepository = {
-                                                try {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))
-                                                            .addCategory(Intent.CATEGORY_BROWSABLE)
-                                                    )
-                                                    repositoryError = null
-                                                } catch (_: ActivityNotFoundException) {
-                                                    repositoryError = "没有可打开链接的浏览器"
-                                                } catch (_: SecurityException) {
-                                                    repositoryError = "系统未允许打开浏览器，请稍后重试"
-                                                }
-                                            },
-                                            onOpenLicenses = { licenses = true },
-                                        )
-                                    }
-                                }
-                            }
-                            state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-                        }
-                },
-            )
-        } else Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize().semantics { contentDescription = "设置内容" },
-                state = singlePaneListState,
-                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp + if (skipBottomNav) navBottom else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (state.connected) item {
-                    AccountSettingsGroup(model = model, state = state) { profileDetails = true }
-                }
-                item {
-                    VideoPlaybackSettingsGroup(
-                        model = model,
-                        context = context,
-                        supportsPictureInPicture = supportsPictureInPicture,
-                    )
-                }
-                item { CacheSettingsPanel(model) { message ->
-                    context.showFilewayFeedback(message)
-                } }
-                item {
-                    AppearanceThemeSettingsGroup(model = model)
-                }
-                item {
-                    FileListDisplaySettingsGroup(context = context)
-                }
-                item {
-                    DirectoryRiskSettingsGroup(context = context)
-                }
-                item {
-                    SettingsGroup("网络连接") {
-                        SettingsAction("应用内 Tailscale", network.label, R.drawable.ic_network) { networkDetails = true }
-                    }
-                }
-                item {
-                    PredictiveBackSettingsGroup(context = context, enabled = predictiveBackEnabled)
-                }
-                if (!windowLayout.isCompact) item {
-                    TabletLayoutCustomizationGroups(context = context, config = tabletConfig)
-                }
-                if (state.permissions.admin || state.permissions.execute) item {
-                    AdminSettingsGroup(model = model, state = state, compact = windowLayout.isCompact)
-                }
-                item(key = "about_section") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        EmbeddedAppUpdatesSection(model)
-                        AboutFilewayCard(
-                            repositoryError = repositoryError,
-                            onOpenRepository = {
-                                try {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))
-                                            .addCategory(Intent.CATEGORY_BROWSABLE)
-                                    )
-                                    repositoryError = null
-                                } catch (_: ActivityNotFoundException) {
-                                    repositoryError = "没有可打开链接的浏览器"
-                                } catch (_: SecurityException) {
-                                    repositoryError = "系统未允许打开浏览器，请稍后重试"
-                                }
-                            },
-                            onOpenLicenses = { licenses = true },
-                        )
-                    }
-                }
-                state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-            }
+        val active = catalog.active(selected)
+        LaunchedEffect(catalog, selected) {
+            if (catalog.resolve(selected) == null) selected = null
         }
-    }
-    if (networkDetails) FileOperationSheet("应用内 Tailscale", { networkDetails = false }) {
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())) { NetworkSection(model) }
-    }
-    if (profileDetails) FileOperationSheet("服务器档案", { profileDetails = false }) {
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(state.profile?.name.orEmpty()); Text(state.profile?.address.orEmpty()); Text("服务类型：${if (state.profile?.backend == BackendKind.WINDOWS) "Windows" else "NAS"}"); Text("账号：${state.accountName}")
-            Text(if (state.profile?.network == ConnectionMode.TAILNET) "连接方式：内嵌 Tailscale" else "连接方式：直接连接")
+        val localBack = !dual && active != null && initialCategory == null
+        val goBack: () -> Unit = {
+            if (localBack && !imeVisible) {
+                restoreFocus = selected
+                selected = null
+            } else onBack()
         }
-    }
-    if (licenses) FilewayLicensesSheet { licenses = false }
+        FilewayBackHandler(enabled = localBack && !imeVisible, onBack = goBack)
 
+        val rootTitle = if (state.connected) "设置" else "本机设置"
+        Column(Modifier.fillMaxSize()) {
+            FilewayTopAppBar(
+                title = if (dual || active == null) rootTitle else active.title,
+                leadingIcon = R.drawable.ic_arrow_back,
+                leadingDescription = if (localBack) "返回$rootTitle" else "返回来源页面",
+                onLeadingClick = goBack,
+            ) {
+                if (!dual && active == null) {
+                    FilewayTextButton(onClick = model::openUpdates, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("检查更新", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (state.connected) FilewaySessionNotice(model)
+            val directory: @Composable () -> Unit = {
+                SettingsDirectory(
+                    model, state, catalog, selected = if (dual) active else null,
+                    scroll = if (dual) sidebarScroll else directoryScroll,
+                    restoreFocus = if (dual) null else restoreFocus,
+                    onSelect = { selected = it; restoreFocus = null },
+                )
+            }
+            val content: @Composable () -> Unit = {
+                if (active != null) {
+                    details.SaveableStateProvider(active.key) {
+                        SettingsDetail(model, state, active, catalog.managementInAccount, dual, initialCategory)
+                    }
+                }
+            }
+            if (dual) {
+                FilewaySplitWorkspace(
+                    state = rememberFilewaySplitWorkspaceState("settings", spec),
+                    modifier = Modifier.weight(1f),
+                    listPane = directory,
+                    detailPane = content,
+                )
+            } else {
+                Box(Modifier.weight(1f).widthIn(max = 680.dp).align(Alignment.CenterHorizontally)) {
+                    if (active == null) directory() else content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDetail(
+    model: ClientModel,
+    state: ClientState,
+    category: SettingsCategory,
+    managementInAccount: Boolean,
+    dual: Boolean,
+    initialCategory: String?,
+) {
+    val context = LocalContext.current
+    var profileDetails by remember(state.previewScope) { mutableStateOf(false) }
+    var licenses by rememberSaveable { mutableStateOf(false) }
+    var repositoryError by remember { mutableStateOf<String?>(null) }
+    val showTabletControls = !LocalFilewayWindowLayout.current.isCompact
+    val gutter = if (dual) 24.dp else 16.dp
+    // A direct link can point at a section folded into its parent.
+    val start = when {
+        category == SettingsCategory.ACCOUNT && initialCategory == "admin" && managementInAccount -> 2
+        category == SettingsCategory.APPEARANCE && initialCategory == "motion" -> 1
+        else -> 0
+    }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    Column(Modifier.fillMaxSize().semantics { paneTitle = category.title }) {
+        if (dual) {
+            Text(
+                category.title, modifier = Modifier.padding(start = gutter, top = 12.dp, bottom = 4.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+            )
+        }
+        LazyColumn(
+            Modifier.fillMaxSize().semantics { contentDescription = "设置内容" },
+            state = list,
+            contentPadding = PaddingValues(start = gutter, top = 12.dp, end = gutter, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (category) {
+                SettingsCategory.ACCOUNT -> {
+                    if (state.connected) item("account") {
+                        AccountSettingsGroup(model, state) { profileDetails = true }
+                    }
+                    item("network") {
+                        val network by model.networkState.collectAsStateWithLifecycle()
+                        TailscaleSettingsGroup(model, network)
+                    }
+                    if (managementInAccount) item("management") {
+                        AdminSettingsGroup(model, state)
+                    }
+                }
+                SettingsCategory.APPEARANCE -> {
+                    item("themes") { AppearanceThemeSettingsGroup(model) }
+                    item("motion") { PredictiveBackSettingsGroup(context, LocalPredictiveBackEnabled.current) }
+                    if (showTabletControls) item("layout") {
+                        TabletLayoutCustomizationGroups(context, LocalTabletLayoutConfig.current)
+                    }
+                }
+                SettingsCategory.FILES -> {
+                    item("visibility") { FileListDisplaySettingsGroup(context) }
+                    item("risk") { DirectoryRiskSettingsGroup(context) }
+                }
+                SettingsCategory.PLAYBACK -> {
+                    item("video") {
+                        VideoPlaybackSettingsGroup(model, context, LocalPlayerPictureInPicture.current?.supported == true)
+                    }
+                    item("subtitles") { SettingsSubtitleAppearance(model) }
+                }
+                SettingsCategory.CACHE -> item("cache") {
+                    CacheSettingsPanel(model) { context.showFilewayFeedback(it) }
+                }
+                SettingsCategory.ADMIN -> item("management") { AdminSettingsGroup(model, state) }
+                SettingsCategory.ABOUT -> item("about") {
+                    AboutFilewayCard(
+                        repositoryError = repositoryError,
+                        onOpenRepository = {
+                            try {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))
+                                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                                )
+                                repositoryError = null
+                            } catch (_: ActivityNotFoundException) {
+                                repositoryError = "没有可打开链接的浏览器"
+                            } catch (_: SecurityException) {
+                                repositoryError = "系统未允许打开浏览器，请稍后重试"
+                            }
+                        },
+                        onOpenLicenses = { licenses = true },
+                    )
+                }
+            }
+            state.error?.let { message -> item("error") { Text(message, color = MaterialTheme.colorScheme.error) } }
+        }
+    }
+    if (profileDetails && state.connected && category == SettingsCategory.ACCOUNT) {
+        FileOperationSheet("服务器档案", { profileDetails = false }) {
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(state.profile?.name.orEmpty())
+                Text(state.profile?.address.orEmpty())
+                Text("服务类型：${if (state.profile?.backend == BackendKind.WINDOWS) "Windows" else "NAS"}")
+                Text("账号：${state.accountName}")
+                Text(if (state.profile?.network == ConnectionMode.TAILNET) "连接方式：内嵌 Tailscale" else "连接方式：直接连接")
+            }
+        }
+    }
+    if (licenses && category == SettingsCategory.ABOUT) FilewayLicensesSheet { licenses = false }
 }
 
 @Composable
@@ -479,7 +353,7 @@ private fun AboutFilewayCard(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
-                        "构建 ${BuildConfig.VERSION_CODE} · 原生 Android · GPL-3.0",
+                        "${if (BuildConfig.VERSION_NAME.contains("preview")) "预览版" else "正式版"} · 构建 ${BuildConfig.VERSION_CODE} · GPL-3.0-or-later",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -645,7 +519,6 @@ private fun HudModeSelectorBlock(
                     subtitle = summaryOf(option),
                     selected = selected,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    singleLineSubtitle = true,
                     onClick = { onSelectMode(option) },
                 )
             }
@@ -700,7 +573,7 @@ private fun HudCornerSelectorRow(
                     },
                 ) {
                     Box(
-                        Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 10.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -709,8 +582,6 @@ private fun HudCornerSelectorRow(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             ),
                             color = if (selected) colors.primary else colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -909,96 +780,17 @@ private fun TailscaleSettingsGroup(
 }
 
 @Composable
-private fun AdminSettingsGroup(
-    model: ClientModel,
-    state: ClientState,
-    compact: Boolean,
-) {
-    val colors = MaterialTheme.colorScheme
+private fun AdminSettingsGroup(model: ClientModel, state: ClientState) {
+    val divider = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)
     SettingsGroup("服务器管理") {
-        if (compact) {
-            if (state.permissions.admin) {
-                SettingsAction("用户管理", "账号、权限与访问规则", R.drawable.ic_person) { model.tab("admin-users") }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
-                SettingsAction("服务器全局设置", "影响所有用户的配置与默认策略", R.drawable.ic_storage) { model.tab("server-settings") }
-            }
-            if (state.permissions.execute) {
-                if (state.permissions.admin) {
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
-                }
-                SettingsAction("服务器命令", "在当前目录运行允许的单条命令", R.drawable.ic_code, action = model::openShell)
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (state.permissions.admin) {
-                    AdminActionTile(
-                        title = "用户管理",
-                        subtitle = "账号、权限与访问规则",
-                        icon = R.drawable.ic_person,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onClick = { model.tab("admin-users") },
-                    )
-                    AdminActionTile(
-                        title = "服务器全局设置",
-                        subtitle = "配置与默认策略",
-                        icon = R.drawable.ic_storage,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onClick = { model.tab("server-settings") },
-                    )
-                }
-                if (state.permissions.execute) {
-                    AdminActionTile(
-                        title = "服务器命令",
-                        subtitle = "运行允许的单条命令",
-                        icon = R.drawable.ic_code,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onClick = model::openShell,
-                    )
-                }
-            }
+        if (state.permissions.admin) {
+            SettingsAction("用户管理", "账号、权限与访问规则", R.drawable.ic_person) { model.tab("admin-users") }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = divider)
+            SettingsAction("服务器全局设置", "影响所有用户的配置与默认策略", R.drawable.ic_storage) { model.tab("server-settings") }
         }
-    }
-}
-
-@Composable
-private fun AdminActionTile(
-    title: String,
-    subtitle: String,
-    icon: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(FilewayRadius.medium))
-            .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(FilewayRadius.medium),
-        color = colors.surfaceContainer.copy(alpha = 0.55f),
-        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f)),
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FilewayIcon(icon, null, Modifier.size(20.dp), tint = colors.primary)
-            Text(
-                title,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (state.permissions.execute) {
+            if (state.permissions.admin) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = divider)
+            SettingsAction("服务器命令", "在当前目录运行允许的单条命令", R.drawable.ic_code, action = model::openShell)
         }
     }
 }
@@ -1237,26 +1029,16 @@ private fun FileListDisplaySettingsGroup(context: android.content.Context) {
     val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()
     val folderColor by remember(context) { FileVisibilityRules.folderColorEnabled(context) }.collectAsStateWithLifecycle()
     SettingsGroup("文件列表显示") {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("系统与隐藏文件", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FileVisibilityMode.entries.forEach { option ->
-                    val selected = mode == option
-                    TabletOptionTile(
-                        title = option.shortTitle,
-                        subtitle = option.shortSummary,
-                        selected = selected,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        singleLineSubtitle = true,
-                        onClick = { FileVisibilityRules.setMode(context, option) },
-                    )
-                }
+        Text("系统与隐藏文件", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            FileVisibilityMode.entries.forEach { option ->
+                FilewayGroupedOptionRow(
+                    title = option.title,
+                    subtitle = option.subtitle,
+                    selected = mode == option,
+                    showDivider = option != FileVisibilityMode.entries.last(),
+                    onClick = { FileVisibilityRules.setMode(context, option) },
+                )
             }
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
@@ -1272,24 +1054,39 @@ private fun FileListDisplaySettingsGroup(context: android.content.Context) {
 @Composable
 private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
     val colors = MaterialTheme.colorScheme
-    val riskMode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsStateWithLifecycle()
+    val mode by remember(context) { FileVisibilityRules.riskDisplayMode(context) }.collectAsStateWithLifecycle()
     SettingsGroup("目录风险提示") {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("风险标识样式", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                RiskDisplayMode.entries.forEach { option ->
-                    RiskOptionTile(
-                        option = option,
-                        selected = riskMode == option,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onClick = { FileVisibilityRules.setRiskDisplayMode(context, option) },
-                    )
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            RiskDisplayMode.entries.forEachIndexed { index, option ->
+                if (index > 0) HorizontalDivider(
+                    Modifier.padding(start = 72.dp), thickness = .5.dp, color = colors.outlineVariant.copy(alpha = .65f),
+                )
+                val selected = mode == option
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (selected) colors.primary.copy(alpha = .08f) else Color.Transparent)
+                        .selectable(selected, role = Role.RadioButton) { FileVisibilityRules.setRiskDisplayMode(context, option) }
+                        .heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RiskFolderPreview(option)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            option.shortTitle, style = MaterialTheme.typography.titleSmall,
+                            color = if (selected) colors.primary else colors.onSurface,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                        Text(
+                            when (option) {
+                                RiskDisplayMode.ICON_BADGE -> "高风险目录显示红色角标，中风险显示黄色角标"
+                                RiskDisplayMode.FOLDER_COLOR -> "高风险文件夹显示为红色，中风险显示为黄色"
+                                RiskDisplayMode.OFF -> "隐藏列表中的风险标识，仍保留危险操作确认"
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                        )
+                    }
+                    RadioButton(selected = selected, onClick = null)
                 }
             }
         }
@@ -1297,83 +1094,22 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
 }
 
 @Composable
-private fun RiskOptionTile(
-    option: RiskDisplayMode,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val selectionColors = filewaySelectionColors(
-        selected = false,
-        focused = selected,
-        unselectedColor = colors.surfaceContainer.copy(alpha = 0.55f),
-    )
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(FilewayRadius.medium))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        shape = RoundedCornerShape(FilewayRadius.medium),
-        color = selectionColors.containerColor,
-        border = if (selected) {
-            BorderStroke(1.5.dp, colors.primary)
-        } else {
-            selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f))
-        },
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+private fun RiskFolderPreview(mode: RiskDisplayMode) {
+    val risk = Color(0xFFEF4444)
+    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        FileTypeIcon(
+            name = "", directory = true, modifier = Modifier.size(40.dp),
+            folderTint = risk.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
+        )
+        if (mode == RiskDisplayMode.ICON_BADGE) {
+            Surface(
+                Modifier.align(Alignment.TopEnd).size(18.dp), shape = CircleShape,
+                color = risk, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
             ) {
-                Text(
-                    option.shortTitle,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    color = if (selected) colors.primary else colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (option == RiskDisplayMode.OFF) {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, colors.outlineVariant, CircleShape),
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFF59E0B)),
-                        )
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFEF4444)),
-                        )
-                    }
+                Box(contentAlignment = Alignment.Center) {
+                    Text("!", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
-            Text(
-                option.shortSummary,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -1383,12 +1119,14 @@ private fun RiskOptionTile(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             title,
-            Modifier.padding(start = 4.dp),
-            style = MaterialTheme.typography.labelLarge,
+            Modifier.padding(start = 4.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FilewaySettingsCard(
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${title}设置分组" },
+            shape = RoundedCornerShape(FilewayRadius.medium),
             content = content,
         )
     }
@@ -1669,7 +1407,6 @@ private fun TabletOptionTile(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    singleLineSubtitle: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val selectionColors = filewaySelectionColors(
@@ -1699,15 +1436,11 @@ private fun TabletOptionTile(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = if (selected) colors.primary else colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                maxLines = if (singleLineSubtitle) 1 else 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1768,32 +1501,6 @@ private fun PredictiveBackSettingsGroup(
                 )
             }
             FilewaySwitch(checked = enabled, onCheckedChange = null)
-        }
-    }
-}
-
-@Composable internal fun FilewayAboutDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var repositoryError by remember { mutableStateOf<String?>(null) }
-    var licenses by remember { mutableStateOf(false) }
-    if (licenses) { FilewayLicensesSheet { licenses = false }; return }
-    FileOperationDialog("关于栖卷 · Fileway", onDismiss) {
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("版本 ${BuildConfig.VERSION_NAME} · 构建 ${BuildConfig.VERSION_CODE}")
-            Text("原生 Android 客户端 · GPL-3.0-or-later", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilewayTextButton(onClick = {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))
-                        .addCategory(Intent.CATEGORY_BROWSABLE))
-                    repositoryError = null
-                } catch (_: ActivityNotFoundException) { repositoryError = "没有可打开链接的浏览器" }
-                catch (_: SecurityException) { repositoryError = "系统未允许打开浏览器，请稍后重试" }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .semantics { contentDescription = "打开 GitHub 仓库" }) {
-                Text("GitHub · Kkwans/Fileway")
-            }
-            FilewayTextButton(onClick = { licenses = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("鸣谢与许可证") }
-            repositoryError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

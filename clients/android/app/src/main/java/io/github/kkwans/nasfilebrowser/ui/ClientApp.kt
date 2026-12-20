@@ -33,6 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.app.ClientState
+import io.github.kkwans.nasfilebrowser.app.ClientDestination
+import io.github.kkwans.nasfilebrowser.app.destination
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
@@ -43,6 +45,9 @@ import io.github.kkwans.nasfilebrowser.app.FileLayout
 import io.github.kkwans.nasfilebrowser.app.RecentSection
 import io.github.kkwans.nasfilebrowser.app.TaskCenterSection
 import io.github.kkwans.nasfilebrowser.app.clientPageStateKey
+import io.github.kkwans.nasfilebrowser.app.connectionDraftKey
+import io.github.kkwans.nasfilebrowser.app.settingsPageKey
+import io.github.kkwans.nasfilebrowser.app.nextSettingsVisit
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.PlaybackSnapshot
 import io.github.kkwans.nasfilebrowser.data.ProgressSync
@@ -128,6 +133,18 @@ import java.util.Locale
         }
     }
     val pageState = key(state.previewScope) { rememberSaveableStateHolder() }
+    var settingsVisits by rememberSaveable(state.previewScope) { mutableStateOf(hashMapOf<String, Int>()) }
+    fun openSettings(target: ClientDestination) {
+        pageState.removeState(target.settingsPageKey(settingsVisits))
+        settingsVisits = target.nextSettingsVisit(settingsVisits)
+        model.tab(target.route)
+    }
+    // Keep one offline editor across auxiliary pages. Signing in discards its holder.
+    // Saving a new profile assigns an ID without changing editors. Keep the in-progress form.
+    val draftKey = key(state.connected, state.previewScope, state.editorVersion) {
+        rememberSaveable { state.connectionDraftKey() }
+    }
+    val connectionDraft = if (!state.connected) key(draftKey) { rememberSaveableStateHolder() } else null
     // Device pages have no server scope. Keep their state while a viewer is open.
     val localPageState = rememberSaveableStateHolder()
     val activity = LocalActivity.current
@@ -211,7 +228,7 @@ import java.util.Locale
     ) {
     Box(Modifier.fillMaxSize()) {
     Box(if (hasOverlay) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-    FilewayAppShell(model, shellRootState, ::requestBack) { mainPage ->
+    FilewayAppShell(model, shellRootState, ::requestBack, ::openSettings) { mainPage ->
     val state = if (mainPage == null) shellRootState else shellRootState.copy(
         tab = if (mainPage == ClientMainDestination.TASKS) shellRootState.taskCenterSection.route else mainPage.route)
     CompositionLocalProvider(LocalFilewayPageActive provides !hasOverlay) {
@@ -234,19 +251,27 @@ import java.util.Locale
                 }
             }
         }
-    } else if (!state.connected && state.tab !in setOf("recent", "settings", "about", "updates")) {
+    } else if (!state.connected && !state.destination.isSettingsEntry &&
+        state.destination != ClientDestination.UPDATES && state.destination != ClientDestination.RECENT) {
         Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {
             FilewayPageHeader("连接服务器") {
                 FilewayTextButton(onClick = ::selectLocalVideo) { Text("播放本机视频") }
+                FilewayIconButton({ openSettings(ClientDestination.SETTINGS) }, Modifier.size(48.dp)) {
+                    FilewayIcon(R.drawable.ic_settings, "本机设置", Modifier.size(24.dp))
+                }
             }
-            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) { ConnectionScreen(model, state) }
+            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
+                connectionDraft?.SaveableStateProvider(draftKey) { ConnectionScreen(model, state) }
+            }
             if (!imeVisible) Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
                 Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(Triple("cache-images", "图片缓存", R.drawable.ic_image),
-                        Triple("downloads", "下载文件", R.drawable.ic_download),
-                        Triple("settings", "缓存设置", R.drawable.ic_settings)).forEach { (route, label, icon) ->
-                        FilewayTextButton({ model.tab(route) }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    listOf(Triple(ClientDestination.CACHE_IMAGES, "图片缓存", R.drawable.ic_image),
+                        Triple(ClientDestination.DOWNLOADS, "下载文件", R.drawable.ic_download),
+                        Triple(ClientDestination.CACHE_SETTINGS, "缓存设置", R.drawable.ic_settings)).forEach { (target, label, icon) ->
+                        FilewayTextButton({
+                            if (target.isSettingsEntry) openSettings(target) else model.tab(target.route)
+                        }, Modifier.weight(1f).heightIn(min = 48.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 FilewayIcon(icon, null, Modifier.size(22.dp))
                                 Text(label, style = MaterialTheme.typography.labelSmall)
@@ -263,6 +288,7 @@ import java.util.Locale
         searchShown -> clientPageStateKey("search", search.baseWirePath)
         state.tab == "files" -> clientPageStateKey("files", state.wirePath)
         state.tab == "library" -> "library"
+        state.destination.isSettingsEntry -> state.destination.settingsPageKey(settingsVisits)
         else -> state.tab
     }
     pageState.SaveableStateProvider(pageKey) {
@@ -305,10 +331,11 @@ import java.util.Locale
                 when {
                     searchShown -> SearchScreen(model, state)
                     state.tab == "files" -> BrowserScreen(model, state, ::selectLocalVideo)
-                    state.tab == "media" -> MediaCatalogDestination(model)
+                    state.tab == "media" -> MediaCatalogDestination(model) { openSettings(ClientDestination.PLAYBACK_SETTINGS) }
                     state.tab == "cache-images" -> CacheGalleryScreen(model)
-                    state.tab == "settings" -> SettingsScreen(model, state, onBack = ::requestBack)
-                    state.tab == "about" || state.tab == "updates" -> SettingsScreen(model, state, openAbout = true, onBack = ::requestBack)
+                    state.destination.isSettingsEntry -> SettingsScreen(model, state,
+                        initialCategory = state.destination.initialSettingsCategory, onBack = ::requestBack)
+                    state.destination == ClientDestination.UPDATES -> AppUpdatesScreen(model, onBack = ::requestBack)
                     state.tab == "library" -> LibraryPagerContent(model, state) { section -> when (section) {
                         io.github.kkwans.nasfilebrowser.app.LibrarySection.FAVORITES -> FavoritesScreen(model, state)
                         io.github.kkwans.nasfilebrowser.app.LibrarySection.TAGS -> TagsScreen(model, state)
@@ -507,7 +534,7 @@ private enum class ClientOverlayKind {
 }
 
 @Composable
-private fun MediaCatalogDestination(model: ClientModel) {
+private fun MediaCatalogDestination(model: ClientModel, onPlaybackSettings: () -> Unit) {
     val session = model.tvAuthorizationContext() ?: return
     val state by model.state.collectAsStateWithLifecycle()
     val onExit = LocalFilewayBack.current ?: { model.back(); Unit }
@@ -533,7 +560,7 @@ private fun MediaCatalogDestination(model: ClientModel) {
             onUGreenPlayback = { video, file, resumeMs -> model.openUGreenVideo(repository, video, file, resumeMs) },
             ugreenReturnVideo = state.ugreenReturnVideo,
             onUGreenReturnConsumed = model::consumeUGreenReturnVideo,
-            onPlaybackSettings = { model.tab("settings") },
+            onPlaybackSettings = onPlaybackSettings,
         )
       } }
     } else io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTheme { Column(Modifier.fillMaxSize().statusBarsPadding().consumeWindowInsets(WindowInsets.statusBars)) {

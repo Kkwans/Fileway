@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientState
+import io.github.kkwans.nasfilebrowser.app.destination
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.data.SessionHealthCode
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
@@ -59,7 +60,7 @@ internal fun FilewayDrawerAccount(
         Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = "打开我的设置", onClick = onClick)
-                .semantics { selected = state.tab == "settings" }
+                .semantics { selected = state.destination.highlightsSettings }
                 .heightIn(min = 48.dp).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -74,7 +75,7 @@ internal fun FilewayDrawerAccount(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("我的", style = MaterialTheme.typography.labelLarge,
-                        color = if (state.tab == "settings") colors.primary else colors.onSurfaceVariant)
+                        color = if (state.destination.highlightsSettings) colors.primary else colors.onSurfaceVariant)
                     Text(account, style = MaterialTheme.typography.titleLarge, color = colors.onSurface,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.update
 
 import java.net.URI
+import java.time.Instant
+import java.time.ZoneOffset
 
 internal data class AppVersion(val major: Int, val minor: Int, val patch: Int, val previewRevision: Int? = null) : Comparable<AppVersion> {
     val coreVersion: String get() = "$major.$minor.$patch"
@@ -34,7 +36,9 @@ internal data class AppVersion(val major: Int, val minor: Int, val patch: Int, v
 
 internal data class UpdateAsset(val id: Long, val name: String, val url: String, val size: Long)
 internal data class AppRelease(val tag: String, val version: String, val notes: String, val preview: Boolean,
-    val assets: List<UpdateAsset>, val previewRevision: Int? = null, val notesTruncated: Boolean = false) {
+    val assets: List<UpdateAsset>, val previewRevision: Int? = null, val notesTruncated: Boolean = false,
+    val publishedAt: Instant? = null) {
+    val publishedDate: String? get() = publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString()
     // Keep version as the original core-version field. Revision identity comes
     // from the immutable tag, including when restoring the old persisted JSON.
     val displayVersion: String get() = if (preview && previewRevision != null) "$version-preview-r$previewRevision" else version
@@ -120,6 +124,13 @@ internal object UpdatePolicy {
         return updates(releases, installed, abis).firstOrNull()
     }
 
+    fun channelHeads(releases: List<AppRelease>): List<AppRelease> =
+        releases.filter { release -> releaseVersion(release)?.let { it.coreVersion != MISNUMBERED_VERSION } == true }
+            .groupBy { it.preview }.values.map { group -> group.maxBy { releaseVersion(it)!! } }
+
+    fun hasAndroidPackage(release: AppRelease): Boolean =
+        compatible(release, listOf("arm64-v8a", "x86_64")) != null
+
     /** One newest installable version per channel, in recommendation order. */
     fun updates(releases: List<AppRelease>, installed: String, abis: List<String>): List<AppUpdate> {
         val current = AppVersion.parse(installed) ?: error("当前版本信息无法识别，请反馈此问题")
@@ -138,12 +149,41 @@ internal object UpdatePolicy {
     fun history(releases: List<AppRelease>, installed: String, target: AppRelease): List<AppRelease> {
         val current = AppVersion.parse(installed) ?: error("当前版本信息无法识别")
         val upper = releaseVersion(target) ?: return emptyList()
-        return releases.distinctBy { it.tag }.filter { release ->
-            releaseVersion(release)?.let { it > current && it <= upper } == true
-        }.groupBy { releaseVersion(it)!! }.values.map { versions ->
-            versions.firstOrNull { it.tag == target.tag }
-                ?: versions.maxBy { it.assets.maxOfOrNull { asset -> asset.id } ?: 0L }
-        }.sortedByDescending { releaseVersion(it)!! }
+        val ordered = records(releases, target.tag)
+        val start = ordered.indexOfFirst { releaseVersion(it) == upper }
+        val end = ordered.indexOfFirst { releaseVersion(it) == current }
+        return ordered.filterIndexed { index, release ->
+            val value = releaseVersion(release)!!
+            (if (start >= 0) index >= start else historyOrder.compare(value, upper) <= 0) &&
+                (if (end >= 0) index < end else historyOrder.compare(value, current) > 0)
+        }
     }
 
+    // The historical label 1.10.0 was published after 1.9.9, before 1.9.10.
+    private val historyOrder = compareBy<AppVersion> {
+        if (it.coreVersion == MISNUMBERED_VERSION) AppVersion(1, 9, 9) else it
+    }.thenBy { it }
+
+    /** Reserve undated entries' version-order slots, then order all dated entries by publication
+     * time. Mixing pairwise date/version comparisons would not define a transitive ordering. */
+    fun records(releases: List<AppRelease>, preferredTag: String? = null): List<AppRelease> {
+        val ordered = releases.distinctBy { it.tag }.groupBy { releaseVersion(it) }.filterKeys { it != null }.values.map { versions ->
+            versions.firstOrNull { it.tag == preferredTag }
+                ?: versions.maxBy { it.assets.maxOfOrNull { asset -> asset.id } ?: 0L }
+        }.sortedWith(compareByDescending(historyOrder) { releaseVersion(it)!! })
+        val dated = ordered.filter { it.publishedAt != null }.sortedByDescending { it.publishedAt }.iterator()
+        return ordered.map { if (it.publishedAt == null) it else dated.next() }
+    }
+
+    fun installedRecord(records: List<AppRelease>, installed: String): AppRelease? {
+        val current = AppVersion.parse(installed) ?: return null
+        return records.firstOrNull { releaseVersion(it) == current }
+            ?: records.firstOrNull { it.tag.startsWith("android-${current.coreVersion}") && archiveVersionMatches(it, installed) }
+    }
+
+    fun aheadOfPublicReleases(records: List<AppRelease>, installed: String): Boolean {
+        val current = AppVersion.parse(installed) ?: return false
+        val latest = records.mapNotNull(::releaseVersion).filterNot { it.coreVersion == MISNUMBERED_VERSION }.maxOrNull()
+        return latest != null && current > latest && installedRecord(records, installed) == null
+    }
 }

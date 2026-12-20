@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.app
 
 import io.github.kkwans.nasfilebrowser.data.CompactGridSize
+import io.github.kkwans.nasfilebrowser.data.ServerProfile
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -35,6 +36,74 @@ class ClientNavigationStateTest {
             ClientDestination.DOWNLOADS, ClientDestination.UPLOADS).forEach {
             assertTrue(it.allowed(false, false, false))
         }
+    }
+
+    @Test fun offlineSettingsAndUpdatesHaveDistinctSaveableRoutes() {
+        val expected = mapOf("settings" to null, "about" to "about", "cache-settings" to "cache",
+            "playback-settings" to "playback", "updates" to null)
+        expected.forEach { (route, category) ->
+            val destination = ClientState(tab = route).destination
+            assertEquals(route, destination.route)
+            assertNull(destination.main)
+            assertTrue(destination.allowed(false, false, false))
+            assertEquals(category, destination.initialSettingsCategory)
+            assertEquals(route != "updates", destination.isSettingsEntry)
+            assertEquals(route != "updates" && route != "about", destination.highlightsSettings)
+        }
+    }
+
+    @Test fun freshSettingsVisitsOnlyReplaceTheirOwnPageAndBackReusesTheVisit() {
+        val entries = listOf(ClientDestination.SETTINGS, ClientDestination.CACHE_SETTINGS,
+            ClientDestination.PLAYBACK_SETTINGS, ClientDestination.ABOUT)
+        entries.forEach { target ->
+            val visits = target.nextSettingsVisit(emptyMap())
+            val opened = target.settingsPageKey(visits)
+            val restored = HashMap(visits)
+            assertEquals(opened, target.settingsPageKey(restored))
+            val other = entries.first { it != target }
+            val nested = other.nextSettingsVisit(restored)
+            assertEquals(opened, target.settingsPageKey(nested))
+            val reopened = target.nextSettingsVisit(nested)
+            assertNotEquals(opened, target.settingsPageKey(reopened))
+            assertEquals(other.settingsPageKey(nested), other.settingsPageKey(reopened))
+            assertEquals(2, reopened.size)
+        }
+    }
+
+    @Test fun connectionDraftIdentityExcludesFormContentAndSeparatesEditorsProfilesAndScopes() {
+        val profile = ServerProfile(id = "one", name = "draft", address = "")
+        val state = ClientState(profile = profile, editorVersion = 1)
+        val draft = state.connectionDraftKey()
+        assertEquals(draft, state.copy(tab = "updates", accountName = "another").connectionDraftKey())
+        assertNotEquals(draft, state.copy(editorVersion = 2).connectionDraftKey())
+        assertNotEquals(draft, state.copy(profile = profile.copy(id = "two")).connectionDraftKey())
+        assertNotEquals(draft, state.copy(profile = profile.copy(sourceRevision = 2)).connectionDraftKey())
+        assertNotEquals(draft, state.copy(previewScope = "another").connectionDraftKey())
+    }
+
+    @Test fun revisitingSettingsFromRailPreservesSearch() {
+        val history = ClientNavigationHistory()
+        val search = frame(ClientReturnKind.AUXILIARY, "files").let {
+            it.copy(point = it.point.copy(searchDisplayed = true))
+        }
+        history.push("owner", search)
+        history.push("owner", frame(ClientReturnKind.AUXILIARY, "settings"))
+        history.push("owner", frame(ClientReturnKind.AUXILIARY, "about"))
+        assertTrue(history.trimSettingsLoop("owner", ClientDestination.UPDATES, ClientDestination.SETTINGS))
+        assertTrue(history.keepsSearch("owner"))
+        assertEquals(search, history.pop("owner"))
+    }
+
+    @Test fun settingsLoopCannotCrossBusinessOrSessionBoundaries() {
+        val history = ClientNavigationHistory()
+        history.push("owner", frame(ClientReturnKind.AUXILIARY, "settings"))
+        val directory = frame(ClientReturnKind.DIRECTORY, "library")
+        history.push("owner", directory)
+        assertFalse(history.trimSettingsLoop("owner", ClientDestination.UPDATES, ClientDestination.SETTINGS))
+        assertEquals(directory, history.pop("owner"))
+        assertFalse(history.trimSettingsLoop("owner", ClientDestination.MEDIA, ClientDestination.SETTINGS))
+        assertFalse(history.trimSettingsLoop("other", ClientDestination.UPDATES, ClientDestination.SETTINGS))
+        assertNull(history.peek("owner"))
     }
 
     @Test fun auxiliaryReturnRestoresTheActualNestedSource() {

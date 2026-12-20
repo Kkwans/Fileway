@@ -2446,7 +2446,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val current = mutable.value
         if (!destination.allowed(current.connected, current.permissions.admin, current.permissions.execute)) return
         val target = destination.route
-        if (destination.main == null && target != current.tab) rememberNavigationSource(ClientReturnKind.AUXILIARY)
+        if (destination.main == null && target != current.tab &&
+            !returnNavigation.trimSettingsLoop(navigationScope(), current.destination, destination)) {
+            rememberNavigationSource(ClientReturnKind.AUXILIARY)
+        }
         if ((TaskCenterSection.forRoute(target) != null || target == "updates") && mutable.value.startupPending) cancel()
         if (returnNavigation.keepsSearch(navigationScope())) search.cancel() else search.close()
         mutable.value = mutable.value.copy(tab = target, searchDisplayed = false,

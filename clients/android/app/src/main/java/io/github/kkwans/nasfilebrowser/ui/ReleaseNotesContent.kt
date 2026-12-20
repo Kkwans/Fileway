@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -9,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,6 +26,7 @@ import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.markdownDimens
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.update.AppRelease
 import io.github.kkwans.nasfilebrowser.update.UpdatePolicy
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +36,7 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.getTextInNode
 
 /** Native markdown inside the update page's one outer scroll; no network image binding. */
-@Composable internal fun ReleaseNotesCard(release: AppRelease) {
+@Composable internal fun ReleaseNotesCard(release: AppRelease, previous: AppRelease?) {
     val context = LocalContext.current
     fun open(uri: String) {
         val intent = markdownExternalIntent(uri)
@@ -55,11 +56,18 @@ import org.intellij.markdown.ast.getTextInNode
             }.getOrElse { MarkdownPreview.SourceOnly("说明暂以原文显示") }
         }
     }
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    FilewaySettingsCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(release.displayVersion, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(if (release.preview) "预览版" else "正式版", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("版本 ${release.displayVersion}", style = MaterialTheme.typography.titleMedium)
+                    val channel = if (release.preview) "预览版" else "正式版"
+                    val baseline = previous?.let {
+                        "上一版 ${it.displayVersion}" + if (it.preview && it.previewRevision == null) " 预览版" else ""
+                    }
+                    Text(listOfNotNull(channel, release.publishedDate, baseline).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 FilewayIconButton({ open(UpdatePolicy.REPOSITORY + "/releases/tag/" + release.tag) }) {
                     FilewayIcon(R.drawable.ic_link, "打开${release.displayVersion}完整发布说明", Modifier.size(20.dp))
                 }
@@ -88,7 +96,7 @@ import org.intellij.markdown.ast.getTextInNode
                         SelectionContainer { Text(release.notes, style = MaterialTheme.typography.bodyMedium, maxLines = 160,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                     } else {
-                        val body = MaterialTheme.typography.bodyMedium
+                        val body = MaterialTheme.typography.bodyLarge
                         val heading = body.copy(fontWeight = FontWeight.SemiBold)
                         val code = body.copy(fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace)
                         val typography = markdownTypography(h1 = MaterialTheme.typography.titleLarge, h2 = MaterialTheme.typography.titleMedium,

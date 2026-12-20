@@ -17,14 +17,32 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.coroutines.resumeWithException
 
-internal data class ReleaseCatalog(val releases: List<AppRelease>, val complete: Boolean, val warning: String? = null)
+internal data class ReleaseCatalog(
+    val releases: List<AppRelease>,
+    val complete: Boolean,
+    val warning: String? = null,
+    val stale: Boolean = false,
+) {
+    companion object {
+        fun notesOnly(releases: List<AppRelease>, warning: String, stale: Boolean = false) = ReleaseCatalog(
+            releases.distinctBy { it.tag }.map { it.copy(assets = emptyList()) },
+            complete = false, warning = warning, stale = stale,
+        )
+    }
+}
 
 internal data class CachedReleaseCatalog(val etag: String, val json: String)
+
+internal fun CachedReleaseCatalog.readRecords(): List<AppRelease> =
+    runCatching { parseReleases(json).distinctBy { it.tag } }.getOrDefault(emptyList())
 
 internal interface ReleaseCatalogCache {
     fun load(): CachedReleaseCatalog?
@@ -70,9 +88,12 @@ internal class ReleaseClient(
             lastFailure = failure
         }
 
+        var atomNotes: ReleaseCatalog? = null
         try {
             onProgress("正在从 GitHub Releases 获取最新版本…")
-            return@withContext fetchGitHubAtom()
+            val atom = fetchGitHubAtom()
+            if (atom.complete) return@withContext atom
+            atomNotes = atom
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -83,7 +104,22 @@ internal class ReleaseClient(
         if (base != null) {
             try {
                 onProgress("GitHub 暂不可达，正在从 NAS 兜底源获取…")
-                return@withContext fetchProxy(base)
+                val proxy = fetchProxy(base)
+                if (atomNotes == null) return@withContext proxy
+                // The proxy can return a single, older stable release. Require coverage of
+                // every known channel head before replacing an incomplete Atom response.
+                val heads = UpdatePolicy.channelHeads(proxy.releases)
+                val covered = proxy.complete && UpdatePolicy.channelHeads(atomNotes.releases).all { head ->
+                    heads.any { other ->
+                        other.preview == head.preview &&
+                            (other.tag == head.tag || UpdatePolicy.releaseVersion(other)!! > UpdatePolicy.releaseVersion(head)!!) &&
+                            UpdatePolicy.hasAndroidPackage(other)
+                    }
+                }
+                if (covered) return@withContext proxy.copy(releases = (proxy.releases + atomNotes.releases).distinctBy { it.tag })
+                return@withContext ReleaseCatalog.notesOnly(
+                    atomNotes.releases + proxy.releases, proxy.warning ?: atomNotes.warning ?: INCOMPLETE_ASSETS, stale = proxy.stale,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -91,7 +127,7 @@ internal class ReleaseClient(
             }
         }
 
-        throw IOException("检查更新失败，请检查网络连接后重试", lastFailure)
+        atomNotes ?: throw IOException("检查更新失败，请检查网络连接后重试", lastFailure)
     }
 
     private suspend fun fetchGitHubApi(onProgress: (String) -> Unit = {}): ReleaseCatalog {
@@ -108,10 +144,10 @@ internal class ReleaseClient(
 
         return awaitResponse(client, builder.build()).use { response ->
             if (response.code == 304) {
-                val cachedReleases = cached?.let { runCatching { parseReleases(it.json) }.getOrNull() }.orEmpty()
+                val cachedReleases = cached?.readRecords().orEmpty()
                 if (cachedReleases.isEmpty()) throw IOException("缓存的更新目录为空")
                 onProgress("已通过本地缓存校验版本")
-                return@use ReleaseCatalog(cachedReleases.distinctBy { it.tag }, true)
+                return@use ReleaseCatalog(cachedReleases, true)
             }
             check(response.code != 429 && !(response.code == 403 && response.header("X-RateLimit-Remaining") == "0")) {
                 "更新服务暂时限流"
@@ -150,17 +186,26 @@ internal class ReleaseClient(
         )
         // Fetch expanded_assets for the newest release of each channel (stable & preview)
         // while keeping older entries for release history.
-        val targetTags = sorted.groupBy { it.preview }.values.mapNotNull { it.firstOrNull()?.tag }.toSet()
+        val targetTags = UpdatePolicy.channelHeads(sorted).map { it.tag }.toSet()
+        var failed = false
         val enriched = sorted.map { release ->
             if (release.tag !in targetTags) {
                 release
             } else {
-                val assets = runCatching { fetchExpandedAssets(release.tag) }.getOrDefault(emptyList())
+                val assets = try {
+                    fetchExpandedAssets(release.tag)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failed = true
+                    emptyList()
+                }
                 release.copy(assets = assets)
             }
         }
-        if (enriched.none { it.assets.isNotEmpty() }) {
-            throw IOException("未找到可用的安装包资源")
+        if (failed) return ReleaseCatalog.notesOnly(enriched, INCOMPLETE_ASSETS)
+        if (enriched.none { UpdatePolicy.hasAndroidPackage(it) }) {
+            return ReleaseCatalog.notesOnly(enriched, "当前发布记录未提供可用的 Android 安装包，请稍后重试")
         }
         return ReleaseCatalog(enriched.distinctBy { it.tag }, true)
     }
@@ -179,41 +224,34 @@ internal class ReleaseClient(
             readBody(response, MAX_CATALOG_BYTES).toString(Charsets.UTF_8)
         }
 
+        if (html.isBlank()) throw IOException(INCOMPLETE_ASSETS)
         val candidates = parseExpandedAssets(html, tag, downloadOrigin)
         if (candidates.isEmpty()) return emptyList()
 
-        return candidates.map { candidate ->
-            val exactSize = headAssetSize(candidate.url)
-            val resolvedSize = exactSize ?: candidate.approxSize ?: 0L
-            UpdateAsset(
-                id = stableAssetId(candidate.url),
-                name = candidate.name,
-                url = candidate.url,
-                size = resolvedSize,
-            )
+        return candidates.mapNotNull { candidate ->
+            // Never probe a link outside the same trusted release. The HTML display size is
+            // rounded, so only an exact length can be passed to package verification.
+            val asset = UpdateAsset(stableAssetId(candidate.url), candidate.name, candidate.url, size = 1L)
+            if (!UpdatePolicy.trusted(asset, tag)) return@mapNotNull null
+            val size = headAssetSize(candidate.url) ?: throw IOException(INCOMPLETE_ASSETS)
+            asset.copy(size = size)
         }
     }
 
     private suspend fun headAssetSize(url: String): Long? {
         val resolver = resolveAssetSize
         if (resolver != null) {
-            return runCatching { resolver(url) }
-                .getOrNull()
-                ?.takeIf { it in 1..UpdatePolicy.MAX_APK_BYTES }
+            return resolver(url)?.takeIf { it in 1..UpdatePolicy.MAX_APK_BYTES }
         }
         val request = Request.Builder()
             .url(url)
             .head()
             .header("User-Agent", USER_AGENT)
             .build()
-        return runCatching {
-            awaitResponse(redirectClient, request).use { response ->
-                if (!response.isSuccessful) return@use null
-                response.header("Content-Length")
-                    ?.toLongOrNull()
-                    ?.takeIf { it in 1..UpdatePolicy.MAX_APK_BYTES }
-            }
-        }.getOrNull()
+        return awaitResponse(redirectClient, request).use { response ->
+            if (!response.isSuccessful) return@use null
+            response.header("Content-Length")?.toLongOrNull()?.takeIf { it in 1..UpdatePolicy.MAX_APK_BYTES }
+        }
     }
 
     private suspend fun fetchProxy(base: String): ReleaseCatalog {
@@ -223,12 +261,13 @@ internal class ReleaseClient(
             .header("Cache-Control", "no-cache")
             .build()
 
-        val releases = awaitResponse(client, request).use { response ->
+        val (releases, stale) = awaitResponse(client, request).use { response ->
             check(response.isSuccessful) { "更新服务暂不可用（HTTP ${response.code}）" }
             val json = readBody(response, MAX_CATALOG_BYTES).toString(Charsets.UTF_8)
-            parseReleases(json)
+            parseReleases(json) to response.header("X-Fileway-Update-Cache")?.trim().equals("stale", ignoreCase = true)
         }
         if (releases.isEmpty()) throw IOException("服务器没有返回手机版本")
+        if (stale) return ReleaseCatalog.notesOnly(releases, "服务器仅返回过期记录，无法确认更新，请重试", stale = true)
         val rewritten = releases.map { rel ->
             rel.copy(assets = rel.assets.map { asset ->
                 val encoded = URLEncoder.encode(asset.url, "UTF-8")
@@ -277,20 +316,17 @@ internal class ReleaseClient(
     }
 
     private companion object {
+        const val INCOMPLETE_ASSETS = "安装包信息未完整读取，无法确认更新，请重试"
         const val USER_AGENT = "Fileway-Android-Update"
         const val GITHUB_API_VERSION = "2022-11-28"
         const val MAX_CATALOG_BYTES = 4 * 1024 * 1024
     }
 }
 
-internal data class ParsedExpandedAsset(val name: String, val url: String, val approxSize: Long?)
+internal data class ParsedExpandedAsset(val name: String, val url: String)
 
 private val EXPANDED_ASSET_REGEX = Regex(
     """<a\b[^>]*\bhref\s*=\s*["']([^"']+/releases/download/([^/"']+)/([^"'/?#]+\.[aA][pP][kK]))["'][^>]*>""",
-    RegexOption.IGNORE_CASE,
-)
-private val EXPANDED_SIZE_REGEX = Regex(
-    """\b(\d+(?:\.\d+)?)\s*(Bytes?|KB|KiB|MB|MiB|GB|GiB)\b""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -308,28 +344,9 @@ internal fun parseExpandedAssets(html: String, tag: String, downloadOrigin: Stri
         if (!normalizedPath.startsWith("Kkwans/Fileway/releases/download/", ignoreCase = true)) continue
         val url = if (isAbsolute) href else "$origin/${href.trimStart('/')}"
         if (!seen.add(url)) continue
-        val windowEnd = minOf(html.length, match.range.last + 1 + 1200)
-        val snippet = html.substring(match.range.last + 1, windowEnd).substringBefore("</li>")
-        assets += ParsedExpandedAsset(name = name, url = url, approxSize = parseHumanSize(snippet))
+        assets += ParsedExpandedAsset(name = name, url = url)
     }
     return assets
-}
-
-internal fun parseHumanSize(text: String): Long? {
-    val match = EXPANDED_SIZE_REGEX.find(text) ?: return null
-    val value = match.groupValues[1].toDoubleOrNull() ?: return null
-    val multiplier = when (match.groupValues[2].lowercase()) {
-        "b", "byte", "bytes" -> 1.0
-        "kb" -> 1000.0
-        "kib" -> 1024.0
-        "mb" -> 1000.0 * 1000.0
-        "mib" -> 1024.0 * 1024.0
-        "gb" -> 1000.0 * 1000.0 * 1000.0
-        "gib" -> 1024.0 * 1024.0 * 1024.0
-        else -> return null
-    }
-    val bytes = (value * multiplier).toLong()
-    return bytes.takeIf { it in 1..UpdatePolicy.MAX_APK_BYTES }
 }
 
 internal fun stableAssetId(url: String): Long {
@@ -367,6 +384,7 @@ internal fun parseAtomReleases(xml: String): List<AppRelease> {
             assets = emptyList(),
             previewRevision = previewRevision,
             notesTruncated = rawNotes.length > 64 * 1024,
+            publishedAt = publicationTime(entry.getElementsByTagName("published").item(0)?.textContent),
         )
         if (UpdatePolicy.releaseVersion(release) != null) {
             releases += release
@@ -417,6 +435,11 @@ private fun extractAtomNotes(entry: Element): String {
         .trim()
 }
 
+private fun publicationTime(value: String?): Instant? = value?.takeIf { it.isNotBlank() }?.let {
+    runCatching { Instant.parse(it) }.getOrNull()
+        ?: runCatching { LocalDate.parse(it).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
+}
+
 internal fun parseReleases(json: String): List<AppRelease> {
     val list = JSONArray(json)
     return (0 until list.length()).mapNotNull { index ->
@@ -428,10 +451,12 @@ internal fun parseReleases(json: String): List<AppRelease> {
         AppRelease(tag, version, notes.take(64 * 1024), item.optBoolean("prerelease", true),
             (0 until assets.length()).mapNotNull { n -> assets.optJSONObject(n)?.takeIf { it.optString("state") == "uploaded" }?.let {
                 UpdateAsset(it.optLong("id"), it.optString("name"), it.optString("browser_download_url"), it.optLong("size"))
-            } }, previewRevision = UpdatePolicy.tagRevision(tag), notesTruncated = notes.length > 64 * 1024 || item.optBoolean("fileway_notes_truncated", false)).takeIf { UpdatePolicy.releaseVersion(it) != null }
+            } }, previewRevision = UpdatePolicy.tagRevision(tag), notesTruncated = notes.length > 64 * 1024 || item.optBoolean("fileway_notes_truncated", false),
+            publishedAt = publicationTime(item.optString("published_at"))).takeIf { UpdatePolicy.releaseVersion(it) != null }
     }
 }
 
 internal fun AppUpdate.serialize(): String = JSONObject().put("tag_name", release.tag).put("draft", false)
+    .put("published_at", release.publishedAt?.toString())
     .put("prerelease", release.preview).put("body", release.notes).put("fileway_notes_truncated", release.notesTruncated).put("assets", JSONArray().put(JSONObject()
         .put("id", asset.id).put("name", asset.name).put("browser_download_url", asset.url).put("size", asset.size).put("state", "uploaded"))).toString()
