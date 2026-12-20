@@ -39,6 +39,11 @@ internal data class MediaContinue(val id: String, val item: MediaPoster, val pro
     val canStartOver: Boolean = true, val canRemove: Boolean = true)
 internal data class MediaCategory(val id: String, val label: String)
 internal enum class PhoneMediaDensity { COMFORTABLE, COMPACT }
+internal data class PhoneMediaRefreshTarget(
+    val page: PhoneMediaPage,
+    val selection: PhoneMediaBrowseSelection,
+    val collections: Boolean = false,
+)
 internal data class PhoneMediaHomeState(val scopeKey: String, val featured: MediaSection<MediaPoster> = MediaSection(),
     val continuing: MediaSection<MediaContinue> = MediaSection(), val catalog: MediaSection<MediaPoster> = MediaSection(),
     val updatedSeries: MediaSection<MediaPoster> = MediaSection(),

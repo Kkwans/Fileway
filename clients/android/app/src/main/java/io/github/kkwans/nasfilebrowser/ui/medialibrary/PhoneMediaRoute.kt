@@ -102,13 +102,15 @@ internal fun PhoneMediaRoute(
     val appContext = LocalContext.current.applicationContext
     val localCache = remember(appContext) { PhoneMediaCatalogCacheHolder.get(appContext) }
     val route = remember(session, repository, scope, localCache) { PhoneMediaRouteState(session, repository, scope, localCache) }
-    val watch = remember(repository, scope) { ContinueWatching(repository, scope) }
-    val watching by watch.state.collectAsStateWithLifecycle()
+    val watch = route.watch
+    val observedWatch by key(watch) { watch.state.collectAsStateWithLifecycle() }
+    val watching = if (route.home?.capabilities?.get("watchState") == true) observedWatch else ContinueWatchingState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var previousLifecycle by remember { mutableStateOf(lifecycle) }
     LaunchedEffect(lifecycle, route) {
         if (phoneMediaRefreshOnResume(previousLifecycle, lifecycle)) {
             route.refreshHome()
+            // Playback may have changed even if the home projection is temporarily unavailable.
             watch.load(reset = true)
             if (route.detail != null) {
                 route.loadDetail()
@@ -223,8 +225,10 @@ internal fun PhoneMediaRoute(
         }
     }
     val visiblePosters = remember(route.catalog) { catalogPosters(route.catalog) }
-    LaunchedEffect(mediaTab, navigation.current, visiblePosters, route.catalogLoading, route.catalogProblem, route.catalogCursor) {
-        if (navigation.current != null) return@LaunchedEffect
+    val showingCollections = (mediaTab == "libraries" && libraryCollectionsActive) ||
+        (mediaTab == "categories" && categoryCollectionsActive)
+    LaunchedEffect(mediaTab, navigation.current, showingCollections, visiblePosters, route.catalogRefreshing, route.catalogProblem, route.catalogCursor) {
+        if (navigation.current != null || showingCollections || route.catalogRefreshing) return@LaunchedEffect
         val anchor = when (mediaTab) { "libraries" -> restoringLibraryAnchor; "categories" -> restoringCategoryAnchor; else -> null } ?: return@LaunchedEffect
         val grid = if (mediaTab == "libraries") libraryGrid else categoryGrid
         val index = catalogAnchorIndex(anchor, route.catalog, visiblePosters)
@@ -247,20 +251,17 @@ internal fun PhoneMediaRoute(
             phoneMediaEpisodePlaybackTitle(route.detail?.card?.title.orEmpty(), it.episodeNumber, it.card.title)
         } ?: featuredItem(id)?.title
     }
-    DisposableEffect(route, watch) { onDispose { route.close(); watch.close() } }
+    DisposableEffect(route) { onDispose { route.close() } }
     LaunchedEffect(route) {
         route.start(when (mediaTab) { "libraries" -> librarySelection; "categories" -> categorySelection; else -> PhoneMediaBrowseSelection() })
     }
     LaunchedEffect(route.selection, mediaTab) {
         when (mediaTab) { "libraries" -> librarySelection = route.selection; "categories" -> categorySelection = route.selection }
     }
-    val showingCollections = (mediaTab == "libraries" && libraryCollectionsActive) ||
-        (mediaTab == "categories" && categoryCollectionsActive)
     LaunchedEffect(route, route.supported, route.selection.libraryId, showingCollections, route.hubInitialized) {
         if (showingCollections && route.supported && !route.hubInitialized)
             route.loadCollectionHub(reset = true)
     }
-    LaunchedEffect(route.home) { route.home?.let(watch::seed) ?: watch.clear() }
     LaunchedEffect(route, route.home?.state, lifecycle) {
         if (lifecycle.isAtLeast(Lifecycle.State.RESUMED) && route.home?.state == MediaCatalogHomeState.SCANNING) {
             while (isActive) {
@@ -355,7 +356,7 @@ internal fun PhoneMediaRoute(
         else if (navigation.current != null) navigation = navigation.pop()
         else if (mediaTab !in setOf("home", "settings")) {
             mediaTab = "home"
-            route.chooseQuery(null, "all")
+            route.chooseSelection(PhoneMediaBrowseSelection())
         }
     }
 
@@ -752,7 +753,9 @@ internal fun PhoneMediaRoute(
                 if (confirmed == null) notices.show("文件源已变化，请重新选择")
             }
             is PhoneMediaAction.Retry -> when (intent.section) {
-                "home", "featured" -> route.retryHome()
+                "home" -> route.retryHome()
+                "featured" -> route.retryHomeRow(MediaCatalogRowId.HERO)
+                "updated" -> route.retryHomeRow(MediaCatalogRowId.RECENTLY_UPDATED_SERIES)
                 "facets" -> route.loadFacets(reset = route.facets?.nextCursor == null)
                 "continue" -> watch.retry()
                 "catalog" -> route.retryCatalog()
@@ -764,7 +767,7 @@ internal fun PhoneMediaRoute(
                 "search" -> route.retrySearch()
                 "person-works" -> route.loadPersonWorks(reset = true)
                 "collection-works" -> route.loadCollectionWorks(reset = route.collectionWorksCursor == null)
-                "collection-hub" -> route.loadCollectionHub(reset = route.collectionHubCursor == null)
+                "collection-hub" -> route.retryCollectionHub()
                 "user-state" -> route.retryUserState()
                 "credits" -> route.loadCredits(reset = true)
                 else -> Unit
@@ -934,19 +937,23 @@ internal fun PhoneMediaRoute(
                 val seriesPosters = remember(home?.rows) {
                     home?.rows?.firstOrNull { it.id == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }?.items.orEmpty().map(::poster)
                 }
+                val target = PhoneMediaRefreshTarget(page, route.selection, showingCollections)
+                val interactive = rootInteractive && foregroundHub && !downloadPlanVisible && route.sourceRef == null
+                val activeTarget by rememberUpdatedState(target.takeIf { interactive })
                 PhoneMediaHome(PhoneMediaHomeState(
                 scopeKey = session.owner,
                 libraryExists = hasLibrary || route.checking,
-                featured = MediaSection(heroPosters, loading = route.checking),
-                updatedSeries = MediaSection(seriesPosters, loading = route.checking),
+                featured = MediaSection(heroPosters, route.checking, route.rowProblem(MediaCatalogRowId.HERO)),
+                updatedSeries = MediaSection(seriesPosters, route.checking, route.rowProblem(MediaCatalogRowId.RECENTLY_UPDATED_SERIES)),
                 continuing = MediaSection(watching.items.map { entry ->
                     MediaContinue(entry.id, continuePoster(entry), entry.progressLabel(), entry.progress,
                         removing = watching.removing == entry.id,
                         canStartOver = entry.card.actions.can(MediaCatalogAction.START_OVER),
                         canRemove = entry.card.actions.can(MediaCatalogAction.REMOVE_FROM_CONTINUE))
-                }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") }, watching.hasMore),
+                }, watching.loading || route.checking, watching.error?.let { MediaProblem("继续观看", it, "重试") },
+                    watching.hasMore && !route.homeRefreshing),
                 catalog = MediaSection(visiblePosters, route.catalogLoading || route.checking, listIssue, route.catalogCursor != null && !route.catalogRefreshing),
-                interactionBlocked = !rootInteractive || !foregroundHub || downloadPlanVisible || route.sourceRef != null,
+                interactionBlocked = !interactive,
                 categories = if (hasLibrary && route.supported) listOf(
                     MediaCategory("all", "全部"), MediaCategory("movie", "电影"),
                     MediaCategory("series", "剧集"), MediaCategory("video", "未分类"),
@@ -984,10 +991,14 @@ internal fun PhoneMediaRoute(
                     }
                 },
                 collectionsSelected = showingCollections,
-                collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading, route.collectionHubProblem, route.collectionHubCursor != null),
+                collectionsSection = MediaSection(route.collectionHub, route.collectionHubLoading || route.checking,
+                    route.collectionHubProblem ?: homeIssue, route.collectionHubCursor != null),
             ), imageLoader, action, Modifier.weight(1f), grid, page, home?.libraries.orEmpty(), route.libraryFilter,
                 onLibrary = { libraryCollectionsActive = false; selectedLibrary = it; route.chooseLibrary(it) }, onBack = ::back, onExit = onExit.takeIf { showPageExit }, navigationPreferences = display,
-                showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource)
+                showSourceSwitcher = ugreenConfigured, activeSource = activeServiceSource, onSelectSource = selectServiceSource,
+                refreshing = route.refreshingTarget == target, onRefresh = {
+                    if (activeTarget == target) route.refreshVisible(target)
+                })
                }
                }
             }

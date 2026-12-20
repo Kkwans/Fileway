@@ -1181,11 +1181,20 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             var acquired: PreviewLease? = null
             try {
                 mediaClosing?.join()
-                val playback = when (val result = repository.ugreenPlayback(video.libraryId, video.id, file.id)) {
+                currentCoroutineContext().ensureActive()
+                if (!sessionCurrent(bound) || mediaRequest != request) return@launch
+                ugreenRetry = UGreenRetry(request, repository.scope, video, file, resumeMs)
+                val playback = when (val result = repository.ugreenPlayback(video.libraryId, video.id, file.id,
+                    expectedRevision = video.sourceRevision)) {
                     is MediaReadResult.Success -> result.value
                     is MediaReadResult.Failure -> {
-                        if (sessionCurrent(bound) && mediaRequest == request) mutable.value = mutable.value.copy(
-                            busy = false, stage = "", error = "绿联片源暂不可用，请重试。")
+                        if (sessionCurrent(bound) && mediaRequest == request) {
+                            if (result.error.kind in setOf(MediaFailureKind.CONFLICT, MediaFailureKind.FORBIDDEN,
+                                    MediaFailureKind.AUTHENTICATION, MediaFailureKind.NOT_FOUND)) {
+                                discardUGreenRetry()
+                            } else mutable.value = mutable.value.copy(
+                                busy = false, stage = "", error = "绿联片源暂不可用，请重试。")
+                        }
                         return@launch
                     }
                 }
@@ -1448,6 +1457,25 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun previousMedia() { mutable.value.mediaQueue?.let { navigateMedia(it.index - 1) } }
     fun nextMedia() { mutable.value.mediaQueue?.let { navigateMedia(it.index + 1) } }
+    internal data class UGreenRetry(
+        val request: Long, val scope: MediaSessionScope, val video: UGreenVideo, val file: UGreenFile, val resumeMs: Long,
+    ) {
+        fun matches(display: ResourceRef, activeRequest: Long, activeScope: MediaSessionScope): Boolean =
+            request == activeRequest && scope == activeScope && (video.sourceRevision ?: 0L) > 0 &&
+                display.path.isEmpty() && display.wirePath == "/@ugreen/${video.libraryId}/${video.id}"
+
+        companion object {
+            fun isDisplay(file: ResourceRef) = file.path.isEmpty() && file.wirePath.startsWith("/@ugreen/")
+        }
+    }
+    private var ugreenRetry: UGreenRetry? = null
+
+    private fun discardUGreenRetry() {
+        ugreenRetry = null
+        leavePlayer()
+        mutable.value = mutable.value.copy(notice = "无法确认原绿联片源，请刷新影视详情后重新选择片源。")
+    }
+
     fun retryPlayback() {
         catalogSelection?.let { selection ->
             openCatalogVideo(selection.repository, selection.variant, selection.fromStart, selection.checkpoint, selection.displayTitle,
@@ -1456,6 +1484,18 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
         deviceVideo?.let { openDeviceVideo(it, autoplay = true); return }
         val file = mutable.value.selected ?: return
+        if (UGreenRetry.isDisplay(file)) {
+            if (mutable.value.busy) return
+            val retry = ugreenRetry
+            val repository = catalogRepository?.takeIf { sessionCurrent(it.first) }?.second
+            if (repository == null || retry == null || !retry.matches(file, mediaRequest, repository.scope)) {
+                discardUGreenRetry()
+                return
+            }
+            val position = player.state.value.positionMs.takeIf { temporaryMedia?.file == file && it > 0 } ?: retry.resumeMs
+            openUGreenVideo(repository, retry.video, retry.file, position)
+            return
+        }
         openQueued(file, mutable.value.mediaQueue)
     }
     suspend fun changeVideoDecoder(value: VideoDecodePolicy) {

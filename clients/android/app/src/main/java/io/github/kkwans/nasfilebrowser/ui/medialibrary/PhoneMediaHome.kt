@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
 import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
+import io.github.kkwans.nasfilebrowser.ui.FilewayRefresh
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
@@ -51,6 +52,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,10 +149,40 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
     onExit: (() -> Unit)? = null, navigationPreferences: PhoneMediaDisplayPreferences = PhoneMediaDisplayPreferences(),
     showSourceSwitcher: Boolean = false,
     activeSource: PhoneMediaServiceSource = PhoneMediaServiceSource.FILEWAY,
-    onSelectSource: (PhoneMediaServiceSource) -> Unit = {}) {
+    onSelectSource: (PhoneMediaServiceSource) -> Unit = {},
+    refreshing: Boolean = false, onRefresh: (() -> Unit)? = null) {
     key(state.scopeKey) {
         var sortOpen by remember { mutableStateOf(false) }
         var continueMenuOpen by remember { mutableStateOf(false) }
+        val refreshEnabled = onRefresh != null && !state.interactionBlocked && !sortOpen && !continueMenuOpen
+        val refreshLabel = when {
+            page == PhoneMediaPage.HOME -> "刷新影视首页"
+            state.collectionsSelected -> "刷新系列合集"
+            page == PhoneMediaPage.LIBRARIES -> "刷新媒体库"
+            else -> "刷新分类"
+        }
+        val refreshKey = listOf(page, state.selection, selectedLibrary, state.selectedCategory, state.collectionsSelected)
+        val refreshButton: @Composable (Color) -> Unit = { tint ->
+            if (onRefresh != null && LocalConfiguration.current.touchscreen == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
+                MediaIconAction(Art.drawable.fileway_ic_refresh, refreshLabel, onRefresh,
+                    enabled = refreshEnabled && !refreshing, tint = tint)
+            }
+        }
+        val awaitingContent = when {
+            state.collectionsSelected -> state.collectionsSection.loading && state.collectionsSection.entries.isEmpty()
+            page != PhoneMediaPage.HOME -> state.catalog.loading && state.catalog.entries.isEmpty()
+            else -> state.featured.loading && state.featured.entries.isEmpty() ||
+                state.continuing.loading && state.continuing.entries.isEmpty() ||
+                state.catalog.loading && state.catalog.entries.isEmpty() ||
+                state.updatedSeries.loading && state.updatedSeries.entries.isEmpty()
+        }
+        var showSkeleton by remember(refreshKey, awaitingContent) { mutableStateOf(false) }
+        LaunchedEffect(refreshKey, awaitingContent) {
+            if (awaitingContent) {
+                kotlinx.coroutines.delay(150)
+                showSkeleton = true
+            }
+        }
         val heroTones = remember(state.scopeKey) { mutableStateMapOf<String, Color>() }
         var activeHeroId by remember(state.scopeKey) { mutableStateOf<String?>(null) }
         val toneScope = rememberCoroutineScope()
@@ -168,8 +200,10 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 gridState.scrollToItem(0)
             }
         }
-        if (page != PhoneMediaPage.HOME) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
-            state.catalog.loading, state.catalog.problem != null) { onAction(PhoneMediaAction.LoadMore("catalog")) }
+        if (page != PhoneMediaPage.HOME && !state.collectionsSelected) PhoneMediaGridLoadMore(gridState, state.catalog.hasMore,
+            state.catalog.loading, state.catalog.problem != null, enabled = !state.interactionBlocked && !refreshing) {
+            onAction(PhoneMediaAction.LoadMore("catalog"))
+        }
         val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
         val homeCanvas = if (isLightTheme) Color(0xFFF4F6FA) else Color(0xFF0B101B)
         BoxWithConstraints(modifier.fillMaxSize().background(homeCanvas)) {
@@ -181,7 +215,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
             val catalog = phoneMediaCatalogForPage(state.catalog.entries, page, columns)
             val hasHeroSection = page == PhoneMediaPage.HOME && state.showFeatured &&
                 state.display.isHomeSectionVisible(PhoneMediaHomeSection.FEATURED) &&
-                (state.featured.entries.isNotEmpty() || state.featured.loading)
+                (state.featured.entries.isNotEmpty() || (showSkeleton && state.featured.loading))
             val resolvedHeroId = activeHeroId ?: state.featured.entries.firstOrNull()?.id
             val targetTone = resolvedHeroId?.let { heroTones[it] } ?: PhoneMediaInk.defaultHeroTone
             val animatedHeroTone by animateColorAsState(
@@ -346,6 +380,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
                                 { onAction(PhoneMediaAction.Search) }, enabled = state.canSearch, tint = headerForeground)
                         }
+                        refreshButton(headerForeground)
                         if (page != PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_sort, "视图与排序",
                             { sortOpen = true }, tint = headerForeground)
                         if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
@@ -364,6 +399,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
 
             Box(Modifier.fillMaxSize()) {
                 val actions: @Composable RowScope.(Color) -> Unit = { tint ->
+                    refreshButton(tint)
                     if (state.canSearch) MediaIconAction(Art.drawable.fileway_ic_search, "搜索影视",
                         { onAction(PhoneMediaAction.Search) }, tint = tint)
                     if (page == PhoneMediaPage.HOME) MediaIconAction(Art.drawable.fileway_ic_download, "我的下载",
@@ -423,16 +459,19 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 if (page != PhoneMediaPage.HOME && state.collectionsSelected) {
                     Column(Modifier.fillMaxSize().hazeSource(homeHazeState).padding(top = topBarHeight)) {
                         MediaBrowseToolbar(state, page, libraries, selectedLibrary, onLibrary, onAction, navigationPreferences)
-                        PhoneMediaCollectionGrid(
-                            collections = state.collectionsSection.entries,
-                            gridState = hubGrid,
-                            loading = state.collectionsSection.loading,
-                            problem = state.collectionsSection.problem,
-                            hasMore = state.collectionsSection.hasMore,
-                            imageLoader = imageLoader,
-                            onAction = onAction,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
+                        FilewayRefresh(refreshing, { onRefresh?.invoke() }, Modifier.weight(1f).fillMaxWidth(),
+                            refreshLabel = refreshLabel, enabled = refreshEnabled, refreshKey = refreshKey) {
+                            if (!awaitingContent || showSkeleton) PhoneMediaCollectionGrid(
+                                collections = state.collectionsSection.entries,
+                                gridState = hubGrid,
+                                loading = state.collectionsSection.loading && (!refreshing || state.collectionsSection.entries.isEmpty()),
+                                problem = state.collectionsSection.problem,
+                                hasMore = state.collectionsSection.hasMore && !refreshing && !state.interactionBlocked,
+                                imageLoader = imageLoader,
+                                onAction = onAction,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 } else {
                 val edgeToEdgeHero = immersive || isPhoneImmersive
@@ -441,7 +480,9 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                 } else {
                     spec.pageInset
                 }
-                Box(Modifier.fillMaxSize().clipToBounds().then(swipeTabsModifier)) {
+                FilewayRefresh(refreshing, { onRefresh?.invoke() }, Modifier.fillMaxSize().clipToBounds().then(swipeTabsModifier),
+                    indicatorTopInset = topBarHeight, refreshLabel = refreshLabel,
+                    enabled = refreshEnabled, refreshKey = refreshKey) {
                 LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState,
                     modifier = Modifier.fillMaxSize().hazeSource(homeHazeState).graphicsLayer { translationX = size.width * tabOffset.value },
                     contentPadding = PaddingValues(start = horizontalInset, end = horizontalInset,
@@ -472,7 +513,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         state.display.homeSectionOrder.filter(state.display::isHomeSectionVisible).forEach { section ->
                             when (section) {
                                 PhoneMediaHomeSection.FEATURED -> if (state.showFeatured &&
-                                    (state.featured.entries.isNotEmpty() || state.featured.loading || state.featured.problem != null)) {
+                                    (state.featured.entries.isNotEmpty() || showSkeleton && state.featured.loading || state.featured.problem != null)) {
                                     item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
                                         Box(if (edgeToEdgeHero) Modifier.requiredWidth(canvasWidth) else Modifier) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -485,7 +526,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                                     immersive = immersive,
                                                     phoneImmersive = isPhoneImmersive,
                                                     tone = animatedHeroTone,
-                                                    parentScrolling = gridState.isScrollInProgress || continueMenuOpen,
+                                                    parentScrolling = gridState.isScrollInProgress || continueMenuOpen || refreshing,
                                                     onActiveId = { activeHeroId = it },
                                                     onArtworkBitmap = { id, bitmap ->
                                                         if (id !in heroTones) {
@@ -503,7 +544,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     }
                                 }
                                 PhoneMediaHomeSection.CONTINUE -> {
-                                    if (dedupedContinue.isNotEmpty() || state.continuing.loading ||
+                                    if (dedupedContinue.isNotEmpty() || showSkeleton && state.continuing.loading ||
                                         state.continuing.problem != null || state.continuing.hasMore) {
                                         item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -523,7 +564,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                     }
                                 }
                                 PhoneMediaHomeSection.RECENTLY_ADDED -> {
-                                    if (state.catalog.entries.isNotEmpty() || state.catalog.loading || state.catalog.problem != null) {
+                                    if (state.catalog.entries.isNotEmpty() || showSkeleton && state.catalog.loading || state.catalog.problem != null) {
                                         item(key = "recent-title", span = { GridItemSpan(maxLineSpan) }) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -555,12 +596,14 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                         }
                                     }
                                 }
-                                PhoneMediaHomeSection.RECENTLY_UPDATED_SERIES -> if (state.updatedSeries.entries.isNotEmpty() || state.updatedSeries.loading) {
+                                PhoneMediaHomeSection.RECENTLY_UPDATED_SERIES -> if (state.updatedSeries.entries.isNotEmpty() ||
+                                    showSkeleton && state.updatedSeries.loading || state.updatedSeries.problem != null) {
                                     item(key = "updated", span = { GridItemSpan(maxLineSpan) }) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             MediaHeading("最近更新剧集", actionLabel = "全部") { onAction(PhoneMediaAction.ViewAllSeries) }
-                                            if (state.updatedSeries.entries.isEmpty()) PhoneLandscapeSkeletonRow()
-                                            else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            state.updatedSeries.problem?.let { MediaProblemCard(it, { onAction(PhoneMediaAction.Retry("updated")) }) }
+                                            if (state.updatedSeries.entries.isEmpty() && state.updatedSeries.loading) PhoneLandscapeSkeletonRow()
+                                            else if (state.updatedSeries.entries.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 items(state.updatedSeries.entries, key = { it.id }) { entry ->
                                                     Card(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) },
                                                         modifier = Modifier.width(264.dp), shape = MaterialTheme.shapes.medium) {
@@ -575,7 +618,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                         }
                     } else {
                         val details = state.view == PhoneMediaView.DETAILS
-                        if (state.catalog.loading && catalog.isEmpty()) gridItems(List(if (details) 6 else columns * 2) { it }, key = { "skeleton/$it" }) {
+                        if (showSkeleton && state.catalog.loading && catalog.isEmpty()) gridItems(List(if (details) 6 else columns * 2) { it }, key = { "skeleton/$it" }) {
                             if (details) PhonePosterRowSkeleton() else PhonePosterSkeleton()
                         }
                         gridItems(catalog, key = { "poster/${it.gridAnchor ?: it.id}" }, contentType = { if (details) "detail-row" else "poster" }) { entry ->
@@ -596,7 +639,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                                 MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("catalog")) })
                             }
                         }
-                        if (state.catalog.problem == null) item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
+                        if (state.catalog.problem == null && (catalog.isNotEmpty() || state.catalog.hasMore)) item(key = "catalog-paging", span = { GridItemSpan(maxLineSpan) }) {
                             MediaPaging("catalog", state.catalog.loading, state.catalog.hasMore, onAction)
                         }
                     }

@@ -440,9 +440,13 @@ class MediaLibraryRepository(
         context.api.request("POST", "/api/media-library/v1/ugreen/check", JSONObject()).getBoolean("ok")
     }
 
-    suspend fun ugreenLibraries(): MediaReadResult<List<UGreenLibrary>> = catalogRead(null) {
-        val row = context.api.request("GET", "/api/media-library/v1/ugreen/libraries")
-        (0 until row.getJSONArray("items").length()).map { parseUGreenLibrary(row.getJSONArray("items").getJSONObject(it)) }
+    suspend fun ugreenLibraries(): MediaReadResult<List<UGreenLibrary>> = when (val result = ugreenLibraryPage()) {
+        is MediaReadResult.Success -> MediaReadResult.Success(result.scope, result.value.items, result.sessionHealth)
+        is MediaReadResult.Failure -> result
+    }
+
+    suspend fun ugreenLibraryPage(): MediaReadResult<UGreenLibraryPage> = catalogRead(null) {
+        parseUGreenLibraryPage(context.api.request("GET", "/api/media-library/v1/ugreen/libraries"))
     }
 
     suspend fun ugreenHome(): MediaReadResult<List<UGreenLibraryPreview>> = catalogRead(null) {
@@ -455,11 +459,13 @@ class MediaLibraryRepository(
         parseUGreenVideoPage(context.api.request("GET", "/api/media-library/v1/ugreen/libraries/$libraryId/items?page=$page&limit=$limit"))
     }
 
-    suspend fun ugreenSearch(query: String, page: Int = 1, limit: Int = 50): MediaReadResult<UGreenSearchResult> = catalogRead(null) {
+    suspend fun ugreenSearch(query: String, page: Int = 1, limit: Int = 50,
+        preserveLibraries: Boolean = false): MediaReadResult<UGreenSearchResult> = catalogRead(null) {
         val keyword = query.trim()
         require(keyword.isNotEmpty() && keyword.length <= 200 && page > 0 && limit in 1..100)
         val encoded = URLEncoder.encode(keyword, "UTF-8")
-        parseUGreenSearchResult(context.api.request("GET", "/api/media-library/v1/ugreen/search?q=$encoded&page=$page&limit=$limit"))
+        val options = if (preserveLibraries) "&preserveLibraries=true" else ""
+        parseUGreenSearchResult(context.api.request("GET", "/api/media-library/v1/ugreen/search?q=$encoded&page=$page&limit=$limit$options"))
     }
 
     suspend fun ugreenDetail(libraryId: Long, videoId: Long): MediaReadResult<UGreenDetail> = catalogRead(null) {
@@ -467,9 +473,14 @@ class MediaLibraryRepository(
         parseUGreenDetail(context.api.request("GET", "/api/media-library/v1/ugreen/libraries/$libraryId/items/$videoId"))
     }
 
-    suspend fun ugreenPlayback(libraryId: Long, videoId: Long, fileId: Long): MediaReadResult<UGreenPlayback> = catalogRead(null) {
+    suspend fun ugreenPlayback(libraryId: Long, videoId: Long, fileId: Long,
+        expectedRevision: Long? = null): MediaReadResult<UGreenPlayback> = catalogRead(null) {
         require(libraryId > 0 && videoId > 0 && fileId > 0)
         val body = JSONObject().put("fileId", fileId)
+        if (expectedRevision != null) {
+            require(expectedRevision > 0)
+            body.put("expectedRevision", expectedRevision)
+        }
         parseUGreenPlayback(context.api.request("POST", "/api/media-library/v1/ugreen/libraries/$libraryId/items/$videoId/playback", body))
     }
 

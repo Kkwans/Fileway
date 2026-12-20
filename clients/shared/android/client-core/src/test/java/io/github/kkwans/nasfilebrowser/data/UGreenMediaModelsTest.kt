@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UGreenMediaModelsTest {
@@ -68,6 +69,21 @@ class UGreenMediaModelsTest {
         assertEquals(1, result.movies.size)
         assertEquals("Movie", result.movies.first().name)
         assertEquals(0, result.tv.size)
+        assertNull(result.revision)
+        assertFalse(result.hasMore)
+        val next = parseUGreenSearchResult(row.put("revision", 8L).put("hasMore", true))
+        assertEquals(8L, next.revision)
+        assertTrue(next.hasMore)
+    }
+
+    @Test
+    fun emptyLibrariesAndVideoPagesStillCarryTheSourceRevision() {
+        val row = JSONObject().put("items", org.json.JSONArray())
+        assertNull(parseUGreenLibraryPage(row).revision)
+        assertNull(parseUGreenVideoPage(row).revision)
+        row.put("revision", 9L)
+        assertEquals(9L, parseUGreenLibraryPage(row).revision)
+        assertEquals(9L, parseUGreenVideoPage(row).revision)
     }
 
     @Test
@@ -94,6 +110,8 @@ class UGreenMediaModelsTest {
             .put("progressMs", 120_000)
             .put("progressFileId", 4)
         val detail = parseUGreenDetail(row)
+        assertNull(detail.revision)
+        assertEquals(7L, parseUGreenDetail(row.put("revision", 7L)).revision)
         assertEquals(1, detail.files.size)
         assertEquals("avatar", detail.actors.first().avatar?.id)
         assertEquals(4, detail.files.first().id)

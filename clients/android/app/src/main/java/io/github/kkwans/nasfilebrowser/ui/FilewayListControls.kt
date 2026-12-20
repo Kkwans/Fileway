@@ -10,30 +10,59 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import io.github.kkwans.nasfilebrowser.R
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun FilewayRefresh(refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier.fillMaxSize(), content: @Composable BoxScope.() -> Unit) {
-    var acknowledged by remember { mutableStateOf(false) }
+@Composable internal fun FilewayRefresh(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    indicatorTopInset: Dp = 0.dp,
+    refreshLabel: String? = null,
+    enabled: Boolean = true,
+    refreshKey: Any? = Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    var acknowledged by remember(refreshKey) { mutableStateOf(false) }
+    val state = key(refreshKey) { rememberPullToRefreshState() }
     val scope = rememberCoroutineScope()
     // Only a user pull needs a local acknowledgement. Initial loads and
     // background updates must release the gesture as soon as their work ends.
-    PullToRefreshBox(isRefreshing = refreshing || acknowledged, onRefresh = {
-        if (!acknowledged && !refreshing) {
-            acknowledged = true
-            scope.launch { delay(500); acknowledged = false }
-            onRefresh()
-        }
-    }, modifier = modifier, content = content)
+    fun requestRefresh(): Boolean {
+        if (!enabled || acknowledged || refreshing) return false
+        acknowledged = true
+        scope.launch { delay(500); acknowledged = false }
+        onRefresh()
+        return true
+    }
+    val busy = refreshing || acknowledged
+    val accessible = if (enabled && refreshLabel != null) modifier.semantics {
+        if (busy) stateDescription = "正在刷新"
+        else customActions = listOf(CustomAccessibilityAction(refreshLabel, ::requestRefresh))
+    } else modifier
+    PullToRefreshBox(isRefreshing = busy, onRefresh = { requestRefresh() }, state = state,
+        modifier = accessible, indicator = {
+            if (enabled || busy) PullToRefreshDefaults.Indicator(
+                state = state, isRefreshing = busy,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = indicatorTopInset),
+            )
+        }, content = content)
 }
 
 @Composable internal fun FilewaySearchField(value: String, change: (String) -> Unit, hint: String, modifier: Modifier = Modifier, enabled: Boolean = true, status: String? = null,

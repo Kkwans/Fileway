@@ -7,6 +7,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaRouteState
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaPage
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaRefreshTarget
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.sameMediaFailure
 import io.github.kkwans.nasfilebrowser.core.TransportException
 import io.github.kkwans.nasfilebrowser.data.*
@@ -191,6 +193,99 @@ class MediaCatalogBrowseContractTest {
             assertNull(cache.getHome(rebound))
             assertNull(cache.getCatalog(rebound, null, "all", MediaCatalogSort.NEWEST))
         } finally {
+            route.close()
+            journal.close()
+        }
+    }
+
+    @Test fun visibleRefreshCoalescesAndKeepsOnlyAuthorizedPages() = runBlocking<Unit> {
+        val context = isolatedContext()
+        val journal = MediaWriteJournal.open(context)
+        val cache = MediaCatalogLocalCache(context, this)
+        val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val pendingPage = CompletableDeferred<Unit>()
+        var pause = false
+        var denied = false
+        var deferred = false
+        val session = bound(ServerProfile(name = "fixture", address = "https://example.invalid")) { command ->
+            when (command.getString("op")) {
+                "open" -> "visible-refresh"
+                "token" -> token()
+                "request" -> {
+                    val path = command.getString("endpoint")
+                    paths.add(path)
+                    when {
+                        path == "/api/client-capabilities" -> reply(200, JSONObject().put("authMethod", "json")
+                            .put("enableExec", false).put("minimumPasswordLength", 8).put("mediaLibraryVersion", 1))
+                        path.endsWith("/home") -> reply(200, home().put("hero",
+                            if (deferred) row("hero", "deferred")
+                            else row("hero", items = JSONArray().put(card("hero_1", "movie")))))
+                        path.endsWith("/home/rows/hero") -> reply(200, row("hero", items = JSONArray().put(card("hero_2", "movie"))))
+                        path.contains("/catalog/items?") -> {
+                            if (pause) pendingPage.await()
+                            val more = path.contains("cursor=")
+                            val id = if (more) "item_2" else "item_1"
+                            reply(if (denied) 403 else 200, page(JSONArray().put(card(id, "movie")),
+                                next = if (more) null else "cursor_1"))
+                        }
+                        else -> error("Unexpected read")
+                    }
+                }
+                else -> null
+            }
+        }
+        val repository = MediaLibraryRepository(session, { true }, journal)
+        val route = PhoneMediaRouteState(session, repository, this, cache)
+        suspend fun settle() = withTimeout(6000) {
+            while (route.homeRefreshing || route.catalogRefreshing || route.collectionHubLoading ||
+                route.refreshingTarget != null) kotlinx.coroutines.delay(10)
+        }
+        try {
+            route.start("all")
+            settle()
+            route.loadCatalog(reset = false)
+            settle()
+            assertEquals(2, route.catalog.size)
+            paths.clear()
+            deferred = true
+            val target = PhoneMediaRefreshTarget(PhoneMediaPage.HOME, route.selection)
+            route.refreshVisible(target)
+            route.refreshVisible(target)
+            settle()
+            assertEquals(1, paths.count { it.endsWith("/home") })
+            assertEquals(1, paths.count { it.contains("/catalog/items?") })
+            assertEquals(2, route.catalog.size)
+            assertEquals("hero_1", route.home?.hero?.items?.single()?.ref?.itemId)
+            assertNotNull(route.rowProblem(MediaCatalogRowId.HERO))
+            route.retryHomeRow(MediaCatalogRowId.HERO)
+            withTimeout(6000) { while (route.rowProblem(MediaCatalogRowId.HERO) != null) kotlinx.coroutines.delay(10) }
+            assertEquals("hero_2", route.home?.hero?.items?.single()?.ref?.itemId)
+            assertEquals(1, paths.count { it.endsWith("/home") })
+            paths.clear()
+            pause = true
+            val library = target.copy(page = PhoneMediaPage.LIBRARIES)
+            route.refreshVisible(library)
+            withTimeout(6000) { while (paths.isEmpty()) kotlinx.coroutines.delay(10) }
+            assertEquals(library, route.refreshingTarget)
+            assertEquals(2, route.catalog.size)
+            assertFalse(route.catalogLoading)
+            pause = false
+            route.chooseFilter("movie")
+            pendingPage.complete(Unit)
+            settle()
+            assertEquals("movie", route.filter)
+            assertEquals(1, route.catalog.size)
+            route.chooseFilter("all")
+            assertEquals(2, route.catalog.size)
+            assertTrue(paths.all { it.contains("/catalog/items?") })
+            denied = true
+            route.refreshVisible(library.copy(collections = true))
+            settle()
+            assertNull(route.home)
+            assertTrue(route.catalog.isEmpty())
+            assertNull(cache.getCatalog(repository, null, "all", MediaCatalogSort.NEWEST))
+        } finally {
+            pendingPage.complete(Unit)
             route.close()
             journal.close()
         }

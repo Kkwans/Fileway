@@ -21,6 +21,11 @@ data class UGreenLibrary(
     val canView: Boolean,
 )
 
+data class UGreenLibraryPage(
+    val items: List<UGreenLibrary>,
+    val revision: Long?,
+)
+
 data class UGreenLibraryPreview(
     val id: Long,
     val name: String,
@@ -43,17 +48,21 @@ data class UGreenVideo(
     val clarity: Int,
     val poster: UGreenArtwork?,
     val backdrop: UGreenArtwork?,
+    val sourceRevision: Long? = null,
 )
 
 data class UGreenVideoPage(
     val items: List<UGreenVideo>,
     val total: Long,
     val hasMore: Boolean,
+    val revision: Long? = null,
 )
 
 data class UGreenSearchResult(
     val movies: List<UGreenVideo>,
     val tv: List<UGreenVideo>,
+    val hasMore: Boolean = false,
+    val revision: Long? = null,
 )
 
 data class UGreenFile(
@@ -80,6 +89,7 @@ data class UGreenDetail(
     val files: List<UGreenFile>,
     val progressMs: Long,
     val progressFileId: Long = 0,
+    val revision: Long? = null,
 )
 
 data class UGreenPlayback(val url: String, val expiresAt: String)
@@ -136,6 +146,11 @@ internal fun parseUGreenLibrary(row: JSONObject): UGreenLibrary = UGreenLibrary(
     canView = row.ugreenBoolean("could_view"),
 )
 
+internal fun parseUGreenLibraryPage(row: JSONObject): UGreenLibraryPage {
+    val items = row.getJSONArray("items")
+    return UGreenLibraryPage((0 until items.length()).map { parseUGreenLibrary(items.getJSONObject(it)) }, row.ugreenRevision())
+}
+
 internal fun parseUGreenLibraryPreview(row: JSONObject): UGreenLibraryPreview = UGreenLibraryPreview(
     id = row.ugreenLong("id"),
     name = row.ugreenText("name"),
@@ -164,11 +179,14 @@ internal fun parseUGreenVideoPage(row: JSONObject): UGreenVideoPage = UGreenVide
     items = row.getJSONArray("items").ugreenVideoList(),
     total = row.ugreenLong("total"),
     hasMore = row.ugreenBoolean("hasMore"),
+    revision = row.ugreenRevision(),
 )
 
 internal fun parseUGreenSearchResult(row: JSONObject): UGreenSearchResult = UGreenSearchResult(
     movies = row.optJSONArray("movies")?.ugreenVideoList().orEmpty(),
     tv = row.optJSONArray("tv")?.ugreenVideoList().orEmpty(),
+    hasMore = row.ugreenBoolean("hasMore"),
+    revision = row.ugreenRevision(),
 )
 
 internal fun parseUGreenDetail(row: JSONObject): UGreenDetail = UGreenDetail(
@@ -177,6 +195,7 @@ internal fun parseUGreenDetail(row: JSONObject): UGreenDetail = UGreenDetail(
     files = row.getJSONArray("files").ugreenFileList(),
     progressMs = row.ugreenLong("progressMs"),
     progressFileId = row.ugreenLong("progressFileId"),
+    revision = row.ugreenRevision(),
 )
 
 internal fun parseUGreenPlayback(row: JSONObject): UGreenPlayback = UGreenPlayback(
@@ -187,6 +206,7 @@ internal fun parseUGreenPlayback(row: JSONObject): UGreenPlayback = UGreenPlayba
 private fun JSONObject.ugreenText(key: String): String = optString(key).also { require(it.isNotBlank()) }
 private fun JSONObject.ugreenOptionalText(key: String): String? = optString(key).takeIf { it.isNotBlank() && it != "null" }
 private fun JSONObject.ugreenLong(key: String, fallback: Long = 0): Long = optLong(key, fallback)
+private fun JSONObject.ugreenRevision(): Long? = if (has("revision")) optLong("revision", 0) else null
 private fun JSONObject.ugreenBoolean(key: String): Boolean = optBoolean(key, false)
 private fun JSONObject.ugreenDouble(key: String): Double = optDouble(key, 0.0)
 
