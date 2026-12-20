@@ -287,6 +287,16 @@ public sealed partial class MainPage : Page, IDisposable
         await Task.WhenAll(windows.Select(window => window.DisposeAsync().AsTask()));
     }
 
+    private long _fileViewerRevision;
+    private void RetireFileViewers()
+    {
+        ++_fileViewerRevision;
+        foreach (var window in _imageWindows.ToArray()) window.Close();
+        foreach (var window in _archiveWindows.ToArray()) window.Close();
+        foreach (var window in _pdfWindows.ToArray()) window.CloseIfOpen();
+        foreach (var window in _textWindows.ToArray()) window.RetireConnection();
+    }
+
     private bool _retiringTextViewers;
 
     internal (string Name, string Reason)[] AdmitExplicitExit()
@@ -304,6 +314,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         IsEnabled = false;
+        if (_connectionDraftDialog) _browserDialog?.Hide();
         _connectionCancellation?.Cancel();
         StopTailnetObservation();
         _tailnetActionCancellation?.Cancel();
@@ -341,10 +352,7 @@ public sealed partial class MainPage : Page, IDisposable
             _connection.SessionUpdated -= Connection_SessionUpdated;
             _connection.ConnectionIssue -= Connection_Issue;
         }
-        foreach (var window in _imageWindows.ToArray()) window.Close();
-        foreach (var window in _textWindows.ToArray()) window.Close();
-        foreach (var window in _archiveWindows.ToArray()) window.Close();
-        foreach (var window in _pdfWindows.ToArray()) window.CloseIfOpen();
+        RetireFileViewers();
         _connectionCancellation?.Dispose(); _loadCancellation?.Dispose(); _lifetime.Dispose();
     }
 
@@ -434,12 +442,14 @@ public sealed partial class MainPage : Page, IDisposable
     private async Task RunConnectionCoreAsync(Func<CancellationToken, Task<ConnectionSession>> connect, Guid profileId,
         bool restoring, bool silent, bool openingOnly, string? alias)
     {
-        if (_connection is null || _files is null || _connecting || _disposed || _connectionDraftDialog) return;
-        if (!openingOnly && _session is not null && ConnectionDrafts() is { Length: > 0 } drafts)
+        if (_connection is null || _files is null || _connecting || _disposed || _retiringTextViewers ||
+            _connectionDraftDialog || _browserDialog is not null) return;
+        // A forced disconnect clears _session immediately but can leave detached local drafts.
+        if (!openingOnly && ConnectionDrafts() is { Length: > 0 } drafts)
         {
             // Do not begin retirement, disable fields, clear credentials, or
             // authenticate elsewhere before the user resolves these windows.
-            if (!silent) await ShowConnectionDraftsAsync(drafts);
+            if (!silent) await ShowConnectionDraftsAsync(drafts, _session is null ? "登录" : "切换连接");
             return;
         }
         _connectionCancellation?.Dispose();
@@ -466,18 +476,20 @@ public sealed partial class MainPage : Page, IDisposable
         }
         try
         {
-            if (!openingOnly && _session is not null)
+            if (!openingOnly && _session is { } previous)
             {
                 CloseCinema();
-                foreach (var window in _imageWindows.ToArray()) window.Close();
-                foreach (var window in _textWindows.ToArray()) window.Close();
-                foreach (var window in _archiveWindows.ToArray()) window.Close();
-                foreach (var window in _pdfWindows.ToArray()) window.CloseIfOpen();
-                if (_playback is not null) await _playback.CloseAccountAsync(_session.Account, token);
-                await _connection.DisconnectAsync(_session.Account, token);
+                RetireFileViewers();
+                if (_playback is not null) await _playback.CloseAccountAsync(previous.Account, token);
+                if (!OwnsSession(previous)) return;
+                await _connection.DisconnectAsync(previous.Account, token);
+                if (!OwnsSession(previous)) return;
                 ClearActiveWorkspace();
             }
-            _session = openingSession = await connect(token);
+            token.ThrowIfCancellationRequested();
+            openingSession = await connect(token);
+            if (_disposed || _retiringTextViewers) return;
+            _session = openingSession;
             if (!openingOnly) _workspaceAlias = alias;
             _savedConnectionRecovery.Remove(profileId);
             PasswordBox.Password = "";
@@ -706,51 +718,86 @@ public sealed partial class MainPage : Page, IDisposable
         FocusConnectionField(ServerBox);
     }
 
+    private bool OwnsSession(ConnectionSession session) =>
+        !_disposed && _session?.Id == session.Id && _session.Account == session.Account;
+
+    private bool CanEndConnection => !_disposed && !_retiringTextViewers && !_connecting &&
+        !_connectionDraftDialog && _browserDialog is null;
+
     private async void ForgetSaved_Click(object sender, RoutedEventArgs args)
     {
-        if (_catalog is null || SavedConnectionBox.SelectedItem is not ConnectionChoice choice || _connecting) return;
-        var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "忘记这个连接？", Content = "将移除本机连接档案与保存的会话。服务器上的文件不会删除。", PrimaryButtonText = "忘记连接", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
-        try
-        {
-            if (_session?.Account.ProfileId == choice.Saved.Profile.Id) CloseCinema();
-            await _catalog.ForgetAsync(choice.Saved.Profile.Id, _lifetime.Token);
-            _savedConnectionRecovery.Remove(choice.Saved.Profile.Id);
-            if (_session?.Account.ProfileId == choice.Saved.Profile.Id)
-            {
-                if (_playback is not null) await _playback.CloseAccountAsync(_session.Account, _lifetime.Token);
-                foreach (var window in _imageWindows.ToArray()) window.Close();
-                ClearActiveWorkspace(); SetConnectionView(true);
-            }
-            await RefreshSavedConnectionsAsync();
-            LoginNotice.Severity = InfoBarSeverity.Informational; LoginNotice.Message = "本机连接已移除。";
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception exception) { LoginError(DescribeError(exception)); }
+        if (!CanEndConnection || _catalog is null || SavedConnectionBox.SelectedItem is not ConnectionChoice choice) return;
+        var sessionId = _session?.Id;
+        var confirm = new ContentDialog { Title = "忘记这个连接？", Content = "将移除本机连接档案与保存的会话。服务器上的文件不会删除。", PrimaryButtonText = "忘记连接", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None };
+        if (await ShowBrowserDialogAsync(confirm) != ContentDialogResult.Primary || !CanEndConnection ||
+            _session?.Id != sessionId || !ReferenceEquals(SavedConnectionBox.SelectedItem, choice)) return;
+        // Another window can edit while the confirmation is visible. Preflight after it closes.
+        await (_connectionOperation = EndConnectionAsync(choice.Saved.Profile.Id, forget: true));
     }
 
     private async void Logout_Click(object sender, RoutedEventArgs args)
     {
-        if (_connection is null || _session is not { } session || _connecting) return;
-        SetConnecting(true); LogoutButton.IsEnabled = false;
+        if (!CanEndConnection || _session is not { } session) return;
+        await (_connectionOperation = EndConnectionAsync(session.Account.ProfileId, forget: false));
+    }
+
+    private async Task EndConnectionAsync(Guid profileId, bool forget)
+    {
+        if (_connection is null || _catalog is null) return;
+        var retiring = _session?.Account.ProfileId == profileId ? _session : null;
+        if (ConnectionDrafts(profileId) is { Length: > 0 } drafts)
+        {
+            await ShowConnectionDraftsAsync(drafts, forget ? "忘记连接" : "退出登录");
+            return;
+        }
+        SetConnecting(true);
+        CancelConnectionButton.Visibility = Visibility.Collapsed;
+        ConnectButton.Content = forget ? "正在移除…" : "正在退出…";
         try
         {
-            CloseCinema();
-            await _connection.LogoutAsync(session.Account, _lifetime.Token);
-            if (_playback is not null) await _playback.CloseAccountAsync(session.Account, _lifetime.Token);
-            foreach (var window in _imageWindows.ToArray()) window.Close();
-            ClearActiveWorkspace(); SetConnectionView(true);
+            if (retiring is not null)
+            {
+                CloseCinema();
+                RetireFileViewers();
+            }
+            try
+            {
+                if (forget) await _catalog.ForgetAsync(profileId, _lifetime.Token);
+                else if (retiring is not null) await _connection.LogoutAsync(retiring.Account, _lifetime.Token);
+                _savedConnectionRecovery.Remove(profileId);
+            }
+            catch (FilewayException error) when (forget && error.Error.Code == ErrorCode.Conflict)
+            {
+                // The protected-transfer/journal guard refused removal before logout.
+                retiring = null;
+                throw;
+            }
+            finally
+            {
+                // Local credential/cache cleanup can fail after the session is already retired.
+                if (retiring is not null && OwnsSession(retiring))
+                {
+                    ClearActiveWorkspace();
+                    SetConnectionView(true);
+                    if (_playback is not null) await _playback.CloseAccountAsync(retiring.Account, _lifetime.Token);
+                }
+            }
             await RefreshSavedConnectionsAsync();
-            LoginNotice.Severity = InfoBarSeverity.Informational; LoginNotice.Message = "已退出登录。连接档案保留，保存的会话已清除。";
+            if (!_disposed) PresentNotice(LoginNotice, LoginErrorDetailsButton, "",
+                forget ? "本机连接已移除。" : "已退出登录。连接档案保留，保存的会话已清除。", InfoBarSeverity.Informational);
         }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { SetNotice("退出登录尚未完成", exception, InfoBarSeverity.Error); }
-        finally { LogoutButton.IsEnabled = true; SetConnecting(false); }
+        catch (Exception exception) { if (!_disposed) LoginError(DescribeError(exception)); }
+        finally { if (!_disposed) SetConnecting(false); }
     }
 
     private void ClearActiveWorkspace()
     {
+        _session = null; _root = null; _directory = null; ++_generation; _loadCancellation?.Cancel();
+        StopWorkspacePreview();
+        _browserDialog?.Hide();
         CloseCinema();
+        RetireFileViewers();
         _workspaceRetrySession = null;
         _remoteClipboard.Clear();
         ClearFileMoveDrag();
@@ -761,7 +808,6 @@ public sealed partial class MainPage : Page, IDisposable
         ReceiptWarning.IsOpen = false;
         ResetToast(Notice);
         ResetToast(ReceiptWarning);
-        _session = null; _root = null; _directory = null; ++_generation; _loadCancellation?.Cancel();
         CollectionsPanel.SetContext(null, null, null, null);
         SidebarCollections.SetSnapshot(null); SidebarCollections.IsEnabled = false;
         UpdateThumbnailContext();
@@ -776,15 +822,19 @@ public sealed partial class MainPage : Page, IDisposable
 
     private void Connection_SessionUpdated(object? sender, ConnectionSession session) => DispatcherQueue.TryEnqueue(() =>
     {
-        if (!_disposed && _session?.Id == session.Id && _session.Account == session.Account)
+        if (OwnsSession(session) && _session is { } previous)
         {
-            if (session.Permissions != _session.Permissions)
+            _session = session;
+            if (session.Permissions != previous.Permissions)
             {
                 _pendingVisit = null;
                 StopWorkspacePreview();
                 CloseCinema();
+                if (previous.Permissions.Download && !session.Permissions.Download)
+                    RetireFileViewers();
+                else if (previous.Permissions.Modify && !session.Permissions.Modify)
+                    foreach (var window in _textWindows.ToArray()) window.RestrictEditing();
             }
-            _session = session;
             UpdateThumbnailContext();
             ConnectionLabel.Text = _workspaceAlias ?? BrowserText("我的文件");
             UpdateSelection();
@@ -799,7 +849,6 @@ public sealed partial class MainPage : Page, IDisposable
             SetNotice("连接状态需要处理", issue.Error, InfoBarSeverity.Warning);
             return;
         }
-        foreach (var window in _imageWindows.ToArray()) window.Close();
         bool preserveDraft = ConnectionPanel.Visibility == Visibility.Visible &&
             (SavedConnectionBox.SelectedItem is not ConnectionChoice choice || choice.Saved.Profile.Id != issue.Account.ProfileId ||
                 HasSavedConnectionEdits(choice) || PasswordBox.Password.Length > 0);
@@ -812,6 +861,8 @@ public sealed partial class MainPage : Page, IDisposable
             FocusConnectionForm();
         }
         else LoginError("原文件空间已断开。当前连接表单已保留。");
+        if (_textWindows.Count != 0)
+            LoginNotice.Message += " 请先在文档窗口复制需要的草稿，再关闭文档。";
         try { if (_playback is not null) await _playback.CloseAccountAsync(issue.Account, _lifetime.Token); }
         catch (OperationCanceledException) { }
         catch (Exception) { /* Session leases are already retired by the connection service. */ }
@@ -1073,11 +1124,11 @@ public sealed partial class MainPage : Page, IDisposable
 
     private async Task OpenFileAsync(FileRow row, IReadOnlyList<RemoteResourceRef> images)
     {
-        if (_disposed || _connecting || _session is not { } session || row.File.Resource.Account != session.Account) return;
+        if (_disposed || _retiringTextViewers || _connecting || _session is not { } session || row.File.Resource.Account != session.Account) return;
         var generation = _generation;
         var navigation = _navigationRevision;
-        bool CurrentOpen() => !_disposed && generation == _generation && navigation == _navigationRevision &&
-            _session?.Id == session.Id && _session.Account == session.Account;
+        bool CurrentOpen() => !_connecting && !_retiringTextViewers && generation == _generation &&
+            navigation == _navigationRevision && OwnsSession(session);
         if (row.File.IsDirectory) { await NavigateFolderAsync([.. _trail, row.File.Resource]); return; }
         try
         {
@@ -1094,6 +1145,12 @@ public sealed partial class MainPage : Page, IDisposable
                     await OpenWithExternalAsync(row, CurrentOpen, preference, preferences.MarkdownApplicationPath);
                     return;
                 }
+            }
+            if (!session.Permissions.Download && category is OpenWithCategory.Image or OpenWithCategory.Pdf or
+                OpenWithCategory.Archive or OpenWithCategory.Text or OpenWithCategory.Markdown)
+            {
+                PreviewUnavailable("没有下载权限，仅显示文件信息。");
+                return;
             }
             if (category == OpenWithCategory.Image)
             {
@@ -1121,12 +1178,16 @@ public sealed partial class MainPage : Page, IDisposable
             {
                 if (row.File.Size > PdfWindow.MaximumPdfBytes) { PreviewUnavailable("PDF 超过 64 MiB"); return; }
                 if (_fileBytes is not { } pdfBytes) { PreviewUnavailable("预览服务不可用"); return; }
+                var viewerRevision = _fileViewerRevision;
                 var window = new PdfWindow(pdfBytes, row.File.Resource); _pdfWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += async (_, _) =>
                 {
                     try { await window.DisposeAsync(); }
-                    catch (Exception error) { if (!_disposed) ShowFileOpenError(row.Name, ErrorMessage(error)); }
+                    catch (Exception error)
+                    {
+                        if (CurrentOpen() && viewerRevision == _fileViewerRevision) ShowFileOpenError(row.Name, ErrorMessage(error));
+                    }
                     finally { _pdfWindows.Remove(window); }
                 };
                 window.Activate();
@@ -1143,9 +1204,9 @@ public sealed partial class MainPage : Page, IDisposable
             else if (category is OpenWithCategory.Text or OpenWithCategory.Markdown)
             {
                 if (row.File.Size > TextWindow.MaximumTextBytes) { PreviewUnavailable("文本超过 4 MiB"); return; }
-                if (_retiringTextViewers) return;
                 if (_texts is not { } texts) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new TextWindow(texts, row.File.Resource); _textWindows.Add(window);
+                if (!session.Permissions.Modify) window.RestrictEditing();
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _textWindows.Remove(window); window.Activate();
             }
@@ -1171,21 +1232,19 @@ public sealed partial class MainPage : Page, IDisposable
         next.PasswordChanged += (_, _) => Validate(null, null!);
         again.PasswordChanged += (_, _) => Validate(null, null!);
         var choice = await ShowBrowserDialogAsync(confirm);
-        if (choice != ContentDialogResult.Primary || IsCurrentAccount(account) is false) return;
+        if (choice != ContentDialogResult.Primary || _connecting || !OwnsSession(session)) return;
         SetNotice("正在修改密码", "如修改成功，当前连接保持有效。", InfoBarSeverity.Informational);
         try
         {
             var result = await service.ChangePasswordAsync(account, current.Password, next.Password, _lifetime.Token);
-            if (!IsCurrentAccount(account)) return;
+            if (_connecting || !OwnsSession(session)) return;
             SetNotice("密码已修改", result.LocalCredentialUpdateFailed
                 ? "服务器密码已更新，但本机自动登录凭据未能更新，请重新登录一次。"
                 : result.Username + " 的登录密码已更新。", result.LocalCredentialUpdateFailed ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (IsCurrentAccount(account)) SetNotice("密码修改未完成", error, InfoBarSeverity.Error); }
+        catch (Exception error) { if (!_connecting && OwnsSession(session)) SetNotice("密码修改未完成", error, InfoBarSeverity.Error); }
     }
-
-    private bool IsCurrentAccount(AccountKey account) => !_disposed && _session?.Account == account;
 
     private async void Collections_Click(object sender, RoutedEventArgs e)
     {

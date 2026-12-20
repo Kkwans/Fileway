@@ -373,7 +373,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         ApplyTheme(_theme);
         _root.Loaded += async (_, _) =>
         {
-            if (_started) return;
+            if (_started || _closed) return;
             _started = true;
             ApplyTheme(_root.ActualTheme);
             await LoadAsync();
@@ -384,11 +384,12 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
             // refuses programmatic focus in a freshly activated window.
             _root.IsTabStop = true;
             _ = _root.Focus(FocusState.Programmatic);
-            DispatcherQueue.TryEnqueue(() => { _ = _root.Focus(FocusState.Programmatic); });
+            DispatcherQueue.TryEnqueue(() => { if (!_closed) _ = _root.Focus(FocusState.Programmatic); });
         };
         Closed += async (_, _) =>
         {
             _closed = true;
+            CloseEntryPreviews();
             _bannerTimer?.Stop();
             _lifetime.Cancel();
             _chrome.Dispose();
@@ -404,6 +405,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         if (!_closed)
         {
             _closed = true;
+            CloseEntryPreviews();
             _bannerTimer?.Stop();
             _lifetime.Cancel();
             _chrome.Dispose();
@@ -866,6 +868,12 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
         window.Closed += (_, _) => _previewWindows.Remove(window);
     }
 
+    private void CloseEntryPreviews()
+    {
+        // Entry windows keep decoded bytes and have no connection of their own.
+        foreach (var window in _previewWindows.ToArray()) window.Close();
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (_confirming || _ancestors.IsOpen) return;
@@ -1022,7 +1030,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
                         CommitButtonText = "选择此文件夹",
                     };
                     var folder = await picker.PickSingleFolderAsync().AsTask(_lifetime.Token);
-                    if (folder is not null)
+                    if (!_closed && folder is not null)
                     {
                         targetBox.Text = folder.Path;
                         error.Visibility = Visibility.Collapsed;
@@ -1031,6 +1039,7 @@ public sealed class ArchiveWindow : Window, IAsyncDisposable
                 catch (OperationCanceledException) { }
                 catch (Exception)
                 {
+                    if (_closed) return;
                     error.Text = "文件夹选择器未能打开，请直接输入路径。";
                     error.Visibility = Visibility.Visible;
                 }

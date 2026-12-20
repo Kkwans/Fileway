@@ -33,6 +33,13 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private readonly FramelessWindowChrome _chrome;
     private readonly RemoteResourceRef _resource;
     private readonly CancellationTokenSource _lifetime = new();
+    // Remote work ends on revocation. Local Markdown snapshots and draft recovery
+    // still need the window lifetime until the user actually closes the document.
+    private readonly CancellationTokenSource _remoteLifetime = new();
+    private ContentDialog? _remoteDialog;
+    private bool _canModify = true;
+    private bool Detached => _remoteLifetime.IsCancellationRequested;
+    internal Guid ProfileId => _resource.Account.ProfileId;
     private readonly TextBox _text = new()
     {
         IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
@@ -156,7 +163,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _wrapButton.Checked += (_, _) => { _text.TextWrapping = TextWrapping.Wrap; RefreshCodePreview(); };
         _wrapButton.Unchecked += (_, _) => { _text.TextWrapping = TextWrapping.NoWrap; RefreshCodePreview(); };
         _wrapButton.IsChecked = extension == ".txt";
-        _copyButton = ViewerAction("copy", "复制全文", CopyAll);
+        _copyButton = ViewerAction("copy", "复制全文", () => _ = CopyDocumentAsync());
         _editButton = ViewerAction("pencil-simple", "编辑文本", EnterEditMode);
         _saveButton = ViewerAction("floppy-disk", "保存修改", () => _ = SaveAsync(), "FwPrimaryButtonStyle");
         _discardButton = ViewerAction("x", "放弃修改", () => _ = DiscardEditAsync());
@@ -298,23 +305,11 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         AppWindow.Closing += (window, closingArgs) =>
         {
             if (_saving || _switchingMarkdown || _formatInFlight) { closingArgs.Cancel = true; return; }
-            if (_closed || !_editing || (!_dirty && !_visualEditing && _pendingSave is null)) return;
+            if (_closed || !_editing || !NeedsDiscardConfirmation()) return;
             closingArgs.Cancel = true;
             if (!_confirmingClose) _ = ConfirmDiscardAndCloseAsync();
         };
-        Closed += (_, _) =>
-        {
-            _closed = true;
-            _outlineFlyout?.Hide();
-            CloseFind();
-            CancelFind();
-            FloatingNotice.Detach(_toast);
-            _codePreview?.Dispose();
-            _markdownEditor?.Dispose();
-            _lifetime.Cancel();
-            _chrome.Dispose();
-            _lifetime.Dispose();
-        };
+        Closed += async (_, _) => await DisposeAsync();
         UpdateCommands();
     }
 
@@ -322,7 +317,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     {
         _root.Loaded += async (_, _) =>
         {
-            if (_started) return;
+            if (_started || _closed) return;
             _started = true;
             await LoadAsync();
             FocusContent();
@@ -486,15 +481,17 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
-        // The Closed handler owns teardown; this covers an explicit dispose before closing.
         if (!_closed)
         {
             _closed = true;
             _outlineFlyout?.Hide();
             CloseFind();
             CancelFind();
+            FloatingNotice.Detach(_toast);
             _codePreview?.Dispose();
             _markdownEditor?.Dispose();
+            _remoteLifetime.Cancel();
+            _remoteLifetime.Dispose();
             _lifetime.Cancel();
             _chrome.Dispose();
             _lifetime.Dispose();
@@ -510,12 +507,62 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         UpdateCommands();
     }
 
+    internal void RestrictEditing()
+    {
+        if (_closed || Detached) return;
+        _canModify = false;
+        _expectation = null;
+        if (_editing || _saving) RetireConnection();
+        else UpdateCommands();
+    }
+
+    internal void RetireConnection()
+    {
+        if (_closed || Detached) return;
+        // Window.Close bypasses AppWindow.Closing. Never call it on an unresolved
+        // edit, even when the server has already invalidated this connection.
+        if (ConnectionProtection() is null || !_editing && _pendingSave?.State != SaveState.Unknown)
+        {
+            Close();
+            return;
+        }
+        _expectation = null;
+        _remoteLifetime.Cancel();
+        _remoteDialog?.Hide();
+        ShowDetachedDraft();
+        UpdateCommands();
+    }
+
+    private void ShowDetachedDraft()
+    {
+        var status = _pendingSave?.State switch
+        {
+            SaveState.Unknown => "上次保存结果未知，请稍后重新打开文件核对，勿重复提交。",
+            SaveState.Conflict => "服务器拒绝了上次保存。",
+            SaveState.Confirmed => "服务器已确认上次保存。",
+            _ => "",
+        };
+        ShowBanner($"此文档已与服务器断开。{status}请复制需要的草稿，再关闭窗口。", error: true);
+    }
+
+    private async Task<ContentDialogResult> ShowRemoteDialogAsync(ContentDialog dialog)
+    {
+        if (_closed || Detached) return ContentDialogResult.None;
+        _remoteDialog = dialog;
+        try { return await dialog.ShowAsync(); }
+        finally { _remoteDialog = null; }
+    }
+
+    private bool NeedsDiscardConfirmation() => _dirty || _visualEditing || _pendingSave is not null ||
+        TextEditPolicy.Normalize(_text.Text) != TextEditPolicy.Normalize(_rawText);
+
     internal (string Name, string Reason)? ConnectionProtection()
     {
         if (_closed) return null;
         var reason = _saving || _switchingMarkdown || _confirmingClose || _formatInFlight
             ? "文档操作尚未完成"
             : _pendingSave?.State == SaveState.Unknown ? "保存结果待核实"
+            : Detached ? "文档已断开，请复制需要的草稿后关闭窗口"
             : _editing && _pendingSave?.State == SaveState.Conflict ? "保存被拒绝，草稿仍在"
             : _editing && !_text.IsReadOnly && (_dirty || TextEditPolicy.Normalize(_text.Text) != TextEditPolicy.Normalize(_rawText)) ? "有未保存的草稿"
             : _editing && (_dirty || _visualEditing) ? "正在编辑，请先结束编辑"
@@ -565,10 +612,37 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         FloatingNotice.Show(_toast, message, repeat: true, compact: true);
     }
 
+    private async Task CopyDocumentAsync()
+    {
+        // A final WebView edit can still be in transit when the user chooses
+        // Copy to recover a detached draft. Never report a stale copy as saved.
+        if (!Detached || !_visualEditing) { CopyAll(); return; }
+        if (_closed || _saving || _switchingMarkdown || _confirmingClose || _formatInFlight ||
+            _markdownEditor is not { } editor) return;
+        _switchingMarkdown = true;
+        UpdateCommands();
+        try
+        {
+            editor.SetEditable(false);
+            var draft = await editor.SnapshotAsync(_lifetime.Token);
+            if (_closed || !_visualEditing || !ReferenceEquals(editor, _markdownEditor)) return;
+            _visualDraft = draft;
+            _dirty = IsEdited(draft);
+            CopyAll();
+        }
+        catch (Exception) { if (!_closed) ShowBanner("未能读取最新草稿，请重试复制或切换到源码。", error: true); }
+        finally
+        {
+            _switchingMarkdown = false;
+            if (!_closed) { RestoreEditingInput(); UpdateCommands(); }
+        }
+    }
+
     private void CopyAll()
     {
         try
         {
+            if (_editing && !_visualEditing) _dirty = IsEdited(_text.Text);
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
             package.SetText(_editing ? _draft : _rawText);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
@@ -705,13 +779,13 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         SetViewerActionIcon(_copyButton, "copy", _isMarkdown
             ? _editing ? MarkdownCopy("复制当前草稿", "Copy draft") : MarkdownCopy("复制全文", "Copy document")
             : _editing ? "复制当前草稿" : "复制全文");
-        _verifyButton.Visibility = _pendingSave is null ? Visibility.Collapsed : Visibility.Visible;
-        _verifyButton.IsEnabled = ready;
+        _verifyButton.Visibility = _pendingSave is null || Detached ? Visibility.Collapsed : Visibility.Visible;
+        _verifyButton.IsEnabled = ready && !Detached;
         _copyButton.IsEnabled = ready;
         _editButton.Visibility = !_editing ? Visibility.Visible : Visibility.Collapsed;
         _editButton.IsEnabled = ready && !_applicationExiting && _expectation is not null;
-        _saveButton.Visibility = _editing ? Visibility.Visible : Visibility.Collapsed;
-        _saveButton.IsEnabled = ready && _dirty && _expectation is not null;
+        _saveButton.Visibility = _editing && !Detached ? Visibility.Visible : Visibility.Collapsed;
+        _saveButton.IsEnabled = ready && !Detached && _dirty && _expectation is not null;
         if (_isMarkdown)
         {
             var saveStyle = SurfaceGeometry.Style(_saveButton.IsEnabled ? "FwPrimaryButtonStyle" : "FwSecondaryButtonStyle");
@@ -772,7 +846,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private async Task DiscardEditAsync()
     {
         if (!_editing || _saving || _confirmingClose || _switchingMarkdown) return;
-        if (_dirty || _visualEditing || _pendingSave is not null)
+        if (NeedsDiscardConfirmation())
         {
             _confirmingClose = true;
             UpdateCommands();
@@ -789,6 +863,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
             catch (Exception) { if (!_closed) ShowBanner("未能确认放弃操作，草稿已保留。", error: true); return; }
             finally { _confirmingClose = false; if (!_closed) UpdateCommands(); }
         }
+        if (Detached) { _editing = false; Close(); return; }
         bool stale = _pendingSave is not null;
         _pendingSave = null;
         _draft = _rawText;
@@ -815,7 +890,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
     private async Task SaveAsync()
     {
         if (!_loaded || !_editing || (!_dirty && !_visualEditing) || _expectation is not { } expected ||
-            _closed || _saving || _confirmingClose || _switchingMarkdown || _formatInFlight) return;
+            _closed || Detached || _saving || _confirmingClose || _switchingMarkdown || _formatInFlight) return;
         _saving = true;
         string? attempted = null;
         _text.IsReadOnly = true;
@@ -829,20 +904,26 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 _dirty = IsEdited(_visualDraft);
             }
             else _dirty = IsEdited(_text.Text);
-            if (!_dirty) return;
+            if (!_dirty || _closed || Detached) return;
             var editedText = _draft;
             var panel = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 420 };
             panel.Children.Add(new TextBlock { Text = $"保留原编码 {_encodingName}。原文换行为 {_lineEndings}，保存为 {TextEditPolicy.LineEndings(editedText)}。" +
                 (_encodingName.StartsWith("GB18030", StringComparison.Ordinal) ? "\nGB18030 是根据内容推测的编码，请先确认文字显示正确。" : ""), TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = "若期间文件已在服务器上被修改，保存会被拒绝且不会覆盖。", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap });
             var confirm = new ContentDialog { XamlRoot = _text.XamlRoot, RequestedTheme = _text.ActualTheme, Title = "保存修改", Content = panel, PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
-            var choice = await confirm.ShowAsync();
-            if (choice != ContentDialogResult.Primary || !_editing || _closed) return;
+            var choice = await ShowRemoteDialogAsync(confirm);
+            if (choice != ContentDialogResult.Primary || !_editing || _closed || Detached) return;
             ShowBanner("正在保存…", error: false);
             attempted = editedText;
-            var result = await _service.SaveAsync(_resource, expected, editedText, _lifetime.Token);
+            var result = await _service.SaveAsync(_resource, expected, editedText, _remoteLifetime.Token);
             attempted = null;
             if (_closed) return;
+            if (Detached)
+            {
+                _pendingSave = new PendingSave(editedText, SaveState.Confirmed);
+                ShowDetachedDraft();
+                return;
+            }
             _expectation = result.NextExpectation;
             _rawText = editedText;
             _lineEndings = TextEditPolicy.LineEndings(editedText);
@@ -878,10 +959,12 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 _expectation = null;
                 bool conflict = error is FilewayException { Error.Code: ErrorCode.SourceChanged, Error.HttpStatus: 409 };
                 _pendingSave = new PendingSave(attempted, conflict ? SaveState.Conflict : SaveState.Unknown);
+                if (Detached) { ShowDetachedDraft(); return; }
                 ShowBanner(conflict ? "服务器版本已变化，保存被拒绝。草稿已保留，可复制或核对服务器版本。"
                     : "保存结果未知，服务器可能已收到修改。草稿已保留，请先核对，勿重复提交。", error: true);
                 return;
             }
+            if (Detached) return;
             var message = error switch
             {
                 FilewayException fileway => fileway.Error.Message,
@@ -1006,8 +1089,8 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
         _loading.IsActive = true;
         try
         {
-            var content = await _service.OpenAsync(_resource, _lifetime.Token);
-            if (_closed) return;
+            var content = await _service.OpenAsync(_resource, _remoteLifetime.Token);
+            if (_closed || Detached) return;
             _rawText = content.Text;
             _lineEndings = TextEditPolicy.LineEndings(content.Text);
             _text.Text = content.Text;
@@ -1018,7 +1101,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 char delimiter = CsvGridParser.DetectDelimiter(content.Text, _resource.DisplayName);
                 _grid = CsvGridParser.Parse(content.Text, delimiter);
             }
-            _expectation = content.Edit;
+            _expectation = _canModify ? content.Edit : null;
             if (TextEditPolicy.Normalize(_text.Text) != TextEditPolicy.Normalize(_rawText)) _expectation = null;
             _encodingName = content.EncodingName;
             _text.TextChanged += (_, _) =>
@@ -1031,7 +1114,7 @@ public sealed partial class TextWindow : Window, IAsyncDisposable
                 if (ReferenceEquals(_findSurface, _text)) RequestFind(0, debounce: true);
             };
             _banner.Visibility = Visibility.Collapsed;
-            if (content.Edit is not null && _expectation is null)
+            if (_canModify && content.Edit is not null && _expectation is null)
                 ShowBanner("编辑器无法完整表示原文，已切换为只读。可复制全文后另存副本。", error: false);
             if (_codeLanguage is { } language && content.Text.Length != 0 && !new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
                 StartCodePreview(language);

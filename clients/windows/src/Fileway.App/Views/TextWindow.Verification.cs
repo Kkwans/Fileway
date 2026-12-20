@@ -25,7 +25,7 @@ public sealed partial class TextWindow
 
     private async Task VerifySaveAsync()
     {
-        if (_pendingSave is not { } pending || _closed || _saving || _confirmingClose || _switchingMarkdown) return;
+        if (_pendingSave is not { } pending || _closed || Detached || _saving || _confirmingClose || _switchingMarkdown) return;
         _saving = true;
         _text.IsReadOnly = true;
         UpdateCommands();
@@ -37,15 +37,16 @@ public sealed partial class TextWindow
                 _visualDraft = await editor.SnapshotAsync(_lifetime.Token);
                 _dirty = IsEdited(_visualDraft);
             }
+            if (_closed || Detached) return;
             ShowBanner("正在读取服务器版本，不会再次提交…", error: false);
-            var current = await _service.OpenAsync(_resource, _lifetime.Token);
-            if (_closed) return;
+            var current = await _service.OpenAsync(_resource, _remoteLifetime.Token);
+            if (_closed || Detached) return;
             if (current.Edit is not null && current.Text == pending.Text && current.EncodingName == _encodingName)
             {
                 _rawText = current.Text;
                 _lineEndings = TextEditPolicy.LineEndings(_rawText);
                 _contentLength = current.DeclaredLength;
-                _expectation = current.Edit;
+                _expectation = _canModify ? current.Edit : null;
                 _pendingSave = null;
                 _dirty = _editing && _draft != _rawText;
                 if (_isTable) _grid = CsvGridParser.Parse(_rawText, CsvGridParser.DetectDelimiter(_rawText, _resource.DisplayName));
@@ -68,7 +69,7 @@ public sealed partial class TextWindow
                 PrimaryButtonText = _editing ? "复制草稿" : "复制本地内容", CloseButtonText = "关闭",
                 DefaultButton = ContentDialogButton.Close,
             };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !_closed) CopyAll();
+            if (await ShowRemoteDialogAsync(dialog) == ContentDialogResult.Primary && !_closed && !Detached) CopyAll();
 
             void AddVersion(string title, string content)
             {
@@ -79,7 +80,7 @@ public sealed partial class TextWindow
         }
         catch (Exception)
         {
-            if (!_closed) ShowBanner("核对未完成，本地内容已保留。可稍后重新核对或复制本地内容。", error: true);
+            if (!_closed && !Detached) ShowBanner("核对未完成，本地内容已保留。可稍后重新核对或复制本地内容。", error: true);
         }
         finally
         {

@@ -1,4 +1,5 @@
 using Fileway.Core.Contracts;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Fileway.App.Controls;
@@ -64,24 +65,32 @@ public sealed partial class MainPage
 
     private bool _connectionDraftDialog;
 
-    private (string Name, string Reason)[] ConnectionDrafts() => _textWindows
+    private (string Name, string Reason)[] ConnectionDrafts(Guid? profileId = null) => _textWindows
+        .Where(window => profileId is null || window.ProfileId == profileId)
         .Select(window => window.ConnectionProtection()).Where(draft => draft.HasValue).Select(draft => draft.GetValueOrDefault())
         .OrderBy(draft => draft.Name, StringComparer.CurrentCulture).ToArray();
 
-    private async Task ShowConnectionDraftsAsync((string Name, string Reason)[] drafts)
+    private async Task ShowConnectionDraftsAsync((string Name, string Reason)[] drafts, string action = "切换连接")
     {
         _connectionDraftDialog = true;
         try
         {
-            var dialog = DraftProtectionDialog(drafts, "暂不能切换连接", "返回连接",
-                "当前连接和已填写的信息均已保留。请返回文档处理草稿、核对保存结果或完成当前操作，再重试切换。");
-            await ShowBrowserDialogAsync(dialog);
+            var dialog = DraftProtectionDialog(drafts, $"暂不能{action}", "取消",
+                "请先在文档窗口处理草稿或核对保存结果。已断开的文档只能在本机处理，请复制需要的内容后关闭窗口。");
+            if (!await ShowProtectedDocumentsAsync(dialog)) FocusConnectionField(ConnectButton);
         }
-        finally
-        {
-            _connectionDraftDialog = false;
-            FocusConnectionField(ConnectButton);
-        }
+        finally { _connectionDraftDialog = false; }
+    }
+
+    private async Task<bool> ShowProtectedDocumentsAsync(ContentDialog dialog)
+    {
+        dialog.PrimaryButtonText = "查看文档";
+        if (await ShowBrowserDialogAsync(dialog) != ContentDialogResult.Primary || _disposed ||
+            _textWindows.FirstOrDefault(window => window.ConnectionProtection() is not null) is not { } document) return false;
+        if (document.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        document.Activate();
+        return true;
     }
 
     internal async Task ShowExitDraftProtectionAsync((string Name, string Reason)[] drafts)
@@ -92,7 +101,7 @@ public sealed partial class MainPage
             SetNotice("暂不能退出栖卷", "文档未关闭。请先关闭当前弹窗，处理草稿或核对保存结果后再退出。", InfoBarSeverity.Informational);
             return;
         }
-        await ShowBrowserDialogAsync(DraftProtectionDialog(drafts, "暂不能退出栖卷", "返回栖卷",
+        await ShowProtectedDocumentsAsync(DraftProtectionDialog(drafts, "暂不能退出栖卷", "返回栖卷",
             "文档仍然打开，栖卷没有退出。请先处理草稿、核对保存结果或完成当前操作，再退出。"));
     }
 
