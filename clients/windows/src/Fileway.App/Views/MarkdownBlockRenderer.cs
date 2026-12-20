@@ -111,7 +111,7 @@ internal static partial class MarkdownBlockRenderer
 
     private static TextBlock HeadingBlock(int level, string text)
     {
-        double size = level switch { 1 => 30, 2 => 24, 3 => 20, 4 => 17.5, 5 => 15.5, _ => 14.5 };
+        double size = level switch { 1 => 36, 2 => 26, 3 => 20, 4 => 18, 5 => 16, _ => 15 };
         var block = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
@@ -126,7 +126,8 @@ internal static partial class MarkdownBlockRenderer
 
     private static TextBlock ParagraphBlock(string text)
     {
-        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14), LineHeight = 26, FontSize = 15 };
+        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16),
+            LineHeight = 28, FontSize = 16, IsTextSelectionEnabled = true };
         ApplyInline(block.Inlines, text);
         return block;
     }
@@ -137,7 +138,7 @@ internal static partial class MarkdownBlockRenderer
         for (int index = 0; index < items.Count; index++)
         {
             var (_, text) = items[index];
-            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 24, FontSize = 15 };
+            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 26, FontSize = 16, IsTextSelectionEnabled = true };
             line.Inlines.Add(new Run { Text = (items[index].Ordered ? (index + 1) + ". " : "• ") });
             ApplyInline(line.Inlines, text);
             panel.Children.Add(line);
