@@ -151,8 +151,16 @@ class MainWorkspacePresentationTests(unittest.TestCase):
     def test_title_bar_exposes_path_edit_and_reserves_forward_for_history_menu(self):
         commands = self.node("NavigationCommands")
         self.assertEqual([n.get(X + "Name") for n in commands.iter(N + "Button")], ["BackButton", "UpButton"])
-        self.assertEqual(self.node("RefreshFolderButton").get("Grid.Column"), "2")
-        self.assertEqual(self.node("SearchCaptionSlot").get("Grid.Column"), "3")
+        host = self.node("PathLocationHost")
+        entry = self.node("PathEntryArea")
+        refresh = self.node("RefreshFolderButton")
+        self.assertIn(refresh, list(host.iter(N + "Button")))
+        self.assertNotIn(refresh, list(entry.iter(N + "Button")))
+        self.assertIsNone(host.get("Tapped"))
+        self.assertEqual(entry.get("Tapped"), "PathEntryArea_Tapped")
+        self.assertEqual(refresh.get("Click"), "Refresh_Click")
+        self.assertIn("F5", refresh.get("ToolTipService.ToolTip"))
+        self.assertEqual(self.node("SearchCaptionSlot").get("Grid.Column"), "2")
         self.assertIn(self.node("ForwardButton"), list(self.node("ViewApplicationMenu")))
         self.assertEqual(self.node("ForwardButton").get("KeyboardAcceleratorTextOverride"), "Alt+Right")
         self.assertIn("VirtualKey.Right, VirtualKeyModifiers.Menu", self.cs)
@@ -164,9 +172,32 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         self.assertEqual(self.node("PathEditSurface").get("IsTabStop"), "False")
         self.assertEqual(self.node("PathBreadcrumb").get("ItemClicked"), "Breadcrumb_Click")
         self.assertIn("PathBox.SelectAll()", self.cs)
+
+    def test_caption_search_is_a_shortcut_to_one_live_input(self):
         search = self.node("BrowserSearchButton")
         self.assertIn("Ctrl+F", search.get("ToolTipService.ToolTip"))
-        self.assertNotIn("Ctrl+F", [n.get("Text") for n in search.iter(N + "TextBlock")])
+        self.assertEqual([n.get("Text") for n in search.iter(N + "TextBlock")], ["Ctrl+F"])
+        self.assertIsNone(search.find(".//" + N + "TextBox"))
+        self.assertIsNone(search.find(".//" + N + "AutoSuggestBox"))
+        popup = self.node("BrowserSearchPopup")
+        self.assertEqual(list(popup.iter(N + "AutoSuggestBox")), [self.node("SearchBox")])
+        self.assertEqual(self.node("SearchBox").get("TextChanged"), "Search_Changed")
+        self.assertEqual(self.node("SearchBox").get("QuerySubmitted"), "Search_QuerySubmitted")
+        self.assertEqual(self.node("SearchSubfoldersButton").get("Click"), "SearchSubfolders_Click")
+        layout = (APP / "MainPage.WorkspaceStyle.cs").read_text(encoding="utf8")
+        self.assertIn("BrowserSearchShortcut.Visibility = showShortcut", layout)
+        self.assertIn("WorkspaceDetailsWidth(content) - captionButtons", layout)
+        self.assertIn("dragWidth - NavigationHeader.ColumnSpacing", layout)
+        self.assertIsNotNone(self.node("BrowserActiveNameFilter"))
+
+    def test_layout_shortcuts_and_menu_share_a_group_but_keep_independent_targets(self):
+        group = self.node("BrowserLayoutGroup")
+        for name in ("QuickList", "QuickGrid"):
+            toggle = self.node(name)
+            self.assertIn(toggle, list(group.iter(N + "ToggleButton")))
+            self.assertEqual(toggle.get("Click"), "ViewMode_Click")
+        self.assertEqual(list(group.iter(N + "DropDownButton")), [self.node("ViewOptionsButton")])
+        self.assertIsNone(group.get("Tapped"))
 
     def test_drawer_has_an_independent_button_for_the_same_application_menu(self):
         brand = self.node("WorkspaceIdentity")

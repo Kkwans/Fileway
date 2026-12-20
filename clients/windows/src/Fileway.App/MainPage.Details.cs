@@ -78,15 +78,20 @@ public sealed partial class MainPage
         var created = DateText(_detailsReader.Created);
         var modified = DateText(_detailsReader.Modified);
         var canCalculate = _detailsReader.CanCalculate;
-        CreatedField.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        DetailsAttributes.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
         DetailsCreatedText.Text = selected ? created : "—";
         DetailsModifiedText.Text = selected ? modified : "—";
-        DetailsFolderStats.Visibility = selected && canCalculate ? Visibility.Visible : Visibility.Collapsed;
+        DetailsFolderStatsLabel.Visibility = DetailsFolderStats.Visibility =
+            selected && canCalculate ? Visibility.Visible : Visibility.Collapsed;
         if (target is null) return;
 
         WorkspacePreviewCreated.Text = created;
         WorkspacePreviewDate.Text = modified;
-        WorkspacePreviewSizeLabel.Text = target.IsDirectory ? (_browserEnglish ? "Total size" : "总大小") : BrowserText("大小");
+        CreatedField.Text = WorkspacePreviewCreatedLabel.Text = _browserEnglish ? "Created" : "创建时间";
+        DetailsModified.Text = WorkspacePreviewDateLabel.Text = BrowserText("修改时间");
+        DetailsPathLabel.Text = WorkspacePreviewPathLabel.Text = BrowserText("位置");
+        DetailsFolderStatsLabel.Text = WorkspacePreviewSizeLabel.Text = target.IsDirectory
+            ? (_browserEnglish ? "Total size" : "总大小") : BrowserText("大小");
         var stats = _detailsReader.Statistics;
         var error = _detailsReader.StatisticsError;
         var calculating = _detailsReader.Calculating;
@@ -108,7 +113,8 @@ public sealed partial class MainPage
             : $"{stats.Directories:N0} 个子文件夹 · {stats.Files:N0} 个文件";
         WorkspacePreviewSize.Text = size;
         WorkspacePreviewSize.Visibility = size.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        WorkspacePreviewSizeLabel.VerticalAlignment = size.Length == 0 ? VerticalAlignment.Center : VerticalAlignment.Top;
+        DetailsFolderStatsLabel.VerticalAlignment = WorkspacePreviewSizeLabel.VerticalAlignment =
+            size.Length == 0 ? VerticalAlignment.Center : VerticalAlignment.Top;
         WorkspacePreviewCounts.Text = counts;
         WorkspacePreviewCounts.Visibility = stats is null ? Visibility.Collapsed : Visibility.Visible;
         var exact = stats is null ? null : _browserEnglish ? $"{stats.Bytes:N0} bytes" : $"{stats.Bytes:N0} 字节";
@@ -122,14 +128,16 @@ public sealed partial class MainPage
             : _browserEnglish ? "Calculate size" : "计算大小";
         var tip = calculating ? (_browserEnglish ? "Cancel calculation" : "取消计算") :
             _browserEnglish ? "Sum visible files, including subfolders" : "统计当前账号可见的文件，包含子文件夹";
-        WorkspacePreviewCalculateText.Text = action;
+        WorkspacePreviewCalculate.Content = action;
         AutomationProperties.SetName(WorkspacePreviewCalculate, action);
         ToolTipService.SetToolTip(WorkspacePreviewCalculate, tip);
         if (selected)
         {
             DetailsFolderStatsButton.Content = action;
+            AutomationProperties.SetName(DetailsFolderStatsButton, action);
             ToolTipService.SetToolTip(DetailsFolderStatsButton, tip);
-            DetailsFolderStatsStatus.Text = stats is null ? size : $"{counts}\n{size} ({exact})";
+            DetailsFolderStatsStatus.Text = stats is null ? size : stats.Bytes < 1024
+                ? $"{exact}\n{counts}" : $"{size} ({exact})\n{counts}";
             DetailsFolderStatsStatus.Visibility = size.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
     }

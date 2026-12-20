@@ -379,20 +379,40 @@ public sealed partial class MainPage
         EditPathButton.IsEnabled = _directory is not null && !_connecting;
         if (_directory is null) EndPathEdit();
     }
-    private void PathLocationHost_SizeChanged(object sender, SizeChangedEventArgs args)
+    private void PathEntryArea_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (PathBreadcrumb is null || EditPathButton is null) return;
-        var insets = PathLocationHost.Padding.Left + PathLocationHost.Padding.Right +
-            PathLocationHost.BorderThickness.Left + PathLocationHost.BorderThickness.Right;
+        // Refresh has its own column. Measure only the area the breadcrumb
+        // can actually use and leave room for the independently focused pen.
+        var insets = PathEntryArea.Padding.Left + PathEntryArea.Padding.Right;
         PathBreadcrumb.MaxWidth = Math.Max(1, args.NewSize.Width - insets - EditPathButton.Width - EditPathButton.Margin.Left);
     }
 
+    private bool _pointerInPath;
+
+    private void PathEntryArea_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        _pointerInPath = true;
+        UpdateEditPathGlyph();
+    }
+
+    private void PathEntryArea_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        _pointerInPath = false;
+        UpdateEditPathGlyph();
+    }
+
+    private void EditPathButton_FocusChanged(object sender, RoutedEventArgs args) => UpdateEditPathGlyph();
+
+    private void UpdateEditPathGlyph() =>
+        EditPathGlyph.Opacity = _pointerInPath || EditPathButton.FocusState != FocusState.Unfocused ? 1 : 0;
+
     private void EditPath_Click(object sender, RoutedEventArgs args) => BeginPathEdit();
-    private void PathLocationHost_Tapped(object sender, TappedRoutedEventArgs args)
+    private void PathEntryArea_Tapped(object sender, TappedRoutedEventArgs args)
     {
         if (PathBox.Visibility == Visibility.Visible) return;
         for (var source = args.OriginalSource as DependencyObject;
-             source is not null && source != PathLocationHost;
+             source is not null && source != PathEntryArea;
              source = VisualTreeHelper.GetParent(source))
             if (source is BreadcrumbBarItem or ButtonBase) return;
 

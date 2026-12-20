@@ -46,7 +46,7 @@ public sealed partial class MainPage
     {
         Shell.Children.Remove(NavigationHeader);
         _captionLayout.Children.Add(NavigationHeader);
-        _navigationRegions = [NavigationCommands, PathLocationHost, RefreshFolderButton, BrowserSearchButton];
+        _navigationRegions = [NavigationCommands, PathLocationHost, BrowserSearchButton];
         BrowserCommands.SizeChanged += BrowserCommands_SizeChanged;
         bar.SetBrowserMenu(_captionLayout, [PaneButton, ApplicationMenuButton]);
         ApplyFileStyle();
@@ -92,7 +92,7 @@ public sealed partial class MainPage
     }
 
     // The first artwork in the trailing toolbar is inset from its hit target.
-    // Share its measured axis with the preview and search without putting the
+    // Share its measured axis with the preview and address bar without putting the
     // list or its scrollbar in the measurement loop.
     private double WorkspaceDetailsWidth(double availableWidth)
     {
@@ -113,12 +113,15 @@ public sealed partial class MainPage
         const double captionButtons = 3 * 46;
         var room = windowWidth - ApplicationCommandHost.Width - captionButtons;
         var content = windowWidth - railWidth - Workspace.Padding.Left - Workspace.Padding.Right;
-        var fieldWidth = WorkspaceDetailsWidth(content) - captionButtons;
-        // Keep the gap beside refresh available for native caption dragging.
-        // Collapse the search label before reducing the breadcrumb to a stub.
-        var wide = room >= 660 + 140 * (textScale - 1) && fieldWidth >= 40 + 84 * textScale;
-        SearchCaptionSlot.Margin = new Thickness(wide ? 56 : 36, 0, 0, 0);
-        BrowserSearchText.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        BrowserSearchButton.Width = wide ? fieldWidth : 40;
+        // Keep the address bar aligned with the details divider. In compact
+        // windows give the recovered keycap space to the path and keep a real
+        // drag target between it and the search command.
+        var showShortcut = room >= 660 + 120 * (textScale - 1);
+        BrowserSearchShortcut.Visibility = showShortcut ? Visibility.Visible : Visibility.Collapsed;
+        BrowserSearchButton.Width = showShortcut ? 96 : 40;
+        var rightLane = WorkspaceDetailsWidth(content) - captionButtons;
+        var dragWidth = showShortcut ? Math.Max(48, rightLane - BrowserSearchButton.Width) : 56;
+        SearchCaptionSlot.Margin = new Thickness(dragWidth - NavigationHeader.ColumnSpacing, 0, 0, 0);
+        UpdateBrowserSearchLayout(textScale);
     }
 }

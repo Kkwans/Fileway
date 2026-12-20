@@ -58,10 +58,8 @@ public sealed partial class MainPage
         PathBox.PlaceholderText = BrowserText("输入目录路径");
         AutomationProperties.SetName(PathBreadcrumb, BrowserText("目录导航"));
 
-        BrowserSearchText.Text = BrowserText("搜索文件");
         SearchBox.PlaceholderText = BrowserText("输入文件名筛选当前列表");
         LabelNameFilterClear();
-        CloseBrowserSearchButton.Content = BrowserText("收起");
         Describe(CloseBrowserSearchButton, "关闭文件搜索", BrowserText("收起") + " (Esc)");
         SearchSubfoldersLabel.Text = BrowserText("搜索此处及子目录");
         Describe(SearchSubfoldersButton, "搜索此处及子目录", SearchSubfoldersLabel.Text + " (Enter)");
@@ -106,6 +104,7 @@ public sealed partial class MainPage
         if (BrowserActiveNameFilter is null) return;
         var query = SearchBox.Text;
         bool active = BrowserReady && !string.IsNullOrWhiteSpace(query);
+        BrowserSearchMark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         BrowserActiveNameFilter.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         if (!active)
         {

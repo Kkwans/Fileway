@@ -165,6 +165,19 @@ public sealed partial class MainPage
         !_browserSearchComposing && !LoadingRing.IsActive && CanShowRemoteTools &&
         _files is IServerSearchService && !string.IsNullOrWhiteSpace(SearchBox.Text);
 
+    private void UpdateBrowserSearchLayout(double textScale)
+    {
+        // Accommodate long count strings and the localized recursive action
+        // without changing either control's focus or replacing the live input.
+        var width = Math.Min(560, Math.Round((_browserEnglish ? 452 : 408) * textScale));
+        if (BrowserSearchSurface.Width != width) BrowserSearchSurface.Width = width;
+        var stacked = textScale > (_browserEnglish ? 1.25 : 1.5);
+        if (Grid.GetRow(SearchSubfoldersButton) == (stacked ? 1 : 0)) return;
+        Grid.SetRow(SearchSubfoldersButton, stacked ? 1 : 0);
+        Grid.SetColumn(SearchSubfoldersButton, stacked ? 0 : 1);
+        Grid.SetColumnSpan(SearchSubfoldersButton, stacked ? 2 : 1);
+    }
+
     private void UpdateBrowserSearch()
     {
         if (_disposed || !BrowserSearchPopup.IsOpen) return;

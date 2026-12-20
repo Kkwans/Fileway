@@ -241,9 +241,6 @@ public sealed partial class MainPage
         var location = _directory!.DisplayPath;
         WorkspacePreviewPath.Text = location == "/" ? BrowserText("我的文件") : location;
         ToolTipService.SetToolTip(WorkspacePreviewPath, target.Resource.DisplayPath);
-        WorkspacePreviewCreatedLabel.Text = _browserEnglish ? "Created" : "创建时间";
-        WorkspacePreviewDateLabel.Text = BrowserText("修改时间");
-        WorkspacePreviewPathLabel.Text = BrowserText("位置");
         WorkspacePreviewCommands.Visibility = selection is null ? Visibility.Collapsed : Visibility.Visible;
         LayoutWorkspacePreviewDetails(_browserTextSettings.TextScaleFactor, target.IsDirectory);
         if (selection is not { Row: var row })
