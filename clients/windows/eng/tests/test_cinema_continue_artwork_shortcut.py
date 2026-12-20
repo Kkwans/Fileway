@@ -93,6 +93,23 @@ class ContinueArtworkShortcutContract(unittest.TestCase):
         self.assertIn("StringInfo.GetNextTextElement", CREDITS)
         self.assertIn("HintTruncatedText(role)", CREDITS)
 
+    def test_cast_fallback_retires_on_current_source_assignment_before_ready(self):
+        self.assertIn("_ = SetArtworkAsync(target, artwork, onApplied, token);", SOURCE)
+        self.assertIn("SetArtworkAsync(Image target, CinemaArtwork artwork, Action? onApplied, CancellationToken token)", SOURCE)
+        setter = SOURCE.split("private async Task SetArtworkAsync(", 1)[1].split("catch (Exception)", 1)[0]
+        assign = setter.index("target.Source = result.Image;")
+        for guard in ("result == null", "token.IsCancellationRequested", "_closed", "artwork.Scope != _scope",
+                      "_current?.Token != token", "target.Source != null"):
+            self.assertLess(setter.index(guard), assign)
+        applied = setter.index("onApplied?.Invoke();")
+        self.assertLess(assign, applied)
+        self.assertLess(applied, setter.index('MarkReady(target, "CinemaArtworkReady");'))
+        self.assertNotIn("await ", setter[assign:applied])
+        cast = CREDITS.split("LoadVisibleArtwork(image, artwork, token, onApplied: () =>", 1)[1].split("});", 1)[0]
+        self.assertIn("medallion.Visibility = Visibility.Collapsed;", cast)
+        self.assertIn("if (!_access.HighContrast) portrait.Background = FilmPlaceholderBrush;", cast)
+        self.assertNotIn("ImageOpened", cast)
+
     def test_preview_does_not_discard_distinct_observations_for_the_same_item(self):
         rail = SOURCE.split("private StackPanel RailSection(", 1)[1].split("private async Task ShowCatalogAsync(", 1)[0]
         self.assertIn("foreach (var card in cards.Take(12))", rail)

@@ -1231,14 +1231,23 @@ public sealed partial class CinemaWindow
         if (artwork != null)
         {
             var image = new Image { Stretch = Stretch.Uniform };
-            // Keep the initial and translucent surface if fetching or decoding fails.
-            image.ImageOpened += (_, _) =>
-            {
-                medallion.Visibility = Visibility.Collapsed;
-                if (castSlot && !_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
-            };
             portrait.Children.Add(image);
-            LoadVisibleArtwork(image, artwork, token);
+            if (castSlot)
+            {
+                // The bitmap has already decoded when Source is assigned. ImageOpened
+                // need not fire again, so retire the fallback at the assignment itself.
+                LoadVisibleArtwork(image, artwork, token, onApplied: () =>
+                {
+                    medallion.Visibility = Visibility.Collapsed;
+                    if (!_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
+                    else portrait.ClearValue(Panel.BackgroundProperty);
+                });
+            }
+            else
+            {
+                image.ImageOpened += (_, _) => medallion.Visibility = Visibility.Collapsed;
+                LoadVisibleArtwork(image, artwork, token);
+            }
         }
         return portrait;
     }

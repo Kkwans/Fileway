@@ -38,7 +38,7 @@ public sealed partial class CinemaWindow
         _hovered = false;
     }
 
-    private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token)
+    private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token, Action? onApplied = null)
     {
         if (artwork is null) return;
         // A horizontal rail can contain hundreds of episodes. Loaded fires on every
@@ -51,7 +51,7 @@ public sealed partial class CinemaWindow
                 var bounds = args.EffectiveViewport;
                 if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.Right <= 0 || bounds.Bottom <= 0 ||
                     bounds.Left >= sender.ActualWidth || bounds.Top >= sender.ActualHeight) return;
-                _ = SetArtworkAsync(target, artwork, token);
+                _ = SetArtworkAsync(target, artwork, onApplied, token);
             }
             sender.EffectiveViewportChanged -= OnViewportChanged;
         }
@@ -145,13 +145,15 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(target, name);
     }
 
-    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, CancellationToken token)
+    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, Action? onApplied, CancellationToken token)
     {
         try
         {
             var result = await DecodeArtworkAsync(target, artwork, token);
             if (result == null || token.IsCancellationRequested || _closed || artwork.Scope != _scope) return;
+            if (onApplied != null && (_current?.Token != token || target.Source != null)) return;
             target.Source = result.Image;
+            onApplied?.Invoke();
             MarkReady(target, "CinemaArtworkReady");
         }
         catch (Exception) { /* The tile keeps its local placeholder if artwork is unavailable. */ }
