@@ -51,6 +51,7 @@ type CollectionCandidate struct {
 
 type CollectionCandidateOptions struct {
 	LibraryID, Query, AfterLibrary, AfterName, AfterExternal string
+	OnlyOwned                                                bool
 	Limit                                                    int
 }
 
@@ -85,13 +86,13 @@ func (store *Store) ListCollectionCandidates(ctx context.Context, viewer uint, o
 	pattern := "%" + escapeCatalogLike(options.Query) + "%"
 	rows, err := store.db.QueryContext(ctx, nfoCollectionCTE+` SELECT i.library_id,i.group_name,COALESCE(i.external_id,'') FROM identity i
 JOIN library l ON l.id=i.library_id LEFT JOIN library_member m ON m.library_id=l.id AND m.user_id=? AND m.revoked_at IS NULL
-WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?='' OR i.library_id=?)
+WHERE `+libraryVisibility+` AND l.archived_at IS NULL AND (?=0 OR l.owner_user_id=?) AND (?='' OR i.library_id=?)
 AND (i.library_id,i.group_name,COALESCE(i.external_id,''))>(?,?,?)
 AND (?='' OR EXISTS(SELECT 1 FROM declaration d WHERE d.library_id=i.library_id
  AND ((i.external_id IS NULL AND d.external_id IS NULL AND d.name_key=i.group_name) OR d.external_id=i.external_id)
  AND d.name LIKE ? ESCAPE '\'))
 ORDER BY i.library_id,i.group_name,COALESCE(i.external_id,'') LIMIT ?`,
-		viewer, viewer, options.LibraryID, options.LibraryID, options.AfterLibrary, options.AfterName, options.AfterExternal,
+		viewer, viewer, options.OnlyOwned, viewer, options.LibraryID, options.LibraryID, options.AfterLibrary, options.AfterName, options.AfterExternal,
 		options.Query, pattern, options.Limit+1)
 	if err != nil {
 		return nil, err

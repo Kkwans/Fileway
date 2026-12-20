@@ -152,7 +152,7 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 			break
 		}
 		candidates, err := d.store.MediaLibrary.ListCollectionCandidates(r.Context(), d.user.ID, medialibrary.CollectionCandidateOptions{
-			LibraryID: libraryID, Query: query, AfterLibrary: cursor.AfterLibrary, AfterName: cursor.AfterName,
+			LibraryID: libraryID, OnlyOwned: mediaSharingDisabled(d), Query: query, AfterLibrary: cursor.AfterLibrary, AfterName: cursor.AfterName,
 			AfterExternal: cursor.AfterExternal, Limit: 1,
 		})
 		if err != nil {
