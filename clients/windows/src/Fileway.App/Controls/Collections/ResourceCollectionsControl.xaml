@@ -7,7 +7,7 @@
   <DataTemplate x:Key="GroupChoiceTemplate"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Label}"/></DataTemplate>
   <DataTemplate x:Key="TagColorTemplate"><StackPanel Orientation="Horizontal" Spacing="10"><Ellipse Width="14" Height="14" Fill="{Binding Brush}" VerticalAlignment="Center"/><TextBlock Text="{Binding Name}" VerticalAlignment="Center"/></StackPanel></DataTemplate>
  <DataTemplate x:Key="CollectionTemplate" x:DataType="local:CollectionRow">
-   <Grid Padding="12,10" ColumnSpacing="12" AutomationProperties.Name="{x:Bind AccessibleName}"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Grid Padding="10,10,16,10" ColumnSpacing="12" AutomationProperties.Name="{x:Bind AccessibleName}"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <ui:LucideIcon IconName="{x:Bind IconName}" Width="22" Height="22" VerticalAlignment="Center" Visibility="{x:Bind IconVisibility}"/>
     <Ellipse Width="12" Height="12" Fill="{x:Bind TagColorBrush}" Visibility="{x:Bind TagColorVisibility}" VerticalAlignment="Center"/>
     <StackPanel Grid.Column="1" Spacing="3">

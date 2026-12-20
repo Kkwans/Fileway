@@ -50,17 +50,17 @@
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="InspectorColumn" Width="0"/></Grid.ColumnDefinitions>
    <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid x:Name="SearchHeaders" Padding="12,6" ColumnSpacing="10" MinHeight="36" SizeChanged="Columns_Changed" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}">
+    <Grid x:Name="SearchHeaders" Padding="10,6,16,6" ColumnSpacing="10" MinHeight="36" SizeChanged="Columns_Changed" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}">
      <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition Width="*"/><ColumnDefinition Width="0.9*"/><ColumnDefinition Width="80"/><ColumnDefinition Width="144"/></Grid.ColumnDefinitions>
-     <TextBlock Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" Text="名称" FontSize="13"/>
-     <TextBlock Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" Text="所在目录" FontSize="13"/>
-     <TextBlock Grid.Column="3" Style="{StaticResource FwCaptionTextStyle}" Text="大小" FontSize="13" HorizontalAlignment="Right"/>
-     <TextBlock Grid.Column="4" Style="{StaticResource FwCaptionTextStyle}" Text="修改时间" FontSize="13" HorizontalAlignment="Right"/>
+     <TextBlock Grid.Column="0" Grid.ColumnSpan="2" Style="{StaticResource FwCaptionTextStyle}" Text="名称" FontSize="13" VerticalAlignment="Center"/>
+     <TextBlock Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" Text="所在目录" FontSize="13" VerticalAlignment="Center"/>
+     <TextBlock Grid.Column="3" Style="{StaticResource FwCaptionTextStyle}" Text="大小" FontSize="13" VerticalAlignment="Center" TextAlignment="Right"/>
+     <TextBlock Grid.Column="4" Style="{StaticResource FwCaptionTextStyle}" Text="修改时间" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" TextAlignment="Left"/>
     </Grid>
     <ListView x:Name="SearchRecords" Grid.Row="1" ItemContainerTransitions="{x:Null}" ItemContainerStyle="{StaticResource FwWorkspaceRowStyle}" SelectionMode="Single" SelectionChanged="Record_Changed" DoubleTapped="Records_DoubleTapped" PreviewKeyDown="Records_PreviewKeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="服务器搜索结果，选中后按 Enter 打开">
      <ListView.ItemTemplate>
       <DataTemplate x:DataType="search:SearchResultRow">
-       <Grid Padding="12,7" ColumnSpacing="10" MinHeight="54" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="0,0,0,1" SizeChanged="Columns_Changed" AutomationProperties.Name="{x:Bind AccessibleName}" AutomationProperties.HelpText="{x:Bind DisplayPath}">
+       <Grid Padding="10,7,16,7" ColumnSpacing="10" MinHeight="54" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="0,0,0,1" SizeChanged="Columns_Changed" AutomationProperties.Name="{x:Bind AccessibleName}" AutomationProperties.HelpText="{x:Bind DisplayPath}">
         <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition Width="*"/><ColumnDefinition Width="0.9*"/><ColumnDefinition Width="80"/><ColumnDefinition Width="144"/></Grid.ColumnDefinitions>
         <Border CornerRadius="6" Height="40"><Image Loaded="Preview_Loaded" Unloaded="Preview_Unloaded" DataContextChanged="Preview_DataContextChanged" AutomationProperties.AccessibilityView="Raw"/></Border>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -69,8 +69,8 @@
          <TextBlock Text="{x:Bind IdentityHint}" Visibility="{x:Bind IdentityVisibility}" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"/>
         </StackPanel>
         <TextBlock Grid.Column="2" Foreground="{ThemeResource FwTextSecondaryBrush}" Text="{x:Bind DisplayDirectory}" ToolTipService.ToolTip="{x:Bind DisplayPath}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13"/>
-        <TextBlock Grid.Column="3" Text="{x:Bind Size}" FontSize="13" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-        <TextBlock Grid.Column="4" Foreground="{ThemeResource FwTextSecondaryBrush}" Text="{x:Bind Modified}" FontSize="13" TextAlignment="Right" TextWrapping="Wrap" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+        <TextBlock Grid.Column="3" Text="{x:Bind Size}" FontSize="13" TextAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Size}" Typography.NumeralAlignment="Tabular"/>
+        <TextBlock Grid.Column="4" Foreground="{ThemeResource FwTextSecondaryBrush}" Text="{x:Bind Modified}" FontSize="13" Margin="12,0,0,0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
        </Grid>
       </DataTemplate>
      </ListView.ItemTemplate>

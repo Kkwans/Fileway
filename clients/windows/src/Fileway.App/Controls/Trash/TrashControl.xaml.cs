@@ -34,6 +34,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
     public TrashControl()
     {
         InitializeComponent();
+        WorkspaceListLayout.AlignHeader(Records, HeaderRow, grid => WorkspaceListLayout.ResourceColumns(grid, includeSize: true));
         TrashHeader.BodyHost = CaptionHost;
         TrashHeader.KeyDown += Panel_KeyDown;
         FloatingNotice.Attach(Notice, automatic: false);
@@ -132,7 +133,6 @@ public sealed partial class TrashControl : UserControl, IDisposable
             if (_rows.Length == 0 && _controller.Items.Count != 0 && readError is null && !_controller.IsLoading)
             {
                 EmptyHost.Title = "没有匹配的项目";
-                EmptyHost.Description = "请更换关键词或选择全部状态。";
             }
             BusyRing.IsActive = Busy;
             BusyRing.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
@@ -417,17 +417,16 @@ public sealed partial class TrashControl : UserControl, IDisposable
     }
     private void Close_Click(object sender, RoutedEventArgs args) => CloseRequested?.Invoke(this, EventArgs.Empty);
     private void Selection_Changed(object sender, SelectionChangedEventArgs args) { if (_ready && !_rendering) Render(synchronize: false); }
+    internal void FocusSearch()
+    {
+        if (_disposed || Busy || HasOpenDialog || Visibility != Visibility.Visible) return;
+        if (Search.Focus(FocusState.Keyboard)) Search.SelectAll();
+    }
+
     private async void Panel_KeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Handled || HasOpenDialog) return;
         if (args.Key == VirtualKey.F5) { args.Handled = true; await RefreshAsync(); }
-        else if (args.Key == VirtualKey.F && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) && !Busy)
-        {
-            args.Handled = true;
-            Search.Focus(FocusState.Keyboard);
-            Search.SelectAll();
-        }
         else if (args.Key == VirtualKey.Escape)
         {
             args.Handled = true;
@@ -461,8 +460,6 @@ public sealed partial class TrashControl : UserControl, IDisposable
 
     private void ResourceColumns_Changed(object sender, SizeChangedEventArgs e) =>
         WorkspaceListLayout.ResourceColumns((Grid)sender, includeSize: true);
-    private void Panel_SizeChanged(object sender, SizeChangedEventArgs args)
-    { if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width); }
 }
 
 public sealed class TrashRow(TrashItem item)

@@ -49,6 +49,8 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     {
         InitializeComponent(); Fileway.App.Controls.FloatingNotice.Attach(Notice);
         TaskPageHeader.BodyHost = CaptionHost;
+        WorkspaceListLayout.AlignHeader(TaskRecords, ListHeaders, ArrangeTaskColumns);
+        WorkspaceListLayout.AlignHeader(OperationRecords, ListHeaders, ArrangeTaskColumns);
         TaskPageHeader.KeyDown += Panel_KeyDown;
         Fileway.App.Controls.SurfaceStyles.Attach(MoreCommandsButton.Flyout);
         TaskRecords.ItemsSource = _tasks; OperationRecords.ItemsSource = _operations; OperationItems.ItemsSource = _operationItems;
@@ -196,14 +198,14 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
                 _ when failure == NasTaskPageFailure.SignInRequired => ("需要重新登录", "请重新连接服务器，再读取记录。"),
                 _ when failure == NasTaskPageFailure.Unavailable => ("记录暂不可用", "可刷新后重试，不会重新提交任务。"),
                 (_, _, false, _, _) => ("尚未读取任务记录", "可刷新后重试。"),
-                _ when more => ("已加载范围内暂无记录", "还有未读取的记录，请选择“加载更多”。"),
+                _ when more => ("已加载范围内暂无记录", ""),
                 (_, _, _, true, _) => ("暂无任务操作记录", ""),
-                (_, _, _, _, true) => ("暂无匹配的文件任务", "调整筛选条件，或刷新任务。"),
+                (_, _, _, _, true) => ("暂无匹配的文件任务", ""),
                 _ => ("暂无文件任务", ""),
             };
             LoadedText.Text = _historyMode
-                ? _controller.HasLoadedOperations ? $"当前账号 · 已加载 {_operations.Count.ToString(CultureInfo.CurrentCulture)} 条任务操作记录" : "尚未读取操作记录"
-                : _controller.HasLoaded ? $"当前筛选 · 已加载 {_tasks.Count.ToString(CultureInfo.CurrentCulture)} / {_controller.Total.ToString(CultureInfo.CurrentCulture)} 条服务器任务" : "尚未读取服务器任务";
+                ? _controller.HasLoadedOperations ? $"已加载 {_operations.Count:N0} 条记录" : "尚未读取操作记录"
+                : _controller.HasLoaded ? $"已加载 {_tasks.Count:N0} / {_controller.Total:N0} 项" : "尚未读取服务器任务";
             MoreButton.Visibility = more ? Visibility.Visible : Visibility.Collapsed;
             UpdateHistoryReceiptHint(more);
             MoreButton.IsEnabled = Active && !HasOpenDialog && (_historyMode ? _controller.CanLoadMoreOperations : _controller.CanLoadMore);
@@ -766,6 +768,10 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
+
+    private void TaskColumns_Changed(object sender, SizeChangedEventArgs e) => ArrangeTaskColumns((Grid)sender);
+    private static void ArrangeTaskColumns(Grid grid) =>
+        grid.ColumnDefinitions[2].Width = WorkspaceListLayout.TimeColumn(grid.ActualWidth);
 
     private void Filters_SizeChanged(object sender, SizeChangedEventArgs e)
     {

@@ -13,6 +13,65 @@ def named(root, name):
 
 
 class WorkspaceCaptionAndTabs(unittest.TestCase):
+    def test_workspace_headers_use_the_icon_edge_and_match_their_rows(self):
+        pages = (
+            ("Recent/RecentAccessControl", "RecentHeaders", ("RecentRecords",), "访问时间", "AccessedTime"),
+            ("Trash/TrashControl", "HeaderRow", ("Records",), "删除时间", "Deleted"),
+            ("Search/SearchResultsControl", "SearchHeaders", ("SearchRecords",), "修改时间", "Modified"),
+            ("NasTasks/NasTasksControl", "ListHeaders", ("TaskRecords", "OperationRecords"), "创建时间", "When"),
+        )
+        for page, header_name, list_names, time_title, time_field in pages:
+            with self.subTest(page=page):
+                source = APP / "Controls" / (page + ".xaml")
+                root = ET.parse(source).getroot()
+                code = source.with_suffix(".xaml.cs").read_text(encoding="utf-8-sig")
+                header = named(root, header_name)
+                headings = {n.get("Text"): n for n in header.findall(UI + "TextBlock")}
+                name = headings["任务" if time_field == "When" else "名称"]
+                self.assertEqual(name.get("Grid.Column", "0"), "0")
+                self.assertEqual(name.get("Grid.ColumnSpan"), "2")
+                self.assertEqual(headings[time_title].get("TextAlignment"), "Left")
+                for list_name in list_names:
+                    self.assertIn(f"AlignHeader({list_name}, {header_name},", code)
+                    template = named(root, list_name).find(UI + "ListView.ItemTemplate/" + UI + "DataTemplate")
+                    row = template[0]
+                    self.assertEqual(header.get("Padding").split(",")[::2], row.get("Padding").split(",")[::2])
+                    self.assertEqual(header.get("ColumnSpacing"), row.get("ColumnSpacing"))
+                    self.assertEqual(header.get("SizeChanged"), row.get("SizeChanged"))
+                    columns = UI + "Grid.ColumnDefinitions/" + UI + "ColumnDefinition"
+                    self.assertEqual([c.get("Width") for c in header.findall(columns)],
+                                     [c.get("Width") for c in row.findall(columns)])
+                    for label, field, alignment in ((time_title, time_field, "Left"), ("大小", "Size", "Right")):
+                        if label not in headings:
+                            continue
+                        cell = next(n for n in row.findall(UI + "TextBlock") if n.get("Text", "").startswith("{x:Bind " + field))
+                        self.assertEqual(headings[label].get("TextAlignment"), alignment)
+                        for key in ("Grid.Column", "Margin", "TextAlignment"):
+                            self.assertEqual(cell.get(key), headings[label].get(key))
+
+    def test_workspace_column_layout_follows_scrollbars_and_live_text_scale(self):
+        code = (APP / "Controls/Transfers/WorkspaceListLayout.cs").read_text(encoding="utf-8")
+        self.assertIn("list.ActualWidth - width", code)
+        self.assertIn("viewport?.ActualWidth", code)
+        self.assertIn("item.ContentTemplateRoot", code)
+        self.assertIn("TextScaleFactorChanged += ScaleChanged", code)
+        self.assertIn("TextScaleFactorChanged -= ScaleChanged", code)
+
+    def test_history_uses_server_kind_and_local_search_stays_on_its_page(self):
+        recent = APP / "Controls/Recent/RecentAccessControl.xaml"
+        root = ET.parse(recent).getroot()
+        self.assertIn(named(root, "RecentCount"), list(named(root, "CaptionHost").iter()))
+        self.assertIn("Ctrl+F", named(root, "RecentSearch").get("ToolTipService.ToolTip"))
+        self.assertEqual(named(root, "RetryRecent").get("Click"), "Refresh_Click")
+        code = recent.with_suffix(".xaml.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("FileTypePresentation.Artwork(entry.DisplayName, entry.IsDirectory)", code)
+        self.assertIn("row.Entry.Resource?.WirePath == resource.WirePath", code)
+        route = (APP / "MainPage.RemoteTools.cs").read_text(encoding="utf-8").split("void AddSearchAccelerator", 1)[1]
+        local = route.split("MainPane.Recent or MainPane.Trash", 1)[1].split("if (_currentPane == MainPane.Browser)", 1)[0]
+        self.assertIn("RecentPane.FocusSearch()", local)
+        self.assertIn("TrashPane.FocusSearch()", local)
+        self.assertLess(local.index("args.Handled = true"), local.index("!CanShowRemoteTools"))
+
     def test_page_caption_is_a_single_centered_title(self):
         source = (APP / "Controls/FwSurfaceComponents.cs").read_text(encoding="utf-8")
         header = source.split("class FwPageHeader", 1)[1].split("class FwEmptyState", 1)[0]

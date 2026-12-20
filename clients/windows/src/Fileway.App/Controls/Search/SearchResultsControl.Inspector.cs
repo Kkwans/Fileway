@@ -96,16 +96,18 @@ public sealed partial class SearchResultsControl
         PreviewFrame.Height = Math.Clamp(Math.Min((width - 25) * 9 / 16, ResultArea.ActualHeight - 246), 72, 184);
     }
 
-    private void Columns_Changed(object sender, SizeChangedEventArgs args)
+    private void Columns_Changed(object sender, SizeChangedEventArgs args) => ArrangeColumns((Grid)sender);
+
+    private static void ArrangeColumns(Grid grid)
     {
-        var grid = (Grid)sender;
-        var width = args.NewSize.Width;
-        bool directory = width >= 640, modified = width >= 464, size = width >= 348;
-        grid.ColumnSpacing = width < 348 ? 6 : 10;
-        grid.ColumnDefinitions[0].Width = new GridLength(width < 348 ? 36 : 52);
+        var width = grid.ActualWidth;
+        var scale = WorkspaceListLayout.TextScale;
+        bool directory = width >= 640 * scale, modified = width >= 464 * scale, size = width >= 348 * scale;
+        grid.ColumnSpacing = size ? 10 : 6;
+        grid.ColumnDefinitions[0].Width = new GridLength(size ? 52 : 36);
         grid.ColumnDefinitions[2].Width = directory ? new GridLength(0.9, GridUnitType.Star) : new GridLength(0);
-        grid.ColumnDefinitions[3].Width = new GridLength(size ? 80 : 0);
-        grid.ColumnDefinitions[4].Width = new GridLength(modified ? 144 : 0);
+        grid.ColumnDefinitions[3].Width = new GridLength(size ? 80 * scale : 0);
+        grid.ColumnDefinitions[4].Width = new GridLength(modified ? 144 * scale : 0);
         foreach (var element in grid.Children.OfType<FrameworkElement>())
         {
             switch (Grid.GetColumn(element))
@@ -146,6 +148,7 @@ public sealed partial class SearchResultsControl
     {
         StopPreview(image);
         image.Stretch = Stretch.Uniform;
+        image.HorizontalAlignment = ReferenceEquals(image, InspectorImage) ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         image.Height = ReferenceEquals(image, InspectorImage) ? 64 : 36;
         image.Source = FileTypePresentation.Artwork(row.Name, row.Hit.IsDirectory);
         if (_disposed || !_viewActive || _suspended || !row.HasIdentity || _files is not IThumbnailContentService service ||
@@ -172,6 +175,7 @@ public sealed partial class SearchResultsControl
             if (!Current()) return;
             image.Source = BrowserThumbnailController.CopyPreview(bitmap);
             var isInspector = ReferenceEquals(image, InspectorImage);
+            image.HorizontalAlignment = HorizontalAlignment.Stretch;
             image.Stretch = isInspector ? Stretch.Uniform : Stretch.UniformToFill;
             image.Height = isInspector ? double.NaN : 40;
         }

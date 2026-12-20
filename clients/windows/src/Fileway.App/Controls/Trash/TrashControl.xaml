@@ -1,5 +1,5 @@
 ﻿<UserControl x:Class="Fileway.App.Controls.Trash.TrashControl" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Fileway.App.Controls.Trash" xmlns:ui="using:Fileway.App.Controls" KeyDown="Panel_KeyDown">
- <Grid x:Name="CaptionHost" Padding="24,16,24,12" SizeChanged="Panel_SizeChanged">
+ <Grid x:Name="CaptionHost" Padding="24,16,24,12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <ui:FwPageHeader x:Name="TrashHeader" Title="回收站">
    <ui:FwPageHeader.Actions>
@@ -20,26 +20,28 @@
     </StackPanel>
     <Grid x:Name="SearchTools" Grid.Column="1" ColumnSpacing="8">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <TextBox x:Name="Search" PlaceholderText="搜索名称或原路径" Style="{StaticResource FwTextBoxStyle}" TextChanged="Search_Changed" AutomationProperties.Name="搜索回收站" ToolTipService.ToolTip="搜索已删除项目的名称或原路径" AutomationProperties.AutomationId="TrashSearch"/>
+    <TextBox x:Name="Search" PlaceholderText="搜索名称或原路径" Style="{StaticResource FwTextBoxStyle}" TextChanged="Search_Changed" AutomationProperties.Name="搜索回收站" ToolTipService.ToolTip="搜索名称或原路径 (Ctrl+F)" AutomationProperties.AutomationId="TrashSearch"/>
     <ui:ChoiceBox x:Name="Filter" Grid.Column="1" MinWidth="126" SelectedIndex="0" SelectionChanged="Filter_Changed" AutomationProperties.Name="按状态筛选回收站" ToolTipService.ToolTip="按项目状态筛选" AutomationProperties.AutomationId="TrashFilter">
      <ComboBoxItem Content="全部状态"/><ComboBoxItem Content="可恢复"/><ComboBoxItem Content="处理中"/><ComboBoxItem Content="失败"/><ComboBoxItem Content="待核实"/>
     </ui:ChoiceBox>
     <Button x:Name="SelectVisible" Grid.Column="2" Content="全选" Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto" Click="SelectVisible_Click" ToolTipService.ToolTip="选择所有筛选结果" AutomationProperties.AutomationId="TrashSelectVisible"/>
     </Grid>
    </Grid>
-   <Grid x:Name="HeaderRow" Grid.Row="1" Padding="12,6" ColumnSpacing="12" MinHeight="36" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" SizeChanged="ResourceColumns_Changed">
+   <Grid x:Name="HeaderRow" Grid.Row="1" Padding="10,6,16,6" ColumnSpacing="12" MinHeight="36" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" SizeChanged="ResourceColumns_Changed">
     <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="*"/><ColumnDefinition Width="0.9*"/><ColumnDefinition Width="144"/><ColumnDefinition Width="84"/></Grid.ColumnDefinitions>
-    <TextBlock Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="名称"/>
-    <TextBlock Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="原位置"/>
-    <TextBlock Grid.Column="3" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="删除时间" HorizontalAlignment="Right"/>
-    <TextBlock Grid.Column="4" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="大小" HorizontalAlignment="Right"/>
+    <!-- Preserve the 20 DIP selection mark and its 12 DIP gap before the icon. -->
+    <TextBlock Grid.Column="0" Grid.ColumnSpan="2" Margin="34,0,0,0" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="名称" VerticalAlignment="Center"/>
+    <TextBlock Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="原位置" VerticalAlignment="Center"/>
+    <TextBlock Grid.Column="3" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="删除时间" VerticalAlignment="Center" TextAlignment="Left"/>
+    <TextBlock Grid.Column="4" Style="{StaticResource FwCaptionTextStyle}" FontSize="13" Text="大小" VerticalAlignment="Center" TextAlignment="Right"/>
    </Grid>
    <ListView x:Name="Records" Grid.Row="2" SelectionMode="Multiple" SelectionChanged="Selection_Changed" RightTapped="Records_RightTapped" DoubleTapped="Records_DoubleTapped" PreviewKeyDown="Records_PreviewKeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="回收站文件，可多选恢复">
     <ListView.ItemContainerStyle><Style TargetType="ListViewItem" BasedOn="{StaticResource FwArchiveListItemStyle}">
-     <Setter Property="Margin" Value="0,1"/><Setter Property="CornerRadius" Value="8"/><Setter Property="Background" Value="Transparent"/>
+     <Setter Property="Margin" Value="0,1"/><Setter Property="CornerRadius" Value="7"/><Setter Property="Background" Value="Transparent"/>
+     <Setter Property="FocusVisualMargin" Value="-2"/>
     </Style></ListView.ItemContainerStyle>
     <ListView.ItemTemplate><DataTemplate x:DataType="local:TrashRow">
-     <Grid Padding="12,5" ColumnSpacing="12" MinHeight="42" SizeChanged="ResourceColumns_Changed" AutomationProperties.Name="{x:Bind AccessibleName}">
+     <Grid Padding="10,6,16,6" ColumnSpacing="12" MinHeight="44" SizeChanged="ResourceColumns_Changed" AutomationProperties.Name="{x:Bind AccessibleName}">
       <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="*"/><ColumnDefinition Width="0.9*"/><ColumnDefinition Width="144"/><ColumnDefinition Width="84"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
        <CheckBox Loaded="SelectionMark_Loaded" MinWidth="0" Width="20" IsHitTestVisible="False" IsTabStop="False" AutomationProperties.AccessibilityView="Raw"/>
@@ -50,9 +52,9 @@
        <TextBlock Tag="CompactPath" Text="{x:Bind OriginalDirectory}" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Path}"/>
        <TextBlock Text="{x:Bind Status}" Visibility="{x:Bind StatusVisibility}" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="12" TextWrapping="Wrap"/>
       </StackPanel>
-      <TextBlock Grid.Column="2" Text="{x:Bind OriginalDirectory}" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Path}"/>
-      <TextBlock Grid.Column="3" Text="{x:Bind Deleted}" FontSize="14" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
-      <TextBlock Grid.Column="4" Text="{x:Bind Size}" FontSize="14" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
+      <TextBlock Grid.Column="2" Text="{x:Bind OriginalDirectory}" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Path}"/>
+      <TextBlock Grid.Column="3" Text="{x:Bind Deleted}" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center" TextAlignment="Left" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
+      <TextBlock Grid.Column="4" Text="{x:Bind Size}" FontSize="13" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
      </Grid>
     </DataTemplate></ListView.ItemTemplate>
    </ListView>

@@ -27,6 +27,7 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
     public RecentAccessControl()
     {
         InitializeComponent(); Fileway.App.Controls.FloatingNotice.Attach(RecentError); RecentRecords.ItemsSource = _rows;
+        WorkspaceListLayout.AlignHeader(RecentRecords, RecentHeaders, grid => WorkspaceListLayout.ResourceColumns(grid, includeSize: false));
         RecentHeader.BodyHost = CaptionHost;
         RecentHeader.KeyDown += Page_KeyDown;
         _ready = true;
@@ -66,7 +67,10 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         if (_disposed) return;
         if (synchronizeRows)
         {
-            var selectedId = (RecentRecords.SelectedItem as RecentAccessRow)?.Entry.Id;
+            var previous = (RecentRecords.SelectedItem as RecentAccessRow)?.Entry;
+            var restoreFocus = previous is not null && XamlRoot is { } root &&
+                FocusManager.GetFocusedElement(root) is ListViewItem { FocusState: FocusState.Keyboard } focused &&
+                ReferenceEquals(focused.Content, RecentRecords.SelectedItem);
             _rendering = true;
             try
             {
@@ -76,7 +80,19 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
                     if (entry.DisplayPath.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
                         entry.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase))
                         _rows.Add(new RecentAccessRow(entry) { FileWasMissing = _controller.FileWasMissing(entry) });
-                if (selectedId is not null) RecentRecords.SelectedItem = _rows.FirstOrDefault(row => row.Entry.Id == selectedId);
+                if (previous?.Resource is { } resource)
+                {
+                    // A history ID may now refer to a different file. Never restore by display name.
+                    var match = _rows.FirstOrDefault(row => row.Entry.Id == previous.Id &&
+                        row.Entry.Account == previous.Account && row.Entry.IsDirectory == previous.IsDirectory &&
+                        row.Entry.Resource?.WirePath == resource.WirePath && row.CanOpen);
+                    RecentRecords.SelectedItem = match;
+                    if (restoreFocus && match is not null)
+                    {
+                        RecentRecords.ScrollIntoView(match);
+                        RecentRecords.Focus(FocusState.Keyboard);
+                    }
+                }
             }
             finally { _rendering = false; }
         }
@@ -98,15 +114,13 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         RecentHeaders.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         RecentEmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEmptyState.Title = _controller.IsLoading ? "正在读取最近访问" : viewError is not null ? "记录暂不可用" : "暂无最近访问";
-        RecentEmptyState.Description = viewError is not null ? "请刷新重试，未确认的资源不会被打开。" : "";
-        if (_rows.Count == 0 && _controller.Items.Count > 0 && !_controller.IsLoading && viewError is null)
-        {
+        RetryRecent.Visibility = _rows.Count == 0 && viewError is not null && !RecentLoadingRing.IsActive
+            ? Visibility.Visible : Visibility.Collapsed;
+        var total = _controller.Items.Count;
+        if (_rows.Count == 0 && total > 0 && !_controller.IsLoading && viewError is null)
             RecentEmptyState.Title = "没有匹配的访问记录";
-            RecentEmptyState.Description = "更换关键词，或清除搜索以查看全部记录。";
-        }
-        RecentCount.Text = RecentSearch.Text.Trim().Length > 0
-            ? $"已筛选 {_rows.Count} / {_controller.Items.Count} 条服务器记录"
-            : $"当前账号 · {_rows.Count} 条服务器记录";
+        RecentCount.Visibility = total == 0 ? Visibility.Collapsed : Visibility.Visible;
+        RecentCount.Text = RecentSearch.Text.Trim().Length > 0 ? $"{_rows.Count} / {total} 条" : $"{total} 条";
         UpdateCommands();
     }
 
@@ -148,27 +162,22 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         RecentRecords.SelectedItem = item.Content;
         await OpenSelectedAsync();
     }
-    private void Panel_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(e.NewSize.Width);
-    }
     private void ResourceColumns_Changed(object sender, SizeChangedEventArgs e) =>
         WorkspaceListLayout.ResourceColumns((Grid)sender, includeSize: false);
     private void RecentSearch_Changed(object sender, TextChangedEventArgs e)
     {
         if (_ready && !_rendering) Render();
     }
+    internal void FocusSearch()
+    {
+        if (_disposed || !RecentSearch.IsEnabled || Visibility != Visibility.Visible) return;
+        if (RecentSearch.Focus(FocusState.Keyboard)) RecentSearch.SelectAll();
+    }
+
     private void Page_KeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Handled || _disposed) return;
-        if (args.Key == VirtualKey.F && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
-        {
-            args.Handled = true;
-            RecentSearch.Focus(FocusState.Keyboard);
-            RecentSearch.SelectAll();
-        }
-        else if (args.Key == VirtualKey.Escape)
+        if (args.Key == VirtualKey.Escape)
         {
             args.Handled = true;
             if (RecentSearch.Text.Length > 0) RecentSearch.Text = "";

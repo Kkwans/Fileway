@@ -52,7 +52,7 @@
     <ListView.ItemTemplate><DataTemplate x:DataType="local:TransferCenterRow">
      <Grid>
       <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}" CornerRadius="8" Margin="0,3" IsHitTestVisible="False" Visibility="{x:Bind AttentionVisibility, Mode=OneWay}"/>
-      <Grid AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" Padding="12,10" MinHeight="68" ColumnSpacing="16" SizeChanged="TransferRow_SizeChanged"
+      <Grid AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" Padding="10,10,16,10" MinHeight="68" ColumnSpacing="12" SizeChanged="TransferRow_SizeChanged"
            BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}">
       <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

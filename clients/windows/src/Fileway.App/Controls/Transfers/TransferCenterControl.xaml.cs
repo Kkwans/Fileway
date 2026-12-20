@@ -121,12 +121,10 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         var emptyTitle = _direction == TransferDirection.Upload ? "暂无上传记录" : "暂无下载记录";
         EmptyState.Title = loading ? "正在读取记录" : error is not null ? "记录暂不可用" : !hasLoaded ? "等待加载记录"
             : canLoadMore ? "已加载范围内暂无记录" : emptyTitle;
-        EmptyState.Description = loading ? "" : error is not null ? "重试只读取记录，不会重新提交任务。"
-            : canLoadMore && hasLoaded ? "还有未读取的记录，请选择“加载更多”。" : "";
+        EmptyState.Description = loading ? "" : error is not null ? "重试只读取记录，不会重新提交任务。" : "";
         if (count == 0 && _total > 0 && StateFilter.SelectedIndex > 0 && !loading && error is null)
         {
             EmptyState.Title = "暂无匹配的传输任务";
-            EmptyState.Description = canLoadMore ? "可加载更多记录，或切换到全部状态。" : "请切换筛选条件以查看其他任务。";
         }
         PauseVisible.Visibility = VisibleRows().Any(row => row.CanPause) ? Visibility.Visible : Visibility.Collapsed;
         UpdateFooter();
@@ -183,10 +181,9 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         int count = _sections.Sum(section => section.Count);
         int attention = VisibleRows().Count(row => row.Band == TransferBand.Attention);
         var speed = VisibleRows().Sum(row => row.Speed);
-        var label = StateFilter.SelectedIndex <= 0 ? $"已加载 {count} 个传输任务" : $"已筛选 {count} / {_total} 个传输任务";
-        if (attention > 0) label += $" · {attention} 个需要处理";
-        if (speed > 0) label += $" · 当前列表总速度 {DownloadPresentationPolicy.FormatBytes((long)speed)}/s";
-        if (_more && _loaded) label += " · 还有更多记录";
+        var label = StateFilter.SelectedIndex <= 0 ? $"已加载 {count:N0} 项" : $"已筛选 {count:N0} / {_total:N0} 项";
+        if (attention > 0) label += $" · {attention:N0} 项待处理";
+        if (speed > 0) label += $" · 列表总速度 {DownloadPresentationPolicy.FormatBytes((long)speed)}/s";
         if (_total == 0 && _loaded && _loading) label = "正在读取更多记录…";
         if (LoadedText.Text != label) LoadedText.Text = label;
     }

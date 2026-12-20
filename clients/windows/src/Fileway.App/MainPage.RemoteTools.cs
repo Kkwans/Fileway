@@ -255,6 +255,15 @@ public sealed partial class MainPage
                 args.Handled = FocusSettingsSearch();
                 return;
             }
+            if (_currentPane is MainPane.Recent or MainPane.Trash)
+            {
+                // Stay in the local filter even when opening a row or waiting for a dialog.
+                args.Handled = true;
+                if (IsSidebarModal || !CanShowRemoteTools) return;
+                if (_currentPane == MainPane.Recent) RecentPane.FocusSearch();
+                else TrashPane.FocusSearch();
+                return;
+            }
             if (IsSidebarModal || !CanShowRemoteTools) return;
             if (_currentPane == MainPane.Browser)
             {

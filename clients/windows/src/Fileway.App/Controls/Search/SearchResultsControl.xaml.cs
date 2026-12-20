@@ -42,6 +42,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     {
         InitializeComponent();
         SearchHeader.BodyHost = CaptionHost;
+        WorkspaceListLayout.AlignHeader(SearchRecords, SearchHeaders, ArrangeColumns);
         SearchHeader.KeyDown += Panel_KeyDown;
         SearchNotice.Closed += (_, _) => SearchNotice.Visibility = Visibility.Collapsed;
         SearchRecords.ItemsSource = _rows;
@@ -226,13 +227,12 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         (SearchEmptyState.Title, SearchEmptyState.Description) = !HasContext
             ? ("尚未连接服务器", "")
             : state.IsSearching ? ("正在搜索…", "")
-            : items.Count > 0 && ResultType.SelectedIndex > 0 ? ("已加载结果中没有此类型", "选择全部类型可查看其他搜索结果。")
+            : items.Count > 0 && ResultType.SelectedIndex > 0 ? ("已加载结果中没有此类型", "")
             : status is { } emptyStatus ? (emptyStatus.Title, emptyStatus.Description)
-            : state.End?.Reason == SearchEndReason.Completed ? ("没有找到匹配项", _submittedSearch?.Scope == SearchScope.Current
-                ? "可调整搜索条件，或选择含子目录后重新搜索。" : "可调整搜索条件后重新搜索。")
+            : state.End?.Reason == SearchEndReason.Completed ? ("没有找到匹配项", "")
             : ("等待搜索结果", "");
 
-        SearchCount.Text = ResultType.SelectedIndex > 0 ? $"筛选已加载结果 · 显示 {_rows.Count} / 已收到 {items.Count} 项"
+        SearchCount.Text = ResultType.SelectedIndex > 0 ? $"已筛选 {_rows.Count} / {items.Count} 项"
             : items.Count > _processed ? $"已显示 {_rows.Count} / 已收到 {items.Count} 项"
             : state.End?.Reason == SearchEndReason.Completed ? $"{items.Count} 项结果" : $"已收到 {items.Count} 项";
         if (state.End?.ServerCount is { } serverCount && serverCount != items.Count)
@@ -438,7 +438,6 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (sender is not Grid grid) return;
-        grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width);
         // On resize, WinUI keeps the previous ListViewItem extent for the duration
         // of its focus animation. The item's visual bounds belong to this pane.
         grid.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };
