@@ -222,14 +222,6 @@ private val phoneMediaIconResources = mapOf(
 
 internal fun phoneMediaIconResource(resource: Int): Int = phoneMediaIconResources[resource] ?: resource
 
-internal fun phoneMediaSelectedNavigationIcon(resource: Int): Int = when (resource) {
-    Art.drawable.fileway_ic_home -> R.drawable.media_ic_house_simple_fill
-    Art.drawable.fileway_ic_library -> R.drawable.media_ic_film_reel_fill
-    Art.drawable.fileway_ic_layout_cover -> R.drawable.media_ic_squares_four_fill
-    Art.drawable.fileway_ic_settings -> R.drawable.media_ic_nut_fill
-    else -> phoneMediaIconResource(resource)
-}
-
 @Composable internal fun PhoneMediaIcon(resource: Int, contentDescription: String?, modifier: Modifier = Modifier.size(24.dp),
     tint: Color = LocalContentColor.current) = io.github.kkwans.nasfilebrowser.ui.FilewayIcon(
     phoneMediaIconResource(resource), contentDescription, modifier, tint,

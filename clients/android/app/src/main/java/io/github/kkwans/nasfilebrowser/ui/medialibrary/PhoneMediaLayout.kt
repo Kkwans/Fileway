@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -316,20 +315,12 @@ private fun PhoneMediaBottomNavigation(selected: String, onSelect: (String) -> U
                         animationSpec = tween(180),
                         label = "bottomNavTint",
                     ).value
-                    val pillBg = animateColorAsState(
-                        targetValue = if (isSelected) colors.primary.copy(alpha = if (isLight) 0.11f else 0.16f) else Color.Transparent,
-                        animationSpec = tween(180),
-                        label = "bottomNavPill",
-                    ).value
-                    val interaction = remember { MutableInteractionSource() }
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .semantics { this.selected = isSelected }
                             .clickable(
-                                interactionSource = interaction,
-                                indication = null,
                                 role = Role.Tab,
                                 onClick = { onSelect(destination.id) },
                             ),
@@ -339,13 +330,11 @@ private fun PhoneMediaBottomNavigation(selected: String, onSelect: (String) -> U
                         Box(
                             modifier = Modifier
                                 .width(44.dp)
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(PhoneMediaRadius.pill))
-                                .background(pillBg),
+                                .height(26.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             FilewayIcon(
-                                if (isSelected) phoneMediaSelectedNavigationIcon(destination.icon) else destination.icon,
+                                destination.icon,
                                 null,
                                 Modifier.size(20.dp),
                                 tint = tint,
@@ -356,7 +345,7 @@ private fun PhoneMediaBottomNavigation(selected: String, onSelect: (String) -> U
                             style = PhoneMediaType.badge.copy(
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = FontWeight.Medium,
                             ),
                             color = tint,
                             maxLines = 1,
