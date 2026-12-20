@@ -55,11 +55,12 @@ public sealed partial class MainPage
         }
     }
 
-    private static string ShareExpiryText(ShareLink link) => link.ExpiresAt is { } expiry
-        ? "到期 " + expiry.ToLocalTime().ToString("yyyy/M/d HH:mm", System.Globalization.CultureInfo.CurrentCulture)
+    private static string ShareExpiryText(ShareLink link, string status) => link.ExpiresAt is { } expiry
+        ? status + " " + expiry.ToLocalTime().ToString("yyyy/M/d HH:mm", System.Globalization.CultureInfo.CurrentCulture)
         : "永久有效";
 
-    private static string ShareSummary(ShareLink link) => ShareExpiryText(link) + (link.HasPassword ? " · 有密码" : "");
+    private static string ShareSummary(ShareLink link, string status = "到期") =>
+        ShareExpiryText(link, status) + (link.HasPassword ? " · 有密码" : "");
 
     private static readonly ShareExpiryUnit[] ShareUnits =
         [ShareExpiryUnit.Days, ShareExpiryUnit.Hours, ShareExpiryUnit.Minutes, ShareExpiryUnit.Seconds];
@@ -126,24 +127,42 @@ public sealed partial class MainPage
     }
 
     private Grid BuildShareRow(ShareLink link, IShareService service,
-        Func<Task> refresh, Func<bool> current, ShareDialogFeedback feedback, Action<ShareLink>? retireResult)
+        Func<Task> refresh, Func<bool> current, ShareDialogFeedback feedback, Action<ShareLink>? retireResult,
+        TextBlock? managerMeta = null)
     {
         var row = TwoColumns();
         row.Padding = new Thickness(0, 6, 0, 6);
         var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        if (managerMeta is not null)
+        {
+            var display = link.DisplayPath.TrimEnd('/');
+            var name = new TextBlock
+            {
+                Text = display.Length == 0 ? "/" : display[(display.LastIndexOf('/') + 1)..],
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            ToolTipService.SetToolTip(name, link.DisplayPath);
+            info.Children.Add(name);
+        }
         var path = new TextBlock
         {
             Text = link.DisplayPath, FontSize = 13, TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true,
         };
         ToolTipService.SetToolTip(path, link.DisplayPath);
+        if (managerMeta is not null)
+        {
+            path.Style = SurfaceGeometry.Style("FwCaptionTextStyle");
+            path.FontSize = 12;
+        }
         info.Children.Add(path);
-        info.Children.Add(new TextBlock { Text = ShareSummary(link), Style = SurfaceGeometry.Style("FwCaptionTextStyle") });
+        info.Children.Add(managerMeta ?? new TextBlock { Text = ShareSummary(link), Style = SurfaceGeometry.Style("FwCaptionTextStyle") });
         row.Children.Add(info);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(actions, 1);
-        var copy = ShareAction("复制链接", "复制分享链接", "copy");
+        var copy = managerMeta is null ? ShareAction("复制链接", "复制分享链接", "copy")
+            : ShareIconAction("copy", "复制分享链接");
         copy.Click += (_, _) => { if (current()) CopyShareText(link.ShareUrl, feedback, "已复制分享链接"); };
         actions.Children.Add(copy);
         if (link.DirectDownloadUrl is { } downloadUrl)
@@ -558,11 +577,37 @@ public sealed partial class MainPage
             current.Permissions.Admin == session.Permissions.Admin;
         bool DialogCurrent() => !closed && Current();
         using var feedback = new ShareDialogFeedback();
+        var scope = session.Permissions.Admin ? "服务器全部分享" : "当前账户创建的分享";
+        const string deleteHint = "删除会使链接立即失效。";
         var summary = new TextBlock
         {
-            Text = (session.Permissions.Admin ? "服务器上全部分享。" : "当前账户创建的分享。") + "删除会使链接立即失效。",
+            Text = $"{scope} · {deleteHint}",
             TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle"),
         };
+        var search = new TextBox { PlaceholderText = "搜索名称或路径", Style = SurfaceGeometry.Style("FwTextBoxStyle") };
+        AutomationProperties.SetAutomationId(search, "ShareManagerSearch");
+        AutomationProperties.SetName(search, "按名称或路径搜索分享");
+        var clear = ShareAction("清除筛选", "清除搜索和全部筛选");
+        AutomationProperties.SetAutomationId(clear, "ShareManagerClear");
+        ToolTipService.SetToolTip(clear, "清除搜索和全部筛选");
+        var searchLine = TwoColumns();
+        searchLine.Children.Add(search);
+        Grid.SetColumn(clear, 1);
+        searchLine.Children.Add(clear);
+        var validity = new ChoiceBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var protection = new ChoiceBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var label in new[] { "全部有效期", "有效", "7 天内到期", "已过期", "永久有效" }) validity.Items.Add(label);
+        foreach (var label in new[] { "全部访问方式", "需要密码", "无密码" }) protection.Items.Add(label);
+        validity.SelectedIndex = protection.SelectedIndex = 0;
+        AutomationProperties.SetName(validity, "按有效期筛选分享");
+        AutomationProperties.SetName(protection, "按访问密码筛选分享");
+        AutomationProperties.SetAutomationId(validity, "ShareManagerExpiry");
+        AutomationProperties.SetAutomationId(protection, "ShareManagerProtection");
+        var filterLine = TwoColumns();
+        filterLine.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+        filterLine.Children.Add(validity);
+        Grid.SetColumn(protection, 1);
+        filterLine.Children.Add(protection);
         var content = new StackPanel { Spacing = 2 };
         var progressLabel = new TextBlock
         {
@@ -571,22 +616,80 @@ public sealed partial class MainPage
         };
         AutomationProperties.SetLiveSetting(progressLabel, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         AutomationProperties.SetAutomationId(progressLabel, "ShareManagerReadStatus");
-        var header = new StackPanel { Spacing = 0 };
+        var header = new StackPanel { Spacing = 6 };
+        header.Children.Add(searchLine);
+        header.Children.Add(filterLine);
         header.Children.Add(summary);
         header.Children.Add(progressLabel);
         var empty = new TextBlock
         {
-            Text = "尚无分享。", Style = SurfaceGeometry.Style("FwCaptionTextStyle"), Visibility = Visibility.Collapsed,
+            Style = SurfaceGeometry.Style("FwCaptionTextStyle"), Visibility = Visibility.Collapsed,
+            TextAlignment = TextAlignment.Center, Margin = new Thickness(8, 16, 8, 16),
         };
         var linksHost = new StackPanel { Spacing = 2 };
         content.Children.Add(linksHost);
         content.Children.Add(empty);
         var dialog = new ContentDialog
         {
-            Title = "分享管理", Content = ShareDialogLayout(header, content, feedback, 380, 560, DialogOrdering.ContentMaxHeight(this, 480)),
+            Title = "分享管理", Content = ShareDialogLayout(header, content, feedback, 320, 560, DialogOrdering.ContentMaxHeight(this, 560)),
             PrimaryButtonText = "刷新", CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None,
         };
         bool hasSnapshot = false;
+        bool fresh = false;
+        var rows = new List<(ShareLink Link, Grid Row, TextBlock Meta)>();
+        var expiryTimer = new DispatcherTimer();
+        void ApplyFilters()
+        {
+            expiryTimer.Stop();
+            if (!DialogCurrent()) return;
+            var term = search.Text.Trim();
+            clear.IsEnabled = search.Text.Length > 0 || validity.SelectedIndex > 0 || protection.SelectedIndex > 0;
+            if (!hasSnapshot) return;
+            var now = DateTimeOffset.UtcNow;
+            var soon = now.AddDays(7);
+            DateTimeOffset? nextChange = null;
+            var count = 0;
+            foreach (var (link, row, meta) in rows)
+            {
+                var expired = link.ExpiresAt <= now;
+                var expiring = !expired && link.ExpiresAt <= soon;
+                if (!expired && link.ExpiresAt is { } expiry)
+                {
+                    var change = expiring ? expiry : expiry.AddDays(-7);
+                    if (nextChange is null || change < nextChange) nextChange = change;
+                }
+                var matches = link.DisplayPath.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    && (protection.SelectedIndex switch { 1 => link.HasPassword, 2 => !link.HasPassword, _ => true })
+                    && (validity.SelectedIndex switch
+                    {
+                        1 => !expired, 2 => expiring, 3 => expired, 4 => link.IsPermanent, _ => true,
+                    });
+                row.Visibility = matches ? Visibility.Visible : Visibility.Collapsed;
+                if (!matches) continue;
+                count++;
+                var label = ShareSummary(link, expired ? "已过期" : expiring ? "即将到期" : "到期");
+                if (meta.Text != label) meta.Text = label;
+            }
+            summary.Text = $"{scope} · {count} / {rows.Count} 条" + (fresh ? "" : "（上次读取）") + " · " + deleteHint;
+            empty.Text = rows.Count == 0 ? "尚无分享链接。" : "没有匹配的分享，请修改搜索条件或清除筛选。";
+            empty.Visibility = fresh && count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (nextChange is { } boundary)
+            {
+                expiryTimer.Interval = TimeSpan.FromSeconds(Math.Clamp((boundary - now).TotalSeconds, 1, 3600));
+                expiryTimer.Start();
+            }
+        }
+        expiryTimer.Tick += (_, _) => ApplyFilters();
+        clear.IsEnabled = false;
+        search.TextChanged += (_, _) => ApplyFilters();
+        validity.SelectionChanged += (_, _) => ApplyFilters();
+        protection.SelectionChanged += (_, _) => ApplyFilters();
+        clear.Click += (_, _) =>
+        {
+            search.Focus(FocusState.Programmatic);
+            search.Text = "";
+            validity.SelectedIndex = protection.SelectedIndex = 0;
+        };
         long revision = 0;
         void SetListProgress(bool active)
         {
@@ -605,7 +708,8 @@ public sealed partial class MainPage
             dialog.IsPrimaryButtonEnabled = false;
             // Keep usable previous rows. An old zero-result message is not a
             // current result when the read is in progress or has failed.
-            empty.Visibility = Visibility.Collapsed;
+            fresh = false;
+            ApplyFilters();
             feedback.ClearDetail();
             SetListProgress(true);
             try
@@ -623,8 +727,18 @@ public sealed partial class MainPage
                 // successful write receipt. It never resolves unknown writes.
                 PruneConfirmedShareDeletions(session.Account, links);
                 feedback.ClearDetail();
-                RenderShareLinks(linksHost, empty, links, service, RefreshLinks, DialogCurrent, feedback);
+                rows.Clear();
+                linksHost.Children.Clear();
+                foreach (var link in links)
+                {
+                    var meta = new TextBlock { Style = SurfaceGeometry.Style("FwCaptionTextStyle") };
+                    var row = BuildShareRow(link, service, RefreshLinks, DialogCurrent, feedback, null, meta);
+                    rows.Add((link, row, meta));
+                    linksHost.Children.Add(row);
+                }
                 hasSnapshot = true;
+                fresh = true;
+                ApplyFilters();
             }
             finally
             {
@@ -639,6 +753,7 @@ public sealed partial class MainPage
         dialog.Closed += (_, _) =>
         {
             closed = true;
+            expiryTimer.Stop();
             SetListProgress(false);
         };
         dialog.PrimaryButtonClick += async (_, click) => { click.Cancel = true; await RefreshLinks(); };
@@ -648,6 +763,7 @@ public sealed partial class MainPage
         finally
         {
             closed = true;
+            expiryTimer.Stop();
             if (ReferenceEquals(_shareDialog, dialog)) { _shareDialog = null; _shareCurrentSource = null; }
         }
     }
