@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.platform.LocalContext
@@ -849,7 +850,7 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
                         )
                         Text(
                             when (option) {
-                                RiskDisplayMode.ICON_BADGE -> "高风险目录显示红色角标，中风险显示黄色角标"
+                                RiskDisplayMode.ICON_BADGE -> "高风险用锁形角标，中风险用信息角标"
                                 RiskDisplayMode.FOLDER_COLOR -> "高风险文件夹显示为红色，中风险显示为黄色"
                                 RiskDisplayMode.OFF -> "隐藏列表中的风险标识，仍保留危险操作确认"
                             },
@@ -865,21 +866,13 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
 
 @Composable
 private fun RiskFolderPreview(mode: RiskDisplayMode) {
-    val risk = Color(0xFFEF4444)
-    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(44.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         FileTypeIcon(
             name = "", directory = true, modifier = Modifier.size(40.dp),
-            folderTint = risk.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
+            folderTint = MaterialTheme.colorScheme.error.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
         )
         if (mode == RiskDisplayMode.ICON_BADGE) {
-            Surface(
-                Modifier.align(Alignment.TopEnd).size(18.dp), shape = CircleShape,
-                color = risk, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("!", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
+            FileRiskBadge(FileRisk.HIGH, Modifier.align(Alignment.BottomEnd).widthIn(max = 24.dp))
         }
     }
 }

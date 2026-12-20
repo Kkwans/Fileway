@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -24,13 +23,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +62,38 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 
+internal enum class FileRisk(val label: String, val icon: Int) {
+    HIGH("高风险", R.drawable.ic_lock),
+    MEDIUM("中风险", R.drawable.ic_info),
+}
+
+@Composable
+internal fun FileRiskBadge(risk: FileRisk, modifier: Modifier = Modifier) {
+    val colors = FilewayTheme.colors
+    val status = FilewayTheme.status
+    val high = risk == FileRisk.HIGH
+    val background = if (high) colors.errorContainer else status.warningContainer
+    val foreground = if (high) colors.onErrorContainer else status.onWarningContainer
+    val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+    val label = rememberTextMeasurer().measure(risk.label, style = style, softWrap = false)
+    BoxWithConstraints(modifier.clearAndSetSemantics { text = AnnotatedString(risk.label) }) {
+        // Reserve both insets, glyph and gap. Never clip a level at a large font scale.
+        val fits = with(LocalDensity.current) {
+            label.size.width + 2 * 4.dp.roundToPx() + 14.dp.roundToPx() + 2.dp.roundToPx() <= constraints.maxWidth &&
+                label.size.height + 2 * 2.dp.roundToPx() <= constraints.maxHeight
+        }
+        Row(
+            Modifier.background(background, RoundedCornerShape(6.dp))
+                .padding(horizontal = 4.dp, vertical = if (fits) 2.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            FilewayIcon(risk.icon, null, Modifier.size(14.dp), tint = foreground)
+            if (fits) Text(risk.label, style = style, color = foreground, maxLines = 1)
+        }
+    }
+}
+
 /** Shared file card for directory and verified search results. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FileEntry(model: ClientModel?, file: ResourceRef, layout: FileLayout, enabled: Boolean,
@@ -74,13 +110,19 @@ import kotlinx.coroutines.awaitCancellation
     val moreAction = onMoreClick ?: details
     val tags = model?.tags?.state?.collectAsStateWithLifecycle()?.value
     val associated = if (file.downloadId.isNotEmpty()) emptyList() else tags?.items.orEmpty().filter { collectionPath(file.path) in it.paths }
-    val riskColor = when (file.riskLevel) {
-        "high" -> androidx.compose.ui.graphics.Color(0xFFEF4444)
-        "medium" -> androidx.compose.ui.graphics.Color(0xFFF59E0B)
+    val risk = when (file.riskLevel) {
+        "high" -> FileRisk.HIGH
+        "medium" -> FileRisk.MEDIUM
         else -> null
     }
-    val tintFolderByRisk = file.directory && riskColor != null && riskDisplayMode == RiskDisplayMode.FOLDER_COLOR
-    val showRiskIconBadge = riskColor != null && riskDisplayMode == RiskDisplayMode.ICON_BADGE
+    val badge = risk.takeIf { riskDisplayMode == RiskDisplayMode.ICON_BADGE }
+    val folderRisk = risk.takeIf { file.directory && riskDisplayMode == RiskDisplayMode.FOLDER_COLOR }
+    val riskColor = when (folderRisk) {
+        FileRisk.HIGH -> colors.error
+        FileRisk.MEDIUM -> FilewayTheme.status.warning
+        null -> null
+    }
+    val tintFolderByRisk = folderRisk != null
     val folderAccent: androidx.compose.ui.graphics.Color? = remember(file.name, file.directory, riskColor, tintFolderByRisk, associated, folderColorEnabled, colors.primary) {
         when {
             !file.directory -> null
@@ -96,7 +138,7 @@ import kotlinx.coroutines.awaitCancellation
             .semantics { if (!singleTapOpen) customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("打开") { open(); true }) })
         .then(if (enabled && selected == null) Modifier.secondaryClick(moreAction) else Modifier)
     val centered = layout == FileLayout.COVER || layout == FileLayout.COMPACT || layout == FileLayout.UNBOUNDED
-    @Composable fun artwork(modifier: Modifier) {
+    @Composable fun preview(modifier: Modifier) {
         if (remoteArtwork != null && file.mediaKind() in setOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO)) {
             MaterialTheme(colorScheme = colors) {
                 remoteArtwork(modifier, if (layout == FileLayout.UNBOUNDED) ContentScale.Fit else ContentScale.Crop,
@@ -134,29 +176,25 @@ import kotlinx.coroutines.awaitCancellation
                 name = file.name,
                 directory = file.directory,
                 type = file.type,
-                modifier = Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 48.dp else iconSize),
+                modifier = Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 48.dp else iconSize)
+                    .then(if (folderRisk != null) Modifier.semantics { text = AnnotatedString(folderRisk.label) } else Modifier),
                 folderTint = if (file.directory && (folderColorEnabled || tintFolderByRisk)) folderAccent else null,
             )
-            if (showRiskIconBadge && riskColor != null) {
-                val badgeSize = if (layout == FileLayout.LIST) 11.dp else 16.dp
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(if (layout == FileLayout.LIST) 3.dp else 6.dp)
-                        .size(badgeSize),
-                    shape = CircleShape,
-                    color = riskColor,
-                    border = BorderStroke(1.5.dp, colors.surface),
-                ) {
-                    if (layout != FileLayout.LIST) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                "!",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = androidx.compose.ui.graphics.Color.White,
-                            )
-                        }
+        }
+    }
+    @Composable fun artwork(modifier: Modifier) {
+        if (badge == null || !centered) preview(modifier)
+        else Box {
+            preview(modifier)
+            // Only the preview determines the grid geometry, including natural aspect ratios.
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                if (file.directory) {
+                    Box(Modifier.sizeIn(maxWidth = 108.dp, maxHeight = 80.dp).fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+                        FileRiskBadge(badge)
                     }
+                } else {
+                    // Leave the center of media thumbnails available for progress and playback.
+                    FileRiskBadge(badge, Modifier.align(Alignment.TopEnd).widthIn(max = 24.dp))
                 }
             }
         }
@@ -164,12 +202,21 @@ import kotlinx.coroutines.awaitCancellation
     @Composable fun caption(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
-            FileNameText(file.name,
+            @Composable fun name(nameModifier: Modifier) = FileNameText(file.name,
                 style = if (layout == FileLayout.COMPACT) FilewayTheme.text.compactName else FilewayTheme.text.fileName,
                 color = colors.onSurface,
                 maxLines = when (layout) { FileLayout.COVER -> 1; FileLayout.COMPACT -> compactGridSize.nameLines; FileLayout.UNBOUNDED -> Int.MAX_VALUE; else -> 2 },
-                centered = centered, modifier = Modifier.fillMaxWidth(),
+                centered = centered, modifier = nameModifier,
                 minLines = when (layout) { FileLayout.COMPACT -> compactGridSize.nameLines; else -> 1 })
+            if (badge != null && !centered) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val badgeWidth = maxWidth * .45f
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        name(Modifier.weight(1f))
+                        FileRiskBadge(badge, Modifier.widthIn(max = badgeWidth))
+                    }
+                }
+            } else name(Modifier.fillMaxWidth())
             // Compact is deliberately image + name only, including custom metadata supplied by callers.
             if (layout != FileLayout.COMPACT) {
                 if (metadata != null) metadata() else {
