@@ -2004,12 +2004,24 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val binding = playback ?: return null
         if (binding.file.mediaKey != file.mediaKey) return null
         fun current() = playback === binding && context == binding.context
+        return loadVideoSprite(binding.context, file, ::current)
+    }
+
+    internal suspend fun tvVideoSprite(bound: SessionContext, file: ResourceRef): Pair<VideoSprite, android.graphics.Bitmap>? {
+        if (!handoffSessionCurrent(bound)) return null
+        val fresh = resourceMetadata(file)
+        if (fresh.directory || fresh.size != file.size || fresh.modified != file.modified ||
+            fresh.mediaKey != file.mediaKey || !handoffSessionCurrent(bound)) return null
+        return loadVideoSprite(bound, fresh) { handoffSessionCurrent(bound) }
+    }
+
+    private suspend fun loadVideoSprite(bound: SessionContext, file: ResourceRef, current: () -> Boolean): Pair<VideoSprite, android.graphics.Bitmap>? {
         val metadata = kotlinx.coroutines.withTimeoutOrNull(180_000) {
             var ready: VideoSprite? = null
             while (ready == null) {
                 currentCoroutineContext().ensureActive()
                 check(current()) { "播放来源已切换" }
-                val result = binding.context.api.spriteMetadata(file.path)
+                val result = bound.api.spriteMetadata(file.path)
                 check(current()) { "播放来源已切换" }
                 when (result.optString("state")) {
                     "ready" -> ready = VideoSprite.from(result)
@@ -2020,7 +2032,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             ready
         }
         val sprite = metadata ?: return null
-        val lease = binding.context.api.spriteImage(file.path)
+        currentCoroutineContext().ensureActive()
+        check(current()) { "播放来源已切换" }
+        val lease = bound.api.spriteImage(file.path)
         try {
             check(current()) { "播放来源已切换" }
             val key = thumbnailKey(file) + "/sprite"

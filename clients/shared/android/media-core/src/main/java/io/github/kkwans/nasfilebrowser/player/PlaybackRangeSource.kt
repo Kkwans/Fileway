@@ -17,8 +17,10 @@ import java.io.IOException
 internal class PlaybackRangeSource(
     private val upstream: DataSource.Factory,
     private val maxBytes: Long,
+    private val committed: ((DataSpec) -> Committed?)? = null,
     private val untilNextSpan: (Long) -> Long,
 ) : DataSource.Factory {
+    class Committed(val source: DataSource, val count: Long, val size: Long)
     @Volatile private var canRange = true
 
     override fun createDataSource(): DataSource {
@@ -28,13 +30,22 @@ internal class PlaybackRangeSource(
             private var total = 0L
             private var consumed = 0L
             private var available = 0L
+            private var local: DataSource? = null
 
             override fun open(dataSpec: DataSpec): Long {
                 original = null
                 consumed = 0L
-                if (!canRange || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET ||
-                    dataSpec.length in 1..maxBytes) return http.open(dataSpec)
-                if (!openRange(dataSpec, maxBytes)) {
+                if (!canRange || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET) return http.open(dataSpec)
+                val short = dataSpec.length in 1..maxBytes
+                if (short && committed == null) return http.open(dataSpec)
+                val length = if (short) dataSpec.length else maxBytes
+                if (openCommitted(dataSpec, length)) {
+                    original = dataSpec
+                    return total
+                }
+                val count = minOf(length, untilNextSpan(dataSpec.position))
+                if (short && count == length) return http.open(dataSpec)
+                if (!openRange(dataSpec, count)) {
                     // No reliable Content-Range. Restore ordinary HTTP behavior
                     // instead of mistaking the first bounded request for EOF.
                     http.close()
@@ -45,10 +56,20 @@ internal class PlaybackRangeSource(
                 return total
             }
 
-            private fun openRange(spec: DataSpec, length: Long): Boolean {
-                // A committed span can replace this foreground connection at any
-                // moment. Do not request several more fragments past that boundary.
-                val count = minOf(length, untilNextSpan(spec.position + consumed))
+            // CacheDataSource periodically checks for a span while bypassing a
+            // hole. A bounded HTTP connection can end between two such checks.
+            private fun openCommitted(spec: DataSpec, length: Long): Boolean {
+                val hit = committed?.invoke(spec.subrange(consumed, length)) ?: return false
+                local = hit.source
+                val requested = if (spec.length == C.LENGTH_UNSET.toLong()) Long.MAX_VALUE else spec.length
+                val actual = minOf(requested, hit.size - spec.position)
+                if (consumed > 0 && total != actual) throw IOException("Video length changed")
+                total = actual
+                available = hit.count
+                return true
+            }
+
+            private fun openRange(spec: DataSpec, count: Long): Boolean {
                 val part = spec.subrange(consumed, count)
                 http.open(part)
                 val header = http.responseHeaders.entries.firstOrNull {
@@ -73,21 +94,31 @@ internal class PlaybackRangeSource(
                 if (length == 0) return 0
                 if (consumed >= total) return C.RESULT_END_OF_INPUT
                 if (available == 0L) {
-                    http.close()
-                    if (!openRange(spec, minOf(maxBytes, total - consumed))) {
+                    closePart()
+                    val next = minOf(maxBytes, total - consumed)
+                    if (!openCommitted(spec, next) && !openRange(spec, minOf(next, untilNextSpan(spec.position + consumed)))) {
                         throw IOException("Video range no longer available")
                     }
                 }
-                val count = http.read(buffer, offset, minOf(length.toLong(), available).toInt())
+                val count = (local ?: http).read(buffer, offset, minOf(length.toLong(), available).toInt())
                 if (count == C.RESULT_END_OF_INPUT) throw EOFException("Incomplete video range")
                 consumed += count
                 available -= count
                 return count
             }
 
+            override fun getUri() = local?.uri ?: http.uri
+            override fun getResponseHeaders() = local?.responseHeaders ?: http.responseHeaders
+
+            private fun closePart() {
+                val source = local ?: http
+                local = null
+                source.close()
+            }
+
             override fun close() {
                 original = null
-                http.close()
+                closePart()
             }
         }
     }

@@ -21,7 +21,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MimeTypes
@@ -36,6 +43,7 @@ import io.github.kkwans.nasfilebrowser.data.TextSubtitleArea
 import io.github.kkwans.nasfilebrowser.data.parsePlaybackRate
 import io.github.kkwans.nasfilebrowser.data.parseSubtitleDelayMillis
 import io.github.kkwans.nasfilebrowser.player.CachedPlaybackRange
+import io.github.kkwans.nasfilebrowser.player.PlaybackAhead
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -60,13 +68,7 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     val queue=snapshot.content.optJSONObject("queue")?:JSONObject()
     val index=queue.optInt("index",-1);val count=queue.optInt("count",0)
     val mediaName=snapshot.content.optJSONObject("media")?.optString("name")?.takeIf{it.isNotBlank()&&it!="null"}?:"TV 媒体"
-    val catalog = snapshot.content.optJSONObject("catalog")
-    val catalogId = catalog?.optString("itemId")
-    val phoneSession = phone.tvAuthorizationContext()
-    var matchedMedia by remember(owner, mediaName, catalogId, phoneSession) { mutableStateOf<TvMatchedMediaInfo?>(null) }
-    LaunchedEffect(owner, mediaName, catalogId, phoneSession, snapshot.scene) {
-        matchedMedia = if (snapshot.scene == "VIDEO") resolveTvMatchedMedia(phone, snapshot, mediaName) else null
-    }
+    val matchedMedia = rememberTvMatchedMedia(phone, snapshot, mediaName)
     val canSelectEpisodes = matchedMedia?.episode != null && phone.previewImageLoader != null &&
         snapshot.capabilities.optInt("catalogEpisodeControl") > 0
     fun send(operation:String,payload:JSONObject=JSONObject())=model.commandFor(snapshot,operation,payload)
@@ -78,8 +80,10 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
         };return
     }
     val compactTransport = compact && snapshot.scene != "IMAGE"
-    val transportWidth = if (compactTransport) 480.dp else Dp.Unspecified
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compactTransport) 4.dp else 12.dp)) {
+    val transportWidth = if (compactTransport) 480.dp else TvRemoteStyle.panelWidth
+    val viewport = remember { RemoteSeekViewport() }
+    Column(Modifier.fillMaxWidth().onPlaced { viewport.host = it },
+        verticalArrangement = Arrangement.spacedBy(if (compactTransport) 4.dp else 12.dp)) {
         val mediaId = snapshot.content.optJSONObject("media")?.optString("id").orEmpty()
         val mediaLabel=when(snapshot.scene){"VIDEO"->"视频";"AUDIO"->"音乐";else->"图片"}
         val mediaIcon=when(snapshot.scene){"VIDEO"->Art.drawable.fileway_ic_video;"AUDIO"->Art.drawable.fileway_ic_audio;else->Art.drawable.fileway_ic_image}
@@ -92,9 +96,24 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 Text(mediaLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        val hasQueue = canSelectEpisodes || count > 0
+        val queueTitle = if (canSelectEpisodes) "选集" else if (index >= 0) "队列 · ${index + 1} / $count" else "队列 · $count 项"
+        val openQueue = { panel = if (canSelectEpisodes) RemoteMediaPanel.CATALOG_EPISODES else RemoteMediaPanel.QUEUE }
+        val queueAction: @Composable () -> Unit = {
+            if (hasQueue) {
+                FilewayOutlinedButton(
+                    onClick = openQueue,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = transportWidth).fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    FilewayIcon(Art.drawable.fileway_ic_playlist_play, null, Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(queueTitle)
+                }
+            }
+        }
         if(snapshot.scene=="IMAGE") {
-            TvPhoneMediaCard {
-                if (hasPreview) TvRemoteImagePager(model, snapshot, queue, mediaId, mediaName)
+            TvRemotePanel {
+                if (hasPreview) TvRemoteImagePager(model, snapshot, queue, mediaId, mediaName, compact)
                 else TvPhoneMediaPlaceholder(mediaIcon)
                 details()
             }
@@ -111,17 +130,18 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("缩放 ${((preview?:requested?:actual)*100).toInt()}%",Modifier.weight(1f))
-                FilewayTextButton(onClick={send("image.setTransform",JSONObject().put("scale",1).put("x",0).put("y",0))}){Text("适合屏幕")}
+                FilewayTextButton(onClick={preview=null;requested=1f;send("image.setTransform",JSONObject().put("scale",1).put("x",0).put("y",0))}){Text("适合屏幕")}
             }
             PlayerSlider(preview?:requested?:actual,3f,"TV 图片缩放",true,{preview=it},finish={preview?.let{requested=it;send("image.setTransform",JSONObject().put("scale",it).put("x",image.optDouble("x")).put("y",image.optDouble("y")))};preview=null},minimum=1f,mediaSurface=false,description="${((preview?:requested?:actual)*100).toInt()}%")
             if(actual>1f) {
                 Text("移动图片",style=MaterialTheme.typography.labelLarge)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("左" to (-.2 to 0.0),"上" to (0.0 to -.2),"下" to (0.0 to .2),"右" to (.2 to 0.0)).forEach{(label,delta)->
-                        FilewayOutlinedButton(onClick={send("image.setTransform",JSONObject().put("scale",actual).put("x",(image.optDouble("x")+delta.first).coerceIn(-1.0,1.0)).put("y",(image.optDouble("y")+delta.second).coerceIn(-1.0,1.0)))}){Text(label)}
+                        FilewayOutlinedButton(modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(4.dp), onClick={send("image.setTransform",JSONObject().put("scale",actual).put("x",(image.optDouble("x")+delta.first).coerceIn(-1.0,1.0)).put("y",(image.optDouble("y")+delta.second).coerceIn(-1.0,1.0)))}){Text(label)}
                     }
                 }
             }
+            queueAction()
         } else {
             val knownDuration=player.optLong("durationMs").coerceAtLeast(0)
             val duration=knownDuration.coerceAtLeast(1)
@@ -131,35 +151,37 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
             }?.coerceAtMost(knownDuration)
             val cachedIntervals = remoteCacheIntervals(cache, knownDuration)
             val cached = cachedIntervals.progressFractions(duration)
-            var preview by remember(owner){mutableStateOf<Float?>(null)}
-            var requested by remember(owner){mutableStateOf<Long?>(null)}
-            LaunchedEffect(position,player.optBoolean("seeking"),player.optBoolean("preparing"),player.optString("seekError"),requested){
-                if(requested?.let{kotlin.math.abs(position-it)<1000}==true&&!player.optBoolean("seeking")&&!player.optBoolean("preparing"))requested=null
-                if(player.optString("seekError").let{it.isNotBlank()&&it!="null"})requested=null
-            }
-            LaunchedEffect(requested){if(requested!=null){delay(125000);requested=null}}
-            val shownPosition = preview?.toLong() ?: requested ?: position
-            val shown = preview ?: shownPosition.toFloat()
-            val bufferLabel = if (preview == null && requested == null) bufferedThrough else null
-            val cacheInterval = cachedIntervals.firstOrNull { shownPosition in it.startMs..it.endMs }
+            val seek = remember(owner, mediaId, snapshot.scene, knownDuration) { RemoteSeekState() }
+            seek.Observe(snapshot.revision, position, player.optBoolean("seeking") || player.optBoolean("preparing"),
+                player.label("seekError"))
             val timeline: @Composable (Modifier) -> Unit = { modifier ->
-                PlayerSlider(if (knownDuration > 0) shown else 0f, duration.toFloat(), "TV 播放进度",
-                    player.optBoolean("seekable") && knownDuration > 0, { preview = it },
-                    finish = {
-                        preview?.let { requested = it.toLong(); send("playback.seekTo", JSONObject().put("positionMs", it.toLong())) }
-                        preview = null
-                    }, modifier = modifier,
-                    bufferedValue = bufferedThrough?.toFloat(),
-                    cachedRanges = cached, bufferedStartValue = position.toFloat(),
-                    mediaSurface = false, description = "${tvRemoteTime(shown.toLong())} / ${if (knownDuration > 0) tvRemoteTime(duration) else "时长未知"}")
-            }
-            val clock: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tvRemoteTime(shown.toLong()),style=MaterialTheme.typography.bodyMedium)
-                if (compactTransport) timeline(Modifier.weight(1f))
-                else Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { RemotePlaybackStatus(player) }
-                Text(if(knownDuration>0)tvRemoteTime(duration)else"--:--",style=MaterialTheme.typography.bodyMedium)
+                RemoteSeekTimeline(phone, snapshot, seek, position, knownDuration, player.optBoolean("seekable"),
+                    bufferedThrough, cached, modifier, viewport) { target ->
+                    send("playback.seekTo", JSONObject().put("positionMs", target))
                 }
+            }
+            val largeText = LocalDensity.current.fontScale > 1.3f
+            val inlineTimeline = compactTransport && !largeText
+            // Reserve the longest timestamp so crossing 9:59 or 59:59 cannot move the track under the finger.
+            val clockWidth = if (inlineTimeline) {
+                val measurer = rememberTextMeasurer()
+                val style = FilewayTheme.text.numeric
+                val template = tvRemoteTime(duration).map { if (it.isDigit()) '8' else it }.joinToString("")
+                val pixels = remember(measurer, template, style) { measurer.measure(template, style).size.width }
+                with(LocalDensity.current) { pixels.toDp() }
+            } else 0.dp
+            val clock: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth().zIndex(if (inlineTimeline) 1f else 0f),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tvRemoteTime(seek.shown(position)), Modifier.widthIn(min = clockWidth),
+                        style = FilewayTheme.text.numeric, color = MaterialTheme.colorScheme.primary)
+                    if (inlineTimeline) timeline(Modifier.weight(1f))
+                    else if (largeText) Spacer(Modifier.weight(1f))
+                    else Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { RemotePlaybackStatus(player) }
+                    Text(if (knownDuration > 0) tvRemoteTime(duration) else "--:--", style = FilewayTheme.text.clock,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (largeText) RemotePlaybackStatus(player)
             }
             if (compactTransport) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -167,14 +189,16 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                     FilewayIcon(mediaIcon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(matchedMedia?.episodeTitle ?: matchedMedia?.title ?: mediaName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.widthIn(max = 176.dp)) { RemotePlaybackStatus(player, maxLines = 2) }
+                    matchedMedia?.let { TvWorkDetailsButton(it, phone) }
+                    if (inlineTimeline) Box(Modifier.widthIn(max = 176.dp)) { RemotePlaybackStatus(player, maxLines = 2) }
                 }
+                if (!inlineTimeline) timeline(Modifier.fillMaxWidth())
                 clock()
-                if (snapshot.scene == "VIDEO" && cache != null) {
-                    RemoteCacheStatus(cache, bufferLabel, cacheInterval, cachedIntervals.size)
-                }
             } else {
-                TvPhoneMediaCard {
+                // The preview may need the space below the card when its top has scrolled offscreen.
+                Column(Modifier.fillMaxWidth().zIndex(1f)
+                    .background(MaterialTheme.colorScheme.surface, TvRemoteStyle.shape).padding(TvRemoteStyle.gap),
+                    verticalArrangement = Arrangement.spacedBy(TvRemoteStyle.gap)) {
                     val matched = matchedMedia
                     if (snapshot.scene == "VIDEO" && matched != null) {
                         TvMatchedMediaInfoSection(matched, phone) {
@@ -194,41 +218,56 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                     Column(Modifier.fillMaxWidth()) {
                         timeline(Modifier.fillMaxWidth())
                         clock()
-                        if (snapshot.scene == "VIDEO" && cache != null) {
-                            Spacer(Modifier.height(8.dp))
-                            RemoteCacheStatus(cache, bufferLabel, cacheInterval, cachedIntervals.size)
-                        }
                     }
                 }
             }
             val controls = Modifier.align(Alignment.CenterHorizontally)
                 .widthIn(max = transportWidth).fillMaxWidth()
-            Row(controls,horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
-                FilewayIconButton(onClick={send("queue.previous")},enabled=index>0){FilewayIcon(Art.drawable.fileway_ic_skip_previous,"上一项")}
-                val step=snapshot.content.optJSONObject("preferences")?.optInt("seekStepSeconds",10)?.coerceIn(3,30)?:10
-                FilewayTextButton(onClick={send("playback.seekBy",JSONObject().put("deltaMs",-step*1000L))},enabled=player.optBoolean("seekable")){Text("−${step}s")}
-                FilledIconButton(onClick={send(if(player.optBoolean("playing"))"playback.pause"else"playback.play")},modifier=Modifier.size(if (compactTransport) 56.dp else 64.dp)) {
-                    FilewayIcon(if(player.optBoolean("playing"))Art.drawable.fileway_ic_pause else Art.drawable.fileway_ic_play_arrow,if(player.optBoolean("playing"))"暂停"else"播放",Modifier.size(32.dp))
+            val step = snapshot.content.optJSONObject("preferences")?.optInt("seekStepSeconds", 10)?.coerceIn(3, 30) ?: 10
+            val playing = player.optBoolean("playing")
+            Row(controls, verticalAlignment = Alignment.CenterVertically) {
+                FilewayIconButton({ send("queue.previous") }, Modifier.weight(1f), enabled = index > 0) {
+                    FilewayIcon(Art.drawable.fileway_ic_skip_previous, "上一项")
                 }
-                FilewayTextButton(onClick={send("playback.seekBy",JSONObject().put("deltaMs",step*1000L))},enabled=player.optBoolean("seekable")){Text("+${step}s")}
-                FilewayIconButton(onClick={send("queue.next")},enabled=index>=0&&index<count-1){FilewayIcon(Art.drawable.fileway_ic_skip_next,"下一项")}
+                RemoteSeekKey(-step, player.optBoolean("seekable"), Modifier.weight(1f)) {
+                    send("playback.seekBy", JSONObject().put("deltaMs", -step * 1000L))
+                }
+                FilledIconButton(onClick = { send(if (playing) "playback.pause" else "playback.play") },
+                    modifier = Modifier.size(if (compactTransport) 56.dp else 64.dp)) {
+                    FilewayIcon(if (playing) Art.drawable.fileway_ic_pause else Art.drawable.fileway_ic_play_arrow,
+                        if (playing) "暂停" else "播放", Modifier.size(32.dp))
+                }
+                RemoteSeekKey(step, player.optBoolean("seekable"), Modifier.weight(1f)) {
+                    send("playback.seekBy", JSONObject().put("deltaMs", step * 1000L))
+                }
+                FilewayIconButton({ send("queue.next") }, Modifier.weight(1f), enabled = index >= 0 && index < count - 1) {
+                    FilewayIcon(Art.drawable.fileway_ic_skip_next, "下一项")
+                }
             }
-            Row(controls,horizontalArrangement=Arrangement.SpaceEvenly) {
-                RemoteMediaAction("音轨",Art.drawable.fileway_ic_audio){panel=RemoteMediaPanel.AUDIO}
-                if(snapshot.scene=="VIDEO")RemoteMediaAction("字幕",Art.drawable.fileway_ic_subtitles){panel=RemoteMediaPanel.SUBTITLE}
-                RemoteMediaAction("${player.optDouble("rate",1.0)}×",Art.drawable.fileway_ic_speed){panel=RemoteMediaPanel.SPEED}
-                RemoteMediaAction("设置",Art.drawable.fileway_ic_settings){panel=RemoteMediaPanel.OPTIONS}
+            val volumeLimit = snapshot.capabilities.optInt("volumeMax", 100).coerceIn(100, 200)
+            player.optInt("volume", -1).takeIf { it in 0..volumeLimit }?.let { volume ->
+                RemoteVolumeSlider(volume, volumeLimit, controls) {
+                    send("playback.setVolume", JSONObject().put("volume", it))
+                }
             }
-        }
-        if (canSelectEpisodes || count > 0) {
-            FilewayOutlinedButton(
-                onClick = { panel = if (canSelectEpisodes) RemoteMediaPanel.CATALOG_EPISODES else RemoteMediaPanel.QUEUE },
-                modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = transportWidth).fillMaxWidth(),
-            ) {
-                FilewayIcon(Art.drawable.fileway_ic_playlist_play, null, Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (canSelectEpisodes) "选集" else if (index >= 0) "队列 · ${index + 1} / $count" else "队列 · $count 项")
+            Row(controls) {
+                TvRemoteAction("音轨", Art.drawable.fileway_ic_audio, Modifier.weight(1f)) { panel = RemoteMediaPanel.AUDIO }
+                if (snapshot.scene == "VIDEO") {
+                    TvRemoteAction("字幕", Art.drawable.fileway_ic_subtitles, Modifier.weight(1f)) { panel = RemoteMediaPanel.SUBTITLE }
+                }
+                TvRemoteAction("${player.optDouble("rate", 1.0)}×", Art.drawable.fileway_ic_speed, Modifier.weight(1f)) {
+                    panel = RemoteMediaPanel.SPEED
+                }
+                TvRemoteAction("设置", Art.drawable.fileway_ic_settings, Modifier.weight(1f)) { panel = RemoteMediaPanel.OPTIONS }
+                if (inlineTimeline && hasQueue) {
+                    TvRemoteAction(queueTitle, Art.drawable.fileway_ic_playlist_play, Modifier.weight(1f), onClick = openQueue)
+                }
             }
+            if (!inlineTimeline) queueAction()
+            if (snapshot.scene == "VIDEO" && cache != null) {
+                RemoteCacheReadout(cache, seek, position, bufferedThrough, cachedIntervals)
+            }
+            if (!compactTransport) matchedMedia?.overview?.let { TvRemoteOverview(it) }
         }
     }
     val selectedSource = panel?.subtitleSource
@@ -259,24 +298,24 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     }
 }
 
-@Composable private fun TvPhoneMediaCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
-    }
-}
-
 @Composable private fun TvPhoneMediaPlaceholder(icon: Int) {
     Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
         FilewayIcon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
+// Keep the full panel width when a short viewport caps the artwork height.
+internal fun Modifier.remoteArtworkAspect(aspect: Float): Modifier = layout { measurable, constraints ->
+    val height = (constraints.maxWidth / aspect).roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
+    val child = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(child.width, child.height) { child.placeRelative(0, 0) }
+}
+
 @Composable private fun TvRemoteImagePager(model: TvControlModel, snapshot: RemoteSnapshot,
-    queue: JSONObject, mediaId: String, mediaName: String) {
+    queue: JSONObject, mediaId: String, mediaName: String, compact: Boolean) {
     val current = queue.optInt("index", 0)
     val window = queue.optJSONArray("imageWindow")
-    val rows = if (window != null) (0 until window.length()).map(window::getJSONObject) else listOf(
+    val rows = if (window != null && window.length() > 0) (0 until window.length()).map(window::getJSONObject) else listOf(
         JSONObject().put("id", mediaId).put("name", mediaName).put("index", current))
     val center = rows.indexOfFirst { it.getInt("index") == current }.coerceAtLeast(0)
     val pager = rememberPagerState(center) { rows.size }
@@ -300,21 +339,52 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
             pager.scrollToPage(center)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val height = (maxWidth / aspect).coerceIn(104.dp, 360.dp)
-        HorizontalPager(pager, modifier = Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp)),
+    HorizontalPager(pager, modifier = Modifier.fillMaxWidth()
+            .heightIn(min = 104.dp, max = if (compact) 144.dp else 360.dp)
+            .remoteArtworkAspect(aspect).clip(TvRemoteStyle.shape),
             userScrollEnabled = !sending, beyondViewportPageCount = 1) { page ->
             val row = rows[page]
             val id = row.getString("id")
             TvRemoteArtwork(model, snapshot, id, row.getString("name"), Modifier.fillMaxSize(),
                 contentRevision = row.optString("modified"), roundedFit = true, onAspect = if (id == visibleId) {{ aspect = it }} else null)
         }
-    }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 }
 
-@Composable private fun RemoteMediaAction(label:String,icon:Int,onClick:()->Unit) {
-    FilewayTextButton(onClick=onClick){Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){FilewayIcon(icon,null,Modifier.size(24.dp));Text(label,style=MaterialTheme.typography.labelMedium)}}
+@Composable
+private fun RemoteSeekKey(seconds: Int, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val label = if (seconds < 0) "后退 ${-seconds} 秒" else "前进 $seconds 秒"
+    FilewayIconButton(onClick, modifier.heightIn(min = 48.dp).semantics { contentDescription = label }, enabled) {
+        Text(if (seconds < 0) "−${-seconds}s" else "+${seconds}s", style = FilewayTheme.text.numeric, maxLines = 1)
+    }
+}
+
+@Composable
+private fun RemoteVolumeSlider(value: Int, limit: Int, modifier: Modifier, showIcon: Boolean = true, onCommit: (Int) -> Unit) {
+    var drag by remember(limit) { mutableStateOf<Float?>(null) }
+    var pending by remember(limit) { mutableStateOf<Int?>(null) }
+    val shown = drag ?: (pending ?: value).toFloat()
+    val target = pending
+    if (target != null) {
+        LaunchedEffect(target, target == value) {
+            if (target != value) delay(5000)
+            pending = null
+        }
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (showIcon) FilewayIcon(Art.drawable.fileway_ic_volume_up, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        PlayerSlider(shown, limit.toFloat(), "TV 应用音量", true, { drag = it },
+            finish = {
+                drag?.roundToInt()?.let { next ->
+                    if (next != (pending ?: value)) {
+                        pending = next
+                        onCommit(next)
+                    }
+                }
+                drag = null
+            }, modifier = Modifier.weight(1f), mediaSurface = false, description = "${shown.roundToInt()}%")
+        Text("${shown.roundToInt()}%", Modifier.widthIn(min = 48.dp), style = FilewayTheme.text.numeric, textAlign = TextAlign.End)
+    }
 }
 
 @Composable private fun RemotePlaybackStatus(player: JSONObject, maxLines: Int = Int.MAX_VALUE) {
@@ -352,37 +422,58 @@ internal fun tvRemoteSpeed(bytes: Long): String = if (bytes >= 1_048_576)
     String.format(Locale.ROOT, "%.1f MB/s", bytes / 1_048_576.0)
 else "${bytes.coerceAtLeast(0) / 1024} KB/s"
 
+@Composable private fun RemoteCacheReadout(cache: JSONObject, seek: RemoteSeekState, position: Long,
+    bufferedThrough: Long?, intervals: List<CachedPlaybackRange>) {
+    val shown = seek.shown(position)
+    RemoteCacheStatus(cache, bufferedThrough.takeIf { shown == position }, shown == position,
+        intervals.firstOrNull { shown in it.startMs..it.endMs }, intervals.size)
+}
+
+internal fun tvRemoteTransferStatus(cache: JSONObject, atPlaybackPosition: Boolean = true): String {
+    val rate = cache.optLong("bytesPerSecond", -1).takeIf { it >= 0 }?.let(::tvRemoteSpeed)
+    val ahead = when {
+        cache.optString("error").let { it.isNotBlank() && it != "null" } -> null
+        cache.optBoolean("clearing") -> "正在清理 TV 缓存"
+        cache.optBoolean("prefetchPaused") -> "预缓冲已暂停"
+        !atPlaybackPosition -> null
+        else -> when (cache.optString("ahead")) {
+            PlaybackAhead.FOREGROUND.name -> "前台读取中"
+            PlaybackAhead.WAITING_FOR_SPACE.name -> "等待可回收空间"
+            PlaybackAhead.BUFFERED_TO_END.name -> "后续已缓冲"
+            else -> null
+        }
+    }
+    return listOfNotNull(rate, ahead).joinToString("  ·  ")
+}
+
 @Composable private fun RemoteCacheStatus(
     cache: JSONObject,
     bufferedThrough: Long?,
+    atPlaybackPosition: Boolean,
     cacheInterval: CachedPlaybackRange?,
     intervalCount: Int,
 ) {
     val bytes = cache.optLong("usedBytes", -1)
     val limit = cache.optLong("limitBytes", -1)
-    val rate = if (cache.has("bytesPerSecond")) tvRemoteSpeed(cache.optLong("bytesPerSecond")) else null
+    val status = tvRemoteTransferStatus(cache, atPlaybackPosition)
     val storage = if (bytes >= 0 && limit > 0) "TV 缓存 ${readableSize(bytes)} / ${readableSize(limit)}" else null
-    val feedback = cache.optString("error").takeIf { it.isNotBlank() && it != "null" } ?: when {
-        cache.optBoolean("clearing") -> "正在清理 TV 缓存"
-        cache.optBoolean("prefetchPaused") -> "TV 后台预缓冲已暂停"
-        else -> null
-    }
+    val feedback = cache.optString("error").takeIf { it.isNotBlank() && it != "null" }
     val buffer = bufferedThrough?.let { "播放缓冲至 ${tvRemoteTime(it)}" }
     val cached = cacheInterval?.let { "磁盘缓存 ${tvRemoteTime(it.startMs)}–${tvRemoteTime(it.endMs)}" }
         ?: if (intervalCount > 0) "当前时点不在已知磁盘缓存范围内" else null
-    val status = listOfNotNull(buffer, rate).joinToString("  ·  ")
-    if (storage == null && status.isEmpty() && feedback == null && cached == null) return
+    if (storage == null && status.isEmpty() && feedback == null && cached == null && buffer == null) return
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainerLow)
-        .padding(horizontal = 8.dp, vertical = 8.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         val timelineStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        if (buffer != null || storage != null) Text(buffer ?: "播放缓冲至 —", style = timelineStyle,
+            color = colors.onSurface, textAlign = TextAlign.Center)
         if (cached != null) Text(cached, style = timelineStyle, color = colors.onSurface, textAlign = TextAlign.Center)
         if (status.isNotEmpty()) Text(status, style = timelineStyle,
             color = colors.onSurface, textAlign = TextAlign.Center)
         storage?.let { Text(it,
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = TextAlign.Center) }
-        feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+        feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error,
             textAlign = TextAlign.Center) }
     }
 }
@@ -420,19 +511,47 @@ internal fun RemoteSnapshot.canSwitchHdrMode(): Boolean {
                 }
                 RemoteMediaPanel.QUEUE -> mediaChoiceRows(requireNotNull(choices),{it.optInt("index")==queue.optInt("index")}){send("queue.select",JSONObject().put("index",it.getInt("index")));onClose()}
                 RemoteMediaPanel.SPEED -> {
-                    items(listOf(.5,.75,1.0,1.25,1.5,2.0)){rate->FilewaySelectionRow("${rate}×",selected=kotlin.math.abs(player.optDouble("rate",1.0)-rate)<.01,onClick={send("playback.setRate",JSONObject().put("rate",rate));onClose()})}
-                    item {
-                        var text by remember{mutableStateOf(player.optDouble("rate",1.0).toString())}
-                        OutlinedTextField(text,{text=it},label={Text("自定义速度（0.1–5）")},shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth(),singleLine=true)
-                        FilewayButton(onClick={parsePlaybackRate(text)?.let{send("playback.setRate",JSONObject().put("rate",it));onClose()}},enabled=parsePlaybackRate(text)!=null){Text("应用")}
+                    item(key = "rates", contentType = "rates") {
+                        Column(Modifier.fillMaxWidth().selectableGroup()) {
+                            for (rate in listOf(.5, .75, 1.0, 1.25, 1.5, 2.0)) {
+                                val selected = player.optDouble("rate", 1.0) == rate
+                                FilewaySelectionRow("${rate}×", selected = selected, onClick = {
+                                    if (!selected) send("playback.setRate", JSONObject().put("rate", rate))
+                                    onClose()
+                                })
+                            }
+                        }
+                    }
+                    item(key = "custom-rate", contentType = "custom-rate") {
+                        var text by remember { mutableStateOf(player.optDouble("rate", 1.0).toString()) }
+                        val parsed = parsePlaybackRate(text)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(text, { text = it }, label = { Text("自定义速度（0.1–5）") },
+                                shape = TvRemoteStyle.shape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            FilewayButton(onClick = {
+                                parsed?.let {
+                                    if (it != player.optDouble("rate", 1.0).toFloat()) {
+                                        send("playback.setRate", JSONObject().put("rate", it))
+                                    }
+                                    onClose()
+                                }
+                            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = parsed != null) { Text("应用") }
+                        }
                     }
                 }
                 RemoteMediaPanel.OPTIONS -> {
                     val volumeLimit = snapshot.capabilities.optInt("volumeMax", 100).coerceIn(100, 200)
-                    item{Text("应用音量 ${player.optInt("volume")}%",style=MaterialTheme.typography.titleSmall)}
-                    item{var volume by remember{mutableStateOf<Float?>(null)};PlayerSlider(volume?:player.optInt("volume").toFloat(),volumeLimit.toFloat(),"TV 应用音量",true,{volume=it},finish={volume?.let{send("playback.setVolume",JSONObject().put("volume",it.toInt()))};volume=null},mediaSurface=false)}
-                    item {
-                        TvPhoneVolumeKeys(model, snapshot, player.optInt("volume"), volumeLimit, enabled = true)
+                    val volume = player.optInt("volume", -1)
+                    if (volume in 0..volumeLimit) {
+                        item(key = "volume", contentType = "volume") {
+                            Column {
+                                TvPhoneVolumeKeys(model, snapshot, volume, volumeLimit, enabled = true)
+                                RemoteVolumeSlider(volume, volumeLimit, Modifier.fillMaxWidth(), showIcon = false) {
+                                    send("playback.setVolume", JSONObject().put("volume", it))
+                                }
+                            }
+                        }
                     }
                     if(snapshot.scene=="VIDEO") {
                         if (player.has("ratio")) {

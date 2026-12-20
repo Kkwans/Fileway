@@ -16,7 +16,7 @@ class PlaybackCacheFull:IOException("Playback cache window is full")
  * are cache-read-only. Every mutation and Media3 callback uses Cache's monitor,
  * so span accounting, reservations and reader pins have one lock order. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
+class PlaybackCacheEvictor(private var limit:Long, private val trimForNextWriteOnly: Boolean = false):CacheEvictor {
     private data class NativeWindow(val key:String,val evictBefore:Long,val start:Long,val end:Long)
     private data class Pin(val key:String,val start:Long,val end:Long)
     private data class Write(val key:String,val start:Long,val end:Long,var remaining:Long)
@@ -27,11 +27,24 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
     private var bytes=0L
     private var prefix:String?=null
     private var native:NativeWindow?=null
+    private var playedBytes = emptyList<LongRange>()
+    private var playedTimes = emptyList<CachedPlaybackRange>()
     private var segments:Map<String,CachedPlaybackRange> = emptyMap()
     private var permanent:Set<String> = emptySet()
     private var evictBeforeMs=0L
     private var hlsStartMs=0L
     private var write:Write?=null
+    // The filesystem allowance is a per-pass write budget, never an eviction threshold.
+    private var writable = Long.MAX_VALUE
+    private var pendingShrink = false
+
+    internal fun updateWriteBudget(cache: Cache, free: Long, reserve: Long): Boolean = synchronized(cache) {
+        check(write == null)
+        writable = if (trimForNextWriteOnly) (free - reserve).coerceAtLeast(0) else Long.MAX_VALUE
+        writable > 0
+    }
+
+    internal fun storageBlocked(cache: Cache): Boolean = synchronized(cache) { writable == 0L }
 
     init {require(limit>0)}
     override fun requiresCacheSpanTouches()=false
@@ -57,14 +70,24 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
     fun activate(cache:Cache,keyPrefix:String)=synchronized(cache){
         check(write==null){"Previous cache writer has not drained"}
         require(keyPrefix.isNotEmpty())
+        invalidatePlayed(cache)
         prefix=keyPrefix;native=null;segments=emptyMap();permanent=emptySet();evictBeforeMs=0
         evict(cache,0,null)
     }
-    fun nativeWindow(cache:Cache,key:String,evictBefore:Long,start:Long,end:Long)=synchronized(cache){
+    fun invalidatePlayed(cache: Cache) = synchronized(cache) {
+        playedBytes = emptyList()
+        playedTimes = emptyList()
+    }
+
+    fun nativeWindow(cache:Cache,key:String,evictBefore:Long,start:Long,end:Long,
+                     played: List<LongRange> = emptyList())=synchronized(cache){
         require(start>=0&&end>=start&&evictBefore in 0..start)
+        playedBytes = played.toList()
         native=NativeWindow(key,evictBefore,start,end);segments=emptyMap();permanent=emptySet()
     }
-    fun hlsWindow(cache:Cache,evictBeforeMs:Long,positionMs:Long,parts:Map<String,CachedPlaybackRange>,permanentKeys:Set<String>)=synchronized(cache){
+    fun hlsWindow(cache:Cache,evictBeforeMs:Long,positionMs:Long,parts:Map<String,CachedPlaybackRange>,permanentKeys:Set<String>,
+                  played: List<CachedPlaybackRange> = emptyList())=synchronized(cache){
+        playedTimes = played.toList()
         native=null;this.evictBeforeMs=evictBeforeMs.coerceAtLeast(0);hlsStartMs=positionMs;segments=parts.toMap();permanent=permanentKeys.toSet()
     }
     fun pin(cache:Cache,token:Any,key:String,position:Long,length:Long)=synchronized(cache){
@@ -108,33 +131,94 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
         pendingClear.filterNot(::pinned).forEach(cache::removeSpan)
     }
 
+    /** A length probe has no payload to commit. Never discard history for it. */
+    fun canProbe(cache: Cache, key: String): Boolean = synchronized(cache) {
+        writable > 0 && write == null && prefix?.let { key.startsWith(it) } == true &&
+            (bytes < limit || if (trimForNextWriteOnly) bytes == limit && forwardPart(key) && rollingCandidate() != null
+                else spans.any { !pinned(it) && (!belongs(it) || behindPlayhead(it) || abandoned(it, key)) })
+    }
+
     /** Returns a possibly shorter final chunk. Zero performs no network request. */
-    fun beginWrite(cache:Cache,key:String,position:Long,requested:Long):Long=synchronized(cache){
+    fun beginWrite(cache:Cache,key:String,position:Long,requested:Long,
+                   allowEviction: Boolean = true):Long=synchronized(cache){
         check(write==null){"Only one cache writer is supported"}
         require(position>=0&&requested>0)
         if(prefix?.let{key.startsWith(it)}!=true)return@synchronized 0L
         val window=native
         if(window?.key==key&&position>=window.end)return@synchronized 0L
-        val count=minOf(requested,limit,Long.MAX_VALUE-position)
-        evict(cache,count,key)
+        val count=minOf(requested,limit,Long.MAX_VALUE-position,writable)
+        if (count == 0L) return@synchronized 0L
+        // Consume existing slack first. On a full disk release one eligible
+        // fragment, then size the actual request to the space that freed up.
+        if (allowEviction) {
+            if (!trimForNextWriteOnly) evict(cache,count,key)
+            else if (bytes == limit) {
+                val forward = if (window != null) window.key == key && position >= window.start else forwardPart(key)
+                if (forward) rollingCandidate()?.let(cache::removeSpan)
+            }
+        }
         val available=minOf(count,(limit-bytes).coerceAtLeast(0))
-        if(available>0)write=Write(key,position,position+available,available)
+        if (available > 0) {
+            write = Write(key, position, position + available, available)
+            // Drain and prefetch share this sample. Recheck StatFs on the next
+            // pass instead of reusing bytes from an interrupted reservation.
+            if (trimForNextWriteOnly) writable -= available
+        }
         available
     }
     fun endWrite(cache:Cache)=synchronized(cache){write=null;evict(cache,0,null)}
     fun resize(cache:Cache,value:Long)=synchronized(cache){
-        require(value>0);limit=value
+        require(value>0)
+        if (trimForNextWriteOnly) {
+            if (value >= limit) {
+                limit = value
+                if (bytes <= limit) pendingShrink = false
+                return@synchronized
+            }
+            check(write == null) { "Drain the writer before shrinking the playback cache" }
+            pendingShrink = bytes > value
+        }
+        limit=value
         native?.let{native=it.copy(end=minOf(it.end,add(it.start,value)))}
         evict(cache,0,null)
     }
 
     private fun pinned(span: CacheSpan) = span.file?.absolutePath?.let(openFiles::containsValue) == true ||
+        write?.let { it.key == span.key && it.start < add(span.position, span.length) && it.end > span.position } == true ||
         readers.values.any { it.key == span.key && it.start < add(span.position, span.length) && it.end > span.position }
     private fun belongs(span:CacheSpan)=prefix?.let{span.key.startsWith(it)}==true
     private fun played(span:CacheSpan):Boolean {
         if(!belongs(span)||span.key in permanent)return false
-        native?.let{return span.key==it.key&&add(span.position,span.length)<=it.evictBefore}
-        return segments[span.key]?.let{it.endMs<=evictBeforeMs}==true
+        native?.let { window ->
+            val end = add(span.position, span.length)
+            return span.key == window.key && end <= window.evictBefore &&
+                (!trimForNextWriteOnly || playedBytes.any { span.position >= it.first && end - 1 <= it.last })
+        }
+        val part = segments[span.key] ?: return false
+        return part.endMs <= evictBeforeMs && (!trimForNextWriteOnly ||
+            part.endMs <= hlsStartMs && part.startMs < part.endMs &&
+            playedTimes.any { it.startMs <= part.startMs && part.endMs <= it.endMs })
+    }
+
+    private fun forwardPart(key: String) = key in permanent ||
+        segments[key]?.let { it.endMs > hlsStartMs } == true
+
+    /** TV pressure only. The mobile best-effort rewind and explicit capacity
+     * reductions below may trim the far end, but a forward write never may. */
+    private fun rollingCandidate(): CacheSpan? {
+        var oldest: CacheSpan? = null
+        var earliest = Long.MAX_VALUE
+        for (span in spans) {
+            if (played(span) && !pinned(span)) {
+                if (native != null) return span // ordered by byte offset within key
+                val start = segments.getValue(span.key).startMs
+                if (start < earliest) {
+                    earliest = start
+                    oldest = span
+                }
+            }
+        }
+        return oldest
     }
     // Rewind is best effort. A retained played span must not starve the next
     // forward write, even when a high bitrate fills the budget in a few seconds.
@@ -145,12 +229,22 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
     }
     private fun abandoned(span:CacheSpan,incomingKey:String?):Boolean {
         if(!belongs(span)||span.key in permanent)return false
-        native?.let{return span.key==it.key&&span.position>=it.end}
+        // A short rewind can move the new window end into the last fragment.
+        // Release that whole fragment only under pressure. A fragment covering
+        // the playhead must stay readable even if the budget has just shrunk.
+        native?.let { window ->
+            return span.key == window.key && span.position > window.start &&
+                add(span.position, span.length) > window.end
+        }
         val incoming=incomingKey?.let{segments[it]}?:return false
         return segments[span.key]?.let{it.startMs>incoming.startMs}==true
     }
     private fun evict(cache:Cache,incoming:Long,incomingKey:String?){
-        while(bytes+(write?.remaining?:0)+incoming>limit) {
+        // TV's ordinary writes roll only via rollingCandidate(). This path is
+        // also called by Media3 during startup, span commits and reader release.
+        if (trimForNextWriteOnly && !pendingShrink) return
+        val reserved = if (trimForNextWriteOnly) 0L else write?.remaining ?: 0L
+        while(bytes+reserved+incoming>limit) {
             val eligible=spans.filterNot(::pinned)
             val candidate=eligible.filter(::played).minByOrNull{segments[it.key]?.startMs?:it.position}
                 ?:eligible.firstOrNull{!belongs(it)}
@@ -169,6 +263,7 @@ class PlaybackCacheEvictor(private var limit:Long):CacheEvictor {
                 ?:break
             cache.removeSpan(candidate)
         }
+        if (bytes <= limit) pendingShrink = false
     }
     private fun add(start:Long,length:Long)=if(length>Long.MAX_VALUE-start)Long.MAX_VALUE else start+length
 }

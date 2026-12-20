@@ -1,26 +1,19 @@
 package io.github.kkwans.nasfilebrowser.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayPlayerColors
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkwans.fileway.remote.RemoteSnapshot
 import io.github.kkwans.nasfilebrowser.app.TvControlModel
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 internal enum class TvReadoutMode(val label: String) {
     OFF("关闭"), CONTROLS("跟随控件"), TOP_LEFT("常驻左上"), TOP_RIGHT("常驻右上"),
@@ -78,7 +71,7 @@ internal class TvHudEdit<T : Any> {
 }
 
 @Composable
-private fun <T : Any> rememberTvHudSetting(
+internal fun <T : Any> rememberTvSetting(
     model: TvControlModel, snapshot: RemoteSnapshot, key: String, actual: T,
 ): Pair<T, (T) -> Unit> {
     val edit = remember(model, snapshot.connectionId, snapshot.sessionEpoch, key) { TvHudEdit<T>() }
@@ -96,47 +89,69 @@ private fun <T : Any> rememberTvHudSetting(
 
 @Composable
 internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot, hud: TvRemoteHudPreferences, busy: Boolean) {
-    SettingsGroup("播放信息") {
-        @Composable fun modes(label: String, key: String, mode: TvReadoutMode) {
-            val (selected, change) = rememberTvHudSetting(model, snapshot, key, mode.name)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(label, style = MaterialTheme.typography.bodyMedium)
-                BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-                    val columns = if (maxWidth >= 448.dp * LocalDensity.current.fontScale) 4 else 2
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TvReadoutMode.entries.chunked(columns).forEach { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { choice ->
-                                    FilterChip(selected = selected == choice.name, onClick = { change(choice.name) },
-                                        enabled = !busy, shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                            .semantics { contentDescription = "$label，${choice.label}" },
-                                        label = { Text(choice.label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) })
-                                }
-                            }
+    val clock = hud.clock?.let { rememberTvSetting(model, snapshot, "clockDisplay", it.name) }
+    val speed = hud.speed?.let { rememberTvSetting(model, snapshot, "speedDisplay", it.name) }
+    val size = hud.size?.let { rememberTvSetting(model, snapshot, "hudTextSize", it) }
+    val options = remember { TvReadoutMode.entries.map { it.name to it.label } }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("播放信息", style = MaterialTheme.typography.titleSmall)
+    clock?.let { (value, change) -> TvRemoteChoices("北京时间", value, options, busy, change) }
+    speed?.let { (value, change) -> TvRemoteChoices("实时缓冲速度", value, options, busy, change) }
+
+    // With controls visible the TV places the clock on the left and speed on the right by default.
+    val left = TvReadoutMode.TOP_LEFT.name
+    val right = TvReadoutMode.TOP_RIGHT.name
+    val controls = TvReadoutMode.CONTROLS.name
+    val timePosition = clock?.first ?: hud.clockAlways?.let { if (it) left else controls }
+    val speedPosition = speed?.first ?: hud.speedAlways?.let { if (it) right else controls }
+    val timeLeft = timePosition == left || timePosition == controls
+    val speedRight = speedPosition == right || speedPosition == controls
+    if (timeLeft || speedRight || timePosition == right || speedPosition == left) {
+        val font = size?.first ?: 16
+        val style = MaterialTheme.typography.titleSmall.copy(fontSize = font.sp,
+            lineHeight = (font + 6).sp, fontFeatureSettings = "tnum")
+        Surface(shape = TvRemoteStyle.shape, color = FilewayPlayerColors.surface,
+            contentColor = FilewayPlayerColors.onSurface) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                val time = "20:08"
+                val rate = "3.2 MB/s"
+                val leftText = when {
+                    timeLeft && speedPosition == left -> "$time   $rate"
+                    timeLeft -> time
+                    speedPosition == left -> rate
+                    else -> ""
+                }
+                val rightText = when {
+                    speedRight && timePosition == right -> "$rate   $time"
+                    speedRight -> rate
+                    timePosition == right -> time
+                    else -> ""
+                }
+                val measurer = rememberTextMeasurer()
+                val width = remember(measurer, style, leftText, rightText) {
+                    measurer.measure(leftText, style).size.width + measurer.measure(rightText, style).size.width
+                }
+                val required = with(LocalDensity.current) { width.toDp() } + 12.dp
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (required <= maxWidth) {
+                        if (leftText.isNotEmpty()) Text(leftText, Modifier.align(Alignment.TopStart), style = style)
+                        if (rightText.isNotEmpty()) Text(rightText, Modifier.align(Alignment.TopEnd), style = style)
+                    } else {
+                        Column(Modifier.fillMaxWidth()) {
+                            if (leftText.isNotEmpty()) Text(leftText.replace("   ", "\n"), style = style)
+                            if (rightText.isNotEmpty()) Text(rightText.replace("   ", "\n"), Modifier.align(Alignment.End),
+                                style = style, textAlign = TextAlign.End)
                         }
                     }
                 }
+                Text("控件展开时的预览", style = MaterialTheme.typography.labelMedium,
+                    color = FilewayPlayerColors.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
-        hud.clock?.let { modes("北京时间", "clockDisplay", it) }
-        hud.speed?.let { modes("实时缓冲速度", "speedDisplay", it) }
-        hud.size?.let { actual ->
-            val (size, change) = rememberTvHudSetting(model, snapshot, "hudTextSize", actual)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("时钟与缓冲速度字号", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Text("$size sp", style = MaterialTheme.typography.titleSmall.copy(fontSize = size.sp,
-                        lineHeight = (size + 6).sp, fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.primary)
-                }
-                Slider(value = size.toFloat(), valueRange = 14f..24f, steps = 4, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().semantics {
-                        contentDescription = "时钟与缓冲速度字号"
-                        stateDescription = "$size sp"
-                    },
-                    onValueChange = { change((it / 2).roundToInt().coerceIn(7, 12) * 2) })
-            }
+    }
+    size?.let { (value, change) ->
+        TvSettingSlider("信息字号", value / 2, 7..12, enabled = !busy, format = { "${it * 2} sp" }) {
+            change(it * 2)
         }
     }
 }

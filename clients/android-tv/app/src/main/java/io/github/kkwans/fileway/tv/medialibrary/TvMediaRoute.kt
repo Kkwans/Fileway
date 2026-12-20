@@ -67,7 +67,7 @@ import java.util.Locale
     playing: Boolean,
     onFiles: () -> Unit,
     onPersonalFiles: () -> Unit,
-    onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?) -> Unit,
+    onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, (() -> Boolean)?) -> Unit,
     onDownload: (List<MediaDownloadRequest>) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
 ) {
@@ -198,6 +198,7 @@ import java.util.Locale
         }
         var entered by remember(entry.id) { mutableStateOf(false) }
         var playbackOrigin by remember(entry.id) { mutableStateOf<TvMediaFocusTarget?>(null) }
+        val detailActions = remember(entry.id) { mutableMapOf<TvMediaFocusTarget, FocusRequester>() }
         val heroFocusIds = route.home?.hero?.items.orEmpty().map { tvMediaKey(it.ref) }
         val continueFocusIds = watching.items.map { it.id }
         val posterFocusIds = (homeRows.flatMap { it.items } + route.privateShelf + route.catalog).map { tvMediaKey(it.ref) }.distinct()
@@ -337,7 +338,7 @@ import java.util.Locale
             if (!interactive) {
                 entered = false
                 restoreTarget = null
-            } else if (!entered && !playing && !ugreenOpen && entryFocusTarget != null) {
+            } else if (!entered && !playing && playbackOrigin == null && !ugreenOpen && entryFocusTarget != null) {
                 entered = true
                 val previous = entry.focus ?: anchors[destination].takeIf { page == TvMediaPage.Root }
                 restoreTarget = previous?.takeUnless {
@@ -363,6 +364,7 @@ import java.util.Locale
             } else if (playbackOrigin != null) {
                 val origin = playbackOrigin
                 playbackOrigin = null
+                entered = interactive
                 val revision = navigation.inputRevision
                 val played = lastPlayed()
                 watch.load()
@@ -379,6 +381,31 @@ import java.util.Locale
             }
         }
         fun closeSources() { route.closeSources(); restoreTarget = entry.focus }
+        fun beginPlayback(variant: MediaCatalogVariant, fromStart: Boolean, checkpoint: MediaCatalogContinue?) {
+            // Snapshot before the player takes focus. A later focus notification from an
+            // outgoing source picker or from the shell must not identify the launch action.
+            val launch = when {
+                detailPage == null || episodesPage || creditsPage -> null
+                entry.focus?.origin == "detail-sources" -> entry.focus
+                variant.ref == detailRef -> TvMediaFocusTarget(tvMediaKey(variant.ref),
+                    if (fromStart) "detail-restart" else "detail-play")
+                else -> entry.focus?.takeIf { it.origin == "detail-play" || it.origin == "detail-restart" }
+            }?.takeIf { it in detailActions }
+            if (launch != null) entry.focus = launch
+            val revision = navigation.inputRevision
+            val access = route.accessRevision
+            val request: (() -> Boolean)? = if (launch == null) null else (request@{
+                if (navigation.current !== entry || navigation.inputRevision != revision ||
+                    route.accessRevision != access || route.sourceRef != null || entry.episodes || entry.credits)
+                    return@request false
+                val requester = detailActions[launch] ?: return@request false
+                if (!runCatching { requester.requestFocus() }.getOrDefault(false)) return@request false
+                entry.focus = launch
+                restoreTarget = null
+                true
+            })
+            onPlayback(variant, fromStart, checkpoint, request)
+        }
         fun openSources(ref: MediaCatalogRef, intent: TvMediaSourceIntent, fromStart: Boolean = false) {
             startFromBeginning = fromStart
             sourceJourney.open(tvMediaKey(ref), intent)
@@ -390,7 +417,7 @@ import java.util.Locale
                 it.ref == ref && tvVariantKey(it) == selectedId && it.available
             } else null
             if (selected != null) {
-                onPlayback(selected, fromStart, null)
+                beginPlayback(selected, fromStart, null)
             } else openSources(ref, TvMediaSourceIntent.PLAY, fromStart)
         }
         fun openDetailPerson(personId: String) {
@@ -426,11 +453,20 @@ import java.util.Locale
         fun playContinue(entry: MediaCatalogContinue, fromStart: Boolean) {
             if (watching.items.none { it === entry } || watching.removing == entry.id) return
             watchMenu = null
-            onPlayback(entry.variant, fromStart, entry)
+            beginPlayback(entry.variant, fromStart, entry)
         }
         BackHandler(enabled = interactive) { back() }
         val ticket = navigation.inputRevision
-        val target = restoreTarget.takeIf { interactive && !filtersOpen && route.sourceRef == null && activeMenu == null }
+        // The shell can focus its body on the first frame after the player disappears.
+        // Bind the original detail control before a spatial fallback can replace entry.focus.
+        // Episode changes are still resolved against lastPlayed below the playback boundary.
+        val returningAction = playbackOrigin?.takeIf {
+            !playing && detailPage != null && !creditsPage && !episodesPage &&
+                it.origin in setOf("detail-play", "detail-restart", "detail-sources")
+        }
+        val target = (returningAction ?: restoreTarget).takeIf {
+            interactive && !filtersOpen && route.sourceRef == null && activeMenu == null
+        }
         if (creditsPage && target?.origin == "person") {
             LaunchedEffect(entry.id, target, route.creditsLoading, route.creditsCursor, route.creditsError, route.credits.size) {
                 if (!route.creditsLoading && route.creditsCursor != null && route.creditsError == null &&
@@ -467,7 +503,7 @@ import java.util.Locale
                     filtersOpen = false
                 }
                 Box(Modifier.fillMaxSize().onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown) cancelRestore()
+                    if (interactive && it.type == KeyEventType.KeyDown) cancelRestore()
                     false
                 }.pointerInput(navigation, entry.id) {
                     awaitPointerEventScope {
@@ -841,6 +877,7 @@ import java.util.Locale
                             onJumpEpisode = route::jumpToEpisode,
                             onRetryEpisodes = route::retryEpisodes, onCancelJump = route::cancelJump)
                         else CompositionLocalProvider(
+                            LocalDetailActions provides detailActions,
                             androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides io.github.kkwans.fileway.tv.FullRowVisibility,
                         ) {
                             TvMediaDetail(state, imageLoader, onBack = ::back,
@@ -920,7 +957,7 @@ import java.util.Locale
                         route.variants.firstOrNull { it.editionId == editionId && tvVariantKey(it) == sourceId }
                             ?.takeIf { it.available }?.let {
                                 if (sourceJourney.confirm(sourceId)) {
-                                    route.closeSources(); onPlayback(it, startFromBeginning, null)
+                                    route.closeSources(); beginPlayback(it, startFromBeginning, null)
                                 } else closeSources()
                             }
                     }

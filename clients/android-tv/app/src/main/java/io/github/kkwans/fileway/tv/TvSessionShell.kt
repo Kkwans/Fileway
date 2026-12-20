@@ -73,6 +73,7 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
         shell::focusRibbon, { openMedia(TvDestination.LIBRARY) }, hide, show,
         longPressMillis = { model.state.value.detailsHoldMillis })
     val body = remember { FocusRequester() }
+    var playbackReturn by remember(session, media) { mutableStateOf<(() -> Boolean)?>(null) }
     var bodyFocused by remember { mutableStateOf(false) }
     val foreground = rememberUpdatedState(active)
     BackHandler(active) { backToHome() }
@@ -103,8 +104,11 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                     lastPlayed = model.media::lastPlayedCatalogItem,
                     onFiles = { model.openTab(TvRoute.FILES) },
                     onPersonalFiles = { model.openTab(if (media == TvDestination.FAVORITES) TvRoute.FAVORITES else TvRoute.RECENT) },
-                    onPlayback = { variant, fromStart, checkpoint ->
-                        if (model.context === session) model.media.openCatalog(repository, variant, fromStart, checkpoint)
+                    onPlayback = { variant, fromStart, checkpoint, restoreAction ->
+                        if (model.context === session) {
+                            model.media.openCatalog(repository, variant, fromStart, checkpoint)
+                            playbackReturn = restoreAction.takeIf { model.media.state.value.file != null }
+                        }
                     },
                     onDownload = { if (model.context === session) model.downloadMedia(it) },
                     onUGreenPlayback = { video, file, resumeMs ->
@@ -156,9 +160,13 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
         // Search restores its own virtual key. Focusing the group first would
         // briefly activate the text editor and show the platform IME over it.
         val ownsSearchFocus = media == TvDestination.SEARCH && catalog?.isSuccess == true
-        if (bodyActive && media != null && !ownsSearchFocus) {
+        if (bodyActive && media != null) {
             withFrameNanos { }
-            if (!bodyFocused && !shell.ribbonFocused) body.requestFocus()
+            val restore = playbackReturn
+            playbackReturn = null
+            if (!shell.ribbonFocused && restore?.invoke() != true && !bodyFocused && !ownsSearchFocus) {
+                body.requestFocus()
+            }
         }
     }
     if (active && hidden == 0) {

@@ -8,6 +8,8 @@ import android.os.Build
 import android.view.Display
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -21,11 +23,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 internal enum class TvSettingsSection(val title: String, val icon: Int, val subtitle: String) {
     INTERFACE("显示与布局", Art.drawable.fileway_ic_monitor, ""),
@@ -49,8 +55,16 @@ internal enum class TvSettingsSection(val title: String, val icon: Int, val subt
     ACCOUNT("登录信息", Art.drawable.fileway_ic_person, "当前服务器、账号与版本"),
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
+        SettingsContent(model, onBack)
+    }
+}
+
+@Composable
+private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val controllers by remember(model) { model.remote.store.dao.controllers() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val cache by model.media.cache.state.collectAsStateWithLifecycle()
@@ -103,25 +117,36 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
     }
     val ribbon = LocalTvRibbon.current
     val layout = LocalTvLayout.current
+    // Use the window rather than the live safe area so adjustment never removes the slider.
+    val compact = layout.width < 760.dp
+    var opened by rememberSaveable { mutableStateOf(false) }
     var calibrating by rememberSaveable { mutableStateOf(false) }
     var detail by rememberSaveable { mutableStateOf<TvSettingsSection?>(null) }
     var inBody by remember { mutableStateOf(false) }
     var restore by remember { mutableStateOf<FocusRequester?>(null) }
     val calibration = remember { FocusRequester() }
+    val backButton = remember { FocusRequester() }
     val links = remember { TvSettingsSection.entries.associateWith { FocusRequester() } }
     val preferenceState = rememberSaveableStateHolder()
     val current = detail ?: section
+    // key(current) removes the focused node before the next list can receive focus.
+    // Guard that gap with the shell's normal body transition, including the return trip.
+    fun replacePane(target: FocusRequester) {
+        model.shell.enterBody()
+        restore = target
+    }
     LaunchedEffect(Unit) { model.media.cache.inspect() }
     if (calibrating) {
         ribbon.Hide()
         TvCalibration(state.safePercent, model::setSafePercent) {
+            replacePane(calibration)
             calibrating = false
-            restore = calibration
         }
         return
     }
     fun closeDetail() {
-        restore = links.getValue(current)
+        if (compact) opened = true
+        replacePane(links.getValue(current))
         detail = null
     }
     if (current == TvSettingsSection.UPDATES) {
@@ -131,28 +156,58 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
         return
     }
     fun returnToMenu() {
-        if (detail != null) closeDetail() else navigation.getValue(section).requestFocus()
+        when {
+            detail != null -> closeDetail()
+            compact -> {
+                inBody = false
+                replacePane(navigation.getValue(section))
+                opened = false
+            }
+            else -> navigation.getValue(section).requestFocus()
+        }
     }
     BackHandler(interactive && ribbon.bodyActive) {
-        if (detail != null || inBody) returnToMenu() else onBack()
+        if (detail != null || inBody || (compact && opened)) returnToMenu() else onBack()
     }
-    LaunchedEffect(ribbon.enterRevision, ribbon.bodyActive, detail, interactive) {
+    val showBody = !compact || opened || detail != null
+    val preferences = current == TvSettingsSection.INTERFACE || current == TvSettingsSection.MOTION ||
+        current == TvSettingsSection.PLAYBACK
+    val list = if (showBody && !preferences) key(current) { rememberLazyListState() } else null
+    LaunchedEffect(ribbon.enterRevision, ribbon.bodyActive, detail, interactive, compact, opened) {
         if (!interactive || !ribbon.bodyActive) return@LaunchedEffect
+        if (showBody && inBody && restore == null && detail == null) {
+            if (!model.shell.ribbonFocused) model.shell.onBodyFocus()
+            return@LaunchedEffect
+        }
+        val target = if (!showBody) navigation.getValue(section)
+            else restore ?: if (detail != null || compact) body else navigation.getValue(section)
+        if (list != null && (target === body || target in links.values)) {
+            snapshotFlow { list.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+        }
         withFrameNanos {}
-        if (inBody && restore == null && detail == null) return@LaunchedEffect
-        val target = restore ?: if (detail != null) body else navigation.getValue(section)
-        target.requestFocus()
-        restore = null
+        val shell = model.shell
+        if (shell.ribbonFocused || shell.enterRevision != ribbon.enterRevision ||
+            shell.selected != TvDestination.SETTINGS || current != (detail ?: section)) return@LaunchedEffect
+        val focused = target.requestFocus() || when {
+            detail != null || (compact && showBody && !preferences) -> backButton.requestFocus()
+            !compact -> navigation.getValue(section).requestFocus()
+            else -> false
+        }
+        if (focused) {
+            restore = null
+            shell.onBodyFocus()
+        }
     }
     val density = LocalDensity.current
-    val categoryWidth = (layout.contentWidth * .24f).coerceIn(184.dp, 224.dp)
+    val categoryWidth = if (compact) minOf(layout.contentWidth, 440.dp)
+        else (100.dp + 98.dp * density.fontScale.coerceAtLeast(1f)).coerceAtMost(230.dp)
     val gap = if (layout.contentWidth < 720.dp) 16.dp else 24.dp
     Row(
         Modifier.fillMaxSize().padding(layout.horizontal, layout.contentTop, layout.horizontal, layout.vertical)
-            .wrapContentWidth().widthIn(max = categoryWidth + gap + 720.dp).fillMaxWidth(),
+            .wrapContentWidth().widthIn(max = if (compact && !showBody) categoryWidth else categoryWidth + gap + 680.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
-        Column(Modifier.width(categoryWidth)) {
+        if (!compact || !showBody) Column(Modifier.width(categoryWidth)) {
             Box(Modifier.heightIn(min = 48.dp).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
                 Text("设置", style = MaterialTheme.typography.titleLarge)
             }
@@ -164,21 +219,30 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                         TvRibbonAction({
                             section = category
                             detail = null
-                            scope.launch { withFrameNanos {}; body.requestFocus() }
+                            replacePane(body)
+                            if (compact) opened = true
                         }, Modifier.fillMaxWidth()
                             .focusRequester(navigation.getValue(category))
+                            .tvRemoteKeys { event ->
+                                if (compact && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                    replacePane(body)
+                                    opened = true
+                                    true
+                                } else false
+                            }
                             .onFocusChanged {
                                 if (it.isFocused) {
+                                    if (section != category || detail != null) restore = null
                                     section = category
                                     detail = null
                                 }
                             }.focusProperties {
                                 if (category == TvSettingsSection.INTERFACE) up = ribbon.up
-                                right = body
+                                if (!compact) right = body
                             }, selected = section == category, quiet = true) {
                             Icon(painterResource(category.icon), null, Modifier.size(TvOptionIconSize))
                             Spacer(Modifier.width(8.dp))
-                            Text(category.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            Text(category.title, Modifier.weight(1f), style = tvTextStyle(17, 25))
                             if (section == category) Box(Modifier.size(6.dp).background(LocalContentColor.current, CircleShape))
                         }
                     }
@@ -186,26 +250,39 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(TvRoute.MUSIC to "音乐", TvRoute.DOWNLOADS to "下载").forEach { (route, label) ->
                         TvRibbonAction({ model.openTab(route) }, Modifier.weight(1f).preferencePill(), quiet = true) {
-                            Icon(painterResource(if (route == TvRoute.MUSIC) Art.drawable.fileway_ic_music else
-                                Art.drawable.fileway_ic_download), null, Modifier.size(20.dp))
-                            Spacer(Modifier.width(6.dp))
+                            if (categoryWidth >= 104.dp + 84.dp * density.fontScale) {
+                                Icon(painterResource(if (route == TvRoute.MUSIC) Art.drawable.fileway_ic_music else
+                                    Art.drawable.fileway_ic_download), null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Text(label, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
         }
-        key(current) {
+        if (showBody) key(current) {
             val panel = Modifier.weight(1f).fillMaxHeight()
                 .onFocusChanged { inBody = it.hasFocus }
-                .focusProperties { left = navigation.getValue(section) }.focusGroup()
-            if (current in listOf(TvSettingsSection.INTERFACE, TvSettingsSection.MOTION, TvSettingsSection.PLAYBACK)) {
+                .focusProperties {
+                    // Only redirect when leaving the whole pane. Choices and sliders own
+                    // their horizontal input while the focus stays inside.
+                    if (!compact) onExit = {
+                        if (requestedFocusDirection == FocusDirection.Left) {
+                            navigation.getValue(section).requestFocus()
+                        }
+                    }
+                }.focusGroup()
+            if (preferences) {
                 preferenceState.SaveableStateProvider(current.name) {
-                    TvPreferencesPanel(panel, model, state, current, body, calibration, { calibrating = true },
-                        ::returnToMenu, bytesPerSecond = cache.bytesPerSecond)
+                    TvPreferencesPanel(panel, model, state, current, body, calibration, {
+                        model.shell.enterBody()
+                        calibrating = true
+                    },
+                        ::returnToMenu, bytesPerSecond = cache.bytesPerSecond, compact = compact)
                 }
             } else {
-                val list = rememberLazyListState()
+                checkNotNull(list)
                 val reading = if (current == TvSettingsSection.DEVICE) Modifier.tvRemoteKeys { event ->
                     val direction = when (event.nativeKeyEvent.keyCode) {
                         android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 1
@@ -219,8 +296,8 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                 }.focusProperties { canFocus = interactive }.focusable() else Modifier
                 Column(panel, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (detail != null) {
-                            TvButton("返回", ::closeDetail)
+                        if (detail != null || compact) {
+                            TvButton("返回", ::returnToMenu, Modifier.focusRequester(backButton))
                             Spacer(Modifier.width(12.dp))
                         }
                         TvSettingsHeader(current)
@@ -228,12 +305,12 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                     LazyColumn(
                         Modifier.fillMaxWidth().weight(1f).focusRequester(body).then(reading),
                         state = list,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (current == TvSettingsSection.REMOTE) 10.dp else 16.dp),
                         contentPadding = PaddingValues(bottom = 32.dp),
                     ) {
                         when (current) {
                             TvSettingsSection.CACHE -> {
-                                item(key = "capacity") {
+                                item(key = "capacity", contentType = "capacity") {
                                     TvSettingsGroup("视频预缓冲") {
                                         Text("已使用 ${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}", style = MaterialTheme.typography.bodyLarge)
                                         TvSettingsChoices("缓存容量", listOf(500 to "500 MB", 1024 to "1 GB", 2048 to "2 GB", 4096 to "4 GB")
@@ -247,8 +324,20 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                                             cacheOperation { model.media.cache.setLimitConfirmed(mib) }
                                         }
                                         cache.retention?.let { retention ->
-                                            TvSectionTitle("保留时间")
-                                            TvCacheMinutesRow("回退窗口", retention.rewindMinutes, 30) { minutes ->
+                                            Text("回退保护时间", style = MaterialTheme.typography.bodyLarge)
+                                            FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                listOf(1, 2, 5, 10).forEach { minutes ->
+                                                    CacheChoice("$minutes 分钟", !retention.rewindForever && retention.rewindMinutes == minutes) {
+                                                        cacheOperation { model.media.cache.setRetentionConfirmed(rewindMinutes = minutes) }
+                                                    }
+                                                }
+                                                CacheChoice("永久", retention.rewindForever) {
+                                                    cacheOperation { model.media.cache.setRetentionConfirmed(rewindForever = true) }
+                                                }
+                                            }
+                                            Text("播放时缓存满了，只清理保护期外已看完的片段。未看或跳过的片段保留。永久保护不自动清理。空间不足时预缓冲会等待。",
+                                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            TvCacheMinutesRow("自定义回退时间", retention.rewindMinutes, 30, retention.rewindForever) { minutes ->
                                                 cacheOperation { model.media.cache.setRetentionConfirmed(rewindMinutes = minutes) }
                                             }
                                             TvCacheMinutesRow("退出后保留", retention.exitMinutes, 1440) { minutes ->
@@ -264,15 +353,16 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                                         } }, enabled = cacheLimitValid)
                                     }
                                 }
-                                item(key = "maintenance") {
+                                item(key = "maintenance", contentType = "maintenance") {
                                     TvSettingsGroup("缓存维护") {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             TvButton("清理视频缓存", { clearConfirm = true }, enabled = !cache.clearing)
                                             if (cache.prefetchPaused) TvButton("恢复预缓冲", {
                                                 cacheOperation { model.media.cache.resumePrefetch() }
                                             })
                                         }
-                                        (cacheError ?: cache.feedback)?.let { message ->
+                                        if (delayedBusy(cache.clearing)) TvLoadingLabel("正在清理视频缓存")
+                                        else (cacheError ?: cache.feedback)?.let { message ->
                                             Text(message, style = MaterialTheme.typography.bodyMedium,
                                                 color = if (cache.error != null) MaterialTheme.colorScheme.error else LocalTvSurfaces.current.secondaryText)
                                         }
@@ -280,30 +370,47 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                                 }
                             }
                             TvSettingsSection.REMOTE -> {
-                                item(key = "connections") {
-                                    Column(Modifier.preferencePanel().padding(8.dp)) {
+                                item(key = "connections", contentType = "connections") {
+                                    Column(Modifier.preferencePanel().padding(6.dp)) {
+                                        val inline = (if (compact) layout.contentWidth else layout.contentWidth - categoryWidth - gap) >=
+                                            420.dp * density.fontScale.coerceAtLeast(1f)
                                         TvSettingsSection.entries.drop(4).forEach { destination ->
-                                            TvOptionRow(destination.title, { detail = destination },
+                                            TvOptionRow(destination.title, {
+                                                replacePane(body)
+                                                detail = destination
+                                            },
                                                 Modifier.focusRequester(links.getValue(destination)), icon = destination.icon,
+                                                supporting = if (inline) null else destination.subtitle,
+                                                value = if (inline) destination.subtitle else null,
                                                 destination = true, dense = true)
                                         }
                                     }
                                 }
-                                item(key = "remote") {
-                                    TvSettingsGroup("手机遥控") {
-                                        TvOptionRow("连接手机", model.remote::requestPairing, supporting = host.error,
-                                            icon = Art.drawable.fileway_ic_phone, destination = true)
-                                        if (controllers.isEmpty()) Text("尚未配对手机", style = MaterialTheme.typography.bodyMedium,
-                                            color = LocalTvSurfaces.current.secondaryText)
+                                item(key = "remote", contentType = "remote") {
+                                    Column(Modifier.fillMaxWidth().preferencePanel().padding(6.dp)) {
+                                        val status = if (controllers.isEmpty()) "尚未配对手机" else "已配对 ${controllers.size} 台手机"
+                                        val error = host.error?.takeIf { it.isNotBlank() }
+                                        // Keep pairing status within the focused row's scroll bounds.
+                                        TvOptionRow("连接手机", model.remote::requestPairing,
+                                            supporting = error ?: "手机遥控 · $status", value = if (error != null) status else null,
+                                            icon = Art.drawable.fileway_ic_phone,
+                                            destination = true, dense = true)
                                         controllers.forEach { controller ->
-                                            TvOptionRow("解除配对", { model.remote.revokeController(controller.id) }, supporting = controller.name)
+                                            key(controller.id) {
+                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(controller.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                                    Spacer(Modifier.width(12.dp))
+                                                    TvButton("解除配对", { model.remote.revokeController(controller.id) },
+                                                        Modifier.semantics { contentDescription = "解除与${controller.name}的配对" })
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                             TvSettingsSection.DEVICE -> {
-                                item(key = "device") {
-                                    TvSettingsGroup("设备信息") {
+                                item(key = "device", contentType = "device") {
+                                    Column(Modifier.fillMaxWidth().preferencePanel().padding(16.dp)) {
                                         var info by remember { mutableStateOf<String?>(null) }
                                         val context = LocalContext.current
                                         LaunchedEffect(interactive) { if (interactive) info = withContext(Dispatchers.IO) { tvDeviceInfo(context) } }
@@ -315,9 +422,10 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                                 }
                             }
                             TvSettingsSection.ACCOUNT -> {
-                                item(key = "account") {
-                                    TvSettingsGroup("登录信息") {
+                                item(key = "account", contentType = "account") {
+                                    TvSettingsGroup("当前服务器") {
                                         Text(state.profile?.address.orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                                        TvSectionTitle("账号")
                                         Text(model.context?.api?.identity?.username.orEmpty(), style = MaterialTheme.typography.bodyLarge)
                                         TvOptionRow("退出登录", model::disconnect, icon = Art.drawable.fileway_ic_arrow_back)
                                         Text("栖卷 TV ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
@@ -354,24 +462,36 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
 @Composable private fun TvSettingsChoices(title: String, choices: List<Pair<String, Boolean>>, onChoose: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
-        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { (label, selected) -> TvButton(label, { onChoose(label) }, selected = selected) }
+        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            choices.forEach { (label, selected) -> CacheChoice(label, selected) { onChoose(label) } }
         }
     }
 }
 
-@Composable private fun TvCacheMinutesRow(label: String, value: Int, maximum: Int, save: (Int) -> Unit) {
+@Composable
+private fun CacheChoice(label: String, checked: Boolean, choose: () -> Unit) {
+    TvRibbonAction(choose, selected = checked, quiet = true) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            if (checked) Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable private fun TvCacheMinutesRow(label: String, value: Int, maximum: Int, forever: Boolean = false, save: (Int) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
-    TvOptionRow(label, { editing = true }, value = "$value 分钟", destination = true)
-    if (editing) TvCacheMinutesDialog(label, value, maximum, onDismiss = { editing = false }) { minutes ->
+    TvOptionRow(label, { editing = true }, value = if (forever) "永久" else "$value 分钟", destination = true)
+    if (editing) TvCacheMinutesDialog(label, value, maximum, forever, onDismiss = { editing = false }) { minutes ->
         editing = false
         save(minutes)
     }
 }
 
-@Composable private fun TvCacheMinutesDialog(label: String, value: Int, maximum: Int, onDismiss: () -> Unit, save: (Int) -> Unit) {
+@Composable private fun TvCacheMinutesDialog(label: String, value: Int, maximum: Int, forever: Boolean, onDismiss: () -> Unit, save: (Int) -> Unit) {
     var input by remember { mutableStateOf(value.toString()) }
     val draft = input.toIntOrNull()?.takeIf { it in 0..maximum }
+    val canSave = draft != null && (forever || draft != value)
     val decrease = remember { FocusRequester() }
     val confirm = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
@@ -382,17 +502,17 @@ internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
                 Text(label, style = MaterialTheme.typography.titleLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TvButton("减小", { input = ((draft ?: value) - 1).coerceAtLeast(0).toString() },
-                        Modifier.focusRequester(decrease).focusProperties { if (draft != null && draft != value) down = confirm })
+                        Modifier.focusRequester(decrease).focusProperties { if (canSave) down = confirm })
                     Text(draft?.let { "$it 分钟" } ?: "—", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     TvButton("增大", { input = ((draft ?: value) + 1).coerceAtMost(maximum).toString() },
-                        Modifier.focusProperties { if (draft != null && draft != value) down = confirm })
+                        Modifier.focusProperties { if (canSave) down = confirm })
                 }
                 TvField("分钟（0–$maximum）", input, { input = it.filter(Char::isDigit).take(4) },
                     options = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TvButton("取消", onDismiss)
-                    TvButton("保存", { draft?.let(save) }, Modifier.focusRequester(confirm), enabled = draft != null && draft != value)
+                    TvButton("保存", { draft?.let(save) }, Modifier.focusRequester(confirm), enabled = canSave)
                 }
             }
         }

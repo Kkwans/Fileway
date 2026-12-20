@@ -110,13 +110,15 @@ internal fun TvPlayerCatalogSheet(
                             }
                             EpisodeStrip(model, catalog, catalog.activeEpisodes, null, false, onBack)
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
+                        Spacer(Modifier.height(10.dp))
                         val showEpisodes = catalog.series && !episodes
                         val episode = if (showEpisodes) catalog.activeEpisode?.episodeNumber else null
                         val width = layout.storyWidth() - StoryPadding * 2
                         val gap = 6.dp
                         val count = if (showEpisodes) 4 else 3
-                        val minimum = maxOf(48.dp, 8.dp + 56.dp * scale)
+                        val minimum = maxOf(48.dp, 8.dp + 66.dp * scale)
                         val columns = if (width < minimum * count + gap * (count - 1)) 2 else count
                         val slot = (width - gap * (columns - 1)) / columns
                         // Drop the leading glyphs as a group before truncating the source specification.
@@ -167,7 +169,7 @@ private fun StoryShortcutButton(item: StoryShortcut, showIcon: Boolean, modifier
     val hovered by interaction.collectIsHoveredAsState()
     val reveal = (focused || hovered) && !LocalTvMotion.current.reduced
     Button(onClick = onClick, interactionSource = interaction,
-        modifier = modifier.heightIn(min = 48.dp).hoverable(interaction).tvTouch(onClick, interaction = interaction)
+        modifier = modifier.heightIn(min = 56.dp).hoverable(interaction).tvTouch(onClick, interaction = interaction)
             .semantics {
                 role = Role.Button
                 contentDescription = item.label
@@ -177,7 +179,7 @@ private fun StoryShortcutButton(item: StoryShortcut, showIcon: Boolean, modifier
         shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
         border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
-            containerColor = if (hovered) TvPlayerDesign.selected else TvPlayerDesign.raised,
+            containerColor = if (hovered) TvPlayerDesign.selected else Color.Transparent,
             contentColor = TvPlayerDesign.text, focusedContentColor = PanelInk, focusedContainerColor = PanelFocus,
             pressedContentColor = PanelInk, pressedContainerColor = TvPlayerDesign.accent,
         )) {
@@ -185,7 +187,7 @@ private fun StoryShortcutButton(item: StoryShortcut, showIcon: Boolean, modifier
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (showIcon) Icon(painterResource(item.icon), null, Modifier.size(18.dp))
             Column(Modifier.weight(1f), horizontalAlignment = if (showIcon) Alignment.Start else Alignment.CenterHorizontally) {
-                Text(item.label, style = tvTextStyle(13, 18), color = LocalContentColor.current.copy(alpha = .76f),
+                Text(item.label, style = tvTextStyle(14, 20), color = LocalContentColor.current.copy(alpha = .78f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.value, if (reveal) Modifier.basicMarquee() else Modifier,
                     style = StoryValueStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -392,7 +394,7 @@ private fun EpisodeStrip(
                     }
                     if (!numbers) Text(title.removePrefix(card.numberLabel + " · "),
                         Modifier.fillMaxWidth().then(if (focused && !motion.reduced) Modifier.basicMarquee() else Modifier),
-                        style = tvTextStyle(if (compact) 15 else 16, 22, FontWeight.Medium),
+                        style = tvTextStyle(if (compact) 15 else 16, 23, FontWeight.Medium),
                         color = if (current || focused) TvPlayerDesign.accent else TvPlayerDesign.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

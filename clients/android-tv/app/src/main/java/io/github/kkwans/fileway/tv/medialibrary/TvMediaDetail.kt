@@ -27,6 +27,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -51,12 +53,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import io.github.kkwans.nasfilebrowser.data.MediaTechnicalFormatter
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.LocalTvInteractive
+
+// Only mounted actions are valid destinations for the shell's one-shot playback return.
+internal val LocalDetailActions = staticCompositionLocalOf<MutableMap<TvMediaFocusTarget, FocusRequester>?> { null }
 
 /** Callbacks express actual granted actions. A missing callback never produces an inert entry. */
 @Composable
@@ -111,10 +121,11 @@ fun TvMediaDetail(
     val selectEpisodes = !playable && onAllEpisodes != null
     val scope = rememberCoroutineScope()
     val hero = remember { FocusRequester() }
-    val rememberedActions = remember(state.scopeKey, item.id) { mutableMapOf<String, FocusRequester>() }
+    val rememberedActions = LocalDetailActions.current
+        ?: remember(state.scopeKey, item.id) { mutableMapOf<TvMediaFocusTarget, FocusRequester>() }
     var lastAction by rememberSaveable(state.scopeKey, item.id) { mutableStateOf("") }
     fun returnToAction() {
-        if (rememberedActions[lastAction]?.requestFocus() == true) return
+        if (rememberedActions[TvMediaFocusTarget(item.id, lastAction)]?.requestFocus() == true) return
         scope.launch {
             if (scrollState.firstVisibleItemIndex > 0) scrollState.scrollToItem(0)
             hero.requestFocus()
@@ -123,9 +134,12 @@ fun TvMediaDetail(
     @Composable
     fun actionFocus(id: String): Modifier {
         val requester = remember(id) { FocusRequester() }
-        DisposableEffect(id, requester) {
-            rememberedActions[id] = requester
-            onDispose { rememberedActions.remove(id) }
+        DisposableEffect(item.id, id, requester, rememberedActions) {
+            val target = TvMediaFocusTarget(item.id, id)
+            rememberedActions[target] = requester
+            onDispose {
+                if (rememberedActions[target] === requester) rememberedActions.remove(target)
+            }
         }
         val origin = if (id == "detail-play" && selectEpisodes && focus?.targetOrigin == "detail-all-episodes")
             "detail-all-episodes" else id
@@ -141,9 +155,9 @@ fun TvMediaDetail(
     val cold = state.loading && !item.canPlay && state.people.isEmpty() && !hasEpisodes &&
         item.backdrop == null && item.poster == null && item.metadataLabel.isBlank() && state.error == null
     var info by rememberSaveable(state.scopeKey, item.id) { mutableStateOf("") }
-    val ratings = item.ratings.filter { it.valueLabel.isNotBlank() }
-    val badges = state.technical?.let(MediaTechnicalFormatter::badges).orEmpty()
-    val lines = state.technical?.let(MediaTechnicalFormatter::lines).orEmpty()
+    val ratings = remember(item.ratings) { item.ratings.filter { it.valueLabel.isNotBlank() } }
+    val badges = remember(state.technical) { state.technical?.let(MediaTechnicalFormatter::badges).orEmpty() }
+    val lines = remember(state.technical) { state.technical?.let(MediaTechnicalFormatter::lines).orEmpty() }
     val progress = (state.progress ?: item.progress)?.takeIf { it.isFinite() && it > 0f && it < 1f }
     val peopleIndex = if (hasEpisodes) 2 else 1
     val linkIndex = peopleIndex + if (state.people.isEmpty()) 0 else 1
@@ -172,7 +186,7 @@ fun TvMediaDetail(
         scope.launch {
             scrollState.scrollToItem(0)
             withFrameNanos { }
-            if (rememberedActions[lastAction]?.requestFocus() != true) hero.requestFocus()
+            if (rememberedActions[TvMediaFocusTarget(item.id, lastAction)]?.requestFocus() != true) hero.requestFocus()
         }
     }
     Box(modifier.fillMaxSize().background(TvRibbonColors.background)) {
@@ -186,7 +200,7 @@ fun TvMediaDetail(
         }
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = safe.vertical + MediaLayout.focusGutter)) {
-            item(key = "hero:${item.id}") {
+            item(key = "hero:${item.id}", contentType = "hero") {
                 Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused = it.hasFocus }.focusGroup()) {
                     Row(backInset.fillMaxWidth().padding(end = safe.horizontal), verticalAlignment = Alignment.CenterVertically) {
                         DetailBackButton("返回", onBack,
@@ -199,15 +213,15 @@ fun TvMediaDetail(
                     }
                     // Reserve space for the copy only. The back control stays on the safe edge
                     // even when metadata arrives late, and long titles grow down into the list.
-                    val actionTop = if (hasEpisodes) 264.dp else 258.dp
+                    val actionTop = if (hasEpisodes) 254.dp else 258.dp
                     val copyHeight = actionTop - minOf(safe.vertical, 36.dp) - 44.dp
-                    Column(Modifier.padding(horizontal = safe.horizontal).widthIn(max = 500.dp).fillMaxWidth()
+                    Column(Modifier.padding(horizontal = safe.horizontal).widthIn(max = minOf(520.dp, safe.width * .56f)).fillMaxWidth()
                         .heightIn(min = copyHeight).padding(top = 6.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
                         var overflow by remember(item.title) { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             CinemaTitleArtwork(state.titleArtwork, item.title, imageLoader,
-                                Modifier.weight(1f).height(maxOf(52.dp, 46.dp * fontScale))) {
+                                Modifier.weight(1f).height(maxOf(if (state.titleArtwork != null) 60.dp else 48.dp, 46.dp * fontScale))) {
                                 Text(item.title, style = MediaType.workTitle, color = colors.text, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis, onTextLayout = {
                                         overflow = it.didOverflowWidth || it.lineCount > 0 && it.isLineEllipsized(0)
@@ -222,15 +236,14 @@ fun TvMediaDetail(
                             .filter(String::isNotBlank).distinct().joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = tvTextStyle(15, 22), color = colors.text,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (ratings.isNotEmpty() || badges.isNotEmpty() || lines.isNotEmpty()) Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (ratings.isNotEmpty()) DetailInfo(ratings.take(2).joinToString("   ") { "${it.source.label}  ${it.valueLabel}" },
-                                "全部评分", Modifier.widthIn(max = 215.dp)) { info = "评分" }
-                            if (badges.isNotEmpty() || lines.isNotEmpty()) DetailInfo(badges.take(3).joinToString("   ·   ").ifBlank { "技术信息" },
-                                "技术信息", Modifier.widthIn(max = 225.dp)) { info = "技术信息" }
+                        if (ratings.isNotEmpty() || badges.isNotEmpty() || lines.isNotEmpty()) FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (ratings.isNotEmpty()) DetailRatings(ratings) { info = "评分" }
+                            if (badges.isNotEmpty() || lines.isNotEmpty()) DetailInfo(badges.take(3).joinToString(" · ").ifBlank { "技术信息" },
+                                "技术信息", Modifier.widthIn(max = 225.dp * fontScale)) { info = "技术信息" }
                         }
                         item.overview?.takeIf(String::isNotBlank)?.let { plot ->
-                            DetailInfo(plot, "展开简介", Modifier.widthIn(max = 407.dp), overview = true) { info = "剧情简介" }
+                            DetailInfo(plot, "展开简介", Modifier.fillMaxWidth(), overview = true) { info = "剧情简介" }
                         }
                         val sourceInfo = listOfNotNull(item.availabilityLabel, state.sourceSummary).filter(String::isNotBlank)
                             .joinToString(" · ")
@@ -276,7 +289,10 @@ fun TvMediaDetail(
                                 actionFocus("detail-download"), icon = Art.drawable.fileway_ic_download)
                         }
                         if (onPlayFromStart != null && playable) key("restart") {
-                            MediaAction("从头播放", onPlayFromStart, actionFocus("detail-restart"), icon = Art.drawable.fileway_ic_restart)
+                            MediaAction("从头播放", {
+                                focus?.onOpen?.invoke(item.id, "detail-restart")
+                                onPlayFromStart()
+                            }, actionFocus("detail-restart"), icon = Art.drawable.fileway_ic_restart)
                         }
                         if (onDownloadSeason != null) key("download-season") {
                             MediaAction("下载本季", onDownloadSeason, actionFocus("detail-download-season"), icon = Art.drawable.fileway_ic_download)
@@ -292,7 +308,7 @@ fun TvMediaDetail(
             if (hasEpisodes) item(key = "episodes", contentType = "episodes") {
                 Column {
                     val loading = state.needsEpisodeSkeleton(onMoreEpisodes != null)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = safe.horizontal),
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).padding(horizontal = safe.horizontal),
                         verticalAlignment = Alignment.CenterVertically) {
                         SeasonStrip(state, seasonListState, onSeason, onMoreSeasons, Modifier.weight(1f),
                             onRetrySeasons, seasonFocus, ::returnToAction)
@@ -303,8 +319,12 @@ fun TvMediaDetail(
                             if (onMoreEpisodes == null && !state.episodesLoading && state.episodes.isNotEmpty()) "全部 ${state.episodes.size} 集" else "全部剧集",
                             { focus?.onOpen?.invoke(item.id, "detail-all-episodes"); onAllEpisodes() },
                             Modifier.tvMediaReturnFocus(item.id, "detail-all-episodes"), icon = Art.drawable.fileway_ic_playlist_play)
-                        if (onAllPeople != null && state.people.isNotEmpty()) MediaQuietAction("演职人员", onAllPeople,
-                            icon = Art.drawable.fileway_ic_person)
+                        // The full cast is always available below. Keep a direct shortcut only
+                        // when it leaves room for the season strip and jump action.
+                        if (onAllPeople != null && state.people.isNotEmpty() &&
+                            safe.width - safe.horizontal * 2 >= 680.dp * fontScale) {
+                            MediaQuietAction("演职人员", onAllPeople, icon = Art.drawable.fileway_ic_person)
+                        }
                     }
                     if (state.seasonsError != null) Text(state.seasonsError, Modifier.padding(horizontal = safe.horizontal),
                         style = MediaType.secondary, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -363,24 +383,31 @@ fun TvMediaDetail(
                     }
                 }
             }
-            if (state.people.isNotEmpty()) item("people") {
+            if (state.people.isNotEmpty()) item("people", contentType = "people") {
                 Column(Modifier.padding(top = 20.dp)) {
                     MediaSectionTitle("演职人员", if (onAllPeople != null) "查看全部" else null, onAllPeople)
-                    val width = mediaCardWidth(safe.width, 82.dp, 8)
-                    LazyRow(state = casts, modifier = Modifier.focusGroup(), contentPadding = MediaLayout.rowPadding,
+                    val width = mediaCardWidth(safe.width, 150.dp, 5)
+                    val castRow = remember { BringIntoViewRequester() }
+                    var focusedPerson by remember { mutableStateOf<String?>(null) }
+                    // A single short name is not representative of the tallest visible cast card.
+                    // Request the measured row, including the safe edge, after child focus settles.
+                    LaunchedEffect(focusedPerson) {
+                        if (focusedPerson != null) {
+                            withFrameNanos { }
+                            castRow.bringIntoView()
+                        }
+                    }
+                    LazyRow(state = casts, modifier = Modifier.bringIntoViewRequester(castRow)
+                        .padding(bottom = safe.vertical).onFocusChanged { if (!it.hasFocus) focusedPerson = null }.focusGroup(),
+                        contentPadding = MediaLayout.rowPadding,
                         horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
-                        items(state.people, key = { it.id }) { person ->
-                            Column(Modifier.width(width), horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                DetailPortrait(person, imageLoader, onPerson, minOf(width, 76.dp))
-                                Text(person.name, style = MediaType.itemTitle, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(person.roleLabel, style = MediaType.secondary, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
+                        items(state.people, key = { it.id }, contentType = { "person" }) { person ->
+                            DetailPortrait(person, imageLoader, onPerson, width) { focusedPerson = person.id }
                         }
                     }
                 }
             }
-            if (collections.isNotEmpty()) item("links") {
+            if (collections.isNotEmpty()) item("links", contentType = "links") {
                 Column(Modifier.padding(top = 20.dp)) {
                     MediaSectionTitle("所属系列")
                     val width = mediaCardWidth(safe.width, 171.dp, 4)
@@ -405,7 +432,7 @@ fun TvMediaDetail(
                     }
                 }
             }
-            if (collections.isEmpty() && state.collections.isNotEmpty()) item("collections") {
+            if (collections.isEmpty() && state.collections.isNotEmpty()) item("collections", contentType = "collections") {
                 Column(Modifier.padding(horizontal = safe.horizontal).padding(top = 20.dp)) {
                     Text("合集", style = MediaType.sectionTitle, color = colors.text)
                     state.collections.forEach { Text(it, style = MediaType.body, color = colors.secondary) }
@@ -483,7 +510,7 @@ fun TvMediaCredits(
             contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
                 bottom = LocalTvLayout.current.vertical + 12.dp), horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            items(people, key = { it.id }) { person -> TvCreditCard(person, imageLoader, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
+            items(people, key = { it.id }, contentType = { "person" }) { person -> TvCreditCard(person, imageLoader, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
             if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                 Text("正在加载演职人员…", style = MediaType.body, color = colors.secondary)
             }
@@ -512,10 +539,8 @@ private fun TvCreditCard(person: TvMediaPerson, imageLoader: ImageLoader, onClic
             Modifier.fillMaxWidth().aspectRatio(1f).tvMediaReturnFocus(person.id, "person").semantics { contentDescription = "${person.name} ${person.roleLabel}" }, artworkStyle = MediaArtworkStyle.Detail) {
             MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person)
         }
-        Text(person.name, style = MediaType.itemTitle, color = colors.text, minLines = 1, maxLines = 2,
-            overflow = TextOverflow.Ellipsis)
-        Text(person.roleLabel, style = MediaType.secondary, color = colors.secondary, maxLines = 2,
-            overflow = TextOverflow.Ellipsis)
+        Text(person.name, style = tvTextStyle(16, 22, FontWeight.Medium), color = colors.text)
+        if (person.roleLabel.isNotBlank()) Text(person.roleLabel, style = MediaType.secondary, color = colors.secondary)
     }
 }
 
@@ -533,10 +558,35 @@ internal fun DetailBackdrop(item: TvMediaCard, imageLoader: ImageLoader, modifie
         if (preview != null) preview()
         else if (item.backdrop == null) MediaHeroCanvas(item, imageLoader, Modifier.matchParentSize())
         else MediaArtwork(item.backdrop, imageLoader, Modifier.matchParentSize().offset(y = (-22).dp), decorative = true)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-            0f to Color(0xE3040A0D), .26f to Color(0xBD050D10), .48f to Color(0x70081214), .7f to Color.Transparent))
-            .background(Brush.verticalGradient(0f to Color(0xD6050B0E), .21f to Color.Transparent,
-                .45f to Color.Transparent, .57f to Color(0x4F071013), .93f to TvRibbonColors.background)))
+        val side = remember { Brush.horizontalGradient(
+            0f to Color(0xEF040A0D), .31f to Color(0xDB050D10), .55f to Color(0xAD081214), .78f to Color.Transparent) }
+        val floor = remember { Brush.verticalGradient(0f to Color(0xD6050B0E), .21f to Color.Transparent,
+            .42f to Color.Transparent, .61f to Color(0xB3071013), .91f to TvRibbonColors.background) }
+        Box(Modifier.matchParentSize().background(side).background(floor))
+    }
+}
+
+@Composable
+private fun DetailRatings(ratings: List<TvMediaRating>, onClick: () -> Unit) {
+    val label = remember(ratings) {
+        buildAnnotatedString {
+            ratings.take(3).forEachIndexed { index, score ->
+                if (index > 0) append("  ·  ")
+                append(score.source.label)
+                append(" ")
+                withStyle(SpanStyle(color = TvRibbonColors.dark.score, fontWeight = FontWeight.Medium)) {
+                    append(score.valueLabel)
+                }
+            }
+        }
+    }
+    MediaSurface(onClick, Modifier.semantics { contentDescription = "全部评分，${label.text}" },
+        container = Color(0xA60A1417)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, Modifier.weight(1f, fill = false), color = TvRibbonColors.text, style = MediaType.badge)
+            Icon(painterResource(Art.drawable.fileway_ic_arrow_forward), null, Modifier.size(16.dp), tint = TvRibbonColors.secondary)
+        }
     }
 }
 
@@ -546,8 +596,8 @@ private fun DetailInfo(label: String, action: String, modifier: Modifier, overvi
         container = if (overview) Color.Transparent else Color(0xA60A1417)) {
         Row(Modifier.padding(horizontal = if (overview) 2.dp else 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f, fill = false), style = if (overview) tvTextStyle(15f, 23.25f) else MediaType.badge,
-                maxLines = if (overview) 2 else 1, color = TvRibbonColors.text, overflow = TextOverflow.Ellipsis)
+            Text(label, Modifier.weight(1f, fill = false), style = if (overview) tvTextStyle(16, 25) else MediaType.badge,
+                maxLines = if (overview) 3 else 1, color = TvRibbonColors.text, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.width(5.dp))
             Icon(painterResource(Art.drawable.fileway_ic_arrow_forward), null, Modifier.size(16.dp), tint = TvRibbonColors.secondary)
         }
@@ -555,7 +605,8 @@ private fun DetailInfo(label: String, action: String, modifier: Modifier, overvi
 }
 
 @Composable
-private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPerson: ((String) -> Unit)?, size: Dp) {
+private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPerson: ((String) -> Unit)?,
+    width: Dp, onFocused: () -> Unit) {
     val focus = LocalTvMediaFocusBinding.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -566,13 +617,21 @@ private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPe
         interactive && hovered -> TvRibbonColors.secondary
         else -> Color.Transparent
     }
-    Box(Modifier.size(size + 10.dp).tvMediaReturnFocus(person.id, "person")
+    val size = minOf(width - 10.dp, 88.dp).coerceAtLeast(1.dp)
+    Column(Modifier.width(width).onFocusChanged { if (it.isFocused) onFocused() }.tvMediaReturnFocus(person.id, "person")
         .semantics { contentDescription = "${person.name} ${person.roleLabel}" }
-        .border(2.5.dp, ring, CircleShape).clip(CircleShape)
         .clickable(interactionSource = source, indication = null, enabled = interactive) {
             focus?.onOpen?.invoke(person.id, "person")
             onPerson?.invoke(person.id)
-        }, contentAlignment = Alignment.Center) {
-        MediaArtwork(person.portrait, imageLoader, Modifier.size(size).clip(CircleShape), Art.drawable.fileway_ic_person)
+        }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        MediaArtwork(person.portrait, imageLoader,
+            Modifier.size(size + 10.dp).border(2.5.dp, ring, CircleShape).padding(5.dp).clip(CircleShape),
+            Art.drawable.fileway_ic_person)
+        Text(person.name, style = tvTextStyle(16, 22, FontWeight.Medium), textAlign = TextAlign.Center,
+            color = if (focused && interactive) LocalMediaColors.current.accent else LocalMediaColors.current.text,
+            minLines = 2, maxLines = if (focused) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+        if (person.roleLabel.isNotBlank()) Text(person.roleLabel, style = MediaType.secondary,
+            color = LocalMediaColors.current.secondary, textAlign = TextAlign.Center,
+            maxLines = if (focused) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
     }
 }

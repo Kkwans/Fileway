@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,15 +63,16 @@ internal fun TvLayout.stageHeight() = minOf(stageWidth() * (9f / 16f), height - 
 @Composable
 internal fun BoxScope.TvPlayerScrim(showBottom: Boolean, paused: Boolean) {
     val top = remember {
-        Brush.verticalGradient(0f to Color(0xE8020909), .13f to Color(0xAD030B0C), .31f to Color.Transparent)
+        Brush.verticalGradient(0f to Color(0xED020909), .13f to Color(0xC4030B0C), .31f to Color.Transparent)
     }
     val bottom = remember {
         Brush.verticalGradient(.56f to Color.Transparent, .74f to Color(0x80040B0C),
             .86f to Color(0xD9030A0C), 1f to Color(0xFA02090B))
     }
     val left = remember {
-        Brush.horizontalGradient(0f to Color(0xED071113), .35f to Color(0xCE071113),
-            .49f to Color(0xA8071113), .72f to Color.Transparent)
+        // Hold a dark plateau through the final glyph, even over white rolling credits.
+        Brush.horizontalGradient(0f to Color(0xFA061012), .34f to Color(0xF0061012),
+            .56f to Color(0xE0061012), .69f to Color(0x75061012), .86f to Color.Transparent)
     }
     Box(Modifier.matchParentSize().background(top)
         .then(if (showBottom) Modifier.background(bottom) else Modifier)
@@ -145,23 +147,27 @@ internal fun BoxScope.TvPlaybackHeader(
             right = after ?: FocusRequester.Cancel
         }
     val area = if (side) layout.stageWidth() else layout.width - layout.playerHorizontal * 2
-    val scale = LocalDensity.current.fontScale * textSize / 16f
+    val density = LocalDensity.current
+    val meter = rememberTextMeasurer()
+    val readoutStyle = tvTextStyle(textSize, textSize + 6, FontWeight.Medium)
+    // Reserve the formatted widths once. A switch between B/s and MB/s must not move the title.
+    val timeWidth = remember(meter, density, readoutStyle) {
+        with(density) { meter.measure("00:00", readoutStyle).size.width.toDp() }
+    }
+    val rateWidth = remember(meter, density, readoutStyle) {
+        with(density) { meter.measure("1024.0 MB/s", readoutStyle).size.width.toDp() }
+    }
     val showActions = visible && (interactive || holdActions)
-    fun readoutWidth(left: Boolean): Float {
+    fun slot(left: Boolean): androidx.compose.ui.unit.Dp {
         val time = clock.placed(left, visible, true)
         val rate = speed.placed(left, visible, false)
-        return ((if (time) 48f else 0f) + (if (rate) 107f else 0f)) * scale +
-            if (time && rate) 14f else 0f
+        return (if (time) timeWidth else 0.dp) + (if (rate) rateWidth else 0.dp) +
+            (if (time && rate) 14.dp else 0.dp) + (if (!showActions) 0.dp else if (time || rate) 58.dp else 48.dp)
     }
-    fun slot(left: Boolean): Float {
-        val readout = readoutWidth(left)
-        val action = if (showActions) 48f else 0f
-        return action + readout + if (action > 0f && readout > 0f) 10f else 0f
-    }
-    val reserve = maxOf(slot(true), slot(false)).dp
-    val symmetric = area >= reserve * 2 + 220.dp
+    val reserve = maxOf(slot(true), slot(false))
+    val symmetric = area >= reserve * 2 + 220.dp * density.fontScale
     @Composable fun LeftSlot() {
-        val width = if (symmetric) reserve else slot(true).dp
+        val width = if (symmetric) reserve else slot(true)
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
@@ -171,7 +177,7 @@ internal fun BoxScope.TvPlaybackHeader(
         }
     }
     @Composable fun RightSlot() {
-        val width = if (symmetric) reserve else slot(false).dp
+        val width = if (symmetric) reserve else slot(false)
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
             TvPlayerReadout(false, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
@@ -188,7 +194,7 @@ internal fun BoxScope.TvPlaybackHeader(
                 if (showActions && details) {
                     TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
                         nav(focus.story, focus.back, info).widthIn(max = 560.dp),
-                        enabled = interactive, label = title, fontSize = if (side) 19f else 21f,
+                        enabled = interactive, label = title, valueDescription = title, fontSize = if (side) 19f else 21f,
                         size = 20.dp, header = true, titleAction = true)
                 } else {
                     Text(title, style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
