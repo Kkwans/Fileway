@@ -38,7 +38,10 @@ class CinemaSubjectSearchEmptyStateContract(unittest.TestCase):
         self.assertIn('AutomationProperties.SetAutomationId(more, "CinemaSubjectLoadMore")', self.method)
         self.assertIn('AutomationProperties.SetItemStatus(more, "正在加载")', self.method)
         self.assertNotIn("more.IsEnabled", self.method)
-        self.assertNotIn(".Focus(", self.method)
+        self.assertIn("if (currentCursor == null && requestedCursor != null && more.FocusState == FocusState.Keyboard &&", self.method)
+        self.assertIn("ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), more)", self.method)
+        self.assertEqual(self.method.count(".Focus("), 1)
+        self.assertLess(self.method.index("target.Focus(FocusState.Keyboard)"), self.method.index("Sections.Children.Remove(more)"))
 
     def test_late_or_detached_footer_cannot_commit_results(self):
         self.assertIn("ReferenceEquals(route, _page) && scope == _scope", self.method)

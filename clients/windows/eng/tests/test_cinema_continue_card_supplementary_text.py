@@ -16,12 +16,12 @@ class ContinueCardSupplementaryTextContract(unittest.TestCase):
         end = self.tile.index("        if (queue != null) button.IsEnabled", start)
         self.supplement = self.tile[start:end]
 
-    def test_only_valid_cast_resume_with_nonempty_supplement_gets_tooltip(self):
+    def test_only_valid_cast_resume_with_nonempty_supplement_gets_uia_help(self):
         self.assertIn("bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;", self.tile)
         self.assertIn('if ((homeRail || continueGallery) && continuing && !string.IsNullOrWhiteSpace(supplementary)', self.supplement)
         self.assertIn('&& (remaining is null || card.Position is { Ticks: > 0 }))', self.supplement)
         self.assertEqual(self.tile.count("SetHelpText("), 1)
-        self.assertEqual(self.tile.count("ToolTipService.SetToolTip("), 1)
+        self.assertNotIn("ToolTipService.SetToolTip(button,", self.tile)
 
     def test_remaining_or_fallback_never_repeats_series_and_episode_title(self):
         remaining = self.tile.index("TimeSpan? remaining =")
@@ -38,7 +38,7 @@ class ContinueCardSupplementaryTextContract(unittest.TestCase):
         self.assertNotIn('card.Title', metadata)
         self.assertNotIn('SeriesTitle', metadata)
         self.assertIn('AutomationProperties.SetHelpText(button, supplementary);', self.supplement)
-        self.assertIn(r'ToolTipService.SetToolTip(button, detailsName + "\n" + supplementary);', self.supplement)
+        self.assertNotIn("Hint(button,", self.tile)
 
     def test_unknown_duration_fallback_requires_same_exact_checkpoint(self):
         self.assertIn("ContinueTileWatchTime(card, continuing, Localization.IsEnglish) ??", self.tile)
@@ -57,7 +57,7 @@ class ContinueCardSupplementaryTextContract(unittest.TestCase):
     def test_original_name_and_visual_layout_remain_authoritative(self):
         self.assertIn('var accessibleTitle = continuing ? card.Title : title;', self.tile)
         self.assertIn('var detailsName = (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle;', self.tile)
-        self.assertIn('Hint(button, detailsName);', self.tile)
+        self.assertIn('AutomationProperties.SetName(button, detailsName);', self.tile)
         self.assertNotIn('AutomationProperties.SetName(', self.supplement)
         self.assertIn('Label(title, 15, true, lines: isEpisode ? 2 : 1)', self.tile)
         self.assertIn('var secondary = Label(info, 13);', self.tile)

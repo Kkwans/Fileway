@@ -1,6 +1,5 @@
 """Source contract for home-rail shortcut reveal, not a native input test."""
 from pathlib import Path
-import re
 import unittest
 
 
@@ -21,7 +20,7 @@ class HomeRailShortcutStateContract(unittest.TestCase):
         self.presentation = source("Presentation")
         self.body = section(self.presentation, "private static void BindHomeRailShortcut(", "private static string EpisodeResumeText")
 
-    def test_opt_in_is_only_home_or_a_verified_continue_gallery_card(self):
+    def test_shared_card_shortcut_keeps_resume_semantics_separate_from_episode_play(self):
         self.assertIn("homeRail: true", section(source("xaml"), "private async Task HomeAsync(", "if (Sections.Children.Count == 0)"))
         green = section(source("Discovery"), "private async Task GreenSectionsAsync(", "private sealed record CatalogFacetLabels")
         self.assertEqual(green.count("homeRail: true"), 1)
@@ -33,7 +32,8 @@ class HomeRailShortcutStateContract(unittest.TestCase):
                       gallery)
         self.assertNotIn("homeRail:", gallery)
         self.assertIn("Tile(episode, true, activeToken, activeQueue, resume)", source("Detail"))
-        self.assertIn("if (homeRail || (continueGallery && continuing)) BindHomeRailShortcut(region, button, play, token);",
+        self.assertIn("BindHomeRailShortcut(region, button, play, token);", self.presentation)
+        self.assertIn('queue == null && (card.ContinueVersion != null || card.CanPlay && card.Ref.Kind != "series")',
                       self.presentation)
         self.assertIn("bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;",
                       self.presentation)
@@ -62,9 +62,10 @@ class HomeRailShortcutStateContract(unittest.TestCase):
     def test_actions_and_accessibility_remain_native_and_separate(self):
         tile = section(self.presentation, "private FrameworkElement Tile(", "private static void BindHomeRailShortcut(")
         self.assertIn("else button.Click += (_, _) => Go(new(Card: card));", tile)
-        self.assertIn('Command(card.ContinueVersion == null ? "播放" : "继续播放", () => _ = PlayCardAsync(card, token)', tile)
+        self.assertIn('play.Click += (_, _) => _ = PlayCardAsync(card, token);', tile)
         self.assertIn('var detailsName = (queue == null ? "查看详情 · "', tile)
-        self.assertIn('Hint(button, detailsName);', tile)
+        self.assertIn('AutomationProperties.SetName(button, detailsName);', tile)
+        self.assertNotIn('Hint(button,', tile)
         self.assertIn('Hint(play, (card.ContinueVersion == null ? "播放 · " : "继续播放 · ")', tile)
         assert tile.index("region.Children.Add(button);") < tile.index("region.Children.Add(play);")
 

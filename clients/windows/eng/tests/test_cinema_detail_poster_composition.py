@@ -23,13 +23,17 @@ class CinemaDetailCoverContract(unittest.TestCase):
 
     def test_only_portrait_only_details_use_the_new_composition(self):
         self.assertIn("Sections.Children.Add(ComposeDetailIntro(card, intro, token))", self.detail)
-        self.assertRegex(self.compose, r"if \(_access\.HighContrast \|\| card\.Backdrop is not null \|\| card\.Poster is not \{ \} cover\)")
+        self.assertLess(self.compose.index("if (card.Backdrop is not null)"), self.compose.index("return scene;"))
+        self.assertLess(self.compose.index("return scene;"), self.compose.index("if (card.Poster is not { } cover) return intro;"))
+        self.assertIn("if (!_access.HighContrast) _restoreScene();", self.compose)
         self.assertIn("_ = SetDetailBackdropAsync(card, token);", self.compose)
         self.assertIn("Stretch = Stretch.Uniform,", self.compose)
         backdrop = between(self.presentation, "private async Task SetDetailBackdropAsync(", "private static string Description(")
-        self.assertIn("DecodeArtworkAsync(Backdrop, card.Backdrop, token)", backdrop)
+        self.assertIn("DecodeArtworkAsync(Backdrop, card.Backdrop, load.Token)", backdrop)
+        self.assertIn("!load.IsCancellationRequested && _slideRequest == load", backdrop)
+        self.assertIn("_detailScene && card.Ref.Scope == _scope", backdrop)
         self.assertNotIn("card.Poster", backdrop)
-        self.assertEqual([n.get("Stretch") for n in self.xaml.iter(P + "Image") if n.get(X + "Name") == "Backdrop"], ["UniformToFill"])
+        self.assertEqual([n.get("Stretch") for n in self.xaml.iter(P + "Image") if n.get(X + "Name") == "Backdrop"], ["Uniform"])
 
     def test_asynchronous_artwork_never_drives_text_or_focus(self):
         self.assertIn("IsHitTestVisible = false,", self.compose)

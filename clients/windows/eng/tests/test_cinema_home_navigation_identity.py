@@ -29,7 +29,11 @@ class CinemaHomeNavigationIdentity(unittest.TestCase):
         self.assertIn("Utilities.Children.Clear();", NAV)
         self.assertIn("if (CanDownload)", NAV)
         self.assertIn("if (CanManageLibraries)", NAV)
-        self.assertIn('Add(library.Name, new(Library: library), "film-strip")', NAV)
+        self.assertIn('Add(library.Name, new(Library: library), "folder")', NAV)
+        self.assertIn('Hint(button, $"打开媒体库「{library.Name}」")', NAV)
+        scope = NAV.split("if (capabilities.StructureKind)", 1)[1].split("UpdateSearchLabel(", 1)[0]
+        self.assertIn('Add("全部电影", new(Filter: new CinemaQuery(home.Scope, StructureKind: "movie"))', scope)
+        self.assertIn('Add("全部电视剧", new(Filter: new CinemaQuery(home.Scope, StructureKind: "series"))', scope)
         self.assertNotIn("library.Name ==", NAV)
 
     def test_source_clears_reference_and_only_current_home_may_build(self):

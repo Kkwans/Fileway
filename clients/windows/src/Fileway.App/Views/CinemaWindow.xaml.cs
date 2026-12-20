@@ -107,6 +107,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         AppWindow.Changed += OnWindowChanged;
         Activated += OnCinemaActivated;
         _ui.TextScaleFactorChanged += OnCinemaTextScaleChanged;
+        PopupMaterials.Changed += RefreshScenePolicy;
         UiPreferences.CinemaNumbersChanged += OnCinemaNumbersChanged;
         Closed += (_, _) => Dispose();
         Root.Loaded += (_, _) =>
@@ -199,6 +200,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         AppWindow.Changed -= OnWindowChanged;
         Activated -= OnCinemaActivated;
         _ui.TextScaleFactorChanged -= OnCinemaTextScaleChanged;
+        PopupMaterials.Changed -= RefreshScenePolicy;
         AppWindow.Closing -= HandleClosing;
         UiPreferences.CinemaNumbersChanged -= OnCinemaNumbersChanged;
         StopCarousel();
@@ -247,9 +249,15 @@ public sealed partial class CinemaWindow : Window, IDisposable
     }
 
     private double ContentWidth => Math.Max(320, Root.ActualWidth - Rail.Width.Value - 48);
-    private void ScrollChanged(object sender, ScrollViewerViewChangedEventArgs args)
+    private void ScrollChanged(object sender, ScrollViewerViewChangedEventArgs args) => PositionScene();
+
+    private void PositionScene()
     {
-        Scene.Opacity = Math.Clamp(1 - Scroll.VerticalOffset / Math.Max(1, Scene.Height * .8), 0, 1);
+        var offset = Scroll.VerticalOffset;
+        SceneScroll.Y = -Math.Min(offset, Scene.Height);
+        Scene.Opacity = Math.Clamp(1 - offset / Math.Max(1, Scene.Height * .8), 0, 1);
+        ReadingField.Opacity = HomeBackdrop.Source != null || Backdrop.Source != null ? Scene.Opacity : 0;
+        ScrollEdge.Opacity = Math.Clamp(offset / 28, 0, 1);
     }
 
     private void SourceChanged(object sender, SelectionChangedEventArgs args)
@@ -334,10 +342,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
         var page = _page;
         StopCarousel();
         SetSceneRoute((page with { Offset = 0 }) == new Destination(), page.Card is not null);
-        Sections.Spacing = page.Card is null ? 18 : 15;
+        Sections.Spacing = page.Card is null ? 18 : 24;
         _measure.Clear();
         Sections.Children.Clear();
-        Scene.Opacity = 1;
         _playbackNotice = null;
         Notice.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
@@ -347,6 +354,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
             SelectNavigation(item, page);
         Scroll.ChangeView(null, 0, null, true);
+        PositionScene();
         try
         {
             if (page.Row == LibraryManagementRow) await ShowLibraryManagementAsync(token);
@@ -512,7 +520,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Padding = new Thickness(16, 0, 6, 0);
             button.CornerRadius = new CornerRadius(7);
-            button.MinHeight = button.Height = 37;
+            button.MinHeight = 38;
+            button.Height = double.NaN;
             button.Tag = page;
             var line = new Grid { ColumnSpacing = 12 };
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
@@ -546,8 +555,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
             if (capabilities.Favorites) Add("我的收藏", new(Filter: new CinemaQuery(home.Scope, FavoritesOnly: true)), "heart");
             if (capabilities.StructureKind)
             {
-                Add("电影", new(Filter: new CinemaQuery(home.Scope, StructureKind: "movie")), "film-strip");
-                Add("电视剧", new(Filter: new CinemaQuery(home.Scope, StructureKind: "series")), "list-video");
+                Add("全部电影", new(Filter: new CinemaQuery(home.Scope, StructureKind: "movie")), "film-strip");
+                Add("全部电视剧", new(Filter: new CinemaQuery(home.Scope, StructureKind: "series")), "list-video");
             }
         }
         UpdateSearchLabel(CinemaSearchCopy.Label(_scope, home, searchCapabilities));
@@ -559,7 +568,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
             group.Margin = new Thickness(14, 20, 0, 5);
             Navigation.Children.Add(group);
         }
-        foreach (var library in home.Libraries) Add(library.Name, new(Library: library), "film-strip");
+        foreach (var library in home.Libraries)
+        {
+            var button = Add(library.Name, new(Library: library), "folder");
+            Hint(button, $"打开媒体库「{library.Name}」");
+        }
     }
 
     private void SelectNavigation(Button button, Destination page)
@@ -570,7 +583,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         button.BorderBrush = selected
             ? contrast ? new SolidColorBrush(_ui.UIElementColor(UIElementType.WindowText)) : CinemaNavSelectedStroke
             : CinemaTransparent;
-        button.BorderThickness = selected ? new Thickness(contrast ? 2 : 1) : new Thickness(0);
+        button.BorderThickness = !selected ? new Thickness(0) : contrast ? new Thickness(2) : new Thickness(3, 0, 0, 0);
         if (button.Content is Grid line && line.Children[1] is TextBlock label)
             ApplyNavigationLabel(label, selected, contrast);
         AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");

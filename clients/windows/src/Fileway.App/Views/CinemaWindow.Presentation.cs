@@ -27,6 +27,7 @@ public sealed partial class CinemaWindow
         _advance = null;
         _slideRequest?.Cancel();
         _slideRequest = null;
+        _restoreScene = null;
         _heroRequest?.Cancel();
         _heroRequest = null;
         _backdropTransition?.Stop();
@@ -53,7 +54,8 @@ public sealed partial class CinemaWindow
         }
     }
 
-    private sealed record DecodedArtwork(BitmapImage Image, BitmapImage? Ambient, double Contrast = 0);
+    private sealed record DecodedArtwork(BitmapSource Image, BitmapSource? Ambient = null, double Contrast = 0,
+        BitmapSource? Surround = null);
 
     private static double RequiredVeil(ImageAmbientSample? sample)
     {
@@ -63,7 +65,7 @@ public sealed partial class CinemaWindow
         // The selector has its own protection, including during a crossfade.
         Span<int> buckets = stackalloc int[32];
         buckets.Clear();
-        int readingWidth = (sample.Width * 3 + 3) / 4;
+        int readingWidth = (sample.Width + 1) / 2;
         int total = 0;
         for (int y = 0; y < sample.Height; y++)
         for (int x = 0; x < readingWidth; x++)
@@ -76,7 +78,7 @@ public sealed partial class CinemaWindow
             total++;
         }
         if (total == 0) return .38;
-        int cutoff = (int)Math.Ceiling(total * .12);
+        int cutoff = (int)Math.Ceiling(total * .04);
         for (int bin = buckets.Length - 1; bin >= 0; bin--)
         {
             cutoff -= buckets[bin];
@@ -85,9 +87,10 @@ public sealed partial class CinemaWindow
         return 0;
     }
 
-    private async Task<DecodedArtwork?> DecodeArtworkAsync(Image target, CinemaArtwork? artwork, CancellationToken token)
+    private async Task<DecodedArtwork?> DecodeArtworkAsync(Image target, CinemaArtwork? artwork, CancellationToken token,
+        bool portraitCover = false)
     {
-        if (artwork == null || artwork.Scope != _scope || target == Backdrop && _access.HighContrast) return null;
+        if (artwork == null || artwork.Scope != _scope || (target == Backdrop || portraitCover) && _access.HighContrast) return null;
         await _images.WaitAsync(token);
         try
         {
@@ -104,29 +107,31 @@ public sealed partial class CinemaWindow
             }
             token.ThrowIfCancellationRequested();
             memory.Seek(0);
-            BitmapImage? ambient = null;
-            double contrast = 0;
-            if (target == Backdrop)
+            double width = target == Backdrop ? BackdropViewport.ActualWidth : target.ActualWidth;
+            int targetWidth = (int)Math.Ceiling(width * (target.XamlRoot?.RasterizationScale ?? 1));
+            if (target == Backdrop || portraitCover)
             {
-                var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(memory).AsTask(token);
-                var swatch = await ImagePreviewDecoder.ReadAmbientAsync(decoder, token);
-                token.ThrowIfCancellationRequested();
-                contrast = RequiredVeil(swatch);
-                if (swatch != null) ambient = await swatch.CreateBackdropAsync(dark: true);
-                memory.Seek(0);
+                try { return await DecodeSceneAsync(memory, targetWidth, portraitCover, token); }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+                {
+                    // A codec can display a valid still without exposing its pixels.
+                    // Keep the same in-memory stream and a protected neutral backdrop.
+                    token.ThrowIfCancellationRequested();
+                    memory.Seek(0);
+                    var still = new BitmapImage { DecodePixelWidth = portraitCover ? 480 : 1920 };
+                    await still.SetSourceAsync(memory).AsTask(token);
+                    return new(still, Contrast: 1);
+                }
             }
-            token.ThrowIfCancellationRequested();
-            var viewport = _homeScene && target == Backdrop ? BackdropViewport : null;
-            int targetWidth = (int)Math.Ceiling((viewport?.ActualWidth ?? target.ActualWidth) * (target.XamlRoot?.RasterizationScale ?? 1));
             // Viewport notifications may precede the first layout pass. A 160px decode
             // never recovers when a landscape rail is laid out or the window grows.
             var source = new BitmapImage
             {
-                DecodePixelWidth = target == Backdrop ? Math.Clamp(targetWidth, 1920, 2560) : Math.Clamp(targetWidth, 480, 800),
+                DecodePixelWidth = Math.Clamp(targetWidth, 480, 800),
             };
             await source.SetSourceAsync(memory).AsTask(token);
             token.ThrowIfCancellationRequested();
-            return new(source, ambient, contrast);
+            return new(source);
         }
         finally { _images.Release(); }
     }
@@ -141,10 +146,16 @@ public sealed partial class CinemaWindow
     {
         try
         {
-            var result = await DecodeArtworkAsync(target, artwork, token);
+            var result = await DecodeArtworkAsync(target, artwork, token, portraitCover: decorative);
             if (result == null || token.IsCancellationRequested || _closed || artwork.Scope != _scope) return;
             target.Source = result.Image;
             if (!decorative) MarkReady(target, "CinemaArtworkReady");
+            else if (_detailScene && target.IsLoaded)
+            {
+                var colors = result.Ambient;
+                _restoreScene = () => Ambient.Source = colors;
+                if (!_access.HighContrast) _restoreScene();
+            }
         }
         catch (Exception) { /* The tile keeps its local placeholder if artwork is unavailable. */ }
     }
@@ -155,97 +166,88 @@ public sealed partial class CinemaWindow
     private static readonly SolidColorBrush RecentWatchProgressFillBrush = new(Color.FromArgb(255, 130, 185, 255));
     private static readonly SolidColorBrush RecentWatchProgressEdgeBrush = new(Color.FromArgb(255, 9, 16, 26));
     private static readonly SolidColorBrush RecentWatchProgressTrackBrush = new(Color.FromArgb(20, 9, 16, 26));
-    private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(59, 125, 148, 174));
-    private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201));
-    private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
+    private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(45, 180, 207, 236));
+    private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(240, 69, 146, 255));
     private static readonly SolidColorBrush CinemaTransparent = new(Microsoft.UI.Colors.Transparent);
-    private bool _homeScene, _detailScene, _immersiveBackdrop, _immersiveDetail;
+    private bool _homeScene, _detailScene, _immersiveBackdrop, _cinemaContrast;
+    private Storyboard? _backdropTransition;
+    private CancellationTokenSource? _slideRequest;
+    private Action? _restoreScene;
+    private double _backdropContrast;
+
+    private bool MotionEnabled => !_access.HighContrast && _ui.AnimationsEnabled && !PresentationPreferences.ReduceMotion;
 
     private void SetSceneRoute(bool home, bool detail)
     {
         _homeScene = home;
         _detailScene = detail;
+        SurroundTransform.ScaleX = SurroundTransform.ScaleY = SurroundScale;
         ResetBackdropArtwork();
-        var contrast = _access.HighContrast;
-        SynchronizeBackdropSurfaces(home && !contrast, detail && !contrast);
+        SynchronizeBackdropSurfaces(_access.HighContrast);
     }
 
-    private void SynchronizeBackdropSurfaces(bool immersive, bool detail)
+    private void SynchronizeBackdropSurfaces(bool highContrast)
     {
-        _immersiveBackdrop = immersive;
-        _immersiveDetail = detail;
-        var homeLayer = immersive ? Visibility.Visible : Visibility.Collapsed;
-        var detailLayer = detail ? Visibility.Visible : Visibility.Collapsed;
-        var normalLayer = immersive ? Visibility.Collapsed : Visibility.Visible;
-        var standardShade = immersive || detail ? Visibility.Collapsed : Visibility.Visible;
-        BackdropViewport.Visibility = homeLayer;
-        PreviousBackdrop.Visibility = Backdrop.Visibility = normalLayer;
-        HomeReadingShade.Visibility = HomeBrightReadingShade.Visibility = HomeChromeShade.Visibility = HomeShelfShade.Visibility = homeLayer;
-        StandardReadingShade.Visibility = ContrastVeil.Visibility = StandardBottomShade.Visibility = standardShade;
-        DetailReadingShade.Visibility = DetailBrightReadingShade.Visibility = DetailChromeShade.Visibility =
-            DetailShelfShade.Visibility = detailLayer;
-        NavigationSurface.Background = immersive || detail ? CinemaTransparent : CinemaNavSurface;
+        _cinemaContrast = highContrast;
+        _immersiveBackdrop = _homeScene && !highContrast;
+        var ordinary = highContrast ? Visibility.Collapsed : Visibility.Visible;
+        Atmosphere.Visibility = ChromeShade.Visibility = ScrollEdge.Visibility = ordinary;
+        Scene.Visibility = _homeScene || _detailScene ? ordinary : Visibility.Collapsed;
+        Root.Background = highContrast
+            ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.Window))
+            : CinemaTransparent;
+    }
+
+    private void RefreshScenePolicy()
+    {
+        if (_closed || !_ready || _access.HighContrast == _cinemaContrast) return;
+        _slideRequest?.Cancel();
+        _backdropTransition?.Stop();
+        _backdropTransition = null;
+        ResetBackdropArtwork();
+        SynchronizeBackdropSurfaces(_access.HighContrast);
+        foreach (var button in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
+            SelectNavigation(button, _page);
+        MeasureCinemaContent();
+        if (!_cinemaContrast) _restoreScene?.Invoke();
     }
 
     private void ResetBackdropArtwork()
     {
         PreviousHomeBackdrop.Source = HomeBackdrop.Source = Ambient.Source =
+            PreviousAmbient.Source = PreviousSurround.Source = Surround.Source =
             PreviousBackdrop.Source = Backdrop.Source = null;
         AutomationProperties.SetAutomationId(HomeBackdrop, "");
         AutomationProperties.SetAutomationId(Backdrop, "");
-        _homeBackdropContrast = 0;
-        HomeBrightReadingShade.Opacity = DetailBrightReadingShade.Opacity = ContrastVeil.Opacity = 0;
+        _backdropContrast = BrightReadingShade.Opacity = ReadingField.Opacity = 0;
     }
 
     private double FeaturedSceneHeight(double contentHeight) =>
-        Math.Ceiling(contentHeight) + (_homeScene && !_access.HighContrast ? 139 : 119);
+        Math.Ceiling(contentHeight) + CaptionContent.Height + Sections.Padding.Top;
 
-    private double _homeBackdropContrast;
+    private double StackedArtworkHeight => ContentWidth < 704 && !_access.HighContrast
+        ? Math.Clamp((ContentWidth + 32) * 9 / 16, 160, 300) : 0;
 
-    private void BackdropViewportChanged(object sender, SizeChangedEventArgs args) =>
-        LayoutBackdrops(args.NewSize.Width, args.NewSize.Height);
+    private static double ReadingWidth(double width) => Math.Clamp(width * .345, 328, 580);
 
-    private void LayoutBackdrops(double width, double height)
+    private void LayoutScene(double readingWidth)
     {
-        if (width <= 0 || height <= 0) return;
-        BackdropClip.Rect = new Windows.Foundation.Rect(0, 0, width, height);
-        FrameBackdrop(PreviousHomeBackdrop, PreviousHomeFrame, PreviousHomeCrop, width, height);
-        FrameBackdrop(HomeBackdrop, HomeFrame, HomeCrop, width, height);
+        var stacked = StackedArtworkHeight;
+        ReadingField.Visibility = stacked > 0 || _cinemaContrast ? Visibility.Collapsed : Visibility.Visible;
+        BackdropViewport.VerticalAlignment = stacked > 0 ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+        BackdropViewport.Height = stacked > 0 ? stacked : double.NaN;
+        // Reserve the entire reading column, title bar and selector row outside
+        // the sharp photo. The surrounding light can extend into these gutters.
+        var left = Rail.Width.Value + Sections.Padding.Left;
+        var available = Math.Max(1, Root.ActualWidth);
+        var edge = Math.Clamp((left + readingWidth) / available, .36, .96);
+        var photoStart = stacked > 0 ? Rail.Width.Value + 12 : Math.Ceiling(left + readingWidth + 20);
+        BackdropViewport.Margin = new Thickness(photoStart, ChromeShade.Height, 12, _homeScene && stacked == 0 ? 36 : 6);
+        ReadingStart.Offset = BrightReadingStart.Offset = Math.Max(0, edge - .16);
+        ReadingEdge.Offset = BrightReadingEdge.Offset = edge;
+        ReadingFalloff.Offset = BrightReadingFalloff.Offset = Math.Min(1, edge + .14);
+        PositionScene();
     }
-
-    // A narrow artwork viewport is also the reading/action area. Keep shallow
-    // overflow where the art provider framed it; use more of the vertical surplus
-    // only when enough is available, without putting faces against the title bar.
-    private static double HomeBackdropTop(double height, double overflow)
-    {
-        var strength = Math.Clamp((overflow / height - .36) / .37, 0, 1);
-        return -overflow * .39 * strength;
-    }
-
-    private static void FrameBackdrop(Image image, Grid frame, Canvas crop, double width, double height)
-    {
-        var artworkHeight = image.Source is BitmapImage { PixelWidth: > 0, PixelHeight: > 0 } bitmap
-            ? Math.Max(height, width * bitmap.PixelHeight / bitmap.PixelWidth) : height;
-        var offset = HomeBackdropTop(height, artworkHeight - height);
-        // Native arrangement is the visual baseline when no deliberate crop is needed.
-        // Wrap only the overfilled artwork so WinUI does not clip to its arranged height
-        // before applying the offset. The shared scene viewport applies the single clip.
-        bool cropped = offset != 0;
-        Panel parent = cropped ? crop : frame;
-        if (VisualTreeHelper.GetParent(image) is Panel existing && existing != parent)
-        {
-            existing.Children.Remove(image);
-            parent.Children.Insert(0, image);
-        }
-        image.Width = cropped ? width : double.NaN;
-        image.Height = cropped ? artworkHeight : double.NaN;
-        Canvas.SetTop(image, offset);
-    }
-
-    private Storyboard? _backdropTransition;
-    private CancellationTokenSource? _slideRequest;
-
-    private bool MotionEnabled => _ui.AnimationsEnabled && !PresentationPreferences.ReduceMotion;
 
     private void ApplyBackdrop(DecodedArtwork? frame) => ApplyBackdrop(frame, _access.HighContrast);
 
@@ -254,54 +256,63 @@ public sealed partial class CinemaWindow
         _backdropTransition?.Stop();
         _backdropTransition = null;
         if (highContrast) frame = null;
-        bool immersive = _homeScene && !highContrast;
-        bool detail = _detailScene && !highContrast;
-        // The system contrast can change while the current route stays open.
-        // Reconcile visibility before publishing so an inactive layer cannot keep showing stale art.
-        if (_immersiveBackdrop != immersive || _immersiveDetail != detail)
+        if (_cinemaContrast != highContrast)
         {
             ResetBackdropArtwork();
-            SynchronizeBackdropSurfaces(immersive, detail);
+            SynchronizeBackdropSurfaces(highContrast);
         }
-        var current = immersive ? HomeBackdrop : Backdrop;
-        var previous = immersive ? PreviousHomeBackdrop : PreviousBackdrop;
+        var current = _immersiveBackdrop ? HomeBackdrop : Backdrop;
+        var previous = _immersiveBackdrop ? PreviousHomeBackdrop : PreviousBackdrop;
         previous.Source = current.Source;
+        PreviousAmbient.Source = Ambient.Source;
+        PreviousSurround.Source = Surround.Source;
+        Surround.Source = frame?.Surround;
         Ambient.Source = frame?.Ambient;
-        var required = frame?.Contrast ?? 0;
-        bool crossfading = MotionEnabled && (frame != null || immersive && previous.Source is not null);
-        ContrastVeil.Opacity = _homeScene || detail ? 0 : required;
-        DetailBrightReadingShade.Opacity = detail ? required : 0;
-        // Leave the stronger protection in place until the brighter outgoing frame is gone.
-        HomeBrightReadingShade.Opacity = !immersive ? 0 :
-            crossfading && previous.Source is not null ? Math.Max(_homeBackdropContrast, required) : required;
-        _homeBackdropContrast = immersive ? required : 0;
         current.Source = frame?.Image;
-        // The two home frames can have different proportions. Lay each out before fading;
-        // the detail scene uses its original two native Grid images and framing.
-        if (immersive) LayoutBackdrops(BackdropViewport.ActualWidth, BackdropViewport.ActualHeight);
         if (frame == null) AutomationProperties.SetAutomationId(current, "");
         else MarkReady(current, "CinemaBackdropReady");
+        bool crossfading = MotionEnabled && frame != null;
+        var required = frame?.Contrast ?? 0;
+        BrightReadingShade.Opacity = crossfading && previous.Source != null ? Math.Max(_backdropContrast, required) : required;
+        _backdropContrast = required;
+        PositionScene();
         if (!crossfading)
         {
-            previous.Source = null;
+            PreviousSurround.Source = null;
+            previous.Source = PreviousAmbient.Source = null;
             return;
         }
-        bool fadeOut = frame == null;
-        var fade = new DoubleAnimation { From = fadeOut ? 1 : 0, To = fadeOut ? 0 : 1,
-            Duration = TimeSpan.FromMilliseconds(360), FillBehavior = FillBehavior.Stop };
-        // The title and actions already belong to the incoming work. Bring its
-        // photo forward promptly, then settle without shifting the artwork.
-        if (immersive && !fadeOut) fade.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut };
-        Storyboard.SetTarget(fade, fadeOut ? previous : current);
-        Storyboard.SetTargetProperty(fade, "Opacity");
+
+        // Fade both outgoing layers. When the aspect ratio changes, an outgoing
+        // edge can otherwise remain visible outside the new picture until completion.
         var storyboard = new Storyboard();
-        storyboard.Children.Add(fade);
+        void Fade(Image image, bool entering)
+        {
+            if (image.Source == null) return;
+            var fade = new DoubleAnimation
+            {
+                From = entering ? 0 : 1, To = entering ? 1 : 0,
+                Duration = TimeSpan.FromMilliseconds(360), FillBehavior = FillBehavior.HoldEnd,
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            Storyboard.SetTarget(fade, image);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            storyboard.Children.Add(fade);
+        }
+        Fade(previous, false);
+        Fade(current, true);
+        Fade(PreviousSurround, false);
+        Fade(Surround, true);
+        if (Ambient.Source == null) Fade(PreviousAmbient, false);
+        Fade(Ambient, true);
         storyboard.Completed += (_, _) =>
         {
             if (_backdropTransition != storyboard) return;
-            previous.Source = null;
-            if (immersive) HomeBrightReadingShade.Opacity = _homeBackdropContrast;
+            PreviousSurround.Source = null;
+            previous.Source = PreviousAmbient.Source = null;
+            BrightReadingShade.Opacity = _backdropContrast;
             _backdropTransition = null;
+            storyboard.Stop();
         };
         _backdropTransition = storyboard;
         storyboard.Begin();
@@ -309,10 +320,21 @@ public sealed partial class CinemaWindow
 
     private async Task SetDetailBackdropAsync(CinemaCard card, CancellationToken token)
     {
-        DecodedArtwork? frame = null;
-        try { frame = await DecodeArtworkAsync(Backdrop, card.Backdrop, token); }
-        catch (Exception) { /* Details remain available without a backdrop. */ }
-        if (!_closed && !token.IsCancellationRequested && card.Ref.Scope == _scope) ApplyBackdrop(frame);
+        _slideRequest?.Cancel();
+        using var load = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _slideRequest = load;
+        try
+        {
+            DecodedArtwork? frame = null;
+            try { frame = await DecodeArtworkAsync(Backdrop, card.Backdrop, load.Token); }
+            catch (Exception) { /* Details remain available without a backdrop. */ }
+            if (!_closed && !load.IsCancellationRequested && _slideRequest == load &&
+                _detailScene && card.Ref.Scope == _scope) ApplyBackdrop(frame);
+        }
+        finally
+        {
+            if (_slideRequest == load) _slideRequest = null;
+        }
     }
 
 
@@ -355,7 +377,7 @@ public sealed partial class CinemaWindow
         var extras = new Dictionary<CinemaItemRef, HeroExtras>();
         HeroContent? active = null;
         double? measuredHeight = null;
-        bool compactEmpty = count == 1 && featured[0] is { Backdrop: null, Poster: null };
+        bool compactEmpty = featured.Take(count).All(item => item is { Backdrop: null, Poster: null });
         for (int i = 0; count > 1 && i < count; i++)
         {
             int index = i;
@@ -460,6 +482,7 @@ public sealed partial class CinemaWindow
             // slide callbacks still sample the current route and contrast offset.
             var height = FeaturedSceneHeight(measuredHeight ?? box.MinHeight);
             if (Scene.Height != height) Scene.Height = height;
+            PositionScene();
         }
         void Resize(double width)
         {
@@ -467,9 +490,10 @@ public sealed partial class CinemaWindow
             if (!double.IsFinite(height) || height <= 1) height = 820;
             var compact = width < 760 || height < 705;
             bool wrapSelectors = count > 1 && (width < 460 || _ui.TextScaleFactor > 1.35);
-            // The title bar and section gap sit outside the hero. Keep the first
-            // shelf near 45% of the viewport and preserve room on short windows.
-            box.MinHeight = compactEmpty ? 142 : Math.Clamp(height * .43 - 55, 206, 418);
+            // Reserve the same space across slides. Keep the first rail within
+            // reach on a short desktop and allow two measured title lines.
+            box.MinHeight = compactEmpty || _access.HighContrast ? 142 :
+                Math.Clamp(height * (compact ? .55 : .60) - CaptionContent.Height - Sections.Padding.Top, 220, 720);
             hero.HorizontalAlignment = HorizontalAlignment.Left;
             hero.MinWidth = 0;
             // Keep the real buttons inside a measured selector row, not translated
@@ -478,21 +502,12 @@ public sealed partial class CinemaWindow
             dots.Margin = wrapSelectors ? new Thickness(0, 6, 0, 0) : new Thickness(0);
             UpdateSceneHeight();
             if (active is not { } content) return;
-            var contentMax = Math.Clamp(width * .54, 410, 672);
+            var contentMax = StackedArtworkHeight > 0 ? width : ReadingWidth(width);
             var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
             content.Panel.MaxWidth = Math.Min(width - reserved, contentMax);
-            // Protect the last words on bright frames as the reading column grows
-            // from about 60% of a normal window to 75% of a compact one.
-            var textRight = Rail.Width.Value + Sections.Padding.Left + content.Panel.MaxWidth;
-            var edge = Math.Clamp(textRight / Math.Max(1, Root.ActualWidth), .49, .96);
-            HomeReadingEdge.Offset = edge;
-            HomeReadingFalloff.Offset = Math.Min(1, edge + .20);
-            content.Panel.Margin = new Thickness(0, compactEmpty ? 2 : 10, 0, compact ? 9 : 13);
-            var size = Math.Clamp(Math.Min(width * .07, height * .084), 39, 84);
-            int titleLength = content.OriginalTitle.Length;
-            if (titleLength > 10) size *= .78;
-            content.Title.FontSize = Math.Floor(size);
-            content.Title.CharacterSpacing = titleLength > 7 ? 4 : 42;
+            LayoutScene(content.Panel.MaxWidth);
+            content.Panel.Margin = new Thickness(0, compactEmpty ? 2 : Math.Max(14, StackedArtworkHeight + 10), 0, compact ? 12 : 24);
+            content.Title.FontSize = Math.Floor(Math.Clamp(Math.Min(width * .071, height * .092), 39, 84));
             WrapHeroTitle(content, _ui.TextScaleFactor);
             content.Overview.MaxLines = width < 496 ? 1 : 2;
         }
@@ -509,6 +524,7 @@ public sealed partial class CinemaWindow
         Resize(ContentWidth);
         _measure.Add(Resize);
         Sections.Children.Insert(0, box);
+        _restoreScene = () => _ = ShowAsync(Math.Max(0, current), automatic: false);
         if (count > 1 && _preferences.Rotate)
         {
             _advance = (_, _) =>
@@ -539,11 +555,13 @@ public sealed partial class CinemaWindow
     {
         // A full Continue list uses the same watch semantics even with poster-shaped artwork.
         bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;
-        var image = new Image { Stretch = Stretch.UniformToFill };
+        var image = new Image { Stretch = Stretch.Uniform };
         var visual = new Grid { CornerRadius = new CornerRadius(10), UseLayoutRounding = true };
         if (!_access.HighContrast) visual.Background = FilmPlaceholderBrush;
-        visual.Children.Add(new LucideIcon { IconName = "film-strip", Width = 24, Height = 24, Opacity = _access.HighContrast ? 1 : .54,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        var placeholder = new LucideIcon { IconName = "film-strip", Width = 24, Height = 24, Opacity = _access.HighContrast ? 1 : .54,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        visual.Children.Add(placeholder);
+        image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
         visual.Children.Add(image);
         visual.SizeChanged += (_, args) =>
         {
@@ -560,11 +578,6 @@ public sealed partial class CinemaWindow
                 Background = _access.HighContrast
                     ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.Window)) : HeroSurfaceBrush,
                 CornerRadius = new CornerRadius(6) });
-        }
-        if (!_access.HighContrast)
-        {
-            visual.Children.Add(new Border { BorderBrush = FilmStrokeBrush, BorderThickness = new Thickness(1),
-                CornerRadius = visual.CornerRadius, IsHitTestVisible = false });
         }
         bool isEpisode = queue != null;
         bool completedEpisode = isEpisode && !showResume && card.CanPlay && card.Progress is 1;
@@ -635,11 +648,18 @@ public sealed partial class CinemaWindow
             card.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(card, Localization.IsEnglish) :
             card.EpisodeNumber is { } number ? $"第 {number} 集  {card.Title}" : card.Title;
         var accessibleTitle = continuing ? card.Title : title;
-        var tile = new StackPanel { Spacing = 3 };
+        bool hasShortcut = queue == null && (card.ContinueVersion != null || card.CanPlay && card.Ref.Kind != "series");
+        var tile = new StackPanel { Spacing = 5 };
         tile.Children.Add(visual);
+        // Reserve a stable hit target beside the title, outside of the image.
+        // The title never reflows when its independent command appears.
+        var footer = new StackPanel { Spacing = 2, MinHeight = hasShortcut ? 36 : 0,
+            Margin = new Thickness(1, 0, hasShortcut ? 36 : 1, 0) };
+        tile.Children.Add(footer);
         var caption = Label(title, 15, true, lines: isEpisode ? 2 : 1);
-        caption.Margin = new Thickness(1, 3, 1, 0);
-        tile.Children.Add(caption);
+        if (catalog || card.Poster == null && card.Backdrop == null) caption.MaxLines = 2;
+        else if (!isEpisode) caption.TextWrapping = TextWrapping.NoWrap;
+        footer.Children.Add(caption);
         TimeSpan? remaining = card.Position is { } position && card.Duration is { } duration && duration > position
             ? duration - position : null;
         string info = remaining is { } left ? $"剩余 {Math.Ceiling(left.TotalMinutes)} 分钟" :
@@ -653,99 +673,44 @@ public sealed partial class CinemaWindow
         if (queue != null) info = EpisodeMetadata(card, showResume);
         var secondary = Label(info, 13);
         if (!_access.HighContrast) secondary.Foreground = HeroSecondaryBrush;
-        secondary.Margin = new Thickness(1, 0, 1, 0);
-        tile.Children.Add(secondary);
+        secondary.TextWrapping = TextWrapping.NoWrap;
+        if (!string.IsNullOrWhiteSpace(info)) footer.Children.Add(secondary);
         var button = new Button { Content = tile, Padding = new Thickness(0), BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10) };
-        if (catalog) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
+        button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
+        BindArtworkOutline(button, visual);
         var detailsName = (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle;
-        Hint(button, detailsName);
+        AutomationProperties.SetName(button, detailsName);
         if ((homeRail || continueGallery) && continuing && !string.IsNullOrWhiteSpace(supplementary)
             && (remaining is null || card.Position is { Ticks: > 0 }))
         {
             AutomationProperties.SetHelpText(button, supplementary);
-            ToolTipService.SetToolTip(button, detailsName + "\n" + supplementary);
         }
         if (queue != null) button.IsEnabled = card.CanPlay;
         if (queue != null) button.Click += (_, _) => _ = PlayCardAsync(card, token, queue: queue);
         else button.Click += (_, _) => Go(new(Card: card));
-        if (queue == null && (card.CanPlay || card.ContinueVersion != null))
+        if (hasShortcut)
         {
-            var play = Command(card.ContinueVersion == null ? "播放" : "继续播放", () => _ = PlayCardAsync(card, token), "play", true);
-            play.VerticalAlignment = VerticalAlignment.Center;
-            play.HorizontalAlignment = HorizontalAlignment.Center;
-            play.Visibility = Visibility.Collapsed;
-            Hint(play, (card.ContinueVersion == null ? "播放 · " : "继续播放 · ") + accessibleTitle);
-            var region = new Grid();
-            region.Children.Add(button);
-            play.Margin = new Thickness(0, 0, 0, 48);
-            region.Children.Add(play);
-            if (continuing && (homeRail || continueGallery)) BindContinueArtworkShortcut(region, visual, play, token);
-            if (homeRail || (continueGallery && continuing)) BindHomeRailShortcut(region, button, play, token);
-            else
+            var play = new Button
             {
-                region.PointerEntered += (_, _) => play.Visibility = Visibility.Visible;
-                region.PointerExited += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
-                region.GotFocus += (_, _) => play.Visibility = Visibility.Visible;
-                region.LostFocus += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
-            }
+                Style = (Style)Root.Resources["CinemaDetailTextButtonStyle"],
+                Content = new LucideIcon { IconName = "play", Width = 16, Height = 16 },
+                Width = 32, Height = 32, MinHeight = 32, Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+                CornerRadius = new CornerRadius(16), Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 0, 0, 2),
+            };
+            play.Click += (_, _) => _ = PlayCardAsync(card, token);
+            Hint(play, (card.ContinueVersion == null ? "播放 · " : "继续播放 · ") + accessibleTitle);
+            var region = new Grid { VerticalAlignment = VerticalAlignment.Top };
+            region.Children.Add(button);
+            region.Children.Add(play);
+            BindHomeRailShortcut(region, button, play, token);
             return region;
         }
         return button;
-    }
-
-    private static void BindContinueArtworkShortcut(Grid region, FrameworkElement artwork, Button play, CancellationToken token)
-    {
-        var shift = new TranslateTransform();
-        play.RenderTransform = shift;
-        bool observing = false;
-        long? visibilityWatch = null;
-
-        void Observe(bool enabled)
-        {
-            if (observing == enabled) return;
-            observing = enabled;
-            if (enabled) region.LayoutUpdated += Align;
-            else region.LayoutUpdated -= Align;
-        }
-
-        void Align(object? sender, object args)
-        {
-            if (token.IsCancellationRequested || !region.IsLoaded || play.Visibility != Visibility.Visible)
-            {
-                Observe(false);
-                return;
-            }
-            if (artwork.ActualHeight <= 0 || play.ActualHeight <= 0) return;
-            // Keep both native sibling buttons and their original measure slots.
-            // ActualOffset is from arrange, so this read never includes the last render shift.
-            double y = 0;
-            if (artwork.ActualHeight >= play.ActualHeight + 8 && artwork.ActualWidth >= play.ActualWidth + 8)
-            {
-                var center = artwork.TransformToVisual(region).TransformPoint(
-                    new Windows.Foundation.Point(artwork.ActualWidth / 2, artwork.ActualHeight / 2));
-                y = center.Y - (play.ActualOffset.Y + play.ActualHeight / 2);
-            }
-            if (double.IsFinite(y) && Math.Abs(y - shift.Y) >= .25) shift.Y = y;
-        }
-
-        void UpdateWatch() => Observe(region.IsLoaded && !token.IsCancellationRequested &&
-            play.Visibility == Visibility.Visible);
-
-        region.Loaded += (_, _) =>
-        {
-            visibilityWatch ??= play.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateWatch());
-            UpdateWatch();
-        };
-        region.Unloaded += (_, _) =>
-        {
-            Observe(false);
-            if (visibilityWatch is { } watch) play.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, watch);
-            visibilityWatch = null;
-            shift.Y = 0;
-        };
     }
 
     private static void BindHomeRailShortcut(Grid region, Button details, Button play, CancellationToken token)
@@ -828,10 +793,9 @@ public sealed partial class CinemaWindow
     {
         var section = new StackPanel { Spacing = 8 };
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token, homeRail: homeRail));
-        var viewer = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled,
-            VerticalScrollMode = ScrollMode.Disabled };
+        // Preserve the service's order and observations, including repeated references.
+        foreach (var card in cards.Take(12))
+            strip.Children.Add(Tile(card, landscape, token, homeRail: homeRail));
         var header = new Grid { ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -853,29 +817,13 @@ public sealed partial class CinemaWindow
         view.Padding = new Thickness(0, 0, 6, 0);
         view.CornerRadius = new CornerRadius(8);
         AutomationProperties.SetHeadingLevel(view, AutomationHeadingLevel.Level2);
-        section.Children.Add(view);
-        void Resize(double width)
+        AttachCinemaRail(section, view, title, strip, width =>
         {
-            strip.Spacing = width >= 1200 ? 16 : 12;
             double pitch = landscape ? Math.Clamp(width / 4, 220, 360)
                 : Math.Clamp(_previewPosterWidth ?? _preferences.PosterWidth, 150, 250);
-            int filled = Math.Max(2, (int)Math.Round((width + strip.Spacing) / pitch, MidpointRounding.AwayFromZero));
-            int slots = landscape ? Math.Min(4, filled) : filled;
-            double scale = Root.XamlRoot?.RasterizationScale ?? 1;
-            double pitchWidth = (width + strip.Spacing) / slots;
-            double Gap(double position) => Math.Round(position * scale) / scale;
-            int index = 0;
-            foreach (var child in strip.Children.OfType<FrameworkElement>())
-            {
-                double left = Gap(index * pitchWidth);
-                double right = Gap((index + 1) * pitchWidth - strip.Spacing);
-                child.Width = Math.Max(1, right - left);
-                index++;
-            }
-        }
-        Resize(ContentWidth);
-        _measure.Add(Resize);
-        section.Children.Add(viewer);
+            int slots = Math.Max(1, (int)Math.Round((width + strip.Spacing) / pitch, MidpointRounding.AwayFromZero));
+            return landscape ? Math.Min(4, slots) : slots;
+        }, token);
         return section;
     }
 
@@ -942,13 +890,6 @@ public sealed partial class CinemaWindow
             }
             state.Visibility = Visibility.Visible;
         }
-
-        static Button? DetailButton(FrameworkElement tile) => tile switch
-        {
-            Button button => button,
-            Grid wrapper => wrapper.Children.OfType<Button>().FirstOrDefault(),
-            _ => null,
-        };
 
         bool OwnsInitialStatus() => !_closed && !token.IsCancellationRequested && ReferenceEquals(route, _page) &&
             scope == _scope && Sections.Children.Contains(state) && CanVisit(route);

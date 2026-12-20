@@ -6,7 +6,7 @@ import unittest
 VIEWS = Path(__file__).resolve().parents[2] / "src/Fileway.App/Views"
 DETAIL = (VIEWS / "CinemaWindow.Detail.cs").read_text(encoding="utf-8-sig")
 INTRO = DETAIL.split("private StackPanel BuildDetailIntro(", 1)[1].split("private Button DetailAction(", 1)[0]
-GENRES = DETAIL.split("private void AddGenreReader(", 1)[1].split("private Task ShowSynopsisAsync(", 1)[0]
+GENRES = DETAIL.split("private void AddGenreReader(", 1)[1].split("private async Task ReadDetailTextAsync(", 1)[0]
 READER = DETAIL.split("private async Task ReadDetailTextAsync(", 1)[1].split("private async Task BuildSeasonSectionAsync(", 1)[0]
 
 
@@ -45,15 +45,26 @@ class CinemaDetailGenreOverflow(unittest.TestCase):
         self.assertIn("DialogOrdering.FocusCloseButton(dialog)", READER)
         self.assertIn("Root.SizeChanged -= Resize", READER)
 
-    def test_no_stale_return_focus_or_altered_synopsis_semantics(self):
+    def test_no_stale_return_focus_after_genre_dialog(self):
         self.assertIn('facts.IsTextTrimmed || reading || button.FocusState != FocusState.Unfocused', GENRES)
         self.assertGreaterEqual(GENRES.count('token.IsCancellationRequested'), 3)
         self.assertIn("button.IsLoaded && button.IsEnabled", GENRES)
         self.assertIn("if (completed) button.Focus(restore);", GENRES)
         self.assertIn("ReferenceEquals(button.XamlRoot, root)", GENRES)
         self.assertIn("ReferenceEquals(Root.XamlRoot, root)", GENRES)
-        self.assertIn("ReadDetailTextAsync(english ? \"Synopsis\" : \"剧情简介\", title, overview,", DETAIL)
-        self.assertIn('"Synopsis text" : "简介正文", "CinemaSynopsis", english, token)', DETAIL)
+
+    def test_synopsis_is_complete_and_selectable_outside_the_playback_intro(self):
+        flow = DETAIL.split("private async Task DetailAsync(", 1)[1].split("private FrameworkElement ComposeDetailIntro(", 1)[0]
+        before, synopsis = INTRO.split("private StackPanel BuildDetailSynopsis(", 1)
+        self.assertNotIn("card.Overview", before)
+        self.assertIn("!string.IsNullOrWhiteSpace(card.Overview)", flow)
+        self.assertLess(flow.index("await BuildSeasonSectionAsync"), flow.index("Sections.Children.Add(BuildDetailSynopsis"))
+        self.assertLess(flow.index("Sections.Children.Add(BuildDetailSynopsis"), flow.index("BuildDetailCredits("))
+        self.assertIn('Label(overview, 15, lines: 0)', synopsis)
+        self.assertIn("synopsis.TextTrimming = TextTrimming.None;", synopsis)
+        self.assertIn("synopsis.IsTextSelectionEnabled = true;", synopsis)
+        self.assertIn('AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis")', synopsis)
+        self.assertNotIn("AddSynopsisReader(", DETAIL)
 
 
 if __name__ == "__main__":

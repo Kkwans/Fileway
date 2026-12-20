@@ -45,10 +45,10 @@ public sealed partial class CinemaWindow
             var overline = Label(original, 13);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
             overline.FontStyle = FontStyle.Italic;
-            overline.CharacterSpacing = 320;
-            overline.Margin = new Thickness(0, 0, 0, 4);
+            overline.CharacterSpacing = original.Length > 24 ? 56 : 210;
+            overline.Margin = new Thickness(1, 0, 0, 6);
             if (!_access.HighContrast) overline.Foreground = HeroTitleBrush;
-            ToolTipService.SetToolTip(overline, original);
+            HintOverflow(overline, original);
             panel.Children.Add(overline);
         }
         var title = Label(card.Title, 56, true, lines: 2);
@@ -57,8 +57,7 @@ public sealed partial class CinemaWindow
         title.CharacterSpacing = 20;
         if (!_access.HighContrast) title.Foreground = HeroTitleBrush;
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
-        AutomationProperties.SetName(title, card.Title);
-        ToolTipService.SetToolTip(title, card.Title);
+        HintOverflow(title, card.Title);
         panel.Children.Add(title);
 
         var metadata = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 10, 0, 0) };
@@ -88,7 +87,7 @@ public sealed partial class CinemaWindow
         {
             var label = Label(info, 15);
             if (!_access.HighContrast) label.Foreground = HeroSynopsisBrush;
-            ToolTipService.SetToolTip(label, info);
+            AutomationProperties.SetName(label, info);
             Grid.SetColumn(label, 1);
             metadata.Children.Add(label);
         }
@@ -184,11 +183,15 @@ public sealed partial class CinemaWindow
         actions.Margin = new Thickness(0, overview.Visibility == Visibility.Visible ? 16 : 12, 0, 0);
     }
 
-    private static void WrapHeroTitle(HeroContent content, double textScale)
+    private static void WrapHeroTitle(HeroContent content, double textScale) =>
+        FitSceneTitle(content.Title, content.OriginalTitle, content.Panel.MaxWidth, textScale);
+
+    private static void FitSceneTitle(TextBlock title, string text, double columnWidth, double textScale)
     {
-        var title = content.Title;
-        var text = content.OriginalTitle;
-        if (text.Length < 9 || text.Length > 80 || text.Any(char.IsControl) || !double.IsFinite(content.Panel.MaxWidth))
+        title.MaxLines = textScale > 1.35 || text.Length > 80 ? 3 : 2;
+        title.CharacterSpacing = text.Length > 7 ? 4 : 36;
+        if (text.Length > 80) title.FontSize = 30;
+        if (text.Length > 180 || text.Any(char.IsControl) || !double.IsFinite(columnWidth))
         {
             title.Text = text;
             return;
@@ -204,10 +207,22 @@ public sealed partial class CinemaWindow
             measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             return measure.DesiredSize.Width * Math.Max(1, textScale);
         }
-        double maximum = content.Panel.MaxWidth - 2;
+        double maximum = Math.Max(1, columnWidth - 4);
         double width = Width(text);
-        if (width <= maximum || width > maximum * 2)
+        // Retain the display size for short names. Shrink a near-fit slightly
+        // or aim for two even lines. Respect system text scaling at the floor.
+        if (width > maximum)
         {
+            var target = width < maximum * 1.12 ? maximum : maximum * 1.82;
+            if (width > target)
+            {
+                title.FontSize = measure.FontSize = Math.Max(30, Math.Floor(title.FontSize * target / width));
+                width = Width(text);
+            }
+        }
+        if (width <= maximum || width > maximum * 2 || text.Length > 80)
+        {
+            if (width > maximum * 2) title.MaxLines = textScale > 1.35 ? 4 : 3;
             title.Text = text;
             return;
         }
@@ -219,16 +234,18 @@ public sealed partial class CinemaWindow
         string? result = null;
         foreach (int i in boundaries)
         {
-            if (i < 3 || i > text.Length - 3) continue;
+            if (i < 2 || i > text.Length - 2) continue;
             char previous = text[i - 1], next = text[i];
-            if ("、，。：；？！）》】」』,.:;?!)]".Contains(next, StringComparison.Ordinal) ||
-                "《【「『（([".Contains(previous, StringComparison.Ordinal)) continue;
+            if ("、，。：；？！）》】」』,.:;?!)]·".Contains(next, StringComparison.Ordinal) ||
+                "《【「『（([·".Contains(previous, StringComparison.Ordinal)) continue;
             if (char.IsAsciiLetterOrDigit(previous) && char.IsAsciiLetterOrDigit(next)) continue;
             var left = text[..i].TrimEnd();
             var right = text[i..].TrimStart();
+            if (left.Length < 2 || right.Length < 2) continue;
             var first = Width(left);
+            if (first > maximum) break;
             var second = Width(right);
-            if (first > maximum || second > maximum) continue;
+            if (second > maximum) continue;
             bool breakBetweenWords = char.IsWhiteSpace(previous) || char.IsWhiteSpace(next);
             bool afterClause = "：，；。！？,:;.!?".Contains(previous, StringComparison.Ordinal);
             // A short enumerating pause (“、”) is intentionally less desirable than a
@@ -239,6 +256,7 @@ public sealed partial class CinemaWindow
             best = score;
             result = left + "\n" + right;
         }
+        if (result == null) title.MaxLines = 3;
         title.Text = result ?? text;
     }
 
@@ -254,12 +272,24 @@ public sealed partial class CinemaWindow
         return button;
     }
 
+    private static void HintOverflow(TextBlock label, string fullText)
+    {
+        AutomationProperties.SetName(label, fullText);
+        void Update()
+        {
+            if (label.IsTextTrimmed) ToolTipService.SetToolTip(label, fullText);
+            else label.ClearValue(ToolTipService.ToolTipProperty);
+        }
+        label.IsTextTrimmedChanged += (_, _) => Update();
+        label.Loaded += (_, _) => Update();
+    }
+
     private static void SetSynopsis(TextBlock target, string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         target.Text = text.Trim().ReplaceLineEndings(" ");
         target.Visibility = Visibility.Visible;
-        ToolTipService.SetToolTip(target, target.Text);
+        AutomationProperties.SetName(target, target.Text);
     }
 
     // Only observe the existing action row. Wait until routed input/focus

@@ -6,6 +6,12 @@
    <ResourceDictionary>
     <ResourceDictionary.ThemeDictionaries>
      <ResourceDictionary x:Key="Default">
+      <LinearGradientBrush x:Key="CinemaNavigationSurface" StartPoint="0,0" EndPoint="0.72,1">
+       <GradientStop Color="#62071523" Offset="0"/>
+       <GradientStop Color="#470B1925" Offset="0.44"/>
+       <GradientStop Color="#39091320" Offset="1"/>
+      </LinearGradientBrush>
+      <SolidColorBrush x:Key="CinemaNavigationEdge" Color="#10D4E7FF"/>
       <SolidColorBrush x:Key="CinemaNavFocusBrush" Color="#91B5D4"/>
       <SolidColorBrush x:Key="CinemaNavPointerBrush" Color="#23B7CCE3"/>
       <SolidColorBrush x:Key="CinemaNavPressedBrush" Color="#3906090D"/>
@@ -40,6 +46,8 @@
       <SolidColorBrush x:Key="CinemaDetailSeasonSelectedTextBrush" Color="#FFF0F5FA"/>
      </ResourceDictionary>
      <ResourceDictionary x:Key="HighContrast">
+      <StaticResource x:Key="CinemaNavigationSurface" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="CinemaNavigationEdge" ResourceKey="SystemColorWindowTextColorBrush"/>
       <StaticResource x:Key="CinemaNavFocusBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <StaticResource x:Key="CinemaNavPointerBrush" ResourceKey="SystemColorWindowColorBrush"/>
       <StaticResource x:Key="CinemaNavPressedBrush" ResourceKey="SystemColorWindowColorBrush"/>
@@ -551,143 +559,73 @@
    </Style>
    </ResourceDictionary>
   </Grid.Resources>
-  <Grid x:Name="Scene" VerticalAlignment="Top" Height="420" IsHitTestVisible="False">
-   <!-- End the artwork before the final opaque gradient band. If the photographs
-        share an antialiased clip edge with the scrim, a physical-pixel seam can show. -->
-   <Grid Margin="0,0,0,9">
-    <Image x:Name="PreviousBackdrop" Stretch="UniformToFill"/>
-    <Image x:Name="Backdrop" Stretch="UniformToFill"/>
-    <Grid x:Name="BackdropViewport" Visibility="Collapsed" SizeChanged="BackdropViewportChanged">
-     <Grid.Clip><RectangleGeometry x:Name="BackdropClip"/></Grid.Clip>
-     <Grid x:Name="PreviousHomeFrame">
-      <Image x:Name="PreviousHomeBackdrop" Stretch="UniformToFill"/>
-      <Canvas x:Name="PreviousHomeCrop"/>
-     </Grid>
-     <Grid x:Name="HomeFrame">
-      <Image x:Name="HomeBackdrop" Stretch="UniformToFill"/>
-      <Canvas x:Name="HomeCrop"/>
-     </Grid>
-    </Grid>
-    <Image x:Name="Ambient" Stretch="Fill" Opacity="0.08"/>
-   </Grid>
-   <Rectangle x:Name="StandardReadingShade">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#F60B1017" Offset="0"/>
-     <GradientStop Color="#ED0B1017" Offset="0.16"/>
-     <GradientStop Color="#C00B1017" Offset="0.37"/>
-     <GradientStop Color="#6A0B1017" Offset="0.58"/>
-     <GradientStop Color="#280B1017" Offset="0.80"/>
-     <GradientStop Color="#000B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="ContrastVeil" Opacity="0">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#980B1017" Offset="0"/>
-     <GradientStop Color="#AC0B1017" Offset="0.49"/>
-     <GradientStop Color="#870B1017" Offset="0.68"/>
-     <GradientStop Color="#350B1017" Offset="0.84"/>
-     <GradientStop Color="#000B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="StandardBottomShade">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <GradientStop Color="#CA0B1017" Offset="0"/>
-     <GradientStop Color="#AD0B1017" Offset="0.10"/>
-     <GradientStop Color="#320B1017" Offset="0.24"/>
-     <GradientStop Color="#0A0B1017" Offset="0.49"/>
-     <GradientStop Color="#240B1017" Offset="0.62"/>
-     <GradientStop Color="#720B1017" Offset="0.74"/>
-     <GradientStop Color="#CE0B1017" Offset="0.86"/>
-     <GradientStop Color="#FA0B1017" Offset="0.95"/>
-     <GradientStop Color="#FF0B1017" Offset="0.974"/>
-     <GradientStop Color="#FF0B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <!-- Detail has a wider transparent artwork area than catalog pages. -->
-   <Rectangle x:Name="DetailReadingShade" Visibility="Collapsed">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#EC0B1017" Offset="0"/>
-     <GradientStop Color="#AD0B1017" Offset="0.18"/>
-     <GradientStop Color="#940B1017" Offset="0.37"/>
-     <GradientStop Color="#650B1017" Offset="0.51"/>
-     <GradientStop Color="#1D0B1017" Offset="0.64"/>
-     <GradientStop Color="#070B1017" Offset="0.83"/>
-     <GradientStop Color="#000B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="DetailBrightReadingShade" Visibility="Collapsed" Opacity="0">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#AE0B1017" Offset="0"/>
-     <GradientStop Color="#BD0B1017" Offset="0.33"/>
-     <GradientStop Color="#C00B1017" Offset="0.49"/>
-     <GradientStop Color="#930B1017" Offset="0.63"/>
-     <GradientStop Color="#580B1017" Offset="0.75"/>
-     <GradientStop Color="#000B1017" Offset="0.89"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="DetailChromeShade" VerticalAlignment="Top" Height="119" Visibility="Collapsed">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <GradientStop Color="#B80B1017" Offset="0"/>
-     <GradientStop Color="#800B1017" Offset="0.37"/>
-     <GradientStop Color="#140B1017" Offset="0.79"/>
-     <GradientStop Color="#000B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="DetailShelfShade" Visibility="Collapsed">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <GradientStop Color="#000B1017" Offset="0"/>
-     <GradientStop Color="#000B1017" Offset="0.44"/>
-     <GradientStop Color="#480B1017" Offset="0.62"/>
-     <GradientStop Color="#AB0B1017" Offset="0.75"/>
-     <GradientStop Color="#F80B1017" Offset="0.925"/>
-     <GradientStop Color="#FF0B1017" Offset="0.971"/>
-     <GradientStop Color="#FF0B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <!-- One photographic field under the home chrome, with separate protection for
-        the toolbar, reading column and handoff to the canvas. -->
-   <Rectangle x:Name="HomeReadingShade" Visibility="Collapsed">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#DA0B1017" Offset="0"/>
-     <GradientStop Color="#AF0B1017" Offset="0.16"/>
-     <GradientStop Color="#880B1017" Offset="0.36"/>
-     <GradientStop Color="#480B1017" Offset="0.54"/>
-     <GradientStop Color="#0D0B1017" Offset="0.71"/>
-     <GradientStop Color="#000B1017" Offset="0.83"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="HomeBrightReadingShade" Visibility="Collapsed" Opacity="0">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-     <GradientStop Color="#B80B1017" Offset="0"/>
-     <GradientStop Color="#C50B1017" Offset="0.31"/>
-     <GradientStop Color="#B20B1017" Offset="0.49"/>
-     <GradientStop x:Name="HomeReadingEdge" Color="#AB0B1017" Offset="0.60"/>
-     <GradientStop x:Name="HomeReadingFalloff" Color="#000B1017" Offset="0.80"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="HomeChromeShade" VerticalAlignment="Top" Height="112" Visibility="Collapsed">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <GradientStop Color="#B60B1017" Offset="0"/>
-     <GradientStop Color="#920B1017" Offset="0.38"/>
-     <GradientStop Color="#290B1017" Offset="0.72"/>
-     <GradientStop Color="#000B1017" Offset="1"/>
-    </LinearGradientBrush></Rectangle.Fill>
-   </Rectangle>
-   <Rectangle x:Name="HomeShelfShade" Visibility="Collapsed">
-    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-     <GradientStop Color="#000B1017" Offset="0"/>
-     <GradientStop Color="#000B1017" Offset="0.53"/>
-     <GradientStop Color="#2C0B1017" Offset="0.66"/>
-     <GradientStop Color="#A00B1017" Offset="0.80"/>
-     <GradientStop Color="#F90B1017" Offset="0.94"/>
-     <GradientStop Color="#FF0B1017" Offset="0.965"/>
-     <GradientStop Color="#FF0B1017" Offset="1"/>
+  <!-- The full-window colour field stays behind the chrome and the page as
+       content scrolls. Only the softly graded 48 x 32 samples fill this layer. -->
+  <Grid x:Name="Atmosphere" IsHitTestVisible="False">
+   <Grid.Background>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="0.92,1">
+     <GradientStop Color="#203346" Offset="0"/>
+     <GradientStop Color="#162334" Offset="0.42"/>
+     <GradientStop Color="#101825" Offset="0.76"/>
+     <GradientStop Color="#192535" Offset="1"/>
+    </LinearGradientBrush>
+   </Grid.Background>
+   <Image x:Name="PreviousAmbient" Stretch="Fill"/>
+   <Image x:Name="Ambient" Stretch="Fill"/>
+   <Rectangle>
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0.08,1">
+     <GradientStop Color="#2307111C" Offset="0"/>
+     <GradientStop Color="#0807111C" Offset="0.38"/>
+     <GradientStop Color="#5E07111C" Offset="0.70"/>
+     <GradientStop Color="#9007111C" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
   </Grid>
+  <Grid x:Name="ReadingField" IsHitTestVisible="False">
+   <!-- The reading edge tracks the measured copy. A light background needs
+        more contrast here, without laying a grey veil over the subject. -->
+   <Rectangle x:Name="ReadingShade">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+     <GradientStop Color="#2708111E" Offset="0"/>
+     <GradientStop x:Name="ReadingStart" Color="#3808111E" Offset="0.36"/>
+     <GradientStop x:Name="ReadingEdge" Color="#3508111E" Offset="0.51"/>
+     <GradientStop x:Name="ReadingFalloff" Color="#0008111E" Offset="0.68"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
+   <Rectangle x:Name="BrightReadingShade" Opacity="0">
+    <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+     <GradientStop Color="#0008111E" Offset="0"/>
+     <GradientStop x:Name="BrightReadingStart" Color="#4A08111E" Offset="0.36"/>
+     <GradientStop x:Name="BrightReadingEdge" Color="#5208111E" Offset="0.51"/>
+     <GradientStop x:Name="BrightReadingFalloff" Color="#0008111E" Offset="0.68"/>
+    </LinearGradientBrush></Rectangle.Fill>
+   </Rectangle>
+  </Grid>
+  <Grid x:Name="Scene" VerticalAlignment="Top" Height="420" IsHitTestVisible="False">
+   <Grid.RenderTransform><TranslateTransform x:Name="SceneScroll"/></Grid.RenderTransform>
+   <Grid x:Name="BackdropViewport">
+    <Grid RenderTransformOrigin="0.5,0.5">
+     <Grid.RenderTransform><ScaleTransform x:Name="SurroundTransform"/></Grid.RenderTransform>
+     <Image x:Name="PreviousSurround" Stretch="Uniform"/>
+     <Image x:Name="Surround" Stretch="Uniform"/>
+    </Grid>
+    <Image x:Name="PreviousHomeBackdrop" Stretch="Uniform"/>
+    <Image x:Name="HomeBackdrop" Stretch="Uniform"/>
+    <Image x:Name="PreviousBackdrop" Stretch="Uniform"/>
+    <Image x:Name="Backdrop" Stretch="Uniform"/>
+   </Grid>
+  </Grid>
+  <Rectangle x:Name="ChromeShade" IsHitTestVisible="False" VerticalAlignment="Top" Height="56">
+   <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#B408101B" Offset="0"/>
+    <GradientStop Color="#8008101B" Offset="0.75"/>
+    <GradientStop Color="#0008101B" Offset="1"/>
+   </LinearGradientBrush></Rectangle.Fill>
+  </Rectangle>
   <Grid>
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="Rail" Width="208"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-   <Grid x:Name="NavigationSurface" Background="#8A0A111C" Padding="6,52,6,22" RowSpacing="13">
+   <Grid x:Name="NavigationSurface" Background="{ThemeResource CinemaNavigationSurface}"
+         BorderBrush="{ThemeResource CinemaNavigationEdge}" BorderThickness="0,0,1,0" Padding="6,52,6,22" RowSpacing="13">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <ComboBox x:Name="Sources" HorizontalAlignment="Left" SelectionChanged="SourceChanged" AutomationProperties.Name="影视来源"
       Background="Transparent" BorderThickness="0" FontSize="14" Padding="14,4" MinHeight="36"
@@ -715,6 +653,13 @@
     <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" ViewChanged="ScrollChanged">
      <StackPanel x:Name="Sections" Padding="24,10,24,32" Spacing="18"/>
     </ScrollViewer>
+    <Rectangle x:Name="ScrollEdge" Height="20" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0">
+     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Color="#C108101B" Offset="0"/>
+      <GradientStop Color="#4D08101B" Offset="0.46"/>
+      <GradientStop Color="#0008101B" Offset="1"/>
+     </LinearGradientBrush></Rectangle.Fill>
+    </Rectangle>
     <ProgressRing x:Name="Busy" Width="30" Height="30" IsActive="False" Visibility="Collapsed" HorizontalAlignment="Center"/>
     <InfoBar x:Name="Notice" VerticalAlignment="Top" MaxWidth="540" HorizontalAlignment="Center" Margin="12" IsClosable="True"/>
    </Grid>

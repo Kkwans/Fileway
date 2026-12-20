@@ -38,7 +38,7 @@ public sealed partial class CinemaWindow
                 if (!showingHero && !RowHidden("hero") && items.Items.Any(c => c.Backdrop != null))
                 {
                     showingHero = true;
-                    // Already-visible shelves keep their membership (and their ScrollViewer).
+                    // Already-visible shelves keep their membership and scroll position.
                     ShowFeatured(items.Items.Where(c => c.Backdrop != null).Take(5).ToArray(), token);
                 }
                 slot.Content = items.Items.Count == 0
@@ -391,6 +391,37 @@ public sealed partial class CinemaWindow
             _service.SearchAsync(_scope, route.Query!, cursor, token);
     }
 
+    private Button SubjectResult(string name, string? roles, FrameworkElement icon, Action open)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.Children.Add(icon);
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        var title = Label(name, 15, true);
+        HintTruncatedText(title);
+        text.Children.Add(title);
+        var result = new Button
+        {
+            Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"],
+            Content = row, Padding = new Thickness(6), Background = CinemaTransparent, BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(9),
+        };
+        AutomationProperties.SetName(result, name);
+        if (!string.IsNullOrWhiteSpace(roles))
+        {
+            var subtitle = Label(roles, 13, muted: true);
+            HintTruncatedText(subtitle);
+            text.Children.Add(subtitle);
+            AutomationProperties.SetHelpText(result, roles);
+        }
+        result.Click += (_, _) => open();
+        return result;
+    }
+
     private async Task AppendSubjectsAsync(Destination route, CancellationToken token)
     {
         if (_service is not ICinemaDiscoveryService discovery || route.Query == null || !CanVisit(route)) return;
@@ -449,8 +480,11 @@ public sealed partial class CinemaWindow
                     if (!MayShowPage(requestedCursor)) return;
                     foreach (var person in people.Items)
                     {
-                        var label = person.Name + (person.Roles.Count > 0 ? "  ·  " + string.Join(" / ", person.Roles.Take(3)) : "");
-                        list.Children.Add(Command(label, () => Go(new(Person: person))));
+                        var portrait = PersonPortrait(person.Name, person.Portrait, token);
+                        portrait.Width = 44;
+                        portrait.Height = 66;
+                        list.Children.Add(SubjectResult(person.Name, string.Join(" / ", person.Roles.Take(3)), portrait,
+                            () => Go(new(Person: person))));
                     }
                     next = people.NextCursor;
                 }
@@ -461,7 +495,8 @@ public sealed partial class CinemaWindow
                     if (!MayShowPage(requestedCursor)) return;
                     foreach (var group in groups.Items)
                     {
-                        var item = Command(group.Name, () => Go(new(Collection: group)), "film-strip");
+                        var item = SubjectResult(group.Name, null, new LucideIcon { IconName = "film-strip", Width = 22, Height = 22 },
+                            () => Go(new(Collection: group)));
                         list.Children.Add(item);
                         if (group.Preview.Count != 0) list.Children.Add(RailSection("作品预览", group.Preview, false, () => Go(new(Collection: group)), token));
                     }
@@ -490,6 +525,13 @@ public sealed partial class CinemaWindow
                         muted: true, lines: 4));
                 }
                 currentCursor = next;
+                if (currentCursor == null && requestedCursor != null && more.FocusState == FocusState.Keyboard &&
+                    ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), more))
+                {
+                    // Relocate only the vanishing keyboard footer, never a dialog or a newer selection.
+                    Control target = list.Children.OfType<Button>().FirstOrDefault() ?? (Control)Search;
+                    target.Focus(FocusState.Keyboard);
+                }
                 if (currentCursor == null && requestedCursor != null)
                     Sections.Children.Remove(more);
                 else if (currentCursor != null && requestedCursor == null)

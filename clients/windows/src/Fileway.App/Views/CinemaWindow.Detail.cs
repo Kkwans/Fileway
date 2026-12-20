@@ -73,18 +73,39 @@ public sealed partial class CinemaWindow
             detail.CanManage && CanManageLibraries && selection.Ref.Scope == _scope && _service is ICinemaManagementService manager)
             playback.Children.Add(DetailAction("归入新剧集", () => _ = ManageCurrentVideoAsync(manager, selection, token)));
 
+        if (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(card.Overview))
+            Sections.Children.Add(BuildDetailSynopsis(card.Overview.Trim()));
         if (!token.IsCancellationRequested && detail.Credits.Count > 0)
             BuildDetailCredits(detail.Credits, token);
     }
 
     private FrameworkElement ComposeDetailIntro(CinemaCard card, StackPanel intro, CancellationToken token)
     {
-        // Keep actual landscape artwork and text-only details on their existing paths.
-        if (_access.HighContrast || card.Backdrop is not null || card.Poster is not { } cover)
+        if (card.Backdrop is not null)
         {
-            _ = SetDetailBackdropAsync(card, token);
-            return intro;
+            var scene = new Grid();
+            scene.Children.Add(intro);
+            void Size(double width)
+            {
+                var height = Root.ActualHeight > 1 ? Root.ActualHeight : 820;
+                scene.MinHeight = _access.HighContrast ? 0 :
+                    Math.Clamp(height * .60 - CaptionContent.Height - Sections.Padding.Top, 220, 720);
+                Scene.Height = FeaturedSceneHeight(Math.Max(scene.MinHeight, scene.ActualHeight));
+                LayoutScene(intro.MaxWidth);
+            }
+            scene.SizeChanged += (_, args) =>
+            {
+                if (token.IsCancellationRequested || scene.Parent is null) return;
+                Scene.Height = FeaturedSceneHeight(args.NewSize.Height);
+                PositionScene();
+            };
+            Size(ContentWidth);
+            _measure.Add(Size);
+            _restoreScene = () => _ = SetDetailBackdropAsync(card, token);
+            if (!_access.HighContrast) _restoreScene();
+            return scene;
         }
+        if (card.Poster is not { } cover) return intro;
 
         var artwork = new Image
         {
@@ -95,13 +116,16 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAccessibilityView(artwork, AccessibilityView.Raw);
         // A cold/failed image must not measure text or move the primary action.
         LoadVisibleArtwork(artwork, cover, token, decorative: true);
-        return new DetailCoverPanel(intro, artwork, () => !_access.HighContrast && _ui.TextScaleFactor <= 1.35);
+        var coverPanel = new DetailCoverPanel(intro, artwork, () => !_access.HighContrast && _ui.TextScaleFactor <= 1.35);
+        _measure.Add(_ => coverPanel.InvalidateMeasure());
+        return coverPanel;
     }
 
     private StackPanel BuildDetailIntro(CinemaCard card, Border? metadataStatus,
         out TextBlock targetCaption, CancellationToken token)
     {
-        var intro = new StackPanel { UseLayoutRounding = true };
+        var intro = new StackPanel { UseLayoutRounding = true, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetAutomationId(intro, "CinemaDetailsIntro");
         var text = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
         intro.Children.Add(text);
@@ -112,14 +136,15 @@ public sealed partial class CinemaWindow
         if (!_access.HighContrast) title.Foreground = HeroTitleBrush;
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         AutomationProperties.SetAutomationId(title, "CinemaDetailTitle");
-        Hint(title, card.Title);
+        HintOverflow(title, card.Title);
         if (card.OriginalTitle is { Length: > 0 } original && !string.Equals(original.Trim(), card.Title.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             var overline = Label(original, 13, true);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
-            overline.CharacterSpacing = 225;
+            overline.CharacterSpacing = original.Length > 24 ? 56 : 210;
             overline.Margin = new Thickness(1, 0, 0, 4);
             if (!_access.HighContrast) overline.Foreground = HeroAccentBrush;
+            HintOverflow(overline, original);
             text.Children.Add(overline);
         }
         text.Children.Add(title);
@@ -155,49 +180,48 @@ public sealed partial class CinemaWindow
         targetCaption.Visibility = Visibility.Collapsed;
         if (!_access.HighContrast) targetCaption.Foreground = HeroSecondaryBrush;
         AutomationProperties.SetAutomationId(targetCaption, "CinemaDetailTargetCaption");
-        if (!string.IsNullOrWhiteSpace(card.Overview))
-        {
-            var overview = card.Overview.Trim();
-            var synopsis = Label(overview, 15, lines: 2);
-            synopsis.LineHeight = 23;
-            if (!_access.HighContrast) synopsis.Foreground = HeroSynopsisBrush;
-            AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis");
-            var paragraph = new Grid { ColumnSpacing = 8, Margin = new Thickness(1, 8, 0, 0) };
-            paragraph.ColumnDefinitions.Add(new ColumnDefinition());
-            paragraph.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            paragraph.Children.Add(synopsis);
-            text.Children.Add(paragraph);
-            AddSynopsisReader(paragraph, synopsis, card.Title, overview, token);
-        }
         text.Children.Add(targetCaption);
 
-        // A portrait gets its own frame; it isn't a photographic field behind the copy.
-        // Preserve the previous reading metrics when this view opens in contrast themes.
-        bool hasBackdrop = card.Backdrop is not null || _access.HighContrast && card.Poster is not null;
         void Size(double width)
         {
-            var compact = width < 690;
-            var fullBleed = hasBackdrop && !_access.HighContrast && !compact && _ui.TextScaleFactor <= 1.25;
-            var height = Root.ActualHeight;
-            // A short or text-scaled window gives priority to the episode chooser.
-            var spacious = fullBleed && height >= 740;
-            var top = spacious ? Math.Clamp(height * .063, 40, 70) : hasBackdrop ? 22 : compact ? 13 : 19;
-            var lowerInset = spacious ? Math.Clamp(height * .035, 16, 40) : 0;
-            intro.Margin = new Thickness(0, top, 0, lowerInset);
-            title.FontSize = spacious ? Math.Clamp(width * .057, 50, 64) : compact ? 36 : hasBackdrop ? 48 : 43;
-            title.MaxLines = _ui.TextScaleFactor > 1.35 ? 3 : 2;
-            text.MaxWidth = Math.Min(width, hasBackdrop ? compact ? 374 : Math.Clamp(width * .49, 468, 610) : 548);
+            var spacious = card.Backdrop != null && !_access.HighContrast;
+            var height = Root.ActualHeight > 1 ? Root.ActualHeight : 820;
+            var stacked = spacious ? StackedArtworkHeight : 0;
+            intro.Margin = new Thickness(0, Math.Max(18, stacked + 10), 0, spacious ? 24 : 12);
+            text.MaxWidth = intro.MaxWidth = spacious && stacked == 0
+                ? ReadingWidth(width) : Math.Min(width, 600);
+            title.FontSize = spacious ? Math.Floor(Math.Clamp(Math.Min(width * .071, height * .092), 39, 84))
+                : width < 690 ? 36 : 48;
+            FitSceneTitle(title, card.Title, text.MaxWidth, _ui.TextScaleFactor);
             if (metadataStatus is not null)
                 metadataStatus.MaxWidth = Math.Max(0, text.MaxWidth - metadataStatus.Margin.Left - metadataStatus.Margin.Right);
-            // Let the atmosphere reach the episode toolbar and fade into the cards,
-            // without allocating blank content for a missing or failed image.
-            Scene.Height = hasBackdrop ? Math.Clamp(height * .63, 360, 620) : 330;
         }
         Size(ContentWidth);
         _measure.Add(Size);
         return intro;
     }
 
+    private StackPanel BuildDetailSynopsis(string overview)
+    {
+        var section = new StackPanel { Spacing = 10, MaxWidth = 920, HorizontalAlignment = HorizontalAlignment.Left };
+        var heading = Label(Localization.IsEnglish ? "Synopsis" : "剧情简介", 20, true);
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+        var synopsis = Label(overview, 15, lines: 0);
+        synopsis.TextTrimming = TextTrimming.None;
+        synopsis.IsTextSelectionEnabled = true;
+        AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis");
+        if (!_access.HighContrast)
+        {
+            heading.Foreground = HeroTitleBrush;
+            synopsis.Foreground = HeroSynopsisBrush;
+        }
+        section.Children.Add(heading);
+        section.Children.Add(synopsis);
+        void Size(double width) => synopsis.LineHeight = Math.Ceiling(25 * _ui.TextScaleFactor);
+        Size(ContentWidth);
+        _measure.Add(Size);
+        return section;
+    }
     private Button DetailAction(string text, Action action, string? icon = null, bool playbackPrimary = false, string? fullName = null)
     {
         var button = Command(text, action, icon, playbackPrimary);
@@ -365,56 +389,6 @@ public sealed partial class CinemaWindow
     }
 
 
-    private void AddSynopsisReader(Grid section, TextBlock synopsis, string title, string overview, CancellationToken token)
-    {
-        var english = Localization.IsEnglish;
-        var label = english ? "Full synopsis" : "完整简介";
-        bool reading = false;
-        var button = new Button
-        {
-            Content = label, Style = (Style)Root.Resources["CinemaDetailSynopsisLinkButtonStyle"],
-            Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom, Height = double.NaN, MinHeight = 26,
-            Padding = new Thickness(5, 0, 5, 1),
-        };
-        AutomationProperties.SetAutomationId(button, "CinemaReadSynopsis");
-        AutomationProperties.SetName(button, label);
-        // Its own column is measured only when the text really needs expansion.
-        // The link is a separate native focus target, beside the paragraph's last line.
-        Grid.SetColumn(button, 1);
-        section.Children.Add(button);
-        Hint(button, english ? "Read full synopsis" : "阅读完整简介");
-
-        void UpdateVisibility()
-        {
-            // Do not drop a focused command on resize, nor its dialog's return target.
-            button.Visibility = synopsis.IsTextTrimmed || reading || button.FocusState != FocusState.Unfocused
-                ? Visibility.Visible : Visibility.Collapsed;
-        }
-        synopsis.IsTextTrimmedChanged += (_, _) => UpdateVisibility();
-        button.LostFocus += (_, _) => UpdateVisibility();
-        button.Click += async (_, _) =>
-        {
-            if (reading || _closed || token.IsCancellationRequested || button.XamlRoot is null) return;
-            reading = true;
-            var restore = button.FocusState == FocusState.Pointer ? FocusState.Programmatic : FocusState.Keyboard;
-            try
-            {
-                await ShowSynopsisAsync(title, overview, english, token);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            finally
-            {
-                reading = false;
-                if (!_closed && !token.IsCancellationRequested && button.IsLoaded)
-                {
-                    button.Focus(restore);
-                    UpdateVisibility();
-                }
-            }
-        };
-    }
-
     private void AddGenreReader(StackPanel column, TextBlock facts, string genres, bool english, CancellationToken token)
     {
         var caption = english ? "Genres" : "影片分类";
@@ -449,7 +423,7 @@ public sealed partial class CinemaWindow
             var restore = button.FocusState == FocusState.Pointer ? FocusState.Programmatic : FocusState.Keyboard;
             try
             {
-                await ReadDetailTextAsync(caption, null, genres,
+                await ReadDetailTextAsync(caption, genres,
                     english ? "Full genre list" : "完整影片分类", "CinemaGenres", english, token);
                 completed = true;
             }
@@ -473,11 +447,7 @@ public sealed partial class CinemaWindow
         };
     }
 
-    private Task ShowSynopsisAsync(string title, string overview, bool english, CancellationToken token) =>
-        ReadDetailTextAsync(english ? "Synopsis" : "剧情简介", title, overview,
-            english ? "Synopsis text" : "简介正文", "CinemaSynopsis", english, token);
-
-    private async Task ReadDetailTextAsync(string caption, string? heading, string body,
+    private async Task ReadDetailTextAsync(string caption, string body,
         string readerName, string automationPrefix, bool english, CancellationToken token)
     {
         var text = Label(body, 15, lines: 0);
@@ -485,12 +455,6 @@ public sealed partial class CinemaWindow
         text.IsTextSelectionEnabled = true;
         AutomationProperties.SetAutomationId(text, automationPrefix + "Text");
         var content = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 12, 2) };
-        if (heading is not null)
-        {
-            var title = Label(heading, 15, strong: true, lines: 0);
-            title.TextTrimming = TextTrimming.None;
-            content.Children.Add(title);
-        }
         content.Children.Add(text);
         var scroll = new ScrollViewer
         {
@@ -772,7 +736,6 @@ public sealed partial class CinemaWindow
                 {
                     var tile = Tile(episode, true, activeToken, activeQueue, resume);
                     AutomationProperties.SetItemStatus(tile, EpisodeStatus(episode, resume));
-                    if (tile is Button button) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
                     if (noEpisodeArtwork && tile is Button compactButton)
                     {
                         var standard = compactButton.Content;
@@ -1004,7 +967,7 @@ public sealed partial class CinemaWindow
                     targetCaption.Visibility = target.EpisodeNumber.HasValue ? Visibility.Collapsed : Visibility.Visible;
                     targetCaption.Text = (match != null ? english ? "Resume · " : "上次观看 · " :
                         english ? "Episode · " : "本集 · ") + target.Title;
-                    Hint(targetCaption, target.Title);
+                    AutomationProperties.SetName(targetCaption, targetCaption.Text);
                     var verb = match != null ? english ? "Resume" : "继续观看" : english ? "Play" : "播放";
                     string primaryLabel = target.EpisodeNumber is { } number
                         ? english ? $"{verb} episode {number}" : $"{verb} 第 {number} 集" : verb;
@@ -1155,67 +1118,85 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         AutomationProperties.SetAutomationId(heading, "CinemaCastHeading");
         var cast = new StackPanel { Spacing = 10 };
-        cast.Children.Add(heading);
-        var people = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        var people = new StackPanel { Orientation = Orientation.Horizontal };
         var visibleCredits = credits.Take(32).ToArray();
-        // Keep names on the same optical baseline for a mixed rail. The
-        // medallion itself is quiet; only a wholly text-only rail is shorter.
         bool hasPortraits = visibleCredits.Any(credit => credit.Portrait is not null);
-        double portraitHeight = hasPortraits ? 132 : 64;
         foreach (var credit in visibleCredits)
         {
-            var person = new StackPanel { Spacing = 4, Width = hasPortraits ? 142 : 108 };
-            var portrait = new Grid { Height = portraitHeight, CornerRadius = new CornerRadius(9), UseLayoutRounding = true };
-            if (credit.Portrait is { } source)
+            var person = new StackPanel { Spacing = 3 };
+            var portrait = PersonPortrait(credit.Name, credit.Portrait, token);
+            if (hasPortraits)
             {
-                if (!_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
-                var image = new Image { Stretch = Stretch.UniformToFill };
-                portrait.Children.Add(image);
-                LoadVisibleArtwork(image, source, token);
+                portrait.SizeChanged += (_, args) =>
+                {
+                    double height = Math.Round(args.NewSize.Width * 1.5);
+                    if (height > 0 && portrait.Height != height) portrait.Height = height;
+                };
             }
-            else
-            {
-                // Names are primary when the provider has no portrait. Don't fill the
-                // whole lower viewport with large generic avatar placeholders.
-                var initials = Label(credit.Name.Trim().Length == 0 ? "·" :
-                    StringInfo.GetNextTextElement(credit.Name.Trim()), 19, true);
-                initials.HorizontalAlignment = HorizontalAlignment.Center;
-                initials.VerticalAlignment = VerticalAlignment.Center;
-                if (!_access.HighContrast) initials.Foreground = HeroSecondaryBrush;
-                var medallion = new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(23),
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                    Child = initials };
-                if (!_access.HighContrast) medallion.Background = HeroSurfaceBrush;
-                AutomationProperties.SetAccessibilityView(medallion, AccessibilityView.Raw);
-                portrait.Children.Add(medallion);
-            }
+            else portrait.Height = 64;
             person.Children.Add(portrait);
             var name = Label(credit.Name, strong: true);
             AutomationProperties.SetAutomationId(name, "CinemaCastName");
             name.Margin = new Thickness(0, 3, 0, 0);
-            ToolTipService.SetToolTip(name, credit.Name);
+            HintTruncatedText(name);
             if (!hasPortraits) name.HorizontalAlignment = HorizontalAlignment.Center;
             person.Children.Add(name);
             if (!string.IsNullOrWhiteSpace(credit.Role))
             {
                 var role = Label(credit.Role, 13, muted: true);
                 if (!hasPortraits) role.HorizontalAlignment = HorizontalAlignment.Center;
-                ToolTipService.SetToolTip(role, credit.Role);
+                HintTruncatedText(role);
                 person.Children.Add(role);
             }
             if (_service is ICinemaDiscoveryService discovery && discovery.GetPerson(credit) is { } reference)
             {
                 var profile = new Button { Content = person, Padding = new Thickness(0), BorderThickness = new Thickness(0),
-                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Top };
-                Hint(profile, "查看人物作品 · " + reference.Name);
+                    Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"], CornerRadius = new CornerRadius(9),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Background = CinemaTransparent, VerticalAlignment = VerticalAlignment.Top };
+                AutomationProperties.SetName(profile, "查看人物作品 · " + reference.Name);
+                if (credit.Portrait != null) BindArtworkOutline(profile, portrait);
+                if (!string.IsNullOrWhiteSpace(credit.Role)) AutomationProperties.SetHelpText(profile, credit.Role);
                 profile.Click += (_, _) => Go(new(Person: reference));
                 people.Children.Add(profile);
             }
             else people.Children.Add(person);
         }
-        cast.Children.Add(new ScrollViewer { Content = people, HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        AttachCinemaRail(cast, heading, heading.Text, people, width =>
+            Math.Max(1, (int)Math.Round((width + people.Spacing) / (hasPortraits ? 158 : 124), MidpointRounding.AwayFromZero)), token);
         Sections.Children.Add(cast);
+    }
+
+    private Grid PersonPortrait(string name, CinemaArtwork? artwork, CancellationToken token)
+    {
+        var portrait = new Grid { CornerRadius = new CornerRadius(9), UseLayoutRounding = true };
+        var initials = Label(string.IsNullOrWhiteSpace(name) ? "·" : StringInfo.GetNextTextElement(name.Trim()), 18, true);
+        initials.HorizontalAlignment = HorizontalAlignment.Center;
+        initials.VerticalAlignment = VerticalAlignment.Center;
+        var medallion = new Border { Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = initials };
+        if (!_access.HighContrast)
+        {
+            medallion.Background = HeroSurfaceBrush;
+            initials.Foreground = HeroSecondaryBrush;
+        }
+        AutomationProperties.SetAccessibilityView(medallion, AccessibilityView.Raw);
+        portrait.Children.Add(medallion);
+        if (artwork != null)
+        {
+            if (!_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
+            var image = new Image { Stretch = Stretch.Uniform };
+            image.ImageOpened += (_, _) => medallion.Visibility = Visibility.Collapsed;
+            portrait.Children.Add(image);
+            LoadVisibleArtwork(image, artwork, token);
+        }
+        return portrait;
+    }
+
+    private static void HintTruncatedText(TextBlock label)
+    {
+        label.TextWrapping = TextWrapping.NoWrap;
+        HintOverflow(label, label.Text);
     }
 
     private async Task PlayCardAsync(CinemaCard card, CancellationToken token, bool choose = false, CinemaEpisodeSequence? queue = null)

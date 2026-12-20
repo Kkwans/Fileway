@@ -33,7 +33,8 @@ class CinemaRecentWatchProgressContract(unittest.TestCase):
         self.assertIn('Tile(card, false, token, catalog: true,\n                    continueGallery: route.Row == "continue")',
                       self.presentation)
         self.assertIn("landscape ? 9d / 16 : 1.5", self.tile)
-        self.assertIn("if (catalog) button.Style", self.tile)
+        self.assertIn('button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"]', self.tile)
+        self.assertIn("if (catalog || card.Poster == null && card.Backdrop == null) caption.MaxLines = 2;", self.tile)
         self.assertIn('RailSection("作品预览", group.Preview, false,', read("Discovery"))
         self.assertIn("RailSection(library.Name, items.Items, false,", read("Discovery"))
 
