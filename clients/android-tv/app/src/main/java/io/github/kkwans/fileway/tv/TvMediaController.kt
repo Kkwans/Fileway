@@ -395,6 +395,7 @@ class TvMediaController(
                         player.state.collect { snapshot ->
                             if (!accepts(owner, expected) || player.state.value.mediaGeneration != generation ||
                                 snapshot.mediaGeneration != generation) return@collect
+                            cache.observe(snapshot, snapshot.durationMs)
                             if (!confirmed && tvCatalogFrameConfirmed(snapshot, generation) && repo.scope.matchesTvSession(owner)) {
                                 confirmed = true
                                 lastCatalogItem = item.ref
@@ -482,6 +483,7 @@ class TvMediaController(
                         val checkpoint = TvRetryCheckpoint()
                         player.state.collect { snapshot ->
                             if (!accepts(owner, expected) || snapshot.mediaGeneration != player.state.value.mediaGeneration) return@collect
+                            cache.observe(snapshot, snapshot.durationMs)
                             checkpoint.observe(snapshot, snapshot.positionMs, player::decoderRestoreSnapshot)
                             if (snapshot.canSavePosition && mutable.value.firstConfirmedPositionMs == null) {
                                 retryRequest = TvPlaybackRetry(owner, expected) {
@@ -793,6 +795,7 @@ class TvMediaController(
             val checkpoint = TvRetryCheckpoint()
             player.state.collect { value ->
                 if (!accepts(owner, expected) || value.mediaGeneration != player.state.value.mediaGeneration) return@collect
+                cache.observe(value, binding?.durationMs ?: mutable.value.sourceDurationMs)
                 binding?.takeIf { it.durationMs <= 0 && window == null && value.durationMs > 0 }?.let { source ->
                     source.durationMs = value.durationMs
                     mutable.update { it.copy(sourceDurationMs = value.durationMs) }
@@ -1029,8 +1032,11 @@ class TvMediaController(
         }
         val activeWindow = window
         val local = SourceTimeline(mutable.value.sourceDurationMs, activeWindow?.startMs ?: 0, activeWindow?.durationMs ?: mutable.value.sourceDurationMs).toLocal(target)
-        if (local != null && (activeWindow == null || local <= player.state.value.durationMs)) {player.seek(local);cache.seek(local)}
-        else switchMode(mutable.value.mode, forceSdr = true, targetMs = target)
+        if (local != null && (activeWindow == null || local <= player.state.value.durationMs)) {
+            val before = player.state.value
+            player.seek(local)
+            cache.seek(local, before.positionMs until before.bufferedPositionMs)
+        } else switchMode(mutable.value.mode, forceSdr = true, targetMs = target)
     }
     fun seekBy(deltaMs: Long) = seek(sourcePosition() + deltaMs)
     fun selectAudio(id: Int) {

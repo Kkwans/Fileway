@@ -5,6 +5,7 @@ import androidx.media3.datasource.DataSource
 import io.github.kkwans.nasfilebrowser.player.PlaybackStreamCache
 import io.github.kkwans.nasfilebrowser.player.PlaybackCacheLimits
 import io.github.kkwans.nasfilebrowser.player.PlaybackCacheRetention
+import io.github.kkwans.nasfilebrowser.player.PlayerState
 import kotlinx.coroutines.CoroutineScope
 
 internal typealias TvCachedRange=io.github.kkwans.nasfilebrowser.player.CachedPlaybackRange
@@ -17,17 +18,19 @@ internal val TvCacheState.feedback: String?
  * source generations and reader-aware cleanup. */
 internal class TvVideoCache(context:Context,scope:CoroutineScope) {
     private val delegate=PlaybackStreamCache(context,scope,directoryName="video-streams",preferencesName="tv-video-cache",
+        boundForegroundRanges = true,
         limits=PlaybackCacheLimits(minimumBytes=MIN_MIB * MIB, maximumBytes=MAX_MIB * MIB,
-            retention=PlaybackCacheRetention(rewindMinutes=2, exitMinutes=30)))
+            retention=PlaybackCacheRetention(rewindMinutes=2, exitMinutes=30), trimForNextWriteOnly = true))
     val state=delegate.state
+    fun observe(snapshot: PlayerState, sourceDurationMs: Long) = delegate.observePlayback(snapshot, sourceDurationMs)
     suspend fun prepare(owner:String,identity:String,resource:String,url:String,fileBytes:Long,job:String?,offset:Long,duration:Long,
         ready:()->Boolean,playbackPosition:()->Long):DataSource.Factory =
         delegate.prepare(owner,identity,resource,url,fileBytes,job,offset,duration,ready,playbackPosition)
-    fun seek(positionMs:Long)=delegate.seek(positionMs)
+    fun seek(positionMs:Long, bufferedBeforeSeek: LongRange? = null)=delegate.seek(positionMs, bufferedBeforeSeek)
     fun inspect()=delegate.inspect()
     suspend fun setLimitConfirmed(mib:Long) = delegate.setLimitConfirmed(mib.also { require(it in MIN_MIB..MAX_MIB) } * MIB)
-    suspend fun setRetentionConfirmed(rewindMinutes: Int? = null, exitMinutes: Int? = null) =
-        delegate.setRetentionConfirmed(rewindMinutes, exitMinutes)
+    suspend fun setRetentionConfirmed(rewindMinutes: Int? = null, exitMinutes: Int? = null, rewindForever: Boolean? = null) =
+        delegate.setRetentionConfirmed(rewindMinutes, exitMinutes, rewindForever)
     suspend fun clear() = delegate.clear()
     suspend fun resumePrefetch() = delegate.resumePrefetch()
     fun background()=delegate.background()
