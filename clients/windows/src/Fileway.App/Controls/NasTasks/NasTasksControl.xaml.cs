@@ -757,12 +757,10 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     }
     private void TaskTabs_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        TasksTab.MaxWidth = Math.Max(84, (e.NewSize.Width - 16) * 0.56);
-        HistoryTab.MaxWidth = Math.Max(84, (e.NewSize.Width - 16) * 0.44);
-        bool stacked = e.NewSize.Width < TasksTab.ActualWidth + HistoryTab.ActualWidth + 200;
-        Grid.SetRow(NextPending, stacked ? 1 : 0);
-        Grid.SetColumn(NextPending, stacked ? 0 : 2);
-        Grid.SetColumnSpan(NextPending, stacked ? 3 : 1);
+        if (TaskTabs.ActualWidth <= 0) return;
+        TasksTab.MaxWidth = Math.Max(84, (TaskTabs.ActualWidth - 32) * 0.56);
+        HistoryTab.MaxWidth = Math.Max(84, (TaskTabs.ActualWidth - 32) * 0.44);
+        WorkspaceListLayout.PlaceTabAction(TaskTabs, TaskTabLabels, NextPending);
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
@@ -782,7 +780,6 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     {
         if (!_ready) return;
         _narrow = e.NewSize.Width < 880;
-        PanelRoot.Padding = WorkspaceListLayout.Insets(e.NewSize.Width);
         UpdateLayoutState();
     }
 

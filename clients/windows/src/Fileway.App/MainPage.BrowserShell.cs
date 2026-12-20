@@ -243,7 +243,8 @@ public sealed partial class MainPage
         {
             var tip = button == CinemaButton ? BrowserText("在独立窗口打开影视中心") : label.Text;
             label.Visibility = labelVisibility;
-            button.HorizontalContentAlignment = rail ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            button.HorizontalContentAlignment = rail ? HorizontalAlignment.Center :
+                button == CinemaButton ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
             button.Padding = rail ? new Thickness(0) : new Thickness(12, 0, 12, 0);
             ToolTipService.SetToolTip(button, rail || button == CinemaButton ? tip : null);
             ToolTipService.SetPlacement(button, rail ? Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Right : Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Top);
@@ -545,7 +546,7 @@ public sealed partial class MainPage
     {
         public string Label { get; private set; } = label;
         public RemoteResourceRef Resource { get; } = resource;
-        public Windows.UI.Text.FontWeight Weight => isCurrent ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        public Windows.UI.Text.FontWeight Weight => isCurrent ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public void UpdateRootLabel(string text)
@@ -588,11 +589,11 @@ public sealed class BrowserDetailsLayout : INotifyPropertyChanged
 
     internal void Update(double viewportWidth, double textScale)
     {
-        // 10+16 insets, a 28 DIP check gutter, 54 DIP artwork and a gap in each metadata
-        // column. Give the name 152 DIP + 42 DIP per added scale unit of text.
+        // 10+16 insets and 48 DIP for artwork, its badge and the name gap.
+        // Give the name 152 DIP + 42 DIP per added scale unit of text.
         var scale = Math.Max(1, textScale);
         var nameFloor = NameColumnMinimum(scale);
-        var withDetails = 26 + 28 + 54 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale);
+        var withDetails = 26 + 48 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale);
         var mode = viewportWidth >= withDetails + KindColumnWidth(scale) ? 2
             : viewportWidth >= withDetails ? 1
             : 0;

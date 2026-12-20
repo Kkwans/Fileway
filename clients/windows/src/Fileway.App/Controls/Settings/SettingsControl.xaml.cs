@@ -340,6 +340,7 @@ public sealed partial class SettingsControl : UserControl
     {
         foreach (var (choice, preview) in new[] { (LightChoice, LightPreview), (DarkChoice, DarkPreview), (SystemChoice, SystemPreview) })
         {
+            choice.FontWeight = choice.IsChecked == true ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
             preview.BorderThickness = new Thickness(2);
             preview.BorderBrush = ThemePalette.Brush(choice.IsChecked == true ? "FwPrimaryButtonBackgroundBrush" : "FwStrokeBrush", ActualTheme);
         }
@@ -445,6 +446,9 @@ public sealed partial class SettingsControl : UserControl
         _updatingGroups = true;
         try { Groups.SelectedIndex = searching ? -1 : _lastGroup; }
         finally { _updatingGroups = false; }
+        for (var index = 0; index < Groups.Items.Count; index++)
+            if (Groups.Items[index] is ListViewItem item)
+                item.FontWeight = index == Groups.SelectedIndex ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
         SettingsHeader.Title = searching ? "设置搜索" : Headings[_lastGroup];
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var matches = new bool[sections.Length];
@@ -484,7 +488,7 @@ public sealed partial class SettingsControl : UserControl
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
-    private bool? _stackedRows;
+    private (bool Stacked, bool Narrow, double SliderWidth)? _rowLayout;
 
     private void SettingsTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
         DispatcherQueue.TryEnqueue(() =>
@@ -503,11 +507,16 @@ public sealed partial class SettingsControl : UserControl
         SettingsCanvas.Padding = new Thickness(gutter, 14, gutter, 16);
         SettingsPage.Width = lane;
         if (TintSearchHeading.Visibility == Visibility.Visible) Tint.Width = Math.Min(360, Math.Max(1, lane - 16));
-        var stacked = lane < 620 || textScale > 1.3;
-        if (_stackedRows == stacked) return;
-        _stackedRows = stacked;
-        FindPreference.Width = stacked ? 178 : 254;
-        ThemeGallery.ColumnSpacing = stacked ? 8 : 14;
+        var narrow = lane < 660;
+        var stacked = lane < 480 || textScale > 1.3;
+        var sliderWidth = Math.Floor(Math.Clamp(lane * .60, 260, 510));
+        if (_rowLayout == (stacked, narrow, sliderWidth)) return;
+        _rowLayout = (stacked, narrow, sliderWidth);
+        SettingsSearch.Width = narrow || stacked ? 178 : 254;
+        ThemeGallery.ColumnSpacing = narrow ? 10 : 16;
+        Section0.Spacing = narrow ? 4 : 6;
+        SettingsPage.RowSpacing = narrow ? 6 : 12;
+        ThemeDivider.Margin = InteractionDivider.Margin = new Thickness(0, narrow ? 4 : 8, 0, narrow ? 4 : 8);
         foreach (var (row, value) in new (Grid Row, FrameworkElement Value)[]
         {
             (MaterialRow, MaterialBox), (ToneRow, ToneBox), (PopupMaterialRow, PopupMaterialBox),
@@ -516,11 +525,15 @@ public sealed partial class SettingsControl : UserControl
             (PlaybackTimeoutRow, PlaybackTimeoutRowValueLane), (ThumbnailRow, ThumbnailRowValueLane),
         })
         {
-            Grid.SetRow(value, stacked ? 1 : 0);
-            Grid.SetColumn(value, stacked ? 0 : 1);
-            row.ColumnDefinitions[1].Width = new GridLength(stacked ? 0 : 264);
-            row.ColumnSpacing = stacked ? 0 : 16;
-            row.RowSpacing = stacked ? 4 : 0;
+            // The switch and its accessible name form one short row even
+            // when a large text scale moves the longer controls underneath.
+            var below = stacked && value is not ToggleSwitch;
+            var valueWidth = value is ToggleSwitch ? 40 : value is Grid ? sliderWidth : narrow ? 200 : 224;
+            Grid.SetRow(value, below ? 1 : 0);
+            Grid.SetColumn(value, below ? 0 : 1);
+            row.ColumnDefinitions[1].Width = new GridLength(below ? 0 : valueWidth);
+            row.ColumnSpacing = below ? 0 : 16;
+            row.RowSpacing = below ? 4 : 0;
         }
     }
 

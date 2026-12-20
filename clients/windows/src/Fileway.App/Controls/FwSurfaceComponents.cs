@@ -66,6 +66,7 @@ public sealed class FwPageHeader : UserControl
             owner.Children.Remove(this);
             BodyHost = null;
             _title.FontSize = 19;
+            _title.FontWeight = FontWeights.Bold;
             _title.LineHeight = 0;
             _title.TextWrapping = TextWrapping.NoWrap;
             _subtitle.TextWrapping = TextWrapping.NoWrap;
@@ -110,7 +111,7 @@ public sealed class FwPageHeader : UserControl
 public sealed class FwEmptyState : UserControl
 {
     private readonly LucideIcon _icon = new() { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _title = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _title = new() { FontSize = 18, FontWeight = FontWeights.Bold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _description = new()
     {
         Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
@@ -145,7 +146,7 @@ public sealed class FwEmptyState : UserControl
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
         _icon.IconName = "folder";
-        _icon.SetBinding(ForegroundProperty, new Binding { Source = _description, Path = new PropertyPath(nameof(TextBlock.Foreground)) });
+        _icon.Style = SurfaceGeometry.Style("FwEmptyGlyphStyle");
         var tile = new EmptyStateTile
         {
             Width = SurfaceGeometry.EmptyIconSize, Height = SurfaceGeometry.EmptyIconSize, HorizontalAlignment = HorizontalAlignment.Center,
@@ -154,10 +155,10 @@ public sealed class FwEmptyState : UserControl
         AutomationProperties.SetAutomationId(tile, "EmptyStateIconTile");
         AutomationProperties.SetAccessibilityView(tile, AccessibilityView.Raw);
         AutomationProperties.SetAccessibilityView(_icon, AccessibilityView.Raw);
-        var copy = new StackPanel { Spacing = 4 };
+        var copy = new StackPanel { Spacing = 6 };
         copy.Children.Add(_title);
         copy.Children.Add(_description);
-        var content = new StackPanel { Spacing = 12 };
+        var content = new StackPanel { Spacing = 16 };
         content.Children.Add(tile);
         content.Children.Add(copy);
         content.Children.Add(_action);

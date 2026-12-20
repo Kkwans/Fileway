@@ -5,6 +5,20 @@ namespace Fileway.App.Controls;
 
 internal static class WorkspaceListLayout
 {
+    // Page controls follow the content edge. Only the caption needs space
+    // for window controls. Reflow in place to keep focus and filter state.
+    internal static void PlaceTabAction(Grid strip, FrameworkElement tabs, FrameworkElement action)
+    {
+        if (strip.ActualWidth <= 0 || tabs.ActualWidth <= 0 || action.ActualWidth <= 0) return;
+        var spare = strip.ActualWidth - tabs.ActualWidth - action.ActualWidth;
+        var wrap = spare < 32;
+        Grid.SetRow(action, wrap ? 1 : 0);
+        Grid.SetColumn(action, wrap ? 0 : 2);
+        Grid.SetColumnSpan(action, wrap ? 3 : 1);
+        action.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        action.Margin = wrap ? new Thickness(0, 8, 0, 0) : new Thickness(0, 0, 0, 8);
+    }
+
     internal static Thickness Insets(double width)
     {
         var inset = width < 800 ? 16 : width < 1280 ? 24 : 32;

@@ -22,36 +22,25 @@ public sealed partial class MainPage
     private WeakReference<Control>? _menuReturnControl;
     private readonly List<(UIElement Element, long Token)> _applicationMenuViews = [];
 
+    private MenuFlyoutSubItem? _menuShortcut;
+
     private void InitializeApplicationMenus()
     {
         _applicationMenusReady = true;
+        SurfaceStyles.Attach(ApplicationMenus);
+        FileApplicationMenu.Icon = LucideIcon.Action("folder");
+        EditApplicationMenu.Icon = LucideIcon.Action("pencil-simple");
+        ViewApplicationMenu.Icon = LucideIcon.Action("eye");
+        ToolsApplicationMenu.Icon = LucideIcon.Action("gear");
+        HelpApplicationMenu.Icon = LucideIcon.Action("info");
+        ApplicationMenus.Opening += (_, _) => UpdateApplicationMenus();
+        ApplicationMenus.Opened += (_, _) => ApplicationMenuOpened();
+        ApplicationMenus.Closed += (_, _) => ApplicationMenuClosed();
         AccessKeyManager.IsDisplayModeEnabledChanged += MenuKeyTips_Changed;
-        var menuKey = new KeyboardAccelerator { Key = VirtualKey.F10 };
-        menuKey.Invoked += (_, args) =>
-        {
-            if (!CanOpenApplicationMenu()) return;
-            args.Handled = true;
-            ToggleApplicationMenus(FocusState.Keyboard);
-        };
-        ApplicationCommandHost.KeyboardAccelerators.Add(menuKey);
-        // Collapsed items cannot receive a direct Alt+letter chord. Use each
-        // existing item's own key and flyout; the workspace keeps native access.
-        foreach (var item in ApplicationMenus.Items)
-        {
-            if (!Enum.TryParse<VirtualKey>(item.AccessKey, out var key)) continue;
-            var shortcut = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Menu };
-            shortcut.Invoked += (_, args) =>
-            {
-                if (!CanOpenApplicationMenu() || ApplicationMenus.Visibility == Visibility.Visible || !item.IsEnabled) return;
-                args.Handled = true;
-                ShowApplicationMenus(true);
-                ApplicationMenus.UpdateLayout();
-                item.Focus(FocusState.Keyboard);
-                if (FrameworkElementAutomationPeer.CreatePeerForElement(item) is MenuBarItemAutomationPeer peer)
-                    peer.Expand();
-            };
-            ApplicationCommandHost.KeyboardAccelerators.Add(shortcut);
-        }
+        AddMenuShortcut(VirtualKey.F10, VirtualKeyModifiers.None, null);
+        foreach (var group in ApplicationMenus.Items.OfType<MenuFlyoutSubItem>())
+            if (Enum.TryParse<VirtualKey>(group.AccessKey, out var key))
+                AddMenuShortcut(key, VirtualKeyModifiers.Menu, group);
         ((App)Application.Current).CloseToTraySaveCompleted += CloseToTraySaveCompleted;
         foreach (var view in new UIElement[] { Workspace, ConnectionPanel, RecentPane, TransfersPanel, CollectionsPanel, SearchPane, NasTasksPane, TrashPane, LocalServerPane, StorageToolsHost, SettingsPane, ServerUsersHost })
         {
@@ -64,7 +53,7 @@ public sealed partial class MainPage
     private void DisposeApplicationMenus()
     {
         _applicationMenusReady = false;
-        _menuReturnRow = null;
+        DismissApplicationMenu();
         AccessKeyManager.IsDisplayModeEnabledChanged -= MenuKeyTips_Changed;
         ((App)Application.Current).CloseToTraySaveCompleted -= CloseToTraySaveCompleted;
         foreach (var (element, token) in _applicationMenuViews)
@@ -77,112 +66,107 @@ public sealed partial class MainPage
         !_composingConnectionField && !_browserSearchComposing && XamlRoot is { } root &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 
-    // Keep the original WinUI menu and its access keys, not a second set of commands.
+    private void AddMenuShortcut(VirtualKey key, VirtualKeyModifiers modifiers, MenuFlyoutSubItem? group)
+    {
+        var shortcut = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+        shortcut.Invoked += (_, args) =>
+        {
+            if (args.Handled || _disposed || group is { IsEnabled: false }) return;
+            if (ApplicationMenus.IsOpen)
+            {
+                args.Handled = true;
+                if (group is null) ApplicationMenus.Hide();
+                else FocusApplicationGroup(group);
+                return;
+            }
+            if (!CanOpenApplicationMenu()) return;
+            args.Handled = true;
+            OpenApplicationMenu(group);
+        };
+        ApplicationCommandHost.KeyboardAccelerators.Add(shortcut);
+    }
+
     private void MenuKeyTips_Changed(object? sender, object args)
     {
-        if (_disposed || !ApplicationMenuButton.IsLoaded || ApplicationMenuButton.Visibility != Visibility.Visible) return;
-        if (AccessKeyManager.IsDisplayModeEnabled && CanOpenApplicationMenu()) ShowApplicationMenus(true);
-        else DismissMenusWhenFocusLeaves();
+        if (AccessKeyManager.IsDisplayModeEnabled && !ApplicationMenus.IsOpen && CanOpenApplicationMenu())
+            OpenApplicationMenu(null);
     }
 
-    private void ApplicationMenu_Click(object sender, RoutedEventArgs args) =>
-        ToggleApplicationMenus(ApplicationMenuButton.FocusState == FocusState.Keyboard ? FocusState.Keyboard : FocusState.Programmatic);
-
-    private void ToggleApplicationMenus(FocusState focus)
+    private void OpenApplicationMenu(MenuFlyoutSubItem? group)
     {
-        if (IsStartupFailure) return;
-        var show = ApplicationMenus.Visibility != Visibility.Visible;
-        ShowApplicationMenus(show);
-        if (show)
-        {
-            ApplicationMenus.UpdateLayout();
-            ApplicationMenus.Items[0].Focus(focus);
-        }
-        else ApplicationMenuButton.Focus(focus);
+        _menuShortcut = group;
+        var focused = FocusManager.GetFocusedElement(XamlRoot);
+        _menuReturnControl = focused is Control control and not SelectorItem && control != ApplicationMenuButton
+            ? new(control) : null;
+        _menuReturnRow = BrowserReady && !LoadingRing.IsActive &&
+            focused is SelectorItem item && ItemsControl.ItemsControlFromItemContainer(item) == ActiveFiles &&
+            ActiveFiles.ItemFromContainer(item) is FileRow row ? new(row) : null;
+        ApplicationMenus.ShowAt(ApplicationMenuButton);
     }
 
-    private void ShowApplicationMenus(bool show)
+    private void ApplicationMenuOpened()
     {
-        if (_disposed || IsStartupFailure || ApplicationMenuButton.Visibility != Visibility.Visible || show == (ApplicationMenus.Visibility == Visibility.Visible)) return;
-        _menuReturnControl = show && XamlRoot is { } root &&
-            FocusManager.GetFocusedElement(root) is Control control and not SelectorItem &&
-            control != ApplicationMenuButton ? new(control) : null;
-        if (show) UpdateApplicationMenus();
-        ApplicationMenus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        RefreshCaptionNavigation(BrowserReady && _currentPane == MainPane.Browser);
-        if (show) PaneMotion.Reveal(ApplicationMenus, compact: true);
-        AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText(show ? "已展开" : "已收起"));
+        AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText("已展开"));
+        var group = _menuShortcut;
+        _menuShortcut = null;
+        if (group is not null) FocusApplicationGroup(group);
     }
 
-    private void ApplicationCommands_KeyDown(object sender, KeyRoutedEventArgs args)
+    private static void FocusApplicationGroup(MenuFlyoutSubItem group)
     {
-        if (args.Handled || args.Key != VirtualKey.Escape || ApplicationMenus.Visibility != Visibility.Visible ||
-            XamlRoot is not { } root || VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
-                .Any(p => p.IsOpen && p.Child is not ToolTip)) return;
+        if (!group.IsLoaded || !group.IsEnabled) return;
+        group.Focus(FocusState.Keyboard);
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(group)?.GetPattern(PatternInterface.ExpandCollapse)
+            is Microsoft.UI.Xaml.Automation.Provider.IExpandCollapseProvider provider)
+            provider.Expand();
+    }
 
-        // Closing a submenu is handled by WinUI. Closing the command strip
-        // restores the invoking file only if its container still represents it.
+    private void DismissApplicationMenu()
+    {
+        _menuShortcut = null;
+        _menuReturnRow = null;
+        _menuReturnControl = null;
+        if (ApplicationMenus.IsOpen) ApplicationMenus.Hide();
+    }
+
+    private void ApplicationMenuClosed()
+    {
+        if (_disposed) return;
+        AutomationProperties.SetItemStatus(ApplicationMenuButton, BrowserText("已收起"));
         var target = _menuReturnRow;
         var previousControl = _menuReturnControl;
         _menuReturnRow = null;
-        args.Handled = true;
-        ShowApplicationMenus(false);
+        _menuReturnControl = null;
+        _menuShortcut = null;
+        // Light dismiss and commands can deliberately move focus elsewhere.
+        // Only correct the native fallback to the anchor after keyboard use.
+        if (IsSidebarModal || XamlRoot is null ||
+            !ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), ApplicationMenuButton)) return;
         if (BrowserReady && !LoadingRing.IsActive && _currentPane == MainPane.Browser &&
-            !IsSidebarModal && !_browserSearchComposing && PathBox.Visibility != Visibility.Visible &&
+            !_browserSearchComposing && PathBox.Visibility != Visibility.Visible &&
             target is not null && target.TryGetTarget(out var row) &&
             ActiveFiles.ContainerFromItem(row) is SelectorItem item && item.IsLoaded &&
             ReferenceEquals(ActiveFiles.ItemFromContainer(item), row) && item.Focus(FocusState.Keyboard)) return;
-        if (!IsSidebarModal && previousControl is not null && previousControl.TryGetTarget(out var previous) &&
-            previous.IsLoaded && previous.IsEnabled && previous.Visibility == Visibility.Visible &&
-            previous.Focus(FocusState.Keyboard)) return;
-        ApplicationMenuButton.Focus(FocusState.Keyboard);
+        if (previousControl is not null && previousControl.TryGetTarget(out var previous) &&
+            previous.IsLoaded && previous.IsEnabled && previous.Visibility == Visibility.Visible)
+            previous.Focus(FocusState.Keyboard);
     }
-
-    private void ApplicationCommands_LostFocus(object sender, RoutedEventArgs args) => DismissMenusWhenFocusLeaves();
-
-    private void DismissMenusWhenFocusLeaves()
-    {
-        if (_disposed || ApplicationMenuButton.Visibility != Visibility.Visible || ApplicationMenus.Visibility != Visibility.Visible) return;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_disposed || XamlRoot is null || AccessKeyManager.IsDisplayModeEnabled) return;
-            // A MenuBar flyout lives outside the caption's visual subtree. Do not
-            // let an unrelated field dropdown, tooltip or dialog pin the strip.
-            if (ApplicationMenus.Items.Any(menu => menu.Items.Any(item => item.IsLoaded))) return;
-            for (var node = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject; node is not null;
-                 node = VisualTreeHelper.GetParent(node))
-                if (node == ApplicationCommandHost) return;
-            ShowApplicationMenus(false);
-        });
-    }
-
-    private void ApplicationMenus_GettingFocus(UIElement sender, GettingFocusEventArgs args)
-    {
-        UpdateApplicationMenus();
-        // WinUI hands focus back through its Popup after closing a menu.
-        if (args.OldFocusedElement is MenuBarItem or MenuFlyoutItemBase or Popup { Child: MenuFlyoutPresenter }) return;
-        _menuReturnRow = args.InputDevice == FocusInputDeviceKind.Keyboard && BrowserReady && !LoadingRing.IsActive &&
-            args.OldFocusedElement is SelectorItem item && ItemsControl.ItemsControlFromItemContainer(item) == ActiveFiles &&
-            ActiveFiles.ItemFromContainer(item) is FileRow row ? new(row) : null;
-    }
-    private void ApplicationMenus_PointerEntered(object sender, PointerRoutedEventArgs args) => UpdateApplicationMenus();
 
     // Labels may change while the window is open. Preserve the original menu
     // objects, access keys, selection groups, and command handlers.
     private void LocalizeApplicationMenus()
     {
         string T(string key) => BrowserText(key);
-        AutomationProperties.SetName(ApplicationMenus, T("应用菜单"));
         AutomationProperties.SetName(ApplicationMenuButton, T("应用菜单"));
         ToolTipService.SetToolTip(ApplicationMenuButton, T("应用菜单") + " (F10)");
         AutomationProperties.SetItemStatus(ApplicationMenuButton,
-            T(ApplicationMenus.Visibility == Visibility.Visible ? "已展开" : "已收起"));
+            T(ApplicationMenus.IsOpen ? "已展开" : "已收起"));
 
-        FileApplicationMenu.Title = T("文件");
-        EditApplicationMenu.Title = T("编辑");
-        ViewApplicationMenu.Title = T("视图");
-        ToolsApplicationMenu.Title = T("工具");
-        HelpApplicationMenu.Title = T("帮助");
+        FileApplicationMenu.Text = T("文件");
+        EditApplicationMenu.Text = T("编辑");
+        ViewApplicationMenu.Text = T("视图");
+        ToolsApplicationMenu.Text = T("工具");
+        HelpApplicationMenu.Text = T("帮助");
 
         MenuOpenItem.Text = T("打开");
         MenuNewItem.Text = T("新建");
@@ -256,8 +240,8 @@ public sealed partial class MainPage
         if (!_applicationMenusReady || _disposed) return;
         if (IsStartupFailure)
         {
-            ApplicationMenuButton.Visibility = ApplicationMenus.Visibility = Visibility.Collapsed;
-            _menuReturnRow = null;
+            DismissApplicationMenu();
+            ApplicationMenuButton.Visibility = Visibility.Collapsed;
             return;
         }
         var connectionView = ConnectionPanel.Visibility == Visibility.Visible;

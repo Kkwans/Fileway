@@ -11,25 +11,30 @@
   </Style>
   <Style x:Key="SettingsGroupTitle" TargetType="TextBlock">
    <Setter Property="FontSize" Value="18"/><Setter Property="LineHeight" Value="26"/>
-   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="FontWeight" Value="Bold"/><Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
+   <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
   </Style>
   <Style x:Key="SettingsControlRow" TargetType="Grid">
-   <Setter Property="MinHeight" Value="47"/><Setter Property="Padding" Value="0,5"/>
+   <Setter Property="MinHeight" Value="48"/><Setter Property="Padding" Value="0,6"/>
    <Setter Property="ColumnSpacing" Value="16"/>
-   <Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{ThemeResource FwStrokeBrush}"/>
+   <Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{ThemeResource FileContentEdgeBrush}"/>
   </Style>
   <Style x:Key="SettingsValue" TargetType="TextBlock" BasedOn="{StaticResource SettingsLabel}">
    <Setter Property="TextAlignment" Value="Right"/><Setter Property="HorizontalAlignment" Value="Right"/>
    <Setter Property="Foreground" Value="{ThemeResource FwTextSecondaryBrush}"/>
    <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
   </Style>
+  <!-- Keep native toggle state, names and search terms. The adjacent label
+       describes the enabled behavior, so the track needs no duplicate copy. -->
   <DataTemplate x:Key="SettingsSwitchLabel">
-   <TextBlock Text="{Binding}" TextAlignment="Left" MaxWidth="210" TextWrapping="Wrap" VerticalAlignment="Center"/>
+   <Grid Visibility="Collapsed"/>
   </DataTemplate>
   <Style x:Key="SettingsSwitch" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
-   <Setter Property="HorizontalAlignment" Value="Stretch"/>
+   <Setter Property="HorizontalAlignment" Value="Right"/>
    <Setter Property="VerticalAlignment" Value="Center"/>
    <Setter Property="MinWidth" Value="0"/>
+   <Setter Property="Width" Value="40"/>
    <Setter Property="OnContentTemplate" Value="{StaticResource SettingsSwitchLabel}"/>
    <Setter Property="OffContentTemplate" Value="{StaticResource SettingsSwitchLabel}"/>
   </Style>
@@ -38,13 +43,16 @@
    <Grid Width="236" Height="116" Background="{ThemeResource FileContentSurfaceBrush}"
          IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
     <Grid.ColumnDefinitions><ColumnDefinition Width="59"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <StackPanel Padding="7,10" Background="{ThemeResource FwRailGlazeBrush}" Spacing="7">
-     <ui:LucideIcon IconName="folder-open" Width="13" Height="13" Margin="4,0,0,1" HorizontalAlignment="Left"/>
+    <StackPanel Padding="7,8" Background="{ThemeResource FwRailMaterialBrush}" Spacing="7">
+     <StackPanel Orientation="Horizontal" Spacing="4" Margin="2,0,0,1">
+      <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-24_altform-unplated.png" Width="13" Height="13" Stretch="Uniform"/>
+      <TextBlock Text="栖卷" FontWeight="Bold" FontSize="9" IsTextScaleFactorEnabled="False" VerticalAlignment="Center"/>
+     </StackPanel>
      <Border Height="17" Background="{ThemeResource FwSelectionBrush}" CornerRadius="4">
-      <TextBlock Text="我的文件" FontSize="8.5" IsTextScaleFactorEnabled="False" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+      <TextBlock Text="我的文件" FontSize="8.5" FontWeight="Bold" Foreground="{ThemeResource FwCurrentRailText}" IsTextScaleFactorEnabled="False" VerticalAlignment="Center" Margin="5,0,0,0"/>
      </Border>
      <TextBlock Text="最近访问" FontSize="8.5" IsTextScaleFactorEnabled="False"
-                HorizontalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+                Margin="5,0,0,0" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
      <TextBlock Text="收藏夹" FontSize="8.5" IsTextScaleFactorEnabled="False" Margin="5,0,0,0"
                 Foreground="{ThemeResource FwTextSecondaryBrush}"/>
     </StackPanel>
@@ -84,12 +92,14 @@
  </UserControl.Resources>
  <Grid x:Name="SettingsRoot" SizeChanged="SettingsRoot_SizeChanged">
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SettingsRail" Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-  <Grid Background="{ThemeResource FwRailMaterialBrush}" Padding="12,12,12,20" RowSpacing="16">
-   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <Button x:Name="LeaveSettings" Padding="16,0" Style="{StaticResource FwTextIconButtonStyle}" Click="Close_Click" AutomationProperties.Name="离开设置">
-    <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/><TextBlock x:Name="LeaveLabel" Text="返回"/></StackPanel>
+  <Grid Background="{ThemeResource FwRailMaterialBrush}" Padding="12,16,12,20" RowSpacing="12"
+        BorderThickness="0,0,1,0" BorderBrush="{ThemeResource FileContentEdgeBrush}">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <Button x:Name="LeaveSettings" Padding="16,0" Height="40" Style="{StaticResource FwNavigationButtonStyle}" Click="Close_Click" AutomationProperties.Name="离开设置">
+    <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock x:Name="LeaveLabel" Text="返回" VerticalAlignment="Center"/></StackPanel>
    </Button>
-   <ListView x:Name="Groups" Grid.Row="1" SelectionMode="Single" SelectionChanged="Group_Changed" AutomationProperties.Name="设置分类" Background="Transparent" HorizontalContentAlignment="Stretch">
+   <TextBlock Grid.Row="1" Margin="16,4,0,0" Text="设置" FontSize="17" FontWeight="Bold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+   <ListView x:Name="Groups" Grid.Row="2" SelectionMode="Single" SelectionChanged="Group_Changed" AutomationProperties.Name="设置分类" Background="Transparent" HorizontalContentAlignment="Stretch">
     <ListView.Resources>
      <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
@@ -123,12 +133,17 @@
   <Border x:Name="SettingsCanvas" Grid.Column="1" Background="{ThemeResource FileContentSurfaceBrush}" Padding="32,14,32,16">
    <!-- Constrain the whole page, not ScrollViewer.Content: the heading and the
         viewport must use the same width when a wide window is restored. -->
-   <Grid x:Name="SettingsPage" MaxWidth="860" HorizontalAlignment="Center" RowSpacing="20">
+   <Grid x:Name="SettingsPage" MaxWidth="860" HorizontalAlignment="Center" RowSpacing="12">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
    <ui:FwPageHeader x:Name="SettingsHeader" Title="外观与交互">
     <ui:FwPageHeader.Actions>
-     <TextBox x:Name="FindPreference" Width="220" PlaceholderText="搜索设置" AutomationProperties.Name="搜索设置"
-              ToolTipService.ToolTip="搜索设置 (Ctrl+F)" TextChanged="FindPreference_Changed" Style="{StaticResource FwTextBoxStyle}"/>
+     <Grid x:Name="SettingsSearch" Width="220">
+      <TextBox x:Name="FindPreference" PlaceholderText="搜索设置" AutomationProperties.Name="搜索设置" Padding="36,7,12,7"
+               Background="{ThemeResource FwWorkspaceFieldBrush}" BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}"
+               ToolTipService.ToolTip="搜索设置 (Ctrl+F)" TextChanged="FindPreference_Changed" Style="{StaticResource FwTextBoxStyle}"/>
+      <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16" Margin="12,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"
+                     Foreground="{ThemeResource FwTextSecondaryBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+     </Grid>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
    <Grid Grid.Row="1">
@@ -142,7 +157,7 @@
      </StackPanel>
      <StackPanel x:Name="Section0" Visibility="Visible" Spacing="6">
       <TextBlock x:Name="ThemeHeading" Text="主题" Style="{StaticResource SettingsGroupTitle}"/>
-      <Grid x:Name="ThemeGallery" ColumnSpacing="14" RowSpacing="4" Margin="0,4,0,4">
+      <Grid x:Name="ThemeGallery" ColumnSpacing="16" RowSpacing="6" Margin="0,8,0,4">
        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <Button x:Name="LightPreview" Click="Preview_Click" Tag="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并使用浅色"/>
@@ -158,13 +173,13 @@
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <TextBlock Text="窗口背景" Style="{StaticResource SettingsLabel}"/>
-       <ui:ChoiceBox VerticalAlignment="Center" x:Name="MaterialBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="窗口背景"><ComboBoxItem Content="中性底色"/><ComboBoxItem Content="实时模糊"/><ComboBoxItem Content="云母（Mica）"/></ui:ChoiceBox>
+       <ui:ChoiceBox VerticalAlignment="Center" Padding="12,5,12,7" x:Name="MaterialBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="窗口背景"><ComboBoxItem Content="中性底色"/><ComboBoxItem Content="实时模糊"/><ComboBoxItem Content="云母（Mica）"/></ui:ChoiceBox>
       </Grid>
       <Grid x:Name="ToneRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <TextBlock Text="底色配色" Style="{StaticResource SettingsLabel}"/>
-       <ui:ChoiceBox VerticalAlignment="Center" x:Name="ToneBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="底色配色"><ComboBoxItem Content="雾灰"/><ComboBoxItem Content="暖灰"/><ComboBoxItem Content="冷灰"/><ComboBoxItem Content="自定义取色"/></ui:ChoiceBox>
+       <ui:ChoiceBox VerticalAlignment="Center" Padding="12,5,12,7" x:Name="ToneBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="底色配色"><ComboBoxItem Content="雾灰"/><ComboBoxItem Content="暖灰"/><ComboBoxItem Content="冷灰"/><ComboBoxItem Content="自定义取色"/></ui:ChoiceBox>
       </Grid>
       <TextBlock x:Name="TintSearchHeading" Text="自定义窗口底色" Style="{StaticResource SettingsGroupTitle}" TextWrapping="Wrap" Visibility="Collapsed"/>
       <ColorPicker x:Name="Tint" HorizontalAlignment="Right" Visibility="Collapsed" Width="264" IsAlphaEnabled="False" IsHexInputVisible="True" IsMoreButtonVisible="False" IsColorSliderVisible="True" AutomationProperties.Name="自定义窗口底色"/>
@@ -172,7 +187,7 @@
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <TextBlock Text="弹窗材质" Style="{StaticResource SettingsLabel}"/>
-       <ui:ChoiceBox VerticalAlignment="Center" x:Name="PopupMaterialBox" AutomationProperties.AutomationId="PopupMaterialChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="弹窗材质"><ComboBoxItem Content="高级毛玻璃"/><ComboBoxItem Content="柔和模糊"/><ComboBoxItem Content="实色"/></ui:ChoiceBox>
+       <ui:ChoiceBox VerticalAlignment="Center" Padding="12,5,12,7" x:Name="PopupMaterialBox" AutomationProperties.AutomationId="PopupMaterialChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="弹窗材质"><ComboBoxItem Content="高级毛玻璃"/><ComboBoxItem Content="柔和模糊"/><ComboBoxItem Content="实色"/></ui:ChoiceBox>
       </Grid>
       <StackPanel x:Name="MaterialHint" Visibility="Collapsed" Spacing="4" Margin="0,0,0,8">
        <TextBlock x:Name="PopupMaterialFallback" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"
@@ -226,7 +241,7 @@
       <Grid x:Name="PlayerSizeRow" Style="{StaticResource SettingsControlRow}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="再次打开视频" Style="{StaticResource SettingsLabel}"/>
+       <TextBlock Text="再次打开视频时保留上次窗口大小" Style="{StaticResource SettingsLabel}"/>
        <ToggleSwitch x:Name="RememberPlayerSwitch" Grid.Column="1" Style="{StaticResource SettingsSwitch}" OnContent="保留上次大小" OffContent="按视频比例" AutomationProperties.Name="再次打开视频保留上次窗口大小"/>
       </Grid>
       <Grid x:Name="PlaybackTimeoutRow" Style="{StaticResource SettingsControlRow}" BorderThickness="0">

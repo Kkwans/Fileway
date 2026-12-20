@@ -71,8 +71,9 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
 
     internal void SetCounts(int? downloads, int? uploads)
     {
-        DownloadsTab.Content = downloads is null ? "下载" : $"下载  {downloads}";
-        UploadsTab.Content = uploads is null ? "上传" : $"上传  {uploads}";
+        // A single text run shares the baseline. An en space scales with the label.
+        DownloadsTab.Content = downloads is null ? "下载" : $"下载\u2002{downloads}";
+        UploadsTab.Content = uploads is null ? "上传" : $"上传\u2002{uploads}";
     }
 
     public void SelectDirection(TransferDirection direction)
@@ -254,10 +255,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
     }
     private void Tabs_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        bool stacked = e.NewSize.Width < Directions.ActualWidth + StateFilter.ActualWidth + 28;
-        Grid.SetRow(StateFilter, stacked ? 1 : 0);
-        Grid.SetColumn(StateFilter, stacked ? 0 : 2);
-        StateFilter.HorizontalAlignment = HorizontalAlignment.Left;
+        WorkspaceListLayout.PlaceTabAction(TransferTabs, Directions, StateFilter);
     }
 
     private void TransferRow_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -273,7 +271,6 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
 
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(e.NewSize.Width);
         PauseVisibleLabel.Visibility = e.NewSize.Width < 600 ? Visibility.Collapsed : Visibility.Visible;
     }
 }

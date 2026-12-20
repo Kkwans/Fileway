@@ -26,7 +26,7 @@ public sealed partial class MainPage
         _ => null,
     };
 
-    private void PresentPageHeader(bool menuOpen)
+    private void PresentPageHeader()
     {
         if (_applicationTitleBar is not { } bar) return;
         var next = CurrentPageHeader();
@@ -36,9 +36,7 @@ public sealed partial class MainPage
             _captionHeader = next;
             next?.MoveToCaption(_captionLayout);
         }
-        if (next is not null)
-            next.Visibility = menuOpen ? Visibility.Collapsed : Visibility.Visible;
-        bar.SetPageActions(menuOpen ? null : next?.ActionRegion,
+        bar.SetPageActions(next?.ActionRegion,
             NavigationHeader.Visibility == Visibility.Visible ? _navigationRegions : null);
     }
 
@@ -49,7 +47,7 @@ public sealed partial class MainPage
         Shell.Children.Remove(NavigationHeader);
         _captionLayout.Children.Add(NavigationHeader);
         _navigationRegions = [NavigationCommands, PathLocationHost, BrowserSearchButton];
-        bar.SetBrowserMenu(_captionLayout, [PaneButton, ApplicationMenuButton, ApplicationMenus]);
+        bar.SetBrowserMenu(_captionLayout, [PaneButton, ApplicationMenuButton]);
         ApplyFileStyle();
         UpdateSidebarLayout();
         UpdateApplicationMenus();
@@ -57,10 +55,9 @@ public sealed partial class MainPage
 
     private void RefreshCaptionNavigation(bool browser)
     {
-        bool menuOpen = ApplicationMenus.Visibility == Visibility.Visible;
-        NavigationHeader.Visibility = browser && _currentPane == MainPane.Browser && !menuOpen
+        NavigationHeader.Visibility = browser && _currentPane == MainPane.Browser
             ? Visibility.Visible : Visibility.Collapsed;
-        PresentPageHeader(menuOpen);
+        PresentPageHeader();
         var rail = SidebarColumn.Width.IsAbsolute ? SidebarColumn.Width.Value : 0;
         UpdateCaptionLayout(Shell.ActualWidth, rail);
     }
@@ -78,20 +75,26 @@ public sealed partial class MainPage
             inset = Math.Max(layout.Gutter, (windowWidth - railWidth - layout.Lane) / 2);
         }
         bar.SetWorkspaceFrame(!welcome, railWidth);
+        ContentBackdrop.Visibility = _currentPane == MainPane.Settings ? Visibility.Collapsed : Visibility.Visible;
         var compact = !welcome && _currentPane != MainPane.Settings && rail < 178;
         var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
         _captionHeader?.UpdateCaption(inset, textScale);
-        var wordmark = !compact && textScale <= 1.35;
+        var wordmark = !compact && textScale <= 1.2;
         WorkspaceWordmark.Visibility = wordmark ? Visibility.Visible : Visibility.Collapsed;
-        var controls = PaneButton.Visibility == Visibility.Visible ? 80 : 40;
-        WorkspaceIdentity.Width = wordmark ? Math.Max(112, railWidth - controls) : 56;
-        ApplicationCommandHost.MinWidth = Math.Max(railWidth, 0);
+        ApplicationMenuChevron.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        // Keep navigation in the leading column on every page. The overlay
+        // drawer gives its space back to the body, not to the caption.
+        ApplicationCommandHost.Width = welcome ? 160 : compact ? Math.Max(72, railWidth) : railWidth;
+        ApplicationMenuButton.Margin = compact ? new Thickness(0) : new Thickness(10, 0, 0, 0);
+        ApplicationMenuButton.Padding = new Thickness(compact ? 4 : 8, 0, compact ? 4 : 8, 0);
+        PaneButton.Width = compact ? 32 : 36;
+        PaneButton.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 8, 0);
         // Reserve non-client space even with a long, editable breadcrumb.
         SearchCaptionSlot.Margin = new Thickness(windowWidth >= 1050 ? 76 : 42, 0, 0, 0);
-        var room = windowWidth - Math.Max(railWidth, 136) - 138;
+        var room = windowWidth - ApplicationCommandHost.Width - 138;
         var wide = room >= 615 + 180 * (textScale - 1);
         BrowserSearchLabel.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        BrowserSearchButton.MinWidth = wide ? Math.Clamp(room * .3, 186, 312) : 40;
+        BrowserSearchButton.Width = wide ? Math.Clamp(room * .3, 186, 312) : 40;
         RefreshFolderButton.Visibility = room < 575 ? Visibility.Collapsed : Visibility.Visible;
     }
 }

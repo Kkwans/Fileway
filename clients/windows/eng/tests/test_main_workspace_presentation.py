@@ -29,24 +29,24 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         def columns(grid):
             return [dict(n.attrib) for n in grid.find(N + "Grid.ColumnDefinitions")]
         self.assertEqual(columns(header), columns(row))
-        self.assertEqual(len(columns(row)), 7)
+        self.assertEqual(len(columns(row)), 6)
         for grid in (header, row):
             self.assertEqual(grid.get("Padding").split(",")[::2], ["10", "16"])
-            self.assertEqual([c["Width"] for c in columns(grid)[:3]], ["28", "54", "2*"])
-            self.assertEqual(columns(grid)[2]["MinWidth"], "{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}")
-            for idx, key in enumerate(("KindWidth", "TypeGutter", "SizeWidth", "ModifiedWidth"), 3):
+            self.assertEqual([c["Width"] for c in columns(grid)[:2]], ["48", "2*"])
+            self.assertEqual(columns(grid)[1]["MinWidth"], "{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}")
+            for idx, key in enumerate(("KindWidth", "TypeGutter", "SizeWidth", "ModifiedWidth"), 2):
                 self.assertEqual(columns(grid)[idx]["Width"], "{Binding " + key + ", Source={StaticResource BrowserDetailsColumns}}")
-        self.assertEqual(self.node("ListNameHeader").get("Grid.Column"), "1")
+        self.assertEqual(self.node("ListNameHeader").get("Grid.Column"), "0")
         self.assertEqual(self.node("ListNameHeader").get("Grid.ColumnSpan"), "2")
-        for name, column, text in (("ListTypeHeader", "3", "{x:Bind TypeLabel, Mode=OneWay}"),
-                                   ("ListSizeHeader", "5", "{x:Bind Size}"),
-                                   ("ListModifiedHeader", "6", "{x:Bind Modified}")):
+        for name, column, text in (("ListTypeHeader", "2", "{x:Bind TypeLabel, Mode=OneWay}"),
+                                   ("ListSizeHeader", "4", "{x:Bind Size}"),
+                                   ("ListModifiedHeader", "5", "{x:Bind Modified}")):
             h = self.node(name)
             r = next(n for n in row.findall(N + "TextBlock") if n.get("Text") == text)
             self.assertEqual(h.get("Grid.Column"), column)
             for prop in ("Grid.Column", "Grid.ColumnSpan", "Margin", "TextAlignment", "Visibility"):
                 self.assertEqual(h.get(prop), r.get(prop))
-            self.assertEqual(h.get("Grid.ColumnSpan", "1"), "2" if column == "3" else "1")
+            self.assertEqual(h.get("Grid.ColumnSpan", "1"), "2" if column == "2" else "1")
         self.assertIn("INotifyPropertyChanged", self.cs)
         self.assertIn("PropertyChanged?.Invoke(this", self.cs)
 
@@ -54,12 +54,15 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         row = self.node("FileList").find(N + "ListView.ItemTemplate").find(N + "DataTemplate").find(N + "Grid")
         check = next(n for n in row.findall(N + "Border") if "ListMarkVisibility" in n.get("Visibility", ""))
         self.assertEqual(check.get("Grid.Column", "0"), "0")
+        artwork = next(n for n in row.findall(N + "Grid") if n.find(N + "Image") is not None)
+        self.assertEqual(artwork.get("Grid.Column", "0"), check.get("Grid.Column", "0"))
+        self.assertLess(list(row).index(artwork), list(row).index(check))
         self.assertEqual(check.get("IsHitTestVisible"), "False")
         self.assertEqual(check.get("AutomationProperties.AccessibilityView"), "Raw")
         self.assertIn("e.AddedItems", self.main)
         self.assertIn("current.SetListMark(true)", self.main)
         self.assertIn("previous.SetListMark(false)", self.main)
-        identity = next((n for n in row.findall(N + "StackPanel") if n.get("Grid.Column") == "2"), None)
+        identity = next((n for n in row.findall(N + "StackPanel") if n.get("Grid.Column") == "1"), None)
         self.assertIsNotNone(identity, "No visible inline metadata mode for narrow details")
         texts = identity.findall(N + "TextBlock")
         self.assertEqual(texts[0].get("Text"), "{x:Bind Name}")
@@ -92,13 +95,13 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         self.assertIn("var nameFloor = NameColumnMinimum(scale);", self.cs)
         self.assertIn("NameMinimum => _mode == 0 ? 0 : NameColumnMinimum(_textScale)", self.cs)
         self.assertIn("TypeGutter => _mode == 2 ? new GridLength(0.8, GridUnitType.Star) : new GridLength(0)", self.cs)
-        self.assertIn("26 + 28 + 54 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale)", self.cs)
+        self.assertIn("26 + 48 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale)", self.cs)
         header = self.node("ListHeader")
         columns = header.find(N + "Grid.ColumnDefinitions")
         insets = sum(map(int, header.get("Padding").split(",")[::2]))
-        leading = insets + sum(int(c.get("Width")) for c in columns[:2])
-        gutter_cap = float(columns[4].get("MaxWidth"))
-        self.assertEqual(leading, 108)
+        leading = insets + int(columns[0].get("Width"))
+        gutter_cap = float(columns[3].get("MaxWidth"))
+        self.assertEqual(leading, 74)
         for scale in (1, 1.25, 1.5, 2, 2.25):
             cols = [gap + factor * scale for gap, factor in (kind, size, date)]
             name_floor = name + grow * (scale - 1)
@@ -142,6 +145,7 @@ class MainWorkspacePresentationTests(unittest.TestCase):
         action = self.node("BrowserFileActions")
         self.assertEqual(action.get("HorizontalAlignment"), "Left")
         self.assertIn("BrowserCommands.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;", self.main)
+        self.assertNotIn("BrowserCommands.Margin =", self.main)
         self.assertEqual(self.node("NavigationHeader").get("Padding").split(",")[0], self.node("Workspace").get("Padding").split(",")[0])
 
 

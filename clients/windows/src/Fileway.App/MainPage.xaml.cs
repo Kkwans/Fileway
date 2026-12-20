@@ -52,6 +52,7 @@ public sealed partial class MainPage : Page, IDisposable
     private readonly List<RemoteResourceRef> _trail = [];
     private readonly List<RemoteFile> _items = [];
     private readonly BrowserRows _rows = new();
+    private int _visibleFolderCount;
     private readonly UISettings _browserTextSettings = new();
     private readonly long _searchTextToken;
     private readonly TextBlock _unboundedNameMeasure = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
@@ -930,6 +931,9 @@ public sealed partial class MainPage : Page, IDisposable
             prefixMatches = ReferenceEquals(_rows[index].File, matching[index]);
         if (!prefixMatches || _rows.Count != matching.Length)
         {
+            // Derive the overview from the same visible snapshot, never on a
+            // selection change, thumbnail callback or live window resize.
+            _visibleFolderCount = matching.Count(item => item.IsDirectory);
             _changingView = true;
             try
             {
@@ -1719,6 +1723,9 @@ public sealed partial class MainPage : Page, IDisposable
         if (!shortcuts && (QuickList.FocusState == FocusState.Keyboard || QuickGrid.FocusState == FocusState.Keyboard))
             ViewOptionsButton.Focus(FocusState.Keyboard);
         BrowserViewShortcuts.Visibility = shortcuts ? Visibility.Visible : Visibility.Collapsed;
+        // The selector template already reserves 8 DIP before its 12 DIP
+        // chevron. Balance that inset when it is the only visible content.
+        ViewOptionsButton.Padding = shortcuts && standardView ? new Thickness(0, 0, 8, 0) : new Thickness(8, 0, 8, 0);
         ViewOptionsButton.ContentTemplate = shortcuts && standardView
             ? (DataTemplate)Resources["BrowserLayoutChevron"] : null;
         SortBox.ContentTemplate = showSymbols ? (DataTemplate)Resources["BrowserSortLabel"] : null;
@@ -1739,9 +1746,6 @@ public sealed partial class MainPage : Page, IDisposable
         any |= Show(QuickTrash, edit);
         any |= Show(QuickPaste, expanded || commandRoom >= 790 && !any);
         QuickFileActions.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        var trailing = _workspacePreviewRequested && WorkspacePreviewFits
-            ? Math.Clamp(Math.Floor((commandRoom - 920) * .65), 0, 144) : 0;
-        BrowserCommands.Margin = new Thickness(0, 0, trailing, 0);
         NewButtonLabel.Visibility = width >= 600 + scaleDelta * (_browserEnglish ? 268 : 250) ? Visibility.Visible : Visibility.Collapsed;
         UploadFileButtonLabel.Visibility = DownloadFileButtonLabel.Visibility =
             width >= 700 + scaleDelta * (_browserEnglish ? 372 : 320) ? Visibility.Visible : Visibility.Collapsed;

@@ -126,6 +126,7 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
     {
         string label = fileBrowserAvailable ? "返回文件" : "返回连接";
         CloseButton.Content = label;
+        ToolTipService.SetToolTip(CloseButton, "离开本地服务端，" + label);
         AutomationProperties.SetName(CloseButton, "离开本地服务端，" + label);
     }
 

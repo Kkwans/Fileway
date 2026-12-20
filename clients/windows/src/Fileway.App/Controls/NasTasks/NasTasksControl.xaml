@@ -5,7 +5,7 @@
  xmlns:local="using:Fileway.App.Controls.NasTasks" KeyDown="Panel_KeyDown">
  <UserControl.Resources>
   <DataTemplate x:Key="TaskTabLabel">
-   <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"/>
+   <TextBlock Text="{Binding}" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular"/>
   </DataTemplate>
  </UserControl.Resources>
  <Grid x:Name="PanelRoot" Padding="24,16,24,12" SizeChanged="Panel_SizeChanged">
@@ -16,17 +16,20 @@
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <ProgressRing x:Name="LoadingRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" AutomationProperties.Name="正在读取 NAS 任务或核实操作记录"/>
       <Button x:Name="RefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="刷新 (F5)" AutomationProperties.Name="刷新任务"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
-      <Button x:Name="BackToTasksButton" Content="返回列表" Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto" Visibility="Collapsed" Click="BackToTasks_Click" AutomationProperties.Name="返回任务列表"/>
-      <Button x:Name="ClosePageButton" VerticalAlignment="Center" Click="Close_Click" Style="{StaticResource FwIconButtonStyle}" AutomationProperties.Name="离开文件任务，返回文件" Width="36" Height="36" ToolTipService.ToolTip="返回文件 (Esc)"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
+      <Button x:Name="BackToTasksButton" Content="返回列表" Style="{StaticResource FwCaptionBackButtonStyle}" Visibility="Collapsed" Click="BackToTasks_Click" AutomationProperties.Name="返回任务列表" ToolTipService.ToolTip="返回列表"/>
+      <Button x:Name="ClosePageButton" Content="返回文件" Click="Close_Click" Style="{StaticResource FwCaptionBackButtonStyle}" AutomationProperties.Name="离开文件任务，返回文件" ToolTipService.ToolTip="离开文件任务，返回文件"/>
      </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
-   <Grid x:Name="TaskTabs" SizeChanged="TaskTabs_SizeChanged" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="8">
+   <Grid x:Name="TaskTabs" SizeChanged="TaskTabs_SizeChanged" ColumnSpacing="12">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Grid.ColumnSpan="3" Style="{StaticResource FwWorkspaceTabRuleStyle}"/>
+    <StackPanel x:Name="TaskTabLabels" Style="{StaticResource FwWorkspaceTabsStyle}" SizeChanged="TaskTabs_SizeChanged">
     <ToggleButton x:Name="TasksTab" Content="服务器任务" IsChecked="True" Click="TasksTab_Click" ContentTemplate="{StaticResource TaskTabLabel}" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="查看当前账号在服务器上执行的复制和移动任务"/>
-    <ToggleButton x:Name="HistoryTab" Grid.Column="1" Content="操作记录与核实" Click="HistoryTab_Click" ContentTemplate="{StaticResource TaskTabLabel}" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="核对原操作的发送与确认记录，不会重新提交"/>
-    <Button Grid.Column="2" x:Name="NextPending" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" Click="NextPending_Click" Style="{StaticResource FwTextIconButtonStyle}" Height="Auto" ToolTipService.ToolTip="定位下一条待核实的已加载记录"/>
+    <ToggleButton x:Name="HistoryTab" Content="操作记录与核实" Click="HistoryTab_Click" ContentTemplate="{StaticResource TaskTabLabel}" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="核对原操作的发送与确认记录，不会重新提交"/>
+    </StackPanel>
+    <Button Grid.Column="2" SizeChanged="TaskTabs_SizeChanged" x:Name="NextPending" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,8" Visibility="Collapsed" Click="NextPending_Click" Style="{StaticResource FwTextIconButtonStyle}" Height="Auto" ToolTipService.ToolTip="定位下一条待核实的已加载记录"/>
    </Grid>
    <TextBlock x:Name="HistoryScope" Text="核实原操作的确认记录，不会重新提交任务。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="TaskHistoryScope"/>
    <Grid x:Name="Filters" SizeChanged="Filters_SizeChanged" ColumnSpacing="10" Margin="0,4,0,0">

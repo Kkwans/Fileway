@@ -40,7 +40,7 @@ public sealed partial class MainPage
         }
         if (_currentPane != pane)
         {
-            ShowApplicationMenus(false);
+            DismissApplicationMenu();
             ++_navigationRevision;
             if (_currentPane == MainPane.Browser) EndPathEdit();
         }

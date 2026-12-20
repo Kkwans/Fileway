@@ -86,6 +86,8 @@ public sealed partial class ServerUserManagementControl : UserControl, IDisposab
         _roleFilter.SelectionChanged += (_, _) => FilterUsers();
 
         _back = CreateUserButton("返回设置", "BackFromServerUsers");
+        _back.Style = SurfaceGeometry.Style("FwCaptionBackButtonStyle");
+        ToolTipService.SetToolTip(_back, "离开用户管理，返回设置");
         _back.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
         _adminCreate = CreateUserButton("新建用户…", "StorageAdminCreate", primary: true);
         _adminCreate.Click += async (_, _) => await CreateAdminUserAsync();

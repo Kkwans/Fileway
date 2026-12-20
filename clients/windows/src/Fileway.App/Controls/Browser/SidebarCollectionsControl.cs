@@ -16,6 +16,7 @@ public sealed class SidebarCollectionsControl : UserControl
 {
     private readonly StackPanel _favorites = new() { Spacing = 4 };
     private readonly StackPanel _tags = new() { Spacing = 4 };
+    private readonly StackPanel _tagSection;
     private readonly Dictionary<string, bool> _expandedGroups = new(StringComparer.Ordinal);
     private AccountKey? _account;
     private long _generation;
@@ -25,9 +26,10 @@ public sealed class SidebarCollectionsControl : UserControl
 
     public SidebarCollectionsControl()
     {
-        var panel = new StackPanel { Spacing = 24 };
+        var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Section("收藏夹", _favorites, manage: true));
-        panel.Children.Add(Section("标签", _tags));
+        _tagSection = Section("标签", _tags);
+        panel.Children.Add(_tagSection);
         Content = panel;
         SetSnapshot(null);
     }
@@ -58,7 +60,7 @@ public sealed class SidebarCollectionsControl : UserControl
             _favorites.Children.Add(Empty("分组不可用"));
             foreach (var favorite in missing) _favorites.Children.Add(FavoriteButton(favorite));
         }
-        if (snapshot.Favorites.Count == 0 && snapshot.FavoriteGroups.Count == 0) _favorites.Children.Add(Empty("暂无收藏"));
+        _favorites.Visibility = _favorites.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         foreach (var tag in snapshot.Tags)
         {
             var content = new Grid { ColumnSpacing = 8 };
@@ -72,10 +74,11 @@ public sealed class SidebarCollectionsControl : UserControl
             var name = new TextBlock { Text = tag.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(name, 1); content.Children.Add(name);
             var count = new TextBlock { Text = tag.Resources.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 12, VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(count, 2); content.Children.Add(count);
             var button = NavigationButton(content); AutomationProperties.SetName(button, $"标签 {tag.Name}，{tag.Resources.Count} 个关联");
+            ToolTipService.SetToolTip(button, tag.Name);
             button.Click += (_, _) => { if (generation == _generation && _account == tag.Account) TagRequested?.Invoke(this, tag); };
             _tags.Children.Add(button);
         }
-        if (snapshot.Tags.Count == 0) _tags.Children.Add(Empty("暂无标签"));
+        _tagSection.Visibility = _tags.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static Expander FavoriteGroup(string name, int count, UIElement content, bool expanded)
@@ -126,7 +129,7 @@ public sealed class SidebarCollectionsControl : UserControl
     private Button FavoriteButton(ResourceFavorite favorite)
     {
         var generation = _generation;
-        var content = new Grid { ColumnSpacing = 8 };
+        var content = new Grid { ColumnSpacing = 12 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var hint = FileRow.NameTypeHint(favorite.Name);
         content.Children.Add(new LucideIcon { IconName = hint.Glyph switch { "\uE8B7" => "folder", "\uEB9F" => "image", "\uE714" => "film-strip", _ => "file" }, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center });
@@ -148,20 +151,20 @@ public sealed class SidebarCollectionsControl : UserControl
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = title, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(12, 0, 12, 4), VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(12, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
         if (manage)
         {
             var button = new Button
             {
                 Content = new TextBlock { Text = "管理", Style = (Style)Application.Current.Resources["FwCaptionTextStyle"] },
                 Style = (Style)Application.Current.Resources["FwTextIconButtonStyle"],
-                Height = 24,
-                MinHeight = 24,
+                Height = 30,
+                MinHeight = 30,
                 Padding = new Thickness(8, 0, 8, 0),
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 4),
+                Margin = new Thickness(0, 0, 4, 0),
             };
             AutomationProperties.SetName(button, "管理收藏与标签");
             ToolTipService.SetToolTip(button, "管理收藏与标签");
@@ -169,6 +172,11 @@ public sealed class SidebarCollectionsControl : UserControl
             Grid.SetColumn(button, 1);
             header.Children.Add(button);
         }
+        section.Children.Add(new Border
+        {
+            Height = 1, Margin = new Thickness(8, 0, 8, 4),
+            Style = SurfaceGeometry.Style("FwRailDividerStyle"),
+        });
         section.Children.Add(header);
         section.Children.Add(content);
         return section;

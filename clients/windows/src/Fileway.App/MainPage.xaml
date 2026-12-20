@@ -4,7 +4,6 @@
   <ResourceDictionary>
   <x:Double x:Key="FwDisabledCommandOpacity">0.58</x:Double>
 
-  <Style x:Key="ApplicationMenuItemStyle" TargetType="MenuBarItem"><Setter Property="MinHeight" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Margin" Value="1,0"/><Setter Property="Padding" Value="12,4"/><Setter Property="FontSize" Value="14"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
   <Style x:Key="BrowserActionButtonStyle" TargetType="Button" BasedOn="{StaticResource FwIconButtonStyle}"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="10"/></Style>
   <Style x:Key="TransferNoticeActionStyle" TargetType="Button" BasedOn="{StaticResource FwSecondaryButtonStyle}">
    <Setter Property="Background" Value="Transparent"/>
@@ -188,10 +187,11 @@
   <Style x:Key="ModernRailSelection" TargetType="Button" BasedOn="{StaticResource ModernRailAction}">
    <Setter Property="Background" Value="{ThemeResource FwCurrentRailFill}"/>
    <Setter Property="Foreground" Value="{ThemeResource FwCurrentRailText}"/>
-   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="FontWeight" Value="Bold"/>
   </Style>
   <Style x:Key="BrowserListItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource FwWorkspaceRowStyle}">
    <Setter Property="MinHeight" Value="48"/>
+   <Setter Property="CornerRadius" Value="8"/>
   </Style>
   <browser:BrowserCommandLabelConverter x:Key="BrowserCommandLabel"/>
   <DataTemplate x:Key="BrowserLayoutChevron"><Grid Width="0"/></DataTemplate>
@@ -426,90 +426,92 @@
  <Grid x:Name="Shell" Background="Transparent" SizeChanged="Shell_SizeChanged">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-  <!-- MainWindow hosts the pane toggle and application menus together in the caption. -->
-  <StackPanel x:Name="ApplicationCommandHost" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left" VerticalAlignment="Center"
-              LostFocus="ApplicationCommands_LostFocus" KeyDown="ApplicationCommands_KeyDown">
-   <Grid x:Name="WorkspaceIdentity" ColumnSpacing="11" Padding="18,0,2,0"
-         IsHitTestVisible="False" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"
-           Width="32" Height="32" Stretch="Uniform" VerticalAlignment="Center"/>
-    <StackPanel x:Name="WorkspaceWordmark" Grid.Column="1" VerticalAlignment="Center">
-     <TextBlock Text="栖卷" Foreground="{ThemeResource FwTextPrimaryBrush}" FontSize="16" FontWeight="SemiBold" LineHeight="21"/>
-     <TextBlock Text="Fileway" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="11" LineHeight="15" CharacterSpacing="26"/>
-    </StackPanel>
-   </Grid>
-   <Button x:Name="PaneButton" Style="{StaticResource BrowserActionButtonStyle}" Click="Pane_Click" AutomationProperties.Name="折叠导航侧栏" ToolTipService.ToolTip="折叠导航侧栏 (Ctrl+B)"><ui:LucideIcon IconName="sidebar-simple" Width="16" Height="16"/></Button>
-   <Button x:Name="ApplicationMenuButton" AccessKey="M" Style="{StaticResource FwIconButtonStyle}" Click="ApplicationMenu_Click"
+  <!-- Opening the brand menu never takes space from navigation or page actions. -->
+  <Grid x:Name="ApplicationCommandHost" VerticalAlignment="Center">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <Button x:Name="ApplicationMenuButton" AccessKey="M" Style="{StaticResource FwTextIconButtonStyle}"
+           Height="44" MinHeight="0" MinWidth="0" Padding="8,0" Margin="10,0,0,0"
+           HorizontalAlignment="Left" CornerRadius="9"
            ToolTipService.ToolTip="应用菜单 (F10)" AutomationProperties.Name="应用菜单" AutomationProperties.AutomationId="ApplicationMenu">
-    <ui:LucideIcon IconName="dots-three" Width="16" Height="16" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+    <Grid x:Name="WorkspaceIdentity" VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png" Width="32" Height="32" Stretch="Uniform"/>
+     <StackPanel x:Name="WorkspaceWordmark" Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
+      <TextBlock Text="栖卷" Foreground="{ThemeResource FwTextPrimaryBrush}" FontSize="17" FontWeight="Bold" LineHeight="21"/>
+      <TextBlock Text="Fileway" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="11" LineHeight="15" CharacterSpacing="26"/>
+     </StackPanel>
+     <ui:LucideIcon x:Name="ApplicationMenuChevron" Grid.Column="2" IconName="caret-down" Width="12" Height="12" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+    </Grid>
+    <Button.Flyout>
+     <MenuFlyout x:Name="ApplicationMenus" Placement="BottomEdgeAlignedLeft">
+      <MenuFlyoutSubItem x:Name="FileApplicationMenu" AutomationProperties.AutomationId="FileApplicationMenu" MinWidth="176" Text="文件" AccessKey="F">
+       <MenuFlyoutItem x:Name="MenuConnectionItem" Text="连接服务器…" Click="Connection_Click"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutItem x:Name="MenuOpenItem" Text="打开" Click="DetailsOpen_Click" IsEnabled="False"/>
+       <MenuFlyoutSubItem x:Name="MenuNewItem" Text="新建" IsEnabled="False"><MenuFlyoutItem x:Name="MenuNewFolderItem" Text="文件夹…" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="MenuNewFileItem" Text="空文件…" Click="CreateEmptyFile_Click"/></MenuFlyoutSubItem>
+       <MenuFlyoutItem x:Name="MenuUploadItem" Text="上传文件…" Click="UploadFile_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuDownloadItem" Text="下载到默认目录…" Click="DownloadFile_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuSaveAsItem" Text="下载另存为…" Click="DownloadSaveAs_Click" IsEnabled="False"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutItem x:Name="LogoutButton" Text="退出登录" Visibility="Collapsed" Click="Logout_Click"/>
+       <MenuFlyoutItem x:Name="MenuExitItem" Text="退出" Click="ApplicationExit_Click"/>
+      </MenuFlyoutSubItem>
+      <MenuFlyoutSubItem x:Name="EditApplicationMenu" AutomationProperties.AutomationId="EditApplicationMenu" MinWidth="176" Text="编辑" AccessKey="E">
+       <MenuFlyoutItem x:Name="MenuClipboardCopyItem" Text="复制" Click="CopyClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+C" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuClipboardCutItem" Text="剪切" Click="CutClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+X" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuClipboardPasteItem" Text="粘贴" Click="PasteClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+V" IsEnabled="False"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutItem x:Name="MenuRenameItem" Text="重命名…" Click="Rename_Click" KeyboardAcceleratorTextOverride="F2" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuCopyItem" Text="复制到…" Click="CopySelection_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuMoveItem" Text="移动到…" Click="MoveSelection_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuTrashItem" Text="移入回收站…" Click="Trash_Click" KeyboardAcceleratorTextOverride="Delete" IsEnabled="False"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutItem x:Name="MenuSelectAllItem" Text="全选" Click="SelectAll_Click" KeyboardAcceleratorTextOverride="Ctrl+A" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuClearSelectionItem" Text="取消选择" Click="ClearSelection_Click" IsEnabled="False"/>
+      </MenuFlyoutSubItem>
+      <MenuFlyoutSubItem x:Name="ViewApplicationMenu" AutomationProperties.AutomationId="ViewApplicationMenu" MinWidth="176" Text="视图" AccessKey="V">
+       <MenuFlyoutItem x:Name="MenuRefreshItem" Text="刷新" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" IsEnabled="False"/>
+       <ToggleMenuFlyoutItem x:Name="MenuDetailsItem" Text="详细信息" Click="Details_Click" IsEnabled="False"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutSubItem x:Name="MenuLayoutItem" Text="文件布局" IsEnabled="False">
+        <RadioMenuFlyoutItem x:Name="MenuMosaicItem" Text="详细网格" Tag="Mosaic" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
+        <RadioMenuFlyoutItem x:Name="MenuCompactGridItem" Text="紧凑网格" Tag="CompactGrid" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
+        <RadioMenuFlyoutItem x:Name="MenuWindowsIconsItem" Text="无界网格" Tag="WindowsIcons" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
+        <RadioMenuFlyoutItem x:Name="MenuDetailsViewItem" Text="详细列表" Tag="Details" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
+        <RadioMenuFlyoutItem x:Name="MenuCompactListItem" Text="紧凑列表" Tag="CompactList" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
+       </MenuFlyoutSubItem>
+       <MenuFlyoutSubItem x:Name="MenuThemeItem" Text="界面主题"><RadioMenuFlyoutItem x:Name="MenuSystemThemeItem" Text="跟随系统" Tag="Default" GroupName="ApplicationTheme" IsChecked="True" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuLightThemeItem" Text="浅色" Tag="Light" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuDarkThemeItem" Text="深色" Tag="Dark" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/></MenuFlyoutSubItem>
+      </MenuFlyoutSubItem>
+      <MenuFlyoutSubItem x:Name="ToolsApplicationMenu" AutomationProperties.AutomationId="ToolsApplicationMenu" MinWidth="176" Text="工具" AccessKey="T">
+       <MenuFlyoutItem x:Name="MenuPresentationItem" Text="外观与交互…" Click="PresentationSettings_Click"/><MenuFlyoutItem x:Name="MenuOpenWithItem" Text="打开方式…" Click="OpenWithSettings_Click"/><ToggleMenuFlyoutItem x:Name="MenuCloseToTrayItem" Text="关闭窗口后保留在托盘" IsChecked="True" Click="CloseToTray_Click"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutItem x:Name="MenuServerSearchItem" Text="搜索文件…" Click="ServerSearch_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuRecentItem" Text="最近访问" Click="RecentAccess_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuTransfersItem" Text="传输中心" Click="TransferCenter_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuNasTasksItem" Text="文件任务" Click="NasTasks_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuTrashPageItem" Text="回收站" Click="TrashPage_Click" IsEnabled="False"/>
+       <MenuFlyoutItem x:Name="MenuLocalServerItem" Text="本地服务端…" Click="LocalServer_Click"/>
+       <MenuFlyoutItem x:Name="CollectionsButton" Text="管理收藏与标签…" Click="Collections_Click" IsEnabled="False" AutomationProperties.Name="管理收藏与标签"/>
+       <MenuFlyoutItem x:Name="MenuShareManagerItem" Text="分享管理…" Click="ShareManager_Click" IsEnabled="False" AutomationProperties.Name="分享管理"/>
+       <MenuFlyoutItem x:Name="ChangePasswordButton" Text="修改密码…" Click="ChangePassword_Click" Visibility="Collapsed" AutomationProperties.Name="修改当前账户密码"/>
+       <MenuFlyoutSeparator/>
+       <MenuFlyoutItem x:Name="StorageSettingsButton" Text="缓存与存储…" Click="StorageSettings_Click" IsEnabled="False" AutomationProperties.Name="缓存与存储设置"/>
+       <MenuFlyoutItem x:Name="MenuSettingsItem" Text="设置…" Click="Settings_Click" AutomationProperties.Name="打开设置页"/>
+      </MenuFlyoutSubItem>
+      <MenuFlyoutSubItem x:Name="HelpApplicationMenu" AutomationProperties.AutomationId="HelpApplicationMenu" MinWidth="176" Text="帮助" AccessKey="H">
+       <MenuFlyoutItem x:Name="KeyboardHelpItem" Text="键盘快捷键" Click="KeyboardHelp_Click"/>
+       <MenuFlyoutItem x:Name="AboutApplicationItem" Text="关于" Click="AboutApplication_Click"/>
+       <MenuFlyoutSeparator/>
+       <RadioMenuFlyoutItem x:Name="LanguageFollowItem" Text="语言：跟随系统" Click="LanguageFollow_Click"/>
+       <RadioMenuFlyoutItem x:Name="LanguageChineseItem" Text="语言：简体中文" Click="LanguageChinese_Click"/>
+       <RadioMenuFlyoutItem x:Name="LanguageEnglishItem" Text="语言：英语（部分翻译）" Click="LanguageEnglish_Click"/>
+      </MenuFlyoutSubItem>
+     </MenuFlyout>
+    </Button.Flyout>
    </Button>
-   <MenuBar x:Name="ApplicationMenus" Visibility="Collapsed" Height="40" MinHeight="40" Padding="0" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" GettingFocus="ApplicationMenus_GettingFocus" PointerEntered="ApplicationMenus_PointerEntered" AutomationProperties.Name="应用菜单">
-   <MenuBarItem x:Name="FileApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="文件" AccessKey="F">
-    <MenuFlyoutItem x:Name="MenuConnectionItem" Text="连接服务器…" Click="Connection_Click"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutItem x:Name="MenuOpenItem" Text="打开" Click="DetailsOpen_Click" IsEnabled="False"/>
-    <MenuFlyoutSubItem x:Name="MenuNewItem" Text="新建" IsEnabled="False"><MenuFlyoutItem x:Name="MenuNewFolderItem" Text="文件夹…" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="MenuNewFileItem" Text="空文件…" Click="CreateEmptyFile_Click"/></MenuFlyoutSubItem>
-    <MenuFlyoutItem x:Name="MenuUploadItem" Text="上传文件…" Click="UploadFile_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuDownloadItem" Text="下载到默认目录…" Click="DownloadFile_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuSaveAsItem" Text="下载另存为…" Click="DownloadSaveAs_Click" IsEnabled="False"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutItem x:Name="LogoutButton" Text="退出登录" Visibility="Collapsed" Click="Logout_Click"/>
-    <MenuFlyoutItem x:Name="MenuExitItem" Text="退出" Click="ApplicationExit_Click"/>
-   </MenuBarItem>
-   <MenuBarItem x:Name="EditApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="编辑" AccessKey="E">
-    <MenuFlyoutItem x:Name="MenuClipboardCopyItem" Text="复制" Click="CopyClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+C" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuClipboardCutItem" Text="剪切" Click="CutClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+X" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuClipboardPasteItem" Text="粘贴" Click="PasteClipboard_Click" KeyboardAcceleratorTextOverride="Ctrl+V" IsEnabled="False"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutItem x:Name="MenuRenameItem" Text="重命名…" Click="Rename_Click" KeyboardAcceleratorTextOverride="F2" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuCopyItem" Text="复制到…" Click="CopySelection_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuMoveItem" Text="移动到…" Click="MoveSelection_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuTrashItem" Text="移入回收站…" Click="Trash_Click" KeyboardAcceleratorTextOverride="Delete" IsEnabled="False"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutItem x:Name="MenuSelectAllItem" Text="全选" Click="SelectAll_Click" KeyboardAcceleratorTextOverride="Ctrl+A" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuClearSelectionItem" Text="取消选择" Click="ClearSelection_Click" IsEnabled="False"/>
-   </MenuBarItem>
-   <MenuBarItem x:Name="ViewApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="视图" AccessKey="V">
-    <MenuFlyoutItem x:Name="MenuRefreshItem" Text="刷新" Click="Refresh_Click" KeyboardAcceleratorTextOverride="F5" IsEnabled="False"/>
-    <ToggleMenuFlyoutItem x:Name="MenuDetailsItem" Text="详细信息" Click="Details_Click" IsEnabled="False"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutSubItem x:Name="MenuLayoutItem" Text="文件布局" IsEnabled="False">
-     <RadioMenuFlyoutItem x:Name="MenuMosaicItem" Text="详细网格" Tag="Mosaic" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
-     <RadioMenuFlyoutItem x:Name="MenuCompactGridItem" Text="紧凑网格" Tag="CompactGrid" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
-     <RadioMenuFlyoutItem x:Name="MenuWindowsIconsItem" Text="无界网格" Tag="WindowsIcons" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
-     <RadioMenuFlyoutItem x:Name="MenuDetailsViewItem" Text="详细列表" Tag="Details" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
-     <RadioMenuFlyoutItem x:Name="MenuCompactListItem" Text="紧凑列表" Tag="CompactList" GroupName="ApplicationBrowserView" Click="ViewMode_Click"/>
-    </MenuFlyoutSubItem>
-    <MenuFlyoutSubItem x:Name="MenuThemeItem" Text="界面主题"><RadioMenuFlyoutItem x:Name="MenuSystemThemeItem" Text="跟随系统" Tag="Default" GroupName="ApplicationTheme" IsChecked="True" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuLightThemeItem" Text="浅色" Tag="Light" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/><RadioMenuFlyoutItem x:Name="MenuDarkThemeItem" Text="深色" Tag="Dark" GroupName="ApplicationTheme" Click="ApplicationTheme_Click"/></MenuFlyoutSubItem>
-   </MenuBarItem>
-   <MenuBarItem x:Name="ToolsApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="工具" AccessKey="T">
-    <MenuFlyoutItem x:Name="MenuPresentationItem" Text="外观与交互…" Click="PresentationSettings_Click"/><MenuFlyoutItem x:Name="MenuOpenWithItem" Text="打开方式…" Click="OpenWithSettings_Click"/><ToggleMenuFlyoutItem x:Name="MenuCloseToTrayItem" Text="关闭窗口后保留在托盘" IsChecked="True" Click="CloseToTray_Click"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutItem x:Name="MenuServerSearchItem" Text="搜索文件…" Click="ServerSearch_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuRecentItem" Text="最近访问" Click="RecentAccess_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuTransfersItem" Text="传输中心" Click="TransferCenter_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuNasTasksItem" Text="文件任务" Click="NasTasks_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuTrashPageItem" Text="回收站" Click="TrashPage_Click" IsEnabled="False"/>
-    <MenuFlyoutItem x:Name="MenuLocalServerItem" Text="本地服务端…" Click="LocalServer_Click"/>
-    <MenuFlyoutItem x:Name="CollectionsButton" Text="管理收藏与标签…" Click="Collections_Click" IsEnabled="False" AutomationProperties.Name="管理收藏与标签"/>
-    <MenuFlyoutItem x:Name="MenuShareManagerItem" Text="分享管理…" Click="ShareManager_Click" IsEnabled="False" AutomationProperties.Name="分享管理"/>
-    <MenuFlyoutItem x:Name="ChangePasswordButton" Text="修改密码…" Click="ChangePassword_Click" Visibility="Collapsed" AutomationProperties.Name="修改当前账户密码"/>
-    <MenuFlyoutSeparator/>
-    <MenuFlyoutItem x:Name="StorageSettingsButton" Text="缓存与存储…" Click="StorageSettings_Click" IsEnabled="False" AutomationProperties.Name="缓存与存储设置"/>
-    <MenuFlyoutItem x:Name="MenuSettingsItem" Text="设置…" Click="Settings_Click" AutomationProperties.Name="打开设置页"/>
-   </MenuBarItem>
-   <MenuBarItem x:Name="HelpApplicationMenu" Style="{StaticResource ApplicationMenuItemStyle}" Title="帮助" AccessKey="H">
-    <MenuFlyoutItem x:Name="KeyboardHelpItem" Text="键盘快捷键" Click="KeyboardHelp_Click"/>
-    <MenuFlyoutItem x:Name="AboutApplicationItem" Text="关于" Click="AboutApplication_Click"/>
-    <MenuFlyoutSeparator/>
-    <RadioMenuFlyoutItem x:Name="LanguageFollowItem" Text="语言：跟随系统" Click="LanguageFollow_Click"/>
-    <RadioMenuFlyoutItem x:Name="LanguageChineseItem" Text="语言：简体中文" Click="LanguageChinese_Click"/>
-    <RadioMenuFlyoutItem x:Name="LanguageEnglishItem" Text="语言：英语（部分翻译）" Click="LanguageEnglish_Click"/>
-   </MenuBarItem>
-   </MenuBar>
-  </StackPanel>
-  <Border x:Name="ContentBackdrop" Grid.Column="1" Grid.RowSpan="2" Background="{ThemeResource FileContentSurfaceBrush}" BorderThickness="0" CornerRadius="8,0,0,0" IsHitTestVisible="False"/>
+   <Button x:Name="PaneButton" Grid.Column="1" Margin="0,0,8,0" Style="{StaticResource BrowserActionButtonStyle}" Click="Pane_Click" AutomationProperties.Name="折叠导航侧栏" ToolTipService.ToolTip="折叠导航侧栏 (Ctrl+B)"><ui:LucideIcon IconName="sidebar-simple" Width="16" Height="16"/></Button>
+  </Grid>
+  <Border x:Name="ContentBackdrop" Grid.Column="1" Grid.RowSpan="2" Background="{ThemeResource FileContentSurfaceBrush}" BorderThickness="0" IsHitTestVisible="False"/>
   <Grid x:Name="NavigationHeader" Grid.Column="1" Height="56" Padding="16,7" ColumnSpacing="12" BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -523,7 +525,7 @@
     </StackPanel></ContentControl>
    </StackPanel>
    <Grid Grid.Column="1" MinWidth="120">
-    <Border x:Name="PathLocationHost" SizeChanged="PathLocationHost_SizeChanged" Height="40" Padding="8,0,6,0" Background="Transparent"
+    <Border x:Name="PathLocationHost" SizeChanged="PathLocationHost_SizeChanged" Height="40" Padding="12,0,4,0" Background="{ThemeResource FwWorkspaceFieldBrush}"
             BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0" CornerRadius="10"
             Tapped="PathLocationHost_Tapped" AutomationProperties.AutomationId="PathLocationHost">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -543,31 +545,34 @@
         </DataTemplate>
        </BreadcrumbBar.ItemTemplate>
       </BreadcrumbBar>
-      <TextBox x:Name="PathBox" Grid.ColumnSpan="2" Visibility="Collapsed" Height="32" MinHeight="32" Padding="8,5" VerticalAlignment="Center" KeyDown="PathBox_KeyDown" LostFocus="PathBox_LostFocus" AutomationProperties.Name="目录路径，按 Enter 导航，Esc 取消" PlaceholderText="输入目录路径" ToolTipService.ToolTip="Enter 导航，Esc 取消"/>
+      <TextBox x:Name="PathBox" Grid.ColumnSpan="2" Visibility="Collapsed" Height="32" MinHeight="32" Padding="8,5" Margin="-8,0,0,0" CornerRadius="6"
+               VerticalAlignment="Center" KeyDown="PathBox_KeyDown" LostFocus="PathBox_LostFocus" AutomationProperties.Name="目录路径，按 Enter 导航，Esc 取消" PlaceholderText="输入目录路径" ToolTipService.ToolTip="Enter 导航，Esc 取消"/>
       <Button x:Name="EditPathButton" Grid.Column="1" HorizontalAlignment="Right" Margin="4,0,0,0"
-              Style="{StaticResource BrowserNavigationButtonStyle}" Click="EditPath_Click" AutomationProperties.Name="编辑路径" ToolTipService.ToolTip="编辑路径 (Ctrl+L)"><ui:LucideIcon IconName="pencil-simple" Width="16" Height="16"/></Button>
+              Style="{StaticResource BrowserNavigationButtonStyle}" Click="EditPath_Click" AutomationProperties.Name="编辑路径" ToolTipService.ToolTip="编辑路径 (Ctrl+L)"><ui:LucideIcon IconName="pencil-simple" Width="15" Height="15" Foreground="{ThemeResource FwTextSecondaryBrush}"/></Button>
      </Grid>
     </Border>
     <TextBlock x:Name="WorkspaceTitle" Text="连接服务器" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Visibility="Collapsed" TextTrimming="CharacterEllipsis"/>
    </Grid>
    <Grid x:Name="SearchCaptionSlot" Grid.Column="2" Height="40" VerticalAlignment="Center">
-    <Border Background="{ThemeResource FwRailGlazeBrush}" BorderThickness="1"
-             BorderBrush="{ThemeResource FileContentEdgeBrush}" CornerRadius="10" IsHitTestVisible="False"/>
-    <Button x:Name="BrowserSearchButton" Style="{StaticResource FwTextIconButtonStyle}" Height="40"
-            MinWidth="40" HorizontalAlignment="Stretch" Padding="9,0" CornerRadius="10"
+    <Border Background="{ThemeResource FwWorkspaceFieldBrush}" BorderThickness="1"
+             BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}" CornerRadius="10" IsHitTestVisible="False"/>
+    <Button x:Name="BrowserSearchButton" Style="{StaticResource FwNavigationButtonStyle}" Height="40"
+            MinWidth="40" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="9,0" CornerRadius="10"
             Click="BrowserSearch_Click" AutomationProperties.Name="筛选与搜索文件" ToolTipService.ToolTip="筛选与搜索文件 (Ctrl+F)">
-     <StackPanel Orientation="Horizontal" Spacing="6">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="22"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Grid Width="22" Height="22">
-       <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16"/>
+       <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
       </Grid>
-      <StackPanel x:Name="BrowserSearchLabel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,1,0">
-       <TextBlock x:Name="BrowserSearchText" Text="搜索文件" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
-       <Border BorderThickness="1,0,0,0" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="8,0,0,0"
+      <Grid x:Name="BrowserSearchLabel" Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center" Margin="6,0,2,0">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock x:Name="BrowserSearchText" Margin="0,0,0,2" Text="搜索文件" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
+       <Border Grid.Column="1" BorderThickness="1" BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}" Padding="5,1" CornerRadius="4"
                AutomationProperties.AccessibilityView="Raw">
-        <TextBlock Text="Ctrl+F" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
+        <TextBlock Text="Ctrl+F" FontSize="11" Foreground="{ThemeResource FwTextSecondaryBrush}" VerticalAlignment="Center"/>
        </Border>
-      </StackPanel>
-     </StackPanel>
+      </Grid>
+     </Grid>
     </Button>
    </Grid>
    <Popup x:Name="BrowserSearchPopup" PlacementTarget="{x:Bind BrowserSearchButton}" DesiredPlacement="BottomEdgeAlignedRight" VerticalOffset="8"
@@ -608,16 +613,21 @@
            IsHitTestVisible="False"/>
    <Border x:Name="SidebarOverlayBackground" Grid.RowSpan="2" Margin="-12,-16,-12,-12" Background="{ThemeResource FwRailGlazeBrush}"
            BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,0,1,0" Visibility="Collapsed" IsHitTestVisible="False"/>
-   <ScrollViewer x:Name="SidebarNavigationScroll" Padding="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="16">
+   <ScrollViewer x:Name="SidebarNavigationScroll" Padding="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="12">
     <StackPanel Spacing="4">
      <Button x:Name="MyFilesButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="Root_Click" AutomationProperties.Name="我的文件根目录" ToolTipService.ToolTip="我的文件"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="folder" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=MyFilesButton}"/><TextBlock x:Name="MyFilesLabel" Text="我的文件"/></StackPanel></Button>
      <Button x:Name="RecentAccessButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="RecentAccess_Click" IsEnabled="False" AutomationProperties.Name="最近访问" ToolTipService.ToolTip="最近访问"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="clock" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=RecentAccessButton}"/><TextBlock x:Name="RecentAccessLabel" Text="最近访问"/></StackPanel></Button>
      <Button x:Name="CinemaButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="OpenCinema_Click" IsEnabled="False" AutomationProperties.Name="影视中心" ToolTipService.ToolTip="在独立窗口打开影视中心">
-      <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="film-strip" Width="16" Height="16"/><TextBlock x:Name="CinemaLabel" Text="影视中心"/><ui:LucideIcon x:Name="CinemaLaunchGlyph" IconName="arrows-out" Width="12" Height="12" Opacity="0.65"/></StackPanel>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <ui:LucideIcon IconName="film-strip" Width="18" Height="18" VerticalAlignment="Center"/>
+       <TextBlock x:Name="CinemaLabel" Grid.Column="1" Text="影视中心" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+       <FontIcon x:Name="CinemaLaunchGlyph" Grid.Column="2" Glyph="&#xE8A7;" FontSize="13" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+      </Grid>
      </Button>
     </StackPanel>
     <StackPanel Spacing="4">
-     <Border x:Name="BrowserRailGroupsDivider" Height="1" Margin="12,0,12,6" Background="{ThemeResource FileContentEdgeBrush}" IsHitTestVisible="False"/>
+     <Border x:Name="BrowserRailGroupsDivider" Height="1" Margin="8,0,8,6" Background="{ThemeResource FileContentEdgeBrush}" IsHitTestVisible="False"/>
      <Button x:Name="TransferCenterButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="TransferCenter_Click" IsEnabled="False" AutomationProperties.Name="传输中心" ToolTipService.ToolTip="传输中心"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-down-up" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=TransferCenterButton}"/><TextBlock x:Name="TransferCenterLabel" Text="传输中心"/></StackPanel></Button>
      <Button x:Name="NasTasksButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="NasTasks_Click" IsEnabled="False" AutomationProperties.Name="文件任务" ToolTipService.ToolTip="文件任务"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="file-code" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NasTasksButton}"/><TextBlock x:Name="NasTasksLabel" Text="文件任务"/></StackPanel></Button>
      <Button x:Name="StorageToolsButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="StorageTools_Click" IsEnabled="False" AutomationProperties.Name="存储工具" ToolTipService.ToolTip="存储工具"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="hard-drive" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=StorageToolsButton}"/><TextBlock x:Name="StorageToolsLabel" Text="存储工具"/></StackPanel></Button>
@@ -625,8 +635,8 @@
     </StackPanel>
     <browser:SidebarCollectionsControl x:Name="SidebarCollections" IsEnabled="False"/>
    </StackPanel></ScrollViewer>
-   <Border Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,16,0,0"><StackPanel Spacing="4">
-    <TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="ConnectionLabel" Text="尚未连接" Margin="12,0,12,4"
+   <Border Grid.Row="1" BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0"><StackPanel Spacing="2">
+    <TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="ConnectionLabel" Text="尚未连接" Margin="12,0,12,4" FontWeight="Bold" MaxLines="1"
                TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="ConnectionLabel"/>
     <Button x:Name="ConnectionButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="Connection_Click" AutomationProperties.Name="连接服务器" ToolTipService.ToolTip="连接服务器"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="plug" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=ConnectionButton}"/><TextBlock x:Name="SidebarConnectionActionLabel" Text="连接服务器"/></StackPanel></Button>
     <Button x:Name="LocalServerButton" Style="{StaticResource SidebarNavigationButtonStyle}" Click="LocalServer_Click" AutomationProperties.Name="本地服务端" ToolTipService.ToolTip="本地服务端"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="server" Width="18" Height="18" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=LocalServerButton}"/><TextBlock x:Name="LocalServerLabel" Text="本地服务端"/></StackPanel></Button>
@@ -645,10 +655,10 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto" MinHeight="60"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <StackPanel x:Name="BrowserFileActions" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Spacing="8" Margin="0,6">
-    <Button x:Name="NewButton" Style="{StaticResource FwPrimaryButtonStyle}" Padding="13,3" MinWidth="36" Height="Auto" MinHeight="34" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" ToolTipService.ToolTip="新建" AutomationProperties.Name="新建"><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="NewFolderMenuItem" Text="文件夹" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="NewFileMenuItem" Text="空文件" Click="CreateEmptyFile_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="plus" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NewButton}"/><TextBlock x:Name="NewButtonLabel" Foreground="{Binding Foreground, ElementName=NewButton}" Text="新建" VerticalAlignment="Center"/><ui:LucideIcon x:Name="NewButtonChevron" IconName="caret-down" Width="12" Height="12" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NewButton}" Visibility="{x:Bind NewButtonLabel.Visibility, Mode=OneWay}"/></StackPanel></Button>
-    <Button x:Name="UploadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="Auto" MinHeight="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" ToolTipService.ToolTip="上传文件或文件夹" AutomationProperties.Name="上传文件"><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="ChooseUploadFileItem" Text="选择文件…" Click="UploadFile_Click"/><MenuFlyoutItem x:Name="ChooseUploadFolderItem" Text="选择文件夹…" Click="UploadFolder_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="upload-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=UploadFileButton}"/><TextBlock x:Name="UploadFileButtonLabel" Text="上传" VerticalAlignment="Center"/></StackPanel></Button>
+    <Button x:Name="NewButton" Style="{StaticResource FwPrimaryButtonStyle}" Padding="13,3" MinWidth="36" Height="Auto" MinHeight="36" CornerRadius="7" FontSize="14" IsEnabled="False" ToolTipService.ToolTip="新建" AutomationProperties.Name="新建"><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="NewFolderMenuItem" Text="文件夹" Click="CreateDirectory_Click"/><MenuFlyoutItem x:Name="NewFileMenuItem" Text="空文件" Click="CreateEmptyFile_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="plus" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NewButton}"/><TextBlock x:Name="NewButtonLabel" Margin="0,0,0,2" Foreground="{Binding Foreground, ElementName=NewButton}" Text="新建" VerticalAlignment="Center"/><ui:LucideIcon x:Name="NewButtonChevron" IconName="caret-down" Width="12" Height="12" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=NewButton}" Visibility="{x:Bind NewButtonLabel.Visibility, Mode=OneWay}"/></StackPanel></Button>
+    <Button x:Name="UploadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="Auto" MinHeight="36" CornerRadius="7" FontSize="14" IsEnabled="False" ToolTipService.ToolTip="上传文件或文件夹" AutomationProperties.Name="上传文件"><Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="ChooseUploadFileItem" Text="选择文件…" Click="UploadFile_Click"/><MenuFlyoutItem x:Name="ChooseUploadFolderItem" Text="选择文件夹…" Click="UploadFolder_Click"/></MenuFlyout></Button.Flyout><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="upload-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=UploadFileButton}"/><TextBlock x:Name="UploadFileButtonLabel" Margin="0,0,0,2" Text="上传" VerticalAlignment="Center"/></StackPanel></Button>
     <Grid x:Name="DownloadFileButtonHost" Background="Transparent">
-     <Button x:Name="DownloadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="Auto" MinHeight="36" CornerRadius="7" FontSize="14" UseSystemFocusVisuals="True" FocusVisualMargin="-2" IsEnabled="False" Click="DownloadFile_Click" ToolTipService.ToolTip="下载所选项目" AutomationProperties.Name="下载"><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="download-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=DownloadFileButton}"/><TextBlock x:Name="DownloadFileButtonLabel" Text="下载" VerticalAlignment="Center"/></StackPanel></Button>
+     <Button x:Name="DownloadFileButton" Style="{StaticResource FwTextIconButtonStyle}" Padding="10,0" MinWidth="36" Height="Auto" MinHeight="36" CornerRadius="7" FontSize="14" IsEnabled="False" Click="DownloadFile_Click" ToolTipService.ToolTip="下载所选项目" AutomationProperties.Name="下载"><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="download-simple" Width="17" Height="17" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=DownloadFileButton}"/><TextBlock x:Name="DownloadFileButtonLabel" Margin="0,0,0,2" Text="下载" VerticalAlignment="Center"/></StackPanel></Button>
     </Grid>
     <StackPanel x:Name="QuickFileActions" Orientation="Horizontal" Spacing="5" Visibility="Collapsed">
      <Border Width="1" Height="18" Margin="3,0,6,0" VerticalAlignment="Center" Background="{ThemeResource FwStrokeBrush}" IsHitTestVisible="False"/>
@@ -682,7 +692,7 @@
       <MenuFlyoutSeparator/>
       <MenuFlyoutItem x:Name="DownloadHistoryButton" Text="下载记录" Click="DownloadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
       <MenuFlyoutItem x:Name="UploadHistoryButton" Text="上传记录" Click="UploadHistory_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="clock"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
-      <MenuFlyoutItem x:Name="BrowserDetailsItem" Text="详细信息" Click="Details_Click"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="eye"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
+      <MenuFlyoutItem x:Name="BrowserDetailsItem" Text="详细信息" Click="Details_Click"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="info"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
       <MenuFlyoutItem x:Name="FavoriteActionButton" Text="收藏" Click="FavoriteResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="heart"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
       <MenuFlyoutItem x:Name="TagActionButton" Text="标记" Click="TagResource_Click" IsEnabled="False"><MenuFlyoutItem.Icon><ui:LucideActionIcon IconName="tag"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
       <MenuFlyoutItem x:Name="LastResultsButton" Text="上次操作的完整结果" Click="ResultDetails_Click" IsEnabled="False"/>
@@ -690,7 +700,7 @@
    </StackPanel>
    <ContentControl x:Name="BrowserCommands" Grid.Column="1" HorizontalAlignment="Right" MinHeight="44" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" IsTabStop="False">
     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-     <DropDownButton x:Name="SortBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="名称 ↑" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="Auto" MinHeight="36" AutomationProperties.Name="文件排序">
+     <DropDownButton x:Name="SortBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="名称 ↑" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" Height="Auto" MinHeight="36" AutomationProperties.Name="文件排序">
       <DropDownButton.Flyout>
        <Flyout Placement="BottomEdgeAlignedLeft" Opening="BrowserSort_Opening">
         <StackPanel Spacing="4">
@@ -710,7 +720,7 @@
        </Flyout>
       </DropDownButton.Flyout>
      </DropDownButton>
-     <DropDownButton x:Name="TypeFilterBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="全部类型" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="6,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" Height="Auto" MinHeight="36" AutomationProperties.Name="文件类型筛选，可多选"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4"><TextBlock x:Name="TypeFilterTitle" Style="{StaticResource FwCaptionTextStyle}" Text="此目录 · 可多选" Margin="12,4,12,8"/>
+     <DropDownButton x:Name="TypeFilterBox" Style="{StaticResource FilewaySelectorButtonStyle}" Content="全部类型" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="6,0" Height="Auto" MinHeight="36" AutomationProperties.Name="文件类型筛选，可多选"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4"><TextBlock x:Name="TypeFilterTitle" Style="{StaticResource FwCaptionTextStyle}" Text="此目录 · 可多选" Margin="12,4,12,8"/>
       <ToggleButton Content="全部类型" Tag="All" IsChecked="True" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
       <ToggleButton Content="图片" Tag="Image" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
       <ToggleButton Content="音频" Tag="Audio" Style="{StaticResource FwBrowserMenuChoiceStyle}" HorizontalContentAlignment="Stretch" Click="TypeFilter_Click"/>
@@ -730,10 +740,10 @@
       <ToggleButton x:Name="QuickGrid" Tag="Mosaic" Style="{StaticResource BrowserViewShortcutStyle}" Click="ViewMode_Click"
                     AutomationProperties.AutomationId="QuickGrid"
                     ToolTipService.ToolTip="{x:Bind MosaicViewItem.Content, Mode=OneWay}">
-       <FontIcon Glyph="&#xF0E2;" FontSize="15"/>
+       <FontIcon Glyph="&#xF0E2;" FontSize="17"/>
       </ToggleButton>
      </StackPanel>
-     <DropDownButton x:Name="ViewOptionsButton" Style="{StaticResource FilewaySelectorButtonStyle}" Content="详细网格" Height="Auto" MinHeight="36" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" UseSystemFocusVisuals="True" FocusVisualMargin="-2" AutomationProperties.Name="文件布局"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4">
+     <DropDownButton x:Name="ViewOptionsButton" Style="{StaticResource FilewaySelectorButtonStyle}" Content="详细网格" Height="Auto" MinWidth="0" MinHeight="36" CornerRadius="7" Background="Transparent" BorderThickness="0" Padding="8,0" AutomationProperties.Name="文件布局"><DropDownButton.Flyout><Flyout Placement="BottomEdgeAlignedLeft"><StackPanel Width="224" Spacing="4">
       <ToggleButton x:Name="MosaicViewItem" Content="详细网格" Tag="Mosaic" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
       <ToggleButton x:Name="CompactGridViewItem" Content="紧凑网格" Tag="CompactGrid" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
       <ToggleButton x:Name="WindowsIconsViewItem" Content="无界网格" Tag="WindowsIcons" Style="{StaticResource FwBrowserMenuChoiceStyle}" Click="ViewMode_Click"/>
@@ -750,7 +760,7 @@
              Background="{ThemeResource FwStrokeBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
      <ToggleButton x:Name="WorkspacePreviewToggle" Style="{StaticResource BrowserViewShortcutStyle}"
                    Click="WorkspacePreviewToggle_Click" AutomationProperties.Name="文件预览" AutomationProperties.AutomationId="WorkspacePreviewToggle">
-      <ui:LucideIcon x:Name="WorkspacePreviewIcon" IconName="sidebar-simple" Width="17" Height="17" RenderTransformOrigin="0.5,0.5">
+      <ui:LucideIcon x:Name="WorkspacePreviewIcon" Style="{x:Null}" IconName="sidebar-simple" Width="17" Height="17" RenderTransformOrigin="0.5,0.5">
        <ui:LucideIcon.RenderTransform><ScaleTransform ScaleX="-1"/></ui:LucideIcon.RenderTransform>
       </ui:LucideIcon>
      </ToggleButton>
@@ -788,18 +798,18 @@
     <Grid x:Name="ListHeader" Padding="10,0,16,0" MinHeight="42" Margin="0,0,0,4" Visibility="Collapsed"
           BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,0,0,1">
      <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="28"/><ColumnDefinition Width="54"/><ColumnDefinition Width="2*" MinWidth="{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}"/>
+      <ColumnDefinition Width="48"/><ColumnDefinition Width="2*" MinWidth="{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}"/>
       <ColumnDefinition Width="{Binding KindWidth, Source={StaticResource BrowserDetailsColumns}}"/>
       <ColumnDefinition Width="{Binding TypeGutter, Source={StaticResource BrowserDetailsColumns}}" MaxWidth="170"/>
       <ColumnDefinition Width="{Binding SizeWidth, Source={StaticResource BrowserDetailsColumns}}"/>
       <ColumnDefinition Width="{Binding ModifiedWidth, Source={StaticResource BrowserDetailsColumns}}"/>
      </Grid.ColumnDefinitions>
-     <TextBlock x:Name="ListNameHeader" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource BrowserColumnHeadingStyle}" Text="名称"/>
-     <TextBlock x:Name="ListTypeHeader" Grid.Column="3" Grid.ColumnSpan="2" Margin="12,0,0,0" Style="{StaticResource BrowserColumnHeadingStyle}" Text="类型"
+     <TextBlock x:Name="ListNameHeader" Grid.Column="0" Grid.ColumnSpan="2" Style="{StaticResource BrowserColumnHeadingStyle}" Text="名称"/>
+     <TextBlock x:Name="ListTypeHeader" Grid.Column="2" Grid.ColumnSpan="2" Margin="12,0,0,0" Style="{StaticResource BrowserColumnHeadingStyle}" Text="类型"
                 Visibility="{Binding KindVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
-     <TextBlock x:Name="ListSizeHeader" Grid.Column="5" Margin="12,0,0,0" Style="{StaticResource BrowserColumnHeadingStyle}" Text="大小" TextAlignment="Right"
+     <TextBlock x:Name="ListSizeHeader" Grid.Column="4" Margin="12,0,0,0" Style="{StaticResource BrowserColumnHeadingStyle}" Text="大小" TextAlignment="Right"
                 Visibility="{Binding DetailVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
-     <TextBlock x:Name="ListModifiedHeader" Grid.Column="6" Margin="32,0,0,0" Style="{StaticResource BrowserColumnHeadingStyle}" Text="修改时间" TextAlignment="Left"
+     <TextBlock x:Name="ListModifiedHeader" Grid.Column="5" Margin="32,0,0,0" Style="{StaticResource BrowserColumnHeadingStyle}" Text="修改时间" TextAlignment="Left"
                 Visibility="{Binding DetailVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
     </Grid>
     <ListView x:Name="FileList" Grid.Row="1" ItemContainerTransitions="{x:Null}" Loaded="FileListViewport_Loaded" Unloaded="FileListViewport_Unloaded" ItemContainerStyle="{StaticResource BrowserListItemStyle}" CanDragItems="True" DragItemsStarting="FileItems_DragItemsStarting" DragItemsCompleted="FileItems_DragItemsCompleted" AllowDrop="True" DragOver="FileItems_DragOver" Drop="FileItems_Drop" SelectionMode="Extended" DoubleTapped="FileList_DoubleTapped" PreviewKeyDown="FileList_PreviewKeyDown" KeyDown="FileList_KeyDown" RightTapped="FileResource_RightTapped" SelectionChanged="FileList_SelectionChanged" HorizontalContentAlignment="Stretch" AutomationProperties.Name="文件列表">
@@ -830,17 +840,13 @@
       <DataTemplate x:DataType="local:FileRow">
         <Grid Padding="10,6,16,6" MinHeight="48">
          <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="28"/><ColumnDefinition Width="54"/><ColumnDefinition Width="2*" MinWidth="{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}"/>
+          <ColumnDefinition Width="48"/><ColumnDefinition Width="2*" MinWidth="{Binding NameMinimum, Source={StaticResource BrowserDetailsColumns}}"/>
           <ColumnDefinition Width="{Binding KindWidth, Source={StaticResource BrowserDetailsColumns}}"/>
           <ColumnDefinition Width="{Binding TypeGutter, Source={StaticResource BrowserDetailsColumns}}" MaxWidth="170"/>
           <ColumnDefinition Width="{Binding SizeWidth, Source={StaticResource BrowserDetailsColumns}}"/>
           <ColumnDefinition Width="{Binding ModifiedWidth, Source={StaticResource BrowserDetailsColumns}}"/>
          </Grid.ColumnDefinitions>
-        <Border Width="18" Height="18" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource FwPrimaryButtonBackgroundBrush}"
-                Visibility="{x:Bind ListMarkVisibility, Mode=OneWay}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-         <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="{ThemeResource FwPrimaryButtonForegroundBrush}"/>
-        </Border>
-        <Grid Grid.Column="1" Width="44" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="4">
+        <Grid Width="40" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="5">
          <Image x:Name="ThumbnailIcon" Source="{x:Bind Artwork}" Width="32" Height="32" HorizontalAlignment="Left"
                 Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
          <Image x:Name="ThumbnailImage" Stretch="UniformToFill" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
@@ -850,7 +856,14 @@
           </Border>
          </Grid>
         </Grid>
-         <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+        <!-- The selection badge sits on the artwork. The row keeps its native
+             extended-selection peer and never shifts the filename on click. -->
+        <Border Width="16" Height="16" CornerRadius="5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-4,-1,0,0"
+                Background="{ThemeResource FwPrimaryButtonBackgroundBrush}" BorderThickness="1" BorderBrush="{ThemeResource FileContentSurfaceBrush}"
+                Visibility="{x:Bind ListMarkVisibility, Mode=OneWay}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+         <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource FwPrimaryButtonForegroundBrush}"/>
+        </Border>
+         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
           <TextBlock Text="{x:Bind Name}" FontSize="15" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/>
           <TextBlock Text="{x:Bind TypeLabel, Mode=OneWay}" Style="{StaticResource FwCaptionTextStyle}"
                      TextTrimming="CharacterEllipsis" MaxLines="1"
@@ -859,13 +872,13 @@
                      TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Metadata, Mode=OneWay}"
                      Visibility="{Binding SummaryVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
          </StackPanel>
-         <TextBlock Grid.Column="3" Grid.ColumnSpan="2" Margin="12,0,0,0" Text="{x:Bind TypeLabel, Mode=OneWay}" VerticalAlignment="Center" FontSize="13"
+         <TextBlock Grid.Column="2" Grid.ColumnSpan="2" Margin="12,0,0,0" Text="{x:Bind TypeLabel, Mode=OneWay}" VerticalAlignment="Center" FontSize="13"
                     Foreground="{ThemeResource FwTextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind TypeLabel, Mode=OneWay}"
                     Visibility="{Binding KindVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
-         <TextBlock Grid.Column="5" Margin="12,0,0,0" Text="{x:Bind Size}" VerticalAlignment="Center" FontSize="13"
+         <TextBlock Grid.Column="4" Margin="12,0,0,0" Text="{x:Bind Size}" VerticalAlignment="Center" FontSize="13" Typography.NumeralAlignment="Tabular"
                     Foreground="{ThemeResource FwTextSecondaryBrush}" TextAlignment="Right" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Size}"
                     Visibility="{Binding DetailVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
-         <TextBlock Grid.Column="6" Margin="32,0,0,0" Text="{x:Bind Modified}" VerticalAlignment="Center" FontSize="13"
+         <TextBlock Grid.Column="5" Margin="32,0,0,0" Text="{x:Bind Modified}" VerticalAlignment="Center" FontSize="13" Typography.NumeralAlignment="Tabular"
                     Foreground="{ThemeResource FwTextSecondaryBrush}" TextAlignment="Left" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Modified}"
                     Visibility="{Binding DetailVisibility, Source={StaticResource BrowserDetailsColumns}}"/>
        </Grid>
@@ -898,7 +911,7 @@
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
        <Grid MinHeight="42" Padding="0,3" Margin="0,0,0,10">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="36"/></Grid.ColumnDefinitions>
-       <TextBlock x:Name="WorkspacePreviewHeading" Text="文件预览" FontSize="16" FontWeight="SemiBold"
+       <TextBlock x:Name="WorkspacePreviewHeading" Text="文件预览" FontSize="16" FontWeight="Bold" Margin="0,0,0,2" Foreground="{ThemeResource FwTextPrimaryBrush}"
                   VerticalAlignment="Center" TextWrapping="Wrap"/>
        <Button x:Name="WorkspacePreviewClose" Grid.Column="1" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36"
                Padding="0" Click="WorkspacePreviewClose_Click" AutomationProperties.AutomationId="WorkspacePreviewClose" AutomationProperties.Name="关闭预览">
@@ -909,33 +922,37 @@
                     VerticalScrollBarVisibility="Auto" Padding="0,0,0,12">
        <StackPanel Spacing="10">
         <Border x:Name="WorkspacePreviewEmptyCard" Padding="0,0,0,12">
-         <StackPanel Spacing="6">
-          <Border x:Name="WorkspaceFolderOverview" Height="136" CornerRadius="9" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Visibility="Collapsed" Margin="0,0,0,10">
-           <Image Width="84" Height="84" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw">
+         <StackPanel Spacing="4">
+          <Border x:Name="WorkspaceFolderOverview" Height="92" Visibility="Collapsed" Margin="0,0,0,8">
+           <Image Width="76" Height="76" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
             <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/FileTypes/folder.svg"/></Image.Source>
            </Image>
           </Border>
-          <TextBlock x:Name="WorkspacePreviewEmpty" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="WorkspacePreviewEmptyHint" TextWrapping="Wrap" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+          <TextBlock x:Name="WorkspacePreviewEmpty" FontSize="18" FontWeight="Bold" TextAlignment="Center" Foreground="{ThemeResource FwTextPrimaryBrush}"
+                     TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="WorkspacePreviewEmptyHint" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
          </StackPanel>
         </Border>
         <Grid x:Name="WorkspacePreviewItem" Visibility="Collapsed">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
          </Grid.RowDefinitions>
-         <StackPanel x:Name="WorkspacePreviewIdentity" Grid.Row="1" Spacing="5" Margin="2,0,2,16">
-          <TextBlock x:Name="WorkspacePreviewName" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="WorkspacePreviewKind" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"/>
+         <StackPanel x:Name="WorkspacePreviewIdentity" Grid.Row="1" Grid.ColumnSpan="2" Spacing="4" VerticalAlignment="Center" Margin="0,0,0,16">
+          <TextBlock x:Name="WorkspacePreviewName" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource FwTextPrimaryBrush}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="WorkspacePreviewKind" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"/>
          </StackPanel>
-         <StackPanel x:Name="WorkspacePreviewCommands" Grid.Row="2" Spacing="8" Margin="2,0,2,16">
+         <StackPanel x:Name="WorkspacePreviewCommands" Grid.Row="2" Grid.ColumnSpan="2" Spacing="8" Margin="0,0,0,16">
           <StackPanel x:Name="WorkspacePreviewActions" Orientation="Horizontal" Spacing="10">
            <Button x:Name="WorkspacePreviewOpen" Style="{StaticResource FwPrimaryButtonStyle}" Padding="15,5" Height="Auto" MinHeight="36" CornerRadius="7"
                    Click="WorkspacePreviewOpen_Click" AutomationProperties.AutomationId="WorkspacePreviewOpen">
             <StackPanel Orientation="Horizontal" Spacing="7">
+             <ui:LucideIcon x:Name="WorkspacePreviewFolderIcon" IconName="folder-open" Visibility="Collapsed" Width="17" Height="17"
+                            VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=WorkspacePreviewOpen}"/>
              <FontIcon x:Name="WorkspacePreviewOpenIcon" Glyph="&#xE8A7;" FontSize="15" VerticalAlignment="Center"
                        Foreground="{Binding Foreground, ElementName=WorkspacePreviewOpen}"/>
-             <TextBlock x:Name="WorkspacePreviewOpenText" VerticalAlignment="Center" Foreground="{Binding Foreground, ElementName=WorkspacePreviewOpen}"/>
+             <TextBlock x:Name="WorkspacePreviewOpenText" VerticalAlignment="Center" Margin="0,0,0,2" Foreground="{Binding Foreground, ElementName=WorkspacePreviewOpen}"/>
             </StackPanel>
            </Button>
            <StackPanel Orientation="Horizontal" Spacing="6">
@@ -945,9 +962,9 @@
              <FontIcon x:Name="WorkspaceFavoriteStar" Glyph="&#xE734;" FontSize="17"/>
             </Button>
             <Button x:Name="WorkspacePreviewDetails" Style="{StaticResource BrowserActionButtonStyle}" Click="Details_Click"
-                    AutomationProperties.AutomationId="WorkspacePreviewDetails" AutomationProperties.Name="{x:Bind BrowserDetailsItem.Text, Mode=OneWay}"
-                    ToolTipService.ToolTip="{x:Bind BrowserDetailsItem.Text, Mode=OneWay}">
-             <ui:LucideIcon IconName="arrows-out" Width="17" Height="17"/>
+                    AutomationProperties.AutomationId="WorkspacePreviewDetails" AutomationProperties.Name="在独立窗口查看详细信息"
+                    ToolTipService.ToolTip="在独立窗口查看详细信息">
+             <ui:LucideIcon IconName="info" Width="18" Height="18"/>
             </Button>
            </StackPanel>
           </StackPanel>
@@ -958,8 +975,8 @@
           <TextBlock x:Name="WorkspacePreviewStatus" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="WorkspacePreviewStatus"/>
          </StackPanel>
-         <Border x:Name="WorkspacePreviewArtwork" CornerRadius="9" Margin="0,0,0,16"
-                 Background="{ThemeResource SubtleFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw">
+         <Border x:Name="WorkspacePreviewArtwork" Grid.ColumnSpan="2" CornerRadius="10" Margin="0,0,0,16"
+                 VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
           <Grid>
            <Image x:Name="WorkspacePreviewGlyph" MaxWidth="88" MaxHeight="88" HorizontalAlignment="Center" VerticalAlignment="Center"
                   Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
@@ -975,7 +992,7 @@
            </Button>
           </Grid>
          </Border>
-         <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="0,12,0,0">
+         <Border Grid.Row="3" Grid.ColumnSpan="2" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FileContentEdgeBrush}" Padding="0,16,0,0">
           <Grid x:Name="WorkspacePreviewFields" RowSpacing="8" ColumnSpacing="10">
            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -1012,8 +1029,8 @@
       <Grid Height="32" ToolTipService.ToolTip="按住标题区域拖动移动窗口">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsHitTestVisible="False">
-        <ui:LucideIcon IconName="dots-three" Width="16" Height="16" Foreground="{ThemeResource FwTextTertiaryBrush}"/>
-        <TextBlock Text="文件详情" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+        <ui:LucideIcon IconName="info" Width="17" Height="17" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+        <TextBlock Text="文件详情" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
        </StackPanel>
        <Button Grid.Column="1" Click="CloseDetails_Click" Style="{StaticResource FwIconButtonStyle}" Width="30" Height="30" AutomationProperties.Name="关闭详细信息" ToolTipService.ToolTip="关闭"><ui:LucideIcon IconName="x" Width="17" Height="17"/></Button>
       </Grid>
@@ -1096,7 +1113,7 @@
      </Grid>
     </Border>
    </Grid>
-   <Grid Grid.Row="3" Height="32" Padding="16,0" BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,1,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="StatusText" VerticalAlignment="Center" Text="尚未连接" TextTrimming="CharacterEllipsis"/><Button x:Name="CancelButton" Grid.Column="1" Content="取消加载" Style="{StaticResource FwTextIconButtonStyle}" FontSize="12" Height="24" MinHeight="24" Padding="8,0" Visibility="Collapsed" Click="Cancel_Click"/></Grid>
+   <Grid Grid.Row="3" Height="32" Padding="10,0" BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,1,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="StatusText" FontSize="13" VerticalAlignment="Center" Text="尚未连接" TextTrimming="CharacterEllipsis"/><Button x:Name="CancelButton" Grid.Column="1" Content="取消加载" Style="{StaticResource FwTextIconButtonStyle}" FontSize="12" Height="24" MinHeight="24" Padding="8,0" Visibility="Collapsed" Click="Cancel_Click"/></Grid>
   </Grid>
   <recent:RecentAccessControl x:Name="RecentPane" Visibility="Collapsed" AutomationProperties.AutomationId="RecentPane"/>
   <search:SearchResultsControl x:Name="SearchPane" Visibility="Collapsed" AutomationProperties.AutomationId="SearchPane"/>

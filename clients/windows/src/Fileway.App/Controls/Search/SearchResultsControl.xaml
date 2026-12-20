@@ -9,7 +9,7 @@
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8">
      <Button x:Name="OpenSelectedButton" Content="打开" IsEnabled="False" Click="Open_Click" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="核对并打开选中结果 (Enter)" AutomationProperties.Name="打开选中的搜索结果"/>
-     <Button Content="返回文件" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开搜索，返回文件"/>
+     <Button Content="返回文件" Click="Close_Click" Style="{StaticResource FwCaptionBackButtonStyle}" AutomationProperties.Name="离开搜索，返回文件" ToolTipService.ToolTip="离开搜索，返回文件"/>
     </StackPanel>
    </ui:FwPageHeader.Actions>
   </ui:FwPageHeader>

@@ -23,7 +23,7 @@
                      IsHitTestVisible="False" IsTabStop="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                      AutomationProperties.Name="正在读取最近访问"/>
       </Grid>
-      <Button VerticalAlignment="Center" Click="Close_Click" Style="{StaticResource FwIconButtonStyle}" AutomationProperties.Name="离开最近访问，返回文件" Width="36" Height="36" ToolTipService.ToolTip="返回文件 (Esc)"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
+      <Button Content="返回文件" Click="Close_Click" Style="{StaticResource FwCaptionBackButtonStyle}" AutomationProperties.Name="离开最近访问，返回文件" ToolTipService.ToolTip="离开最近访问，返回文件"/>
      </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>

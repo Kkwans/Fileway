@@ -50,8 +50,8 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     private readonly Button _duplicateStart = new() { Content = "开始扫描" };
     private readonly StackPanel _duplicateResults = new() { Spacing = 10 };
     private readonly InfoBar _duplicateNotice = new() { IsOpen = false, IsClosable = true, Visibility = Visibility.Collapsed };
-    private readonly ToggleButton _analysisTabButton = new() { Content = "容量分析", Width = 120, HorizontalContentAlignment = HorizontalAlignment.Center };
-    private readonly ToggleButton _duplicatesTabButton = new() { Content = "重复文件", Width = 120, HorizontalContentAlignment = HorizontalAlignment.Center };
+    private readonly ToggleButton _analysisTabButton = new() { Content = "容量分析" };
+    private readonly ToggleButton _duplicatesTabButton = new() { Content = "重复文件" };
 
     internal FwPageHeader CaptionHeader { get; }
 
@@ -118,8 +118,9 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         analysisHost.Children.Add(analysisRoot);
         var duplicatesHost = new Grid { Visibility = Visibility.Collapsed };
         duplicatesHost.Children.Add(_duplicatesRoot);
-        var root = new StackPanel { Spacing = 12, Padding = new Thickness(20, 12, 20, 12) };
-        var back = new Button { Content = "返回文件", Style = (Style)resources["FwSecondaryButtonStyle"], VerticalAlignment = VerticalAlignment.Center };
+        var root = new StackPanel { Spacing = 12, Padding = new Thickness(24, 16, 24, 12) };
+        var back = new Button { Content = "返回文件", Style = (Style)resources["FwCaptionBackButtonStyle"] };
+        ToolTipService.SetToolTip(back, "离开存储工具，返回文件");
         AutomationProperties.SetName(back, "离开存储工具，返回文件");
         back.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
         CaptionHeader = new FwPageHeader { BodyHost = root, Title = "存储工具", Subtitle = "在服务器后台统计容量和重复文件。", Actions = back };
@@ -131,14 +132,18 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
             _analysisTabButton.IsChecked = selected == 0;
             _duplicatesTabButton.IsChecked = selected == 1;
         }
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var strip = new Grid();
+        strip.Children.Add(new Border { Style = (Style)resources["FwWorkspaceTabRuleStyle"] });
+        var tabs = new StackPanel { Style = (Style)resources["FwWorkspaceTabsStyle"] };
         foreach (var (button, index) in new[] { (_analysisTabButton, 0), (_duplicatesTabButton, 1) })
         {
-            button.Style = (Style)resources["FwSegmentedChoiceStyle"];
+            button.Style = (Style)resources["FwWorkspaceTabStyle"];
+            ToolTipService.SetToolTip(button, index == 0 ? "查看目录容量与空间占用" : "查找内容相同的文件");
             button.Click += (_, _) => SelectTab(index);
             tabs.Children.Add(button);
         }
-        root.Children.Add(tabs);
+        strip.Children.Add(tabs);
+        root.Children.Add(strip);
         root.Children.Add(analysisHost);
         root.Children.Add(duplicatesHost);
         SelectTab(0);

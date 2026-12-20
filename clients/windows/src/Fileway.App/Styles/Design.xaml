@@ -11,8 +11,14 @@
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FF181B21"/>
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="#FF111318"/>
       <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FF14171D"/>
-      <SolidColorBrush x:Key="FwRailMaterialBrush" Color="#AD101621"/>
-      <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#18FFFFFF"/>
+      <LinearGradientBrush x:Key="FwRailMaterialBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#B4141D2C" Offset="0"/>
+        <GradientStop Color="#AC101825" Offset="1"/>
+      </LinearGradientBrush>
+      <SolidColorBrush x:Key="FwWorkspaceCaptionBrush" Color="#FF1C2028"/>
+      <SolidColorBrush x:Key="FwWorkspaceFieldBrush" Color="#FF131820"/>
+      <SolidColorBrush x:Key="FwWorkspaceFieldEdgeBrush" Color="#25FFFFFF"/>
+      <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#17FFFFFF"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#354356" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#40516A" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#304055" />
@@ -95,8 +101,14 @@
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FFFFFFFF"/>
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="#FFF5F7FA"/>
       <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FFF5F7FA"/>
-      <SolidColorBrush x:Key="FwRailMaterialBrush" Color="#ABECF4FF"/>
-      <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#10000000"/>
+      <LinearGradientBrush x:Key="FwRailMaterialBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#BCEDF5FF" Offset="0"/>
+        <GradientStop Color="#B5E1EEFF" Offset="1"/>
+      </LinearGradientBrush>
+      <SolidColorBrush x:Key="FwWorkspaceCaptionBrush" Color="#FFFAFBFE"/>
+      <SolidColorBrush x:Key="FwWorkspaceFieldBrush" Color="#FFF1F4F9"/>
+      <SolidColorBrush x:Key="FwWorkspaceFieldEdgeBrush" Color="#1C263F6C"/>
+      <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#16243D67"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#E7EDF5" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#DCE5F1" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#D1DDEC" />
@@ -188,6 +200,9 @@
       <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FwRailGlazeBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <StaticResource x:Key="FwRailMaterialBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="FwWorkspaceCaptionBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="FwWorkspaceFieldBrush" ResourceKey="SystemColorWindowColorBrush"/>
+      <StaticResource x:Key="FwWorkspaceFieldEdgeBrush" ResourceKey="SystemColorWindowTextColorBrush"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SystemColorHighlightColorBrush" />
       <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SystemColorHighlightColorBrush" />
@@ -304,9 +319,13 @@
   </Style>
   <Style x:Key="FwEmptyIconTileStyle" TargetType="Border">
     <Setter Property="CornerRadius" Value="20"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="Background" Value="{ThemeResource FwSurfaceBrush}"/>
-    <Setter Property="BorderBrush" Value="{ThemeResource FwStrokeBrush}"/>
+    <Setter Property="Background" Value="{ThemeResource FwChoiceSelectionBrush}"/>
+  </Style>
+  <Style x:Key="FwEmptyGlyphStyle" TargetType="ctl:LucideIcon">
+    <Setter Property="Foreground" Value="{ThemeResource FwCurrentRailText}"/>
+  </Style>
+  <Style x:Key="FwRailDividerStyle" TargetType="Border">
+    <Setter Property="Background" Value="{ThemeResource FileContentEdgeBrush}"/>
   </Style>
   <Style x:Key="FwDangerTextStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="12" />

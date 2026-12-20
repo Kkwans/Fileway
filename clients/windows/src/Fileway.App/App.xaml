@@ -7,18 +7,40 @@
         <ResourceDictionary Source="ms-appx:///Styles/Design.xaml" />
         <!-- Other merged dictionaries here -->
       </ResourceDictionary.MergedDictionaries>
-      <!-- Opt-in tabs for transfer and server-task pages. Other toggle controls
-           (layout choices, media controls, etc.) keep their existing templates. -->
-      <Style x:Key="FwWorkspaceTabStyle" TargetType="ToggleButton">
-        <Setter Property="MinWidth" Value="84"/>
-        <Setter Property="MinHeight" Value="44"/>
-        <Setter Property="Padding" Value="12,6,12,14"/>
+      <Style x:Key="FwCaptionBackButtonStyle" TargetType="Button" BasedOn="{StaticResource FwTextIconButtonStyle}">
+        <Setter Property="Height" Value="Auto"/>
+        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="Padding" Value="10,0"/>
         <Setter Property="FontSize" Value="14"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+      </Style>
+      <!-- The 10-DIP hit padding extends into the gutter. The first glyph and
+           the rule stay on the page axis, independent of label or count width. -->
+      <Style x:Key="FwWorkspaceTabsStyle" TargetType="StackPanel">
+        <Setter Property="Orientation" Value="Horizontal"/>
+        <Setter Property="Spacing" Value="8"/>
+        <Setter Property="Margin" Value="-10,0,0,0"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Bottom"/>
+      </Style>
+      <Style x:Key="FwWorkspaceTabRuleStyle" TargetType="Border">
+        <Setter Property="Height" Value="1"/>
+        <Setter Property="VerticalAlignment" Value="Bottom"/>
+        <Setter Property="Background" Value="{ThemeResource FwStrokeBrush}"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+      </Style>
+      <Style x:Key="FwWorkspaceTabStyle" TargetType="ToggleButton">
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="MinHeight" Value="44"/>
+        <Setter Property="Padding" Value="0,6,0,14"/>
+        <Setter Property="FontSize" Value="15"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{ThemeResource FwTextSecondaryBrush}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
-        <Setter Property="FocusVisualMargin" Value="-2"/>
+        <Setter Property="FocusVisualMargin" Value="-2,-2,-2,-5"/>
+        <Setter Property="CornerRadius" Value="7"/>
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="ToggleButton">
@@ -44,17 +66,20 @@
                     </VisualState>
                     <VisualState x:Name="Checked">
                       <VisualState.Setters>
+                        <Setter Target="Label.FontWeight" Value="Bold"/>
                         <Setter Target="Label.Foreground" Value="{ThemeResource FwPrimaryButtonBackgroundBrush}"/>
                       </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="CheckedPointerOver">
                       <VisualState.Setters>
+                        <Setter Target="Label.FontWeight" Value="Bold"/>
                         <Setter Target="Label.Foreground" Value="{ThemeResource FwPrimaryButtonBackgroundBrush}"/>
                         <Setter Target="Hover.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
                       </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="CheckedPressed">
                       <VisualState.Setters>
+                        <Setter Target="Label.FontWeight" Value="Bold"/>
                         <Setter Target="Label.Foreground" Value="{ThemeResource FwPrimaryButtonBackgroundBrush}"/>
                         <Setter Target="Hover.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/>
                       </VisualState.Setters>
@@ -67,15 +92,18 @@
                     </VisualState>
                   </VisualStateGroup>
                 </VisualStateManager.VisualStateGroups>
-                <Border x:Name="Hover" Margin="0,0,0,8" CornerRadius="8" IsHitTestVisible="False"/>
-                <ContentPresenter x:Name="Label" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                                  Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}"
-                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                  AutomationProperties.AccessibilityView="Raw"/>
-                <Border x:Name="Indicator" Height="3" VerticalAlignment="Bottom" CornerRadius="2,2,0,0"
-                        Background="{ThemeResource FwPrimaryButtonBackgroundBrush}" IsHitTestVisible="False"
-                        Visibility="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource FwBoolToVisibilityConverter}}"/>
+                <Border x:Name="Hover" Margin="0,0,0,7" CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+                <Grid Margin="10,0" HorizontalAlignment="Left">
+                  <ContentPresenter x:Name="Label" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}"
+                                    Typography.NumeralAlignment="Tabular" Foreground="{TemplateBinding Foreground}"
+                                    Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw"/>
+                  <Border x:Name="Indicator" Height="2.5" VerticalAlignment="Bottom" CornerRadius="2"
+                          Background="{ThemeResource FwPrimaryButtonBackgroundBrush}" IsHitTestVisible="False"
+                          Visibility="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource FwBoolToVisibilityConverter}}"/>
+                </Grid>
               </Grid>
             </ControlTemplate>
           </Setter.Value>

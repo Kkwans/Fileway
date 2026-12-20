@@ -52,11 +52,11 @@
         </Grid.ColumnDefinitions>
         <Border x:Name="WelcomeBackdrop" Grid.ColumnSpan="4" Visibility="Collapsed"
                 Background="{ThemeResource FwWelcomeCanvasBrush}" IsHitTestVisible="False" />
-        <Grid x:Name="WorkspaceCaption" Grid.ColumnSpan="4" Visibility="Collapsed"
-              IsHitTestVisible="False"
-              BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FileContentEdgeBrush}">
-            <Border x:Name="CaptionRail" HorizontalAlignment="Left" Background="{ThemeResource FwRailMaterialBrush}"/>
-            <Border x:Name="CaptionContentSurface" Background="{ThemeResource FileContentSurfaceBrush}"/>
+        <Grid x:Name="WorkspaceCaption" Grid.ColumnSpan="4" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border x:Name="CaptionRail" HorizontalAlignment="Left" Background="{ThemeResource FwRailMaterialBrush}"
+                    BorderThickness="0,0,1,0" BorderBrush="{ThemeResource FileContentEdgeBrush}"/>
+            <Border x:Name="CaptionContentSurface" Background="{ThemeResource FwWorkspaceCaptionBrush}"
+                    BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FileContentEdgeBrush}"/>
         </Grid>
         <!-- The native owner uses exactly this rectangle for caption dragging. -->
         <Grid x:Name="DragSurface" Background="Transparent">

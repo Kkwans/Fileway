@@ -36,6 +36,7 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
     private bool _busy;
     private bool _rendering;
     private bool _requiresRefresh;
+    private bool _initialReadFailed;
     private bool _unknownWrite;
     private readonly Dictionary<AccountKey, CollectionAccountState> _accountWriteState = [];
     private readonly InfoBar _receiptWarningBar = new() { Title = "本机操作记录提示", Severity = InfoBarSeverity.Warning, IsClosable = true };
@@ -59,6 +60,7 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         CollectionsHeader.BodyHost = CaptionHost;
         CollectionsHeader.KeyDown += Collections_KeyDown;
         Fileway.App.Controls.SurfaceStyles.Attach(CollectionsMoreButton.Flyout);
+        CollectionsMoreButton.Flyout.Closed += (_, _) => ArrangeCaptionActions();
         Fileway.App.Controls.SurfaceStyles.Attach(GroupMoreButton.Flyout);
         if (Records.ContextFlyout is not null) Fileway.App.Controls.SurfaceStyles.Attach(Records.ContextFlyout);
         CollectionStatusHost.Children.Add(_receiptWarningBar);
@@ -90,6 +92,7 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
                 ++_generation; ++_openGeneration; _contextCancellation?.Cancel(); _contextCancellation?.Dispose();
                 _contextCancellation = session is null ? null : new CancellationTokenSource();
                 _dialog?.Hide(); _session = session; _snapshot = null; _busy = false;
+                _initialReadFailed = false;
                 _records.Clear(); _resources.Clear();
                 _browseTagId = null; TagMode = false;
                 FavoritesTab.IsChecked = true; TagsTab.IsChecked = false;
@@ -107,8 +110,6 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         if (_browseTagId is null) UpdateManagementHeader();
         if (changed)
         {
-            EmptyHost.Title = session is null ? "尚未连接" : "尚未读取收藏与标签";
-            EmptyHost.Description = session is null ? "连接服务器后可在这里管理收藏与标签。" : "刷新后查看当前账号的记录。";
             EmptyHost.Visibility = Visibility.Visible;
             LayoutCollections();
         }
@@ -136,7 +137,12 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
             else if (notify) ShowStatus("已刷新收藏与标签。", InfoBarSeverity.Success);
         }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { if (Current(scope)) ShowStatus($"刷新失败：{MainPage.ErrorMessage(exception)}", InfoBarSeverity.Error); }
+        catch (Exception exception)
+        {
+            if (!Current(scope)) return;
+            _initialReadFailed = _snapshot is null;
+            ShowStatus($"刷新失败：{MainPage.ErrorMessage(exception)}", InfoBarSeverity.Error);
+        }
         finally { if (Current(scope)) { _busy = false; UpdateCommands(); } }
     }
 
@@ -147,6 +153,7 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         if (snapshot.Account != scope.Account || snapshot.Favorites.Any(item => item.Account != scope.Account || item.Reference.Resource is { } resource && resource.Account != scope.Account) ||
             snapshot.FavoriteGroups.Any(item => item.Account != scope.Account) || snapshot.Tags.Any(item => item.Account != scope.Account || item.Resources.Any(reference => reference.Resource is { } resource && resource.Account != scope.Account)))
             throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "收藏或标签的账号身份不匹配。"));
+        _initialReadFailed = false;
         _snapshot = snapshot;
         Render();
         SnapshotChanged?.Invoke(this, snapshot);
@@ -191,9 +198,8 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
             GroupBox.Visibility = TagMode ? Visibility.Collapsed : Visibility.Visible;
             FavoritesTab.IsChecked = !TagMode;
             TagsTab.IsChecked = TagMode;
-            FavoritesTab.Content = _snapshot is null ? "收藏" : $"收藏  {_snapshot.Favorites.Count}";
-            TagsTab.Content = _snapshot is null ? "标签" : $"标签  {_snapshot.Tags.Count}";
-            NewTag.Visibility = TagMode ? Visibility.Visible : Visibility.Collapsed;
+            FavoritesTab.Content = _snapshot is null ? "收藏" : $"收藏\u2002{_snapshot.Favorites.Count}";
+            TagsTab.Content = _snapshot is null ? "标签" : $"标签\u2002{_snapshot.Tags.Count}";
             EmptyHost.IconName = TagMode ? "tag" : "heart";
             // With no tags there is nothing to select below the list; showing the second
             // "选择标签" empty state at the same time contradicts the "暂无标签" state above.
@@ -239,12 +245,18 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         var browse = _browseTagId is not null;
         ManageButton.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
         TagResourceHeading.Visibility = browse ? Visibility.Collapsed : Visibility.Visible;
-        OpenTagResourceButton.Visibility = UnlinkButton.Visibility = TagMode ? Visibility.Visible : Visibility.Collapsed;
         ManagementSelection.Visibility = Records.Visibility = browse ? Visibility.Collapsed : Visibility.Visible;
         RecordsRow.Height = new GridLength(browse ? 0 : 1, browse ? GridUnitType.Pixel : GridUnitType.Star);
         CollectionsMoreButton.Visibility = browse ? Visibility.Collapsed : Visibility.Visible;
         if (!browse) return;
         EmptyHost.Visibility = Visibility.Collapsed; TagResourcesArea.Visibility = Visibility.Visible; TagResourcesRow.Height = new GridLength(1, GridUnitType.Star);
+        if (_snapshot is null)
+        {
+            CollectionsHeader.Title = "标签资源";
+            CollectionsHeader.Subtitle = "";
+            ToolTipService.SetToolTip(CollectionsHeader, null);
+            return;
+        }
         var tag = Selected?.Tag;
         CollectionsHeader.Title = tag is null ? "标签不可用" : tag.Name;
         CollectionsHeader.Subtitle = tag is null ? "此标签已删除或当前账号不可见，请刷新或返回文件。"
@@ -276,7 +288,8 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         var connected = Capture() is not null;
         RefreshButton.IsEnabled = connected && !_busy;
         CreateGroupButton.IsEnabled = CreateTagButton.IsEnabled = CanWrite;
-        AddFavoriteButton.IsEnabled = ResourceTagsButton.IsEnabled = CanWrite && _currentResource is not null;
+        AddFavoriteButton.IsEnabled = ResourceTagsButton.IsEnabled = AddFavoriteMenu.IsEnabled =
+            ResourceTagsMenu.IsEnabled = CanWrite && _currentResource is not null;
         EditButton.IsEnabled = RemoveButton.IsEnabled = CanWrite && Selected is not null;
         ContextEdit.IsEnabled = ContextRemove.IsEnabled = EditButton.IsEnabled;
         EditGroupButton.IsEnabled = RemoveGroupButton.IsEnabled = CanWrite && !TagMode && SelectedGroup is not null;
@@ -287,22 +300,39 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         ContextOpen.IsEnabled = OpenButton.IsEnabled;
         OpenTagResourceButton.IsEnabled = !_busy && (TagResources.SelectedItem as CollectionRow)?.Reference?.Resource is not null && connected;
         UnlinkButton.IsEnabled = CanWrite && (TagResources.SelectedItem as CollectionRow)?.Reference?.Resource is not null;
-        AddFavoriteButton.Visibility = ResourceTagsButton.Visibility = _browseTagId is null && _currentResource is not null
-            ? Visibility.Visible : Visibility.Collapsed;
         SelectionCommands.Visibility = Selected is null ? Visibility.Collapsed : Visibility.Visible;
         OpenTagResourceButton.Visibility = UnlinkButton.Visibility =
             TagMode && TagResourcesArea.Visibility == Visibility.Visible && TagResources.SelectedItem is CollectionRow
                 ? Visibility.Visible : Visibility.Collapsed;
         FavoritesTab.IsEnabled = TagsTab.IsEnabled = GroupBox.IsEnabled = ManageButton.IsEnabled = !_busy;
+        NewTag.Visibility = TagMode && _records.Count > 0 && _browseTagId is null ? Visibility.Visible : Visibility.Collapsed;
         NewTag.IsEnabled = CanWrite;
+        ArrangeCaptionActions();
+        ArrangeCollectionTabs();
         Activity.Visibility = _busy ? Visibility.Visible : Visibility.Collapsed;
         Activity.IsActive = _busy;
-        EmptyAction.Content = TagMode ? "新建标签" : _currentResource is null ? "返回文件选择资源" : "收藏选中资源";
-        EmptyAction.Visibility = connected && _snapshot is not null ? Visibility.Visible : Visibility.Collapsed;
-        EmptyAction.IsEnabled = TagMode || _currentResource is not null ? CanWrite : !_busy;
+        RefreshGlyph.Visibility = _busy ? Visibility.Collapsed : Visibility.Visible;
+        UpdateEmptyAction(connected);
         _reconcileButton.Visibility = _unknownWrite ? Visibility.Visible : Visibility.Collapsed;
         _reconcileButton.IsEnabled = !_busy && _session is { } owner && AccountState(owner.Account).UnknownOperations.Count > 0 && (_files is IOperationHistoryService || _service is IOperationHistoryService);
         CommandsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateEmptyAction(bool connected)
+    {
+        if (_snapshot is null)
+        {
+            var empty = _browseTagId is null ? EmptyHost : TagEmptyHost;
+            empty.Title = !connected ? "尚未连接" : _busy ? "正在读取收藏与标签…"
+                : _initialReadFailed ? "无法读取收藏与标签" : "尚未读取收藏与标签";
+            empty.Description = !connected ? "连接服务器后可在这里管理收藏与标签。"
+                : _busy ? "" : "请刷新后查看当前账号的记录。";
+            EmptyAction.Visibility = Visibility.Collapsed;
+            return;
+        }
+        EmptyAction.Content = TagMode ? "新建标签" : _currentResource is null ? "返回文件选择资源" : "收藏选中资源";
+        EmptyAction.Visibility = connected && _records.Count == 0 && _browseTagId is null ? Visibility.Visible : Visibility.Collapsed;
+        EmptyAction.IsEnabled = TagMode || _currentResource is not null ? CanWrite : !_busy;
     }
 
     private async Task WriteAsync(Scope scope, Func<CancellationToken, Task<CollectionWriteResult>> write, string confirmed)
@@ -693,16 +723,48 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         else if (_currentResource is not null) await AddCurrentFavoriteAsync();
         else Close_Click(this, args);
     }
+    private void Caption_SizeChanged(object sender, SizeChangedEventArgs args) => ArrangeCaptionActions();
+
+    private void ArrangeCaptionActions()
+    {
+        if (_disposed || BackToFiles is null) return;
+        bool hasResource = _browseTagId is null && _currentResource is not null;
+        // The selected file and the selected tag resource are independent.
+        // Keep the latter beside the list and fold only file commands.
+        int icons = OpenTagResourceButton.Visibility == Visibility.Visible ? 6 : 4;
+        double available = CollectionsHeader.ActualWidth - BackToFiles.ActualWidth - icons * (36 + 8);
+        double titleRoom = Math.Max(124, 12 + (BackToFiles.ActualWidth - 20) * 1.75);
+        bool overflow = hasResource && (CollectionsMoreButton.Flyout.IsOpen
+            ? AddFavoriteMenu.Visibility == Visibility.Visible : available < titleRoom);
+        if (overflow && (AddFavoriteButton.FocusState == FocusState.Keyboard ||
+                         ResourceTagsButton.FocusState == FocusState.Keyboard))
+            CollectionsMoreButton.Focus(FocusState.Keyboard);
+        AddFavoriteButton.Visibility = ResourceTagsButton.Visibility =
+            hasResource && !overflow ? Visibility.Visible : Visibility.Collapsed;
+        AddFavoriteMenu.Visibility = ResourceTagsMenu.Visibility = ResourceMenuDivider.Visibility =
+            overflow ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void Collections_SizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (sender is not Grid grid || Records is null) return;
-        grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width);
-        bool narrow = args.NewSize.Width < 736;
+        if (Records is null) return;
+        ArrangeCollectionTabs();
+        LayoutCollections();
+    }
+
+    private void CollectionTabs_SizeChanged(object sender, SizeChangedEventArgs args) => ArrangeCollectionTabs();
+
+    private void ArrangeCollectionTabs()
+    {
+        if (ManagementSelection.ActualWidth <= 0) return;
+        var required = CollectionTabs.ActualWidth + GroupActions.ActualWidth + SelectionCommands.ActualWidth + 40;
+        bool narrow = ManagementSelection.ActualWidth < required;
+        Grid.SetColumnSpan(GroupActions, narrow || SelectionCommands.Visibility != Visibility.Visible ? 2 : 1);
         Grid.SetRow(SelectionCommands, narrow ? 1 : 0);
         Grid.SetColumn(SelectionCommands, narrow ? 0 : 2);
         Grid.SetColumnSpan(SelectionCommands, narrow ? 3 : 1);
-        SelectionCommands.Margin = new Thickness(0, narrow ? 8 : 0, 0, 0);
-        LayoutCollections();
+        SelectionCommands.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        SelectionCommands.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(0, 0, 0, 8);
     }
     private void LayoutCollections()
     {

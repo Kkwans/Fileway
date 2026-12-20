@@ -4,7 +4,7 @@
              xmlns:ui="using:Fileway.App.Controls"
              AutomationProperties.Name="本地服务端" SizeChanged="Panel_SizeChanged">
  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
- <Grid x:Name="CaptionHost" Padding="24,16" RowSpacing="16">
+ <Grid x:Name="CaptionHost" Padding="24,16">
   <Grid.RowDefinitions>
    <RowDefinition Height="Auto"/>
    <RowDefinition Height="Auto"/>
@@ -17,18 +17,21 @@
    <ui:FwPageHeader.Actions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
     <ProgressRing x:Name="BusyRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center"/>
-    <Button x:Name="CloseButton" Content="返回文件" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开本地服务端，返回文件"/>
     <Button x:Name="RefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="刷新状态" AutomationProperties.Name="刷新本地服务端状态"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
+    <Button x:Name="CloseButton" Content="返回文件" Click="Close_Click" Style="{StaticResource FwCaptionBackButtonStyle}" AutomationProperties.Name="离开本地服务端，返回文件"/>
     </StackPanel>
    </ui:FwPageHeader.Actions>
   </ui:FwPageHeader>
 
-  <StackPanel Grid.Row="1" Spacing="12">
-   <StackPanel Orientation="Horizontal" Spacing="6">
-    <ToggleButton x:Name="OverviewTab" Content="概览" Click="Section_Click" Style="{StaticResource FwSegmentedChoiceStyle}" ToolTipService.ToolTip="查看服务状态、启动选项和账号"/>
-    <ToggleButton x:Name="SharingTab" Content="共享设置" Click="Section_Click" Style="{StaticResource FwSegmentedChoiceStyle}" ToolTipService.ToolTip="设置访问范围、共享目录和管理员"/>
-    <ToggleButton x:Name="LogsTab" Content="日志" Click="Section_Click" Style="{StaticResource FwSegmentedChoiceStyle}" ToolTipService.ToolTip="查看本机服务日志"/>
-   </StackPanel>
+  <StackPanel Grid.Row="1" Spacing="12" Margin="0,0,0,16">
+   <Grid>
+    <Border Style="{StaticResource FwWorkspaceTabRuleStyle}"/>
+    <StackPanel Style="{StaticResource FwWorkspaceTabsStyle}">
+    <ToggleButton x:Name="OverviewTab" Content="概览" Click="Section_Click" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="查看服务状态、启动选项和账号"/>
+    <ToggleButton x:Name="SharingTab" Content="共享设置" Click="Section_Click" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="设置访问范围、共享目录和管理员"/>
+    <ToggleButton x:Name="LogsTab" Content="日志" Click="Section_Click" Style="{StaticResource FwWorkspaceTabStyle}" ToolTipService.ToolTip="查看本机服务日志"/>
+    </StackPanel>
+   </Grid>
    <!-- 本机已有服务端：不论是谁启动的，先如实回显再决定动作 -->
    <Border x:Name="DetectionCard" Style="{StaticResource FwFormCardStyle}" Visibility="Collapsed">
     <StackPanel Spacing="10">
