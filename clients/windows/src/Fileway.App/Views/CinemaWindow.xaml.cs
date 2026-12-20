@@ -101,6 +101,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
             Search.Focus(FocusState.Keyboard);
             args.Handled = true;
         };
+        // The title bar already labels Ctrl K. Do not let WinUI attach a
+        // generated shortcut tooltip to every empty area of the root grid.
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Root.KeyboardAccelerators.Add(searchKey);
         _chrome.ExitRequested += (_, _) => RequestClose();
         AppWindow.Closing += HandleClosing;
@@ -249,15 +252,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
     }
 
     private double ContentWidth => Math.Max(320, Root.ActualWidth - Rail.Width.Value - 48);
-    private void ScrollChanged(object sender, ScrollViewerViewChangedEventArgs args) => PositionScene();
-
-    private void PositionScene()
+    private void ScrollChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        var offset = Scroll.VerticalOffset;
-        SceneScroll.Y = -Math.Min(offset, Scene.Height);
-        Scene.Opacity = Math.Clamp(1 - offset / Math.Max(1, Scene.Height * .8), 0, 1);
-        ReadingField.Opacity = HomeBackdrop.Source != null || Backdrop.Source != null ? Scene.Opacity : 0;
-        ScrollEdge.Opacity = Math.Clamp(offset / 28, 0, 1);
+        Scene.Opacity = Math.Clamp(1 - Scroll.VerticalOffset / Math.Max(1, Scene.Height * .8), 0, 1);
     }
 
     private void SourceChanged(object sender, SelectionChangedEventArgs args)
@@ -342,9 +339,10 @@ public sealed partial class CinemaWindow : Window, IDisposable
         var page = _page;
         StopCarousel();
         SetSceneRoute((page with { Offset = 0 }) == new Destination(), page.Card is not null);
-        Sections.Spacing = page.Card is null ? 18 : 24;
+        Sections.Spacing = page.Card is null ? 18 : 15;
         _measure.Clear();
         Sections.Children.Clear();
+        Scene.Opacity = 1;
         _playbackNotice = null;
         Notice.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
@@ -354,7 +352,6 @@ public sealed partial class CinemaWindow : Window, IDisposable
         foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
             SelectNavigation(item, page);
         Scroll.ChangeView(null, 0, null, true);
-        PositionScene();
         try
         {
             if (page.Row == LibraryManagementRow) await ShowLibraryManagementAsync(token);
@@ -520,8 +517,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Padding = new Thickness(16, 0, 6, 0);
             button.CornerRadius = new CornerRadius(7);
-            button.MinHeight = 38;
-            button.Height = double.NaN;
+            button.MinHeight = button.Height = 37;
             button.Tag = page;
             var line = new Grid { ColumnSpacing = 12 };
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
@@ -583,7 +579,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         button.BorderBrush = selected
             ? contrast ? new SolidColorBrush(_ui.UIElementColor(UIElementType.WindowText)) : CinemaNavSelectedStroke
             : CinemaTransparent;
-        button.BorderThickness = !selected ? new Thickness(0) : contrast ? new Thickness(2) : new Thickness(3, 0, 0, 0);
+        button.BorderThickness = selected ? new Thickness(contrast ? 2 : 1) : new Thickness(0);
         if (button.Content is Grid line && line.Children[1] is TextBlock label)
             ApplyNavigationLabel(label, selected, contrast);
         AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");

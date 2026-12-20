@@ -20,7 +20,7 @@ internal sealed record ImageAmbientSample(int Width, int Height, byte[] Pixels)
         return image;
     }
 
-    internal byte[] BuildBackdrop(bool dark)
+    private byte[] BuildBackdrop(bool dark)
     {
         var result = new byte[Pixels.Length];
         var mean = AverageColor(0, 0, Width - 1, Height - 1);

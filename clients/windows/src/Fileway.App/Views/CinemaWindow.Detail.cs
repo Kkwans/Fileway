@@ -74,7 +74,7 @@ public sealed partial class CinemaWindow
             playback.Children.Add(DetailAction("归入新剧集", () => _ = ManageCurrentVideoAsync(manager, selection, token)));
 
         if (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(card.Overview))
-            Sections.Children.Add(BuildDetailSynopsis(card.Overview.Trim()));
+            Sections.Children.Add(BuildDetailSynopsis(card.Overview.Trim(), card.Backdrop != null && detail.Seasons.Count == 0));
         if (!token.IsCancellationRequested && detail.Credits.Count > 0)
             BuildDetailCredits(detail.Credits, token);
     }
@@ -83,29 +83,11 @@ public sealed partial class CinemaWindow
     {
         if (card.Backdrop is not null)
         {
-            var scene = new Grid();
-            scene.Children.Add(intro);
-            void Size(double width)
-            {
-                var height = Root.ActualHeight > 1 ? Root.ActualHeight : 820;
-                scene.MinHeight = _access.HighContrast ? 0 :
-                    Math.Clamp(height * .60 - CaptionContent.Height - Sections.Padding.Top, 220, 720);
-                Scene.Height = FeaturedSceneHeight(Math.Max(scene.MinHeight, scene.ActualHeight));
-                LayoutScene(intro.MaxWidth);
-            }
-            scene.SizeChanged += (_, args) =>
-            {
-                if (token.IsCancellationRequested || scene.Parent is null) return;
-                Scene.Height = FeaturedSceneHeight(args.NewSize.Height);
-                PositionScene();
-            };
-            Size(ContentWidth);
-            _measure.Add(Size);
             _restoreScene = () => _ = SetDetailBackdropAsync(card, token);
             if (!_access.HighContrast) _restoreScene();
-            return scene;
+            return intro;
         }
-        if (card.Poster is not { } cover) return intro;
+        if (card.Poster is null) return intro;
 
         var artwork = new Image
         {
@@ -115,7 +97,9 @@ public sealed partial class CinemaWindow
         };
         AutomationProperties.SetAccessibilityView(artwork, AccessibilityView.Raw);
         // A cold/failed image must not measure text or move the primary action.
-        LoadVisibleArtwork(artwork, cover, token, decorative: true);
+        // Compact layouts still use the portrait palette when no landscape exists.
+        _restoreScene = () => _ = SetDetailBackdropAsync(card, token, artwork);
+        if (!_access.HighContrast) _restoreScene();
         var coverPanel = new DetailCoverPanel(intro, artwork, () => !_access.HighContrast && _ui.TextScaleFactor <= 1.35);
         _measure.Add(_ => coverPanel.InvalidateMeasure());
         return coverPanel;
@@ -124,8 +108,7 @@ public sealed partial class CinemaWindow
     private StackPanel BuildDetailIntro(CinemaCard card, Border? metadataStatus,
         out TextBlock targetCaption, CancellationToken token)
     {
-        var intro = new StackPanel { UseLayoutRounding = true, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Left };
+        var intro = new StackPanel { UseLayoutRounding = true };
         AutomationProperties.SetAutomationId(intro, "CinemaDetailsIntro");
         var text = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
         intro.Children.Add(text);
@@ -141,7 +124,7 @@ public sealed partial class CinemaWindow
         {
             var overline = Label(original, 13, true);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
-            overline.CharacterSpacing = original.Length > 24 ? 56 : 210;
+            overline.CharacterSpacing = 225;
             overline.Margin = new Thickness(1, 0, 0, 4);
             if (!_access.HighContrast) overline.Foreground = HeroAccentBrush;
             HintOverflow(overline, original);
@@ -182,32 +165,49 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(targetCaption, "CinemaDetailTargetCaption");
         text.Children.Add(targetCaption);
 
+        bool hasBackdrop = card.Backdrop is not null;
         void Size(double width)
         {
-            var spacious = card.Backdrop != null && !_access.HighContrast;
-            var height = Root.ActualHeight > 1 ? Root.ActualHeight : 820;
-            var stacked = spacious ? StackedArtworkHeight : 0;
-            intro.Margin = new Thickness(0, Math.Max(18, stacked + 10), 0, spacious ? 24 : 12);
-            text.MaxWidth = intro.MaxWidth = spacious && stacked == 0
-                ? ReadingWidth(width) : Math.Min(width, 600);
-            title.FontSize = spacious ? Math.Floor(Math.Clamp(Math.Min(width * .071, height * .092), 39, 84))
-                : width < 690 ? 36 : 48;
+            var compact = width < 690;
+            var fullBleed = hasBackdrop && !_access.HighContrast && !compact && _ui.TextScaleFactor <= 1.25;
+            var height = Root.ActualHeight;
+            var spacious = fullBleed && height >= 740;
+            var top = spacious ? Math.Clamp(height * .063, 40, 70) : hasBackdrop ? 22 : compact ? 13 : 19;
+            var lowerInset = spacious ? Math.Clamp(height * .035, 16, 40) : 0;
+            intro.Margin = new Thickness(0, top, 0, lowerInset);
+            title.FontSize = spacious ? Math.Clamp(width * .057, 50, 64) : compact ? 36 : hasBackdrop ? 48 : 43;
+            text.MaxWidth = Math.Min(width, hasBackdrop ? compact ? 374 : Math.Clamp(width * .49, 468, 610) : 548);
             FitSceneTitle(title, card.Title, text.MaxWidth, _ui.TextScaleFactor);
             if (metadataStatus is not null)
                 metadataStatus.MaxWidth = Math.Max(0, text.MaxWidth - metadataStatus.Margin.Left - metadataStatus.Margin.Right);
+            Scene.Height = hasBackdrop ? Math.Clamp(height * .63, 360, 620) : 330;
         }
         Size(ContentWidth);
         _measure.Add(Size);
         return intro;
     }
 
-    private StackPanel BuildDetailSynopsis(string overview)
+    private StackPanel BuildDetailSynopsis(string overview, bool overBackdrop)
     {
-        var section = new StackPanel { Spacing = 10, MaxWidth = 920, HorizontalAlignment = HorizontalAlignment.Left };
-        var heading = Label(Localization.IsEnglish ? "Synopsis" : "剧情简介", 20, true);
+        const int previewLines = 3;
+        var section = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
+        bool english = Localization.IsEnglish, expanded = false;
+        var header = new Grid { ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var heading = Label(english ? "Synopsis" : "剧情简介", 20, true);
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        var synopsis = Label(overview, 15, lines: 0);
-        synopsis.TextTrimming = TextTrimming.None;
+        header.Children.Add(heading);
+        var toggle = new Button
+        {
+            Style = (Style)Root.Resources["CinemaDetailSynopsisLinkButtonStyle"],
+            Visibility = Visibility.Collapsed, MinHeight = 30, Padding = new Thickness(8, 0, 8, 1),
+        };
+        AutomationProperties.SetAutomationId(toggle, "CinemaToggleSynopsis");
+        Grid.SetColumn(toggle, 1);
+        header.Children.Add(toggle);
+        var synopsis = Label(overview, 15, lines: previewLines);
+        synopsis.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         synopsis.IsTextSelectionEnabled = true;
         AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis");
         if (!_access.HighContrast)
@@ -215,13 +215,53 @@ public sealed partial class CinemaWindow
             heading.Foreground = HeroTitleBrush;
             synopsis.Foreground = HeroSynopsisBrush;
         }
-        section.Children.Add(heading);
+        section.Children.Add(header);
         section.Children.Add(synopsis);
-        void Size(double width) => synopsis.LineHeight = Math.Ceiling(25 * _ui.TextScaleFactor);
+        void UpdateToggle()
+        {
+            // Measure the paragraph at its full width. The action is in the heading,
+            // so showing it cannot itself cause the paragraph to overflow.
+            var visible = expanded || synopsis.IsTextTrimmed;
+            if (!visible && toggle.FocusState == FocusState.Keyboard) synopsis.Focus(FocusState.Keyboard);
+            toggle.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Content = expanded ? english ? "Collapse" : "收起" : english ? "Expand" : "展开";
+            AutomationProperties.SetName(toggle, expanded
+                ? english ? "Collapse synopsis" : "收起剧情简介"
+                : english ? "Expand synopsis" : "展开剧情简介");
+        }
+        void SetExpanded(bool value)
+        {
+            expanded = value;
+            synopsis.MaxLines = expanded ? 0 : previewLines;
+            synopsis.TextTrimming = expanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+        }
+        toggle.Click += (_, _) =>
+        {
+            SetExpanded(!expanded);
+            // The new trimming state is published after layout. Keep keyboard
+            // focus on the toggle while the paragraph returns to three lines.
+            if (expanded) UpdateToggle();
+        };
+        synopsis.Loaded += (_, _) => UpdateToggle();
+        synopsis.IsTextTrimmedChanged += (_, _) => UpdateToggle();
+        synopsis.SizeChanged += (_, args) =>
+        {
+            if (expanded && args.NewSize.Height <= previewLines * synopsis.LineHeight + 1)
+                SetExpanded(false);
+            UpdateToggle();
+        };
+        void Size(double width)
+        {
+            synopsis.LineHeight = Math.Ceiling(25 * _ui.TextScaleFactor);
+            section.MaxWidth = overBackdrop && !_access.HighContrast
+                ? Math.Clamp(Root.ActualWidth * .61 - Rail.Width.Value - Sections.Padding.Left, 260, 920)
+                : Math.Min(width, 920);
+        }
         Size(ContentWidth);
         _measure.Add(Size);
         return section;
     }
+
     private Button DetailAction(string text, Action action, string? icon = null, bool playbackPrimary = false, string? fullName = null)
     {
         var button = Command(text, action, icon, playbackPrimary);

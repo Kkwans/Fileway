@@ -52,11 +52,24 @@ class ContinueArtworkShortcutContract(unittest.TestCase):
 
     def test_partial_wheel_ticks_expire_with_the_gesture(self):
         for event in ["PointerExited", "PointerCanceled", "Unloaded"]:
-            self.assertIn(f"section.{event} += (_, _) => wheel = 0;", RAILS)
+            self.assertIn(f"section.{event} += (_, _) => SetPointerInside(false);", RAILS)
+        self.assertIn("if (!inside) wheel = 0;", RAILS)
         self.assertIn("now - lastWheelTick > 300", RAILS)
         self.assertIn("horizontalWheel != pointer.IsHorizontalMouseWheel", RAILS)
         self.assertIn("Math.Sign(wheel) != Math.Sign(delta)", RAILS)
         self.assertIn("wheel %= 120;", RAILS)
+
+    def test_paging_controls_are_local_to_the_active_rail(self):
+        self.assertIn("Opacity = 0, IsHitTestVisible = false", RAILS)
+        self.assertIn("section.PointerEntered += (_, _) => SetPointerInside(true);", RAILS)
+        self.assertIn("section.GotFocus += (_, _) => RefreshArrowVisibility();", RAILS)
+        self.assertIn("section.LostFocus += (_, _) => RefreshArrowVisibility();", RAILS)
+        self.assertIn("FocusState: FocusState.Keyboard", RAILS)
+        self.assertIn("IsKeyboardInside(section)", RAILS)
+        self.assertIn("last > 0 && (pointerInside || keyboard)", RAILS)
+        self.assertIn("controls.Opacity = show ? 1 : 0;", RAILS)
+        self.assertIn("controls.IsHitTestVisible = show;", RAILS)
+        self.assertIn("controls.Visibility = last == 0 ? Visibility.Collapsed : Visibility.Visible;", RAILS)
 
     def test_whole_card_offsets_include_keyboard_resize_and_last_page(self):
         self.assertIn("Edge(i + 1) - Edge(i) - gap", RAILS)

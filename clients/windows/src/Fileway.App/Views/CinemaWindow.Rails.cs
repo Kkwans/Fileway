@@ -54,7 +54,8 @@ public sealed partial class CinemaWindow
         section.Background = CinemaTransparent;
         var previous = RailArrow(title, false);
         var next = RailArrow(title, true);
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
+            Opacity = 0, IsHitTestVisible = false };
         controls.Children.Add(previous);
         controls.Children.Add(next);
         var header = new Grid { ColumnSpacing = 8 };
@@ -84,7 +85,7 @@ public sealed partial class CinemaWindow
         int? resizeAnchor = null, destination = null, operation = null;
         int wheel = 0;
         long lastWheelTick = 0;
-        bool horizontalWheel = false;
+        bool horizontalWheel = false, pointerInside = false;
         double Edge(int index) => Math.Round(index * pitch * scale) / scale;
         int First() => destination ?? resizeAnchor ?? (pitch <= 0 ? 0 : Math.Clamp((int)Math.Round(viewer.HorizontalOffset / pitch), 0, last));
 
@@ -95,6 +96,18 @@ public sealed partial class CinemaWindow
                 if (node is FrameworkElement element && ReferenceEquals(element.Parent, strip))
                     return Array.IndexOf(items, element);
             return -1;
+        }
+
+        void RefreshArrowVisibility()
+        {
+            // Keep the header's measure and tab order stable. An idle row
+            // must not leave invisible mouse targets over the artwork.
+            bool keyboard = section.XamlRoot is { } root &&
+                FocusManager.GetFocusedElement(root) is UIElement { FocusState: FocusState.Keyboard } &&
+                IsKeyboardInside(section);
+            bool show = last > 0 && (pointerInside || keyboard);
+            controls.Opacity = show ? 1 : 0;
+            controls.IsHitTestVisible = show;
         }
 
         void RefreshArrows()
@@ -113,6 +126,7 @@ public sealed partial class CinemaWindow
             previous.IsEnabled = back;
             next.IsEnabled = forward;
             controls.Visibility = last == 0 ? Visibility.Collapsed : Visibility.Visible;
+            RefreshArrowVisibility();
         }
 
         void RestoreAnchor()
@@ -177,9 +191,18 @@ public sealed partial class CinemaWindow
 
         previous.Click += (_, _) => { wheel = 0; Move(-slots); };
         next.Click += (_, _) => { wheel = 0; Move(slots); };
-        section.PointerExited += (_, _) => wheel = 0;
-        section.PointerCanceled += (_, _) => wheel = 0;
-        section.Unloaded += (_, _) => wheel = 0;
+        void SetPointerInside(bool inside)
+        {
+            pointerInside = inside;
+            if (!inside) wheel = 0;
+            RefreshArrowVisibility();
+        }
+        section.PointerEntered += (_, _) => SetPointerInside(true);
+        section.PointerExited += (_, _) => SetPointerInside(false);
+        section.PointerCanceled += (_, _) => SetPointerInside(false);
+        section.Unloaded += (_, _) => SetPointerInside(false);
+        section.GotFocus += (_, _) => RefreshArrowVisibility();
+        section.LostFocus += (_, _) => RefreshArrowVisibility();
         section.PointerWheelChanged += (_, args) =>
         {
             if (args.Handled || last == 0 || token.IsCancellationRequested) return;

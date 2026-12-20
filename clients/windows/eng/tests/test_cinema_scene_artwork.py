@@ -19,22 +19,36 @@ def named(root, name):
 
 
 class CinemaSceneContract(unittest.TestCase):
-    def test_full_resolution_picture_and_window_tone_are_independent(self):
+    def test_home_and_detail_extend_behind_both_navigation_and_caption(self):
+        root = list(named(XAML, "Root"))
         scene = named(XAML, "Scene")
-        ambient = named(XAML, "Atmosphere")
-        self.assertNotIn(ambient, list(scene.iter()))
-        for name in ("HomeBackdrop", "Backdrop", "PreviousHomeBackdrop", "PreviousBackdrop"):
-            self.assertEqual(named(scene, name).get("Stretch"), "Uniform")
-        for name in ("Ambient", "PreviousAmbient"):
-            self.assertEqual(named(ambient, name).get("Stretch"), "Fill")
-        self.assertNotIn("HomeBackdropTop", SCENE)
-        self.assertNotIn("Canvas.SetTop", SCENE)
-        self.assertIn("BackdropViewport.Height = stacked > 0 ? stacked : double.NaN;", SCENE)
-        self.assertIn("LayoutScene(intro.MaxWidth);", DETAIL)
-        self.assertIn("LayoutScene(content.Panel.MaxWidth);", SCENE)
+        self.assertIn(scene, root)
+        self.assertLess(root.index(scene), root.index(named(XAML, "CaptionContent")))
+        shell = next(block for block in root if named(XAML, "NavigationSurface") in list(block))
+        self.assertLess(root.index(scene), root.index(shell))
+        self.assertIsNone(scene.get("Margin"))
+        self.assertIsNone(scene.get("Width"))
+        self.assertEqual(scene.get("IsHitTestVisible"), "False")
+        viewport = named(scene, "BackdropViewport")
+        self.assertIsNone(viewport.get("Margin"))
+        self.assertNotIn("BackdropViewport.Margin", SCENE)
+        self.assertNotIn("BackdropViewport.Height", SCENE)
+        for name in ("HomeBackdrop", "PreviousHomeBackdrop", "Backdrop", "PreviousBackdrop"):
+            image = named(scene, name)
+            self.assertEqual(image.get("Stretch"), "UniformToFill")
+            self.assertIsNone(image.get("Margin"))
+        self.assertIn("FrameBackdrop(PreviousHomeBackdrop, PreviousHomeFrame, PreviousHomeCrop, width, height)", SCENE)
+        self.assertIn("FrameBackdrop(HomeBackdrop, HomeFrame, HomeCrop, width, height)", SCENE)
+        self.assertIn("image.Source is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }", SCENE)
+        self.assertNotIn("Surround", SCENE + PIXELS)
+        self.assertNotIn("FeatherEdges", PIXELS)
+        self.assertNotIn("ExtendEdges", PIXELS)
+        self.assertNotIn("scene.MinHeight", DETAIL)
 
     def test_same_bounded_still_supplies_both_samples_without_player_access(self):
         self.assertEqual(SCENE.count("_service.OpenArtworkAsync("), 1)
+        decode = SCENE.split("private async Task<DecodedArtwork?> DecodeArtworkAsync(", 1)[1]
+        self.assertLess(decode.index("artwork.Scope != _scope"), decode.index("_service.OpenArtworkAsync("))
         self.assertNotIn("_service", PIXELS)
         self.assertNotIn("_player", PIXELS)
         self.assertIn("ReadAmbientAsync(decoder, token)", PIXELS)
@@ -44,46 +58,50 @@ class CinemaSceneContract(unittest.TestCase):
         self.assertIn("decoder.PixelWidth * scale", PIXELS)
         self.assertIn("ExifOrientationMode.RespectExifOrientation", PIXELS)
         self.assertIn("BitmapAlphaMode.Premultiplied", PIXELS)
-        self.assertIn("sample.BuildBackdrop(dark: true)", PIXELS)
-        self.assertIn("if (!portraitCover) FeatherEdges(", PIXELS)
-        self.assertLess(PIXELS.index("await Task.Run("), PIXELS.index("FeatherEdges(pixels,"))
-        self.assertIn("token.ThrowIfCancellationRequested();", PIXELS.split("private static void FeatherEdges", 1)[1])
+        self.assertIn("sample.CreateBackdropAsync(dark: true)", PIXELS)
+        self.assertIn("RequiredVeil(sample), sample)", PIXELS)
+        self.assertLess(PIXELS.index("await decoder.GetPixelDataAsync("), PIXELS.rindex("token.ThrowIfCancellationRequested();"))
+        self.assertIn("if (detail) ApplyDetailPalette(frame?.Sample);", SCENE)
+        self.assertIn("ApplyDetailPalette(null);", SCENE)
 
-    def test_transitions_retire_colour_and_both_sharp_frames_together(self):
-        self.assertIn("PreviousAmbient.Source = Ambient.Source;", SCENE)
-        self.assertIn("PreviousSurround.Source = Surround.Source;", SCENE)
-        self.assertIn("Surround.Source = frame?.Surround;", SCENE)
-        self.assertIn("Fade(PreviousSurround, false);", SCENE)
-        self.assertIn("Fade(Surround, true);", SCENE)
+    def test_animated_bright_frames_keep_reading_and_focus_protection(self):
+        for route in ("Home", "Detail"):
+            for shade in ("ReadingShade", "BrightReadingShade", "ChromeShade", "ShelfShade"):
+                self.assertIsNotNone(named(XAML, route + shade))
+            shelf = named(XAML, route + "ShelfShade")
+            stops = [node for node in shelf.iter() if node.tag.endswith("}GradientStop")]
+            self.assertTrue(all(stop.get("Color").startswith("#FF") for stop in stops[-2:]))
+        self.assertIn("Math.Max(_homeBackdropContrast, required)", SCENE)
+        self.assertIn("DetailBrightReadingShade.Opacity = detail ? required : 0", SCENE)
+        self.assertIn("previous.Source = current.Source;", SCENE)
         self.assertIn("Ambient.Source = frame?.Ambient;", SCENE)
-        self.assertIn("Fade(previous, false);", SCENE)
-        self.assertIn("Fade(current, true);", SCENE)
-        self.assertIn("Fade(Ambient, true);", SCENE)
         complete = SCENE.split("storyboard.Completed +=", 1)[1].split("storyboard.Begin()", 1)[0]
-        self.assertLess(complete.index("_backdropTransition != storyboard"),
-                        complete.index("previous.Source = PreviousAmbient.Source = null;"))
+        self.assertLess(complete.index("_backdropTransition != storyboard"), complete.index("previous.Source = null;"))
+        self.assertIn("if (immersive) HomeBrightReadingShade.Opacity = _homeBackdropContrast;", complete)
         self.assertIn("!_access.HighContrast && _ui.AnimationsEnabled && !PresentationPreferences.ReduceMotion", SCENE)
         self.assertIn("PopupMaterials.Changed += RefreshScenePolicy;", SHELL)
         self.assertIn("PopupMaterials.Changed -= RefreshScenePolicy;", SHELL)
         self.assertIn("if (!_cinemaContrast) _restoreScene?.Invoke();", SCENE)
 
-    def test_extension_does_not_scale_or_obscure_the_sharp_image(self):
-        viewport = named(XAML, "BackdropViewport")
-        underlay = next(child for child in viewport if child.get("RenderTransformOrigin"))
-        self.assertIsNotNone(named(underlay, "SurroundTransform"))
-        self.assertIsNotNone(named(underlay, "Surround"))
-        for name in ("HomeBackdrop", "Backdrop", "PreviousHomeBackdrop", "PreviousBackdrop"):
-            self.assertIn(named(XAML, name), list(viewport))
-        root = list(named(XAML, "Root"))
-        self.assertLess(root.index(named(XAML, "ReadingField")), root.index(named(XAML, "Scene")))
-        self.assertIn("Math.Ceiling(left + readingWidth + 20)", SCENE)
-        self.assertIn("new Thickness(photoStart, ChromeShade.Height,", SCENE)
-        seam = PIXELS.split("private static void FeatherEdges(", 1)[1].split("private static ImageAmbientSample ExtendEdges(", 1)[0]
-        self.assertIn("Math.Min(12, Math.Min(width, height) * .012)", seam)
-        self.assertIn("var opacity = .90 + .10 * Math.Min(1,", seam)
-        self.assertIn("Math.Ceiling(pixels[i + 3] * opacity)", seam)
-        self.assertNotIn("opacity *=", seam)
-        self.assertIn("gain *=", seam)
+    def test_sidebar_has_no_divider_or_one_sided_selection_accent(self):
+        surface = named(XAML, "NavigationSurface")
+        self.assertIsNone(surface.get("BorderBrush"))
+        self.assertIsNone(surface.get("BorderThickness"))
+        self.assertIn("NavigationSurface.Background = immersive || detail || highContrast ? CinemaTransparent : CinemaNavSurface;", SCENE)
+        self.assertIn("CinemaNavSelectedSurface = new(Color.FromArgb(59, 125, 148, 174))", SCENE)
+        self.assertIn("CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201))", SCENE)
+        self.assertIn("button.BorderThickness = selected ? new Thickness(contrast ? 2 : 1) : new Thickness(0);", SHELL)
+        self.assertIn('AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");', SHELL)
+
+    def test_ctrl_k_stays_authorized_without_a_root_wide_tooltip(self):
+        shortcut = SHELL.split("var searchKey = new KeyboardAccelerator", 1)[1].split("_chrome.ExitRequested", 1)[0]
+        self.assertIn("VirtualKey.K, Modifiers = VirtualKeyModifiers.Control", shortcut)
+        self.assertLess(shortcut.index("if (!SearchIsAuthorized) return;"), shortcut.index("Search.Focus(FocusState.Keyboard);"))
+        self.assertLess(shortcut.index("Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;"),
+                        shortcut.index("Root.KeyboardAccelerators.Add(searchKey);"))
+        hint = named(XAML, "SearchKey")
+        self.assertEqual(hint.get("IsHitTestVisible"), "False")
+        self.assertEqual([node.get("Text") for node in hint if node.get("Text")], ["Ctrl K"])
 
     def test_complete_text_stays_quiet_and_preserves_accessible_names(self):
         overflow = HERO.split("private static void HintOverflow(", 1)[1].split("private static void SetSynopsis", 1)[0]

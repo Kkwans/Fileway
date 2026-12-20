@@ -1,7 +1,6 @@
 """Source contracts for the measured Hero viewport; not a native capture."""
 from pathlib import Path
 import unittest
-import xml.etree.ElementTree as ET
 
 
 APP = Path(__file__).resolve().parents[2] / "src/Fileway.App/Views"
@@ -27,11 +26,14 @@ class CinemaHeroMeasuredScene(unittest.TestCase):
         self.assertLess(MEASUREMENT.index("measuredHeight = args.NewSize.Height;"), MEASUREMENT.index("UpdateSceneHeight();"))
         self.assertEqual(FEATURED.count("measuredHeight ="), 2)
 
-    def test_scene_reserves_only_the_actual_chrome_and_content_padding(self):
+    def test_current_route_and_contrast_offset_still_sampled_on_existing_callbacks(self):
         height_expression = PRESENTATION.split("private double FeaturedSceneHeight(double contentHeight) =>", 1)[1].split(";", 1)[0]
-        self.assertIn("Math.Ceiling(contentHeight) + CaptionContent.Height + Sections.Padding.Top", height_expression)
-        self.assertIn("height * (compact ? .55 : .60)", RESIZE)
-        self.assertIn("compactEmpty || _access.HighContrast", RESIZE)
+        self.assertIn("Math.Ceiling(contentHeight) + (_homeScene && !_access.HighContrast ? 139 : 119)", height_expression)
+        self.assertIn("Math.Clamp(height * .43 - 55, 206, 418)", RESIZE)
+        self.assertIn("Math.Clamp(width * .54, 410, 672)", RESIZE)
+        self.assertIn("Math.Min(width * .07, height * .084)", RESIZE)
+        self.assertIn("Grid.SetRow(dots, wrapSelectors ? 1 : 0);", RESIZE)
+        self.assertIn("HomeReadingEdge.Offset = edge;", RESIZE)
         self.assertLess(RESIZE.index("box.MinHeight ="), RESIZE.index("UpdateSceneHeight();"))
         self.assertLess(RESIZE.index("UpdateSceneHeight();"), RESIZE.index("if (active is not"))
         self.assertNotIn("measuredHeight =", RESIZE)
@@ -61,18 +63,11 @@ class CinemaHeroMeasuredScene(unittest.TestCase):
 
     def test_scroll_uses_actual_scene_and_art_still_has_shared_viewport(self):
         shell = (APP / "CinemaWindow.xaml.cs").read_text(encoding="utf-8-sig")
-        position = shell.split("private void PositionScene()", 1)[1].split("private void SourceChanged(", 1)[0]
-        self.assertIn("var offset = Scroll.VerticalOffset;", position)
-        self.assertIn("SceneScroll.Y = -Math.Min(offset, Scene.Height);", position)
-        self.assertIn("offset / Math.Max(1, Scene.Height * .8)", position)
-        self.assertNotIn("Atmosphere.", position)
-        self.assertNotIn("Ambient.", position)
+        self.assertIn("Scroll.VerticalOffset / Math.Max(1, Scene.Height * .8)", shell)
+        self.assertIn("BackdropClip.Rect = new Windows.Foundation.Rect(0, 0, width, height)", PRESENTATION)
         xaml = (APP / "CinemaWindow.xaml").read_text(encoding="utf-8-sig")
-        name = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
-        viewport = next(node for node in ET.fromstring(xaml).iter() if node.get(name) == "BackdropViewport")
-        sharp = [node for node in viewport if node.tag.endswith("}Image")]
-        self.assertEqual([node.get("Stretch") for node in sharp], ["Uniform"] * 4)
-        self.assertFalse(any("Clip" in node.tag or "Canvas" in node.tag for node in viewport.iter()))
+        self.assertIn('<Grid Margin="0,0,0,9">', xaml)
+        self.assertIn('SizeChanged="BackdropViewportChanged"', xaml)
 
 
 if __name__ == "__main__":

@@ -45,8 +45,8 @@ public sealed partial class CinemaWindow
             var overline = Label(original, 13);
             overline.FontFamily = new FontFamily("Georgia, Microsoft YaHei UI");
             overline.FontStyle = FontStyle.Italic;
-            overline.CharacterSpacing = original.Length > 24 ? 56 : 210;
-            overline.Margin = new Thickness(1, 0, 0, 6);
+            overline.CharacterSpacing = 320;
+            overline.Margin = new Thickness(0, 0, 0, 4);
             if (!_access.HighContrast) overline.Foreground = HeroTitleBrush;
             HintOverflow(overline, original);
             panel.Children.Add(overline);
@@ -189,9 +189,7 @@ public sealed partial class CinemaWindow
     private static void FitSceneTitle(TextBlock title, string text, double columnWidth, double textScale)
     {
         title.MaxLines = textScale > 1.35 || text.Length > 80 ? 3 : 2;
-        title.CharacterSpacing = text.Length > 7 ? 4 : 36;
-        if (text.Length > 80) title.FontSize = 30;
-        if (text.Length > 180 || text.Any(char.IsControl) || !double.IsFinite(columnWidth))
+        if (text.Length < 9 || text.Length > 80 || text.Any(char.IsControl) || !double.IsFinite(columnWidth))
         {
             title.Text = text;
             return;
@@ -207,22 +205,10 @@ public sealed partial class CinemaWindow
             measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             return measure.DesiredSize.Width * Math.Max(1, textScale);
         }
-        double maximum = Math.Max(1, columnWidth - 4);
+        double maximum = columnWidth - 2;
         double width = Width(text);
-        // Retain the display size for short names. Shrink a near-fit slightly
-        // or aim for two even lines. Respect system text scaling at the floor.
-        if (width > maximum)
+        if (width <= maximum || width > maximum * 2)
         {
-            var target = width < maximum * 1.12 ? maximum : maximum * 1.82;
-            if (width > target)
-            {
-                title.FontSize = measure.FontSize = Math.Max(30, Math.Floor(title.FontSize * target / width));
-                width = Width(text);
-            }
-        }
-        if (width <= maximum || width > maximum * 2 || text.Length > 80)
-        {
-            if (width > maximum * 2) title.MaxLines = textScale > 1.35 ? 4 : 3;
             title.Text = text;
             return;
         }
@@ -234,7 +220,7 @@ public sealed partial class CinemaWindow
         string? result = null;
         foreach (int i in boundaries)
         {
-            if (i < 2 || i > text.Length - 2) continue;
+            if (i < 3 || i > text.Length - 3) continue;
             char previous = text[i - 1], next = text[i];
             if ("、，。：；？！）》】」』,.:;?!)]·".Contains(next, StringComparison.Ordinal) ||
                 "《【「『（([·".Contains(previous, StringComparison.Ordinal)) continue;
@@ -256,7 +242,6 @@ public sealed partial class CinemaWindow
             best = score;
             result = left + "\n" + right;
         }
-        if (result == null) title.MaxLines = 3;
         title.Text = result ?? text;
     }
 
