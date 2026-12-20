@@ -253,6 +253,12 @@ var operations = map[string]operation{
 	"network_status":      {},
 	"network_logout":      {},
 	"network_stop":        {},
+
+	// Selection uses the active managed cache only. Remove and result accept
+	// an observation ticket, never an absolute pathname or a historical root.
+	"cache_gallery_inspect": {parameters: "cacheOwner cacheItem"},
+	"cache_gallery_remove":  {parameters: "cacheOwner cacheItem"},
+	"cache_gallery_result":  {parameters: "cacheOwner cacheItem"},
 }
 
 func commandFor(request Request, coreID string) ([]byte, error) {

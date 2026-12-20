@@ -256,11 +256,50 @@ function Find-DialogClose($Tree) {
 function Close-TransferDialog([string] $Title) {
     # The frameless caption also has a Chinese "关闭" button. Constrain the
     # action to the actual ContentDialog subtree, never the whole main window.
-    $dialog = Wait-Condition { Find-TransferDialog (Elements $script:window) $Title } 'transfer_dialog_not_observed'
-    $tree = Invoke-WinApp @('ui', 'inspect', $dialog.selector, '-w', $script:window.ToInt64().ToString(), '--depth', '16', '--json')
-    $button = Find-DialogClose $tree
+    $button = Find-DialogClose (Get-TransferDialogElements $Title)
     $result = Invoke-WinApp @('ui', 'invoke', $button.selector, '-w', $script:window.ToInt64().ToString(), '--action', 'invoke', '--json')
     if ($result.performedAction -ne 'invoke' -or $result.hwnd -ne $script:window.ToInt64()) { Stop-Smoke 'dialog_close_effect_mismatch' }
+}
+function Get-TransferDialogElements([string] $Title) {
+    # A static caption, previous transfer or hidden page is not evidence of
+    # the values the user is about to accept in this ContentDialog.
+    if ([Fileway.PlayerSmoke.Native]::ProcessId($script:window) -ne $script:app.Id) { Stop-Smoke 'transfer_dialog_owner_mismatch' }
+    $dialog = Wait-Condition { Find-TransferDialog (Elements $script:window) $Title } 'transfer_dialog_not_observed'
+    $tree = Invoke-WinApp @('ui', 'inspect', $dialog.selector, '-w', $script:window.ToInt64().ToString(), '--depth', '16', '--json')
+    if ($tree -isnot [Collections.IDictionary] -or -not $tree.Contains('windows') -or @($tree.windows).Count -ne 1) {
+        Stop-Smoke 'transfer_dialog_window_ambiguous'
+    }
+    $owned = @($tree.windows)[0]
+    if ($owned -isnot [Collections.IDictionary] -or -not $owned.Contains('hwnd') -or -not $owned.Contains('elements') -or
+        ($owned.hwnd -isnot [long] -and $owned.hwnd -isnot [int]) -or $owned.hwnd -ne $script:window.ToInt64() -or
+        [Fileway.PlayerSmoke.Native]::ProcessId($script:window) -ne $script:app.Id) { Stop-Smoke 'transfer_dialog_owner_mismatch' }
+    $fields = @(Unique-Elements (Find-Elements $owned.elements))
+    $current = Find-TransferDialog $fields $Title
+    if ($null -eq $current -or -not [object]::Equals($current.selector, $dialog.selector) -or
+        -not [object]::Equals($current.type, $dialog.type) -or -not [object]::Equals($current['automationId'], $dialog['automationId'])) {
+        Stop-Smoke 'transfer_dialog_identity_changed'
+    }
+    return $fields
+}
+function Test-TransferField($Fields, [string] $Id, [string] $Expected) {
+    # Labels and values are distinct TextBlocks. Match the one visible value
+    # by role and stable ID, then compare the entire UIA name, including case.
+    $values = @($Fields | Where-Object { [object]::Equals($_['automationId'], $Id) })
+    if ($values.Count -gt 1) { Stop-Smoke 'transfer_field_ambiguous' }
+    if ($values.Count -ne 1) { return $false }
+    $value = $values[0]
+    return $value.type -ceq 'Text' -and [object]::Equals($value['isOffscreen'], $false) -and
+        [object]::Equals($value['isEnabled'], $true) -and $value['name'] -is [string] -and
+        [string]::Equals($value.name.Replace("`r`n", "`n"), $Expected, [StringComparison]::Ordinal)
+}
+function Wait-TransferResult([ValidateSet('Upload', 'Download')][string] $Direction, [string] $ExpectedName, [string] $ExpectedStage) {
+    $title = if ($Direction -eq 'Upload') { '文件上传' } else { '文件下载' }
+    $null = Wait-Condition {
+        $fields = @(Get-TransferDialogElements $title)
+        if (-not (Test-TransferField $fields ($Direction + 'ResultStage') $ExpectedStage)) { return $null }
+        if (-not (Test-TransferField $fields ($Direction + 'ResultName') $ExpectedName)) { Stop-Smoke 'transfer_result_name_mismatch' }
+        return $true
+    } 'expected_stage_not_observed' 45000
 }
 function Find-PickerAccept($Tree, [IntPtr] $Picker) {
     if (-not $Tree.Contains('windows')) { Stop-Smoke 'inspect_windows_contract_missing' }
@@ -286,6 +325,8 @@ function Accept-UploadPicker([IntPtr] $Picker) {
 function Upload-File([string] $Path, [string] $ExpectedStage, [string] $Screenshot) {
     $script:stage = 'upload-open-command'
     Act $script:window '^上传文件$'
+    $script:stage = 'upload-open-file-menu'
+    Invoke-OwnedFileMenuItem $script:window '选择文件…'
     $script:stage = 'upload-picker-window'
     $picker = Wait-Condition {
         $windows = @([Fileway.PlayerSmoke.Native]::Windows($script:app.Id) | Where-Object { $_ -ne $script:window -and [Fileway.PlayerSmoke.Native]::Title($_) -match '选择要上传的文件|Open|打开' })
@@ -300,13 +341,15 @@ function Upload-File([string] $Path, [string] $ExpectedStage, [string] $Screensh
     Accept-UploadPicker $picker
     $script:stage = 'upload-confirmation'
     Wait-Text '确认上传目标'
-    if (-not (Has-Text $script:window ([IO.Path]::GetFileName($Path)))) { Stop-Smoke 'upload_confirmation_name_mismatch' }
-    if (-not (Has-Text $script:window '上传到：/')) { Stop-Smoke 'upload_confirmation_directory_mismatch' }
+    $fields = @(Get-TransferDialogElements '确认上传目标')
+    $fileName = [IO.Path]::GetFileName($Path)
+    if (-not (Test-TransferField $fields 'UploadReviewName' $fileName)) { Stop-Smoke 'upload_confirmation_name_mismatch' }
+    if (-not (Test-TransferField $fields 'UploadReviewFolder' '/')) { Stop-Smoke 'upload_confirmation_directory_mismatch' }
     if ($Screenshot -eq 'upload-completed.png') { Capture 'upload-confirm.png' }
     $script:stage = 'upload-submit'
     Act $script:window '^开始上传$'
     $script:stage = 'upload-result'
-    Wait-Text $ExpectedStage
+    Wait-TransferResult 'Upload' $fileName $ExpectedStage
     Capture $Screenshot
     $script:stage = 'upload-close-detail'
     Close-TransferDialog '文件上传'
@@ -316,17 +359,20 @@ function Download-File([string] $Destination, [string] $ExpectedStage, [string] 
     Act $script:window '^下载$'
     $script:stage = 'download-confirmation'
     Wait-Text '确认下载位置'
-    if (-not (Has-Text $script:window ('保存到：' + $Destination))) { Stop-Smoke 'download_confirmation_destination_mismatch' }
+    $fields = @(Get-TransferDialogElements '确认下载位置')
+    $fileName = [IO.Path]::GetFileName($Destination)
+    if (-not (Test-TransferField $fields 'DownloadReviewName' $fileName)) { Stop-Smoke 'download_confirmation_name_mismatch' }
+    if (-not (Test-TransferField $fields 'DownloadReviewDestination' $Destination)) { Stop-Smoke 'download_confirmation_destination_mismatch' }
     if ($Screenshot -eq 'download-completed.png') { Capture 'download-confirm.png' }
     $script:stage = 'download-submit'
     Act $script:window '^开始下载$'
     $script:stage = 'download-result'
-    Wait-Text $ExpectedStage
+    Wait-TransferResult 'Download' $fileName $ExpectedStage
     Capture $Screenshot
     $script:stage = 'download-close-detail'
     Close-TransferDialog '文件下载'
 }
-function Invoke-OwnedFileMenuItem([IntPtr] $Window, [ValidateSet('下载另存为…')][string] $MenuLabel) {
+function Invoke-OwnedFileMenuItem([IntPtr] $Window, [ValidateSet('下载另存为…', '选择文件…')][string] $MenuLabel) {
     if ([Fileway.PlayerSmoke.Native]::ProcessId($Window) -ne $script:app.Id) { Stop-Smoke 'save_as_window_owner_mismatch' }
     $element = Control $Window ('^' + [regex]::Escape($MenuLabel) + '$') 'MenuItem'
     # v0.7.1 ancestors inspection resolves the element's native top-level HWND
@@ -378,15 +424,18 @@ function Download-SaveAs([string] $RemoteName, [string] $LocalName, [string] $De
     $script:stage = 'download-save-as-prepare'
     Act $script:window '^核对保存位置$'
     $null = Control $script:window '^开始下载$'
-    if (-not (Has-Text $script:window ('远端文件：' + $RemoteName)) -or
-        -not (Has-Text $script:window ('本地文件名：' + $LocalName)) -or
-        -not (Has-Text $script:window ('保存到：' + $Destination))) { Stop-Smoke 'save_as_confirmation_identity_mismatch' }
+    $fields = @(Get-TransferDialogElements '下载另存为')
+    if (-not (Test-TransferField $fields 'SaveAsReviewRemote' $RemoteName) -or
+        -not (Test-TransferField $fields 'SaveAsReviewLocal' $LocalName) -or
+        -not (Test-TransferField $fields 'SaveAsReviewDestination' $Destination)) { Stop-Smoke 'save_as_confirmation_identity_mismatch' }
     Capture 'download-save-as-confirm.png'
     $script:stage = 'download-save-as-submit'
     Act $script:window '^开始下载$'
     $script:stage = 'download-save-as-result'
-    Wait-Text '下载已完成'
-    if (-not (Has-Text $script:window ('保存到：' + $Destination))) { Stop-Smoke 'save_as_result_destination_mismatch' }
+    Wait-TransferResult 'Download' $LocalName '下载已完成'
+    $fields = @(Get-TransferDialogElements '文件下载')
+    $receipt = '保存到：' + $Destination + "`n本机副本，修改不会自动上传。"
+    if (-not (Test-TransferField $fields 'DownloadResultDestination' $receipt)) { Stop-Smoke 'save_as_result_destination_mismatch' }
     Capture 'download-save-as-completed.png'
     $script:stage = 'download-save-as-close-detail'
     Close-TransferDialog '文件下载'
@@ -504,11 +553,13 @@ public static class FilewayTransferDownloads {
         $script:ownedHost = [Diagnostics.Process]::GetProcessById($hostIds[0]); $null = $script:ownedHost.Handle
         if (-not [IO.Path]::GetFullPath($script:ownedHost.MainModule.FileName).Equals((Join-Path ([IO.Path]::GetDirectoryName($AppPath)) 'fileway-host.exe'), [StringComparison]::OrdinalIgnoreCase) -or
             $script:ownedHost.StartTime -lt $script:app.StartTime) { Stop-Smoke 'owned_host_identity_mismatch' }
-        $script:stage = 'connect-name'; Set-Value $script:window '^连接名称（可选）$' 'fileway-ci'
+        $script:stage = 'connect-name'; Set-Value $script:window '^连接名称，可选$' 'fileway-ci'
         $script:stage = 'connect-address'; Set-Value $script:window '^服务器地址$' $baseAddress
         $script:stage = 'connect-auth-expand'; Act $script:window '^认证方式$' 'ComboBox' 'expand'
         $script:stage = 'connect-auth-select'; Act $script:window '^无需认证$' 'ListItem' 'select'
-        $script:stage = 'connect-persistence-off'; Act $script:window '^保持登录（仅在本机加密保存会话）$' 'CheckBox' 'toggle-off'
+        $script:stage = 'connect-persistence-off'; Act $script:window '^保持登录$' 'CheckBox' 'toggle-off'
+        $privacy = Control $script:window '^保持登录$' 'CheckBox'
+        if ($privacy['automationId'] -cne 'KeepSignedInBox' -or $privacy['toggleState'] -cne 'off') { Stop-Smoke 'connection_persistence_not_off' }
         # HTTP is an explicit server address choice now; the product no longer
         # inserts a separate consent checkbox or blocks the connection on it.
         Record-Observation 'connect-http-accepted-by-address' @{ scheme = 'http'; consentControl = 0 }

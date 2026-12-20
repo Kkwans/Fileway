@@ -6,13 +6,17 @@ namespace Fileway.Playback;
 /// <summary>Only native seekable intervals count as buffered media time.</summary>
 internal static class PlaybackCacheState
 {
-    internal static IReadOnlyList<BufferedTimeRange>? ParseRanges(JsonElement? value, TimeSpan? duration)
+    internal static IReadOnlyList<BufferedTimeRange>? ParseRanges(JsonElement? value, TimeSpan? duration,
+        IReadOnlyList<BufferedTimeRange>? previous = null)
     {
         if (value is not { ValueKind: JsonValueKind.Object } state ||
             !state.TryGetProperty("seekable-ranges", out var ranges) || ranges.ValueKind != JsonValueKind.Array)
             return null;
 
-        var parsed = new List<BufferedTimeRange>();
+        // Most packets only move reader-pts inside an unchanged range. Match
+        // the immutable previous prefix before allocating an interval list.
+        List<BufferedTimeRange>? parsed = null;
+        int matched = 0;
         foreach (var range in ranges.EnumerateArray())
         {
             if (range.ValueKind != JsonValueKind.Object || !range.TryGetProperty("start", out var start) ||
@@ -25,18 +29,41 @@ internal static class PlaybackCacheState
             if (duration is { } limit) to = Math.Min(to, limit.TotalSeconds);
             if (to < from || from >= TimeSpan.MaxValue.TotalSeconds || to >= TimeSpan.MaxValue.TotalSeconds)
                 continue;
-            parsed.Add(new BufferedTimeRange(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)));
+            var interval = new BufferedTimeRange(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to));
+            if (parsed is null && previous is not null && matched < previous.Count && previous[matched] == interval)
+            {
+                matched++;
+                continue;
+            }
+            if (parsed is null)
+            {
+                parsed = new List<BufferedTimeRange>(matched + 1);
+                for (int i = 0; i < matched; i++) parsed.Add(previous![i]);
+            }
+            parsed.Add(interval);
         }
 
-        parsed.Sort((left, right) => left.Start.CompareTo(right.Start));
-        var merged = new List<BufferedTimeRange>();
-        foreach (var range in parsed)
+        if (parsed is null)
         {
-            if (merged.Count > 0 && range.Start <= merged[^1].End)
-                merged[^1] = new BufferedTimeRange(merged[^1].Start, range.End > merged[^1].End ? range.End : merged[^1].End);
-            else merged.Add(range);
+            if (previous is not null && matched == previous.Count) return previous;
+            if (matched == 0) return Array.Empty<BufferedTimeRange>();
+            return Array.AsReadOnly(previous!.Take(matched).ToArray());
         }
-        return merged.AsReadOnly();
+        if (parsed.Count == 1) return parsed.AsReadOnly();
+        parsed.Sort((left, right) => left.Start.CompareTo(right.Start));
+        int count = 0;
+        for (int i = 0; i < parsed.Count; i++)
+        {
+            var range = parsed[i];
+            if (count > 0 && range.Start <= parsed[count - 1].End)
+            {
+                var last = parsed[count - 1];
+                if (range.End > last.End) parsed[count - 1] = new BufferedTimeRange(last.Start, range.End);
+            }
+            else parsed[count++] = range;
+        }
+        if (count < parsed.Count) parsed.RemoveRange(count, parsed.Count - count);
+        return previous is not null && parsed.SequenceEqual(previous) ? previous : parsed.AsReadOnly();
     }
 
     internal static TimeSpan? ReaderEnd(JsonElement? value, IReadOnlyList<BufferedTimeRange>? ranges)

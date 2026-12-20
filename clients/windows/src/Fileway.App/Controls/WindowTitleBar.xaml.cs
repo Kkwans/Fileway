@@ -15,13 +15,31 @@ public sealed partial class WindowTitleBar : UserControl
         nameof(Caption), typeof(string), typeof(WindowTitleBar),
         new PropertyMetadata(string.Empty, Caption_Changed));
 
+    private bool _hasBrowserMenu;
+    private bool _languageSubscribed;
+    private bool _maximized;
+
     public WindowTitleBar()
     {
         InitializeComponent();
         Caption = AppBranding.DisplayName;
-        SetButtonLabel(MinimizeButton, AppBranding.IsChinese ? "最小化" : "Minimize");
-        SetButtonLabel(CloseButton, AppBranding.IsChinese ? "关闭" : "Close");
+        RefreshCommandLabels();
         SetMaximized(false);
+        Loaded += (_, _) =>
+        {
+            if (!_languageSubscribed)
+            {
+                _languageSubscribed = true;
+                Localization.CultureChanged += RefreshCommandLabels;
+            }
+            RefreshCommandLabels();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (!_languageSubscribed) return;
+            _languageSubscribed = false;
+            Localization.CultureChanged -= RefreshCommandLabels;
+        };
     }
 
     public string Caption
@@ -49,6 +67,7 @@ public sealed partial class WindowTitleBar : UserControl
         BrandSurface.ColumnSpacing = 0;
         BrandSurface.Padding = new Thickness(18, 0, 12, 0);
         CaptionText.FontSize = 13;
+        CaptionText.Margin = new Thickness(0);
         foreach (var button in new[] { MinimizeButton, MaximizeButton, CloseButton })
         {
             button.Width = 36;
@@ -70,18 +89,24 @@ public sealed partial class WindowTitleBar : UserControl
         CaptionDetails.Visibility = string.IsNullOrEmpty(details) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>Browser application commands occupy the caption; folder navigation stays in its page.</summary>
-    public void SetBrowserMenu(UIElement content, IReadOnlyList<FrameworkElement> interactiveRegions)
+    /// <summary>Both workspaces host their navigation in the native caption.</summary>
+    public void SetBrowserMenu(UIElement content, IReadOnlyList<FrameworkElement> interactiveRegions, bool showBrand = false)
     {
-        Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = 40;
+        _hasBrowserMenu = true;
+        Height = MinimizeButton.Height = MaximizeButton.Height = CloseButton.Height = 50;
         MinimumWindowWidth = 800; MinimumWindowHeight = 600;
-        BrandColumn.Width = GridLength.Auto;
-        BrandSurface.Visibility = Visibility.Collapsed;
+        BrandColumn.Width = showBrand ? GridLength.Auto : new GridLength(0);
+        NavigationColumn.Width = new GridLength(1, GridUnitType.Star);
+        NavigationPresenter.Margin = new Thickness(0);
+        BrandSurface.Visibility = showBrand ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(DragSurface, null);
         NavigationPresenter.Content = content;
         NavigationPresenter.Visibility = Visibility.Visible;
         _browserMenuRegions = InteractiveRegions = interactiveRegions;
     }
+
+    internal void SetWelcomeMode(bool visible) =>
+        WelcomeBackdrop.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
     internal void SetNoticeRegion(FrameworkElement? notice)
     {
@@ -99,6 +124,8 @@ public sealed partial class WindowTitleBar : UserControl
         var left = _browserMenuRegions.Where(element => element.IsLoaded && element.Visibility == Visibility.Visible)
             .Select(element => Bounds(element).Right).DefaultIfEmpty(0).Max() + margin;
         var right = Bounds(MinimizeButton).Left - margin;
+        if (right - left < 260)
+            return new Rect(margin, ActualHeight + margin, Math.Max(0, layer.ActualWidth - 2 * margin), 36);
         return new Rect(left, 0, Math.Max(0, right - left), ActualHeight);
 
         Rect Bounds(FrameworkElement element) => element.TransformToVisual(layer).TransformBounds(
@@ -111,12 +138,34 @@ public sealed partial class WindowTitleBar : UserControl
 
     internal void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
+    private void RefreshCommandLabels()
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_languageSubscribed) RefreshCommandLabels();
+            });
+            return;
+        }
+        var chinese = !Localization.IsEnglish;
+        SetButtonLabel(MinimizeButton, chinese ? "最小化" : "Minimize");
+        SetButtonLabel(CloseButton, chinese ? "关闭" : "Close");
+        RefreshMaximizeLabel(chinese);
+    }
+
     public void SetMaximized(bool maximized)
     {
+        _maximized = maximized;
         MaximizeIcon.IconName = maximized ? "copy" : "square";
-        SetButtonLabel(MaximizeButton, maximized
-            ? AppBranding.IsChinese ? "还原" : "Restore"
-            : AppBranding.IsChinese ? "最大化" : "Maximize");
+        RefreshMaximizeLabel(!Localization.IsEnglish);
+    }
+
+    private void RefreshMaximizeLabel(bool chinese)
+    {
+        SetButtonLabel(MaximizeButton, _maximized
+            ? chinese ? "还原" : "Restore"
+            : chinese ? "最大化" : "Maximize");
     }
 
     private static void Caption_Changed(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -125,7 +174,7 @@ public sealed partial class WindowTitleBar : UserControl
         if (titleBar.CaptionText is null) return;
         var caption = args.NewValue as string ?? string.Empty;
         titleBar.CaptionText.Text = caption;
-        ToolTipService.SetToolTip(titleBar.DragSurface, caption);
+        if (!titleBar._hasBrowserMenu) ToolTipService.SetToolTip(titleBar.DragSurface, caption);
         AutomationProperties.SetName(titleBar.CaptionText, caption);
     }
 

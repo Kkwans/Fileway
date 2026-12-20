@@ -126,3 +126,54 @@ internal sealed class TransferCenterPageState<T>
         return true;
     }
 }
+
+internal enum TransferErrorSurface { History, Upload, Download }
+
+/// <summary>Ordinary transfer text is actionable, and diagnostic copies use only bounded structured fields.</summary>
+internal static class TransferErrorPresentation
+{
+    internal static string Describe(ErrorInfo error, TransferErrorSurface surface) => error.Code switch
+    {
+        ErrorCode.OutcomeUnknown => surface == TransferErrorSurface.History
+            ? "未能确认读取结果。可以刷新记录，不会重新提交传输。"
+            : "传输结果尚未确认。请先核实，不要重复提交。",
+        ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable => "登录已失效，请重新连接后再操作。",
+        ErrorCode.PermissionDenied => "当前没有所需权限，请检查账号与目录权限。",
+        ErrorCode.Canceled => surface == TransferErrorSurface.History ? "记录读取已停止，可以重试。" : "操作已取消，请查看任务的最新状态。",
+        ErrorCode.Conflict => surface == TransferErrorSurface.Upload
+            ? "上传计划或目标存在冲突。请核实现有任务和目标目录，不要重复提交。"
+            : surface == TransferErrorSurface.Download
+                ? "下载任务、来源或保存位置存在冲突。请先核实，再决定是否重新下载。"
+                : "记录暂时存在冲突。请刷新后核实。",
+        ErrorCode.SourceChanged => surface == TransferErrorSurface.Upload
+            ? "文件来源或连接已变化。请核实后再操作。"
+            : surface == TransferErrorSurface.Download
+                ? "文件来源或保存位置已变化。请核实后再操作。"
+                : "连接已变化。请刷新后核实记录。",
+        ErrorCode.NetworkUnavailable or ErrorCode.Timeout => surface == TransferErrorSurface.History
+            ? "暂时无法读取记录。请检查连接后重试。"
+            : "暂时无法确认请求。请检查连接，再查看当前任务状态。",
+        ErrorCode.LocalStorageUnavailable => surface == TransferErrorSurface.Upload
+            ? "无法读取本机文件或记录。请检查存储位置和访问权限。"
+            : surface == TransferErrorSurface.Download
+                ? "无法访问本机存储。请检查剩余空间、保存位置和访问权限。"
+                : "记录所在的本机存储暂不可用。请检查存储位置后重试。",
+        ErrorCode.HostExited => "本地连接服务已退出。请重新连接后再操作。",
+        ErrorCode.CapabilityMissing => "当前连接不支持此操作。请查看服务器能力或应用版本。",
+        ErrorCode.ResponseTooLarge => "数据超出本次处理上限。请减少所选范围或分批操作。",
+        ErrorCode.InvalidRequest => "无法使用当前选项执行操作。请检查所选文件、位置或筛选条件。",
+        ErrorCode.ProtocolMismatch => "返回的记录与请求不一致。请刷新后核实，不要重复提交。",
+        ErrorCode.Busy => "任务正在处理。请等待结果后再操作。",
+        _ => surface == TransferErrorSurface.History
+            ? "记录暂时无法读取。请重试读取，已提交的传输不受影响。"
+            : "操作未能完成。请从传输中心查看当前状态后再决定下一步。",
+    };
+
+    internal static string DiagnosticText(ErrorInfo error)
+    {
+        var code = Enum.IsDefined(error.Code) ? error.Code : ErrorCode.Unknown;
+        // A diagnostic copy never reads Message, even if a provider claimed it was safe.
+        var status = error.HttpStatus is >= 100 and <= 599 ? " · HTTP " + error.HttpStatus : string.Empty;
+        return $"错误代码：{code}{status}";
+    }
+}

@@ -7,11 +7,12 @@ public sealed class CinemaEpisodeSequence
 {
     private readonly Dictionary<CinemaItemRef, int> _positions = [];
 
-    public CinemaEpisodeSequence(ICinemaService service, IReadOnlyList<CinemaCard> episodes)
+    public CinemaEpisodeSequence(ICinemaService service, IReadOnlyList<CinemaCard> episodes, string? seriesTitle = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(episodes);
         Service = service;
+        SeriesTitle = string.IsNullOrWhiteSpace(seriesTitle) ? null : seriesTitle.Trim();
         Episodes = Array.AsReadOnly(episodes.ToArray());
         for (int i = 0; i < Episodes.Count; i++)
         {
@@ -30,6 +31,7 @@ public sealed class CinemaEpisodeSequence
     }
 
     [JsonIgnore] public ICinemaService Service { get; }
+    public string? SeriesTitle { get; }
     public IReadOnlyList<CinemaCard> Episodes { get; }
 
     public CinemaCard? Find(CinemaItemRef item) => _positions.TryGetValue(item, out var index) ? Episodes[index] : null;

@@ -13,6 +13,14 @@ public sealed partial class MainPage
     private Func<bool>? _shareCurrentSource;
     private enum ShareCreationState { Submitting, Uncertain }
     private readonly Dictionary<(AccountKey Account, string WirePath), ShareCreationState> _shareCreations = [];
+    private enum ShareDeletionState { Submitting, Uncertain, Confirmed }
+    // No DELETE operation receipt is exposed by the current protocol. Seeing
+    // the row again does not determine the disposition of a prior request.
+    private const int ShareDeletionRecordLimit = 256;
+    private readonly Dictionary<(AccountKey Account, string Hash), ShareDeletionState> _shareDeletions = [];
+    // A singleton notification lets rebuilt rows react to the bounded guard
+    // independently of which instance of the dialog submitted the request.
+    private event Action? ShareDeletionChanged;
 
     private bool CanShareSelection => BrowserReady && !LoadingRing.IsActive
         && _session?.Permissions.Share == true && _session?.Permissions.Download == true
@@ -97,6 +105,16 @@ public sealed partial class MainPage
         return button;
     }
 
+    private void PruneConfirmedShareDeletions(AccountKey account, IReadOnlyList<ShareLink> links)
+    {
+        var listed = links.Where(link => link.Account == account).Select(link => link.Hash).ToHashSet(StringComparer.Ordinal);
+        var cleared = false;
+        foreach (var (identity, state) in _shareDeletions.ToArray())
+            if (identity.Account == account && state == ShareDeletionState.Confirmed && !listed.Contains(identity.Hash))
+                cleared |= _shareDeletions.Remove(identity);
+        if (cleared) ShareDeletionChanged?.Invoke();
+    }
+
     private void RenderShareLinks(StackPanel host, TextBlock empty, IReadOnlyList<ShareLink> links,
         IShareService service, Func<Task> refresh, Func<bool> current,
         ShareDialogFeedback feedback, Action<ShareLink>? retireResult = null)
@@ -135,51 +153,134 @@ public sealed partial class MainPage
             actions.Children.Add(download);
         }
 
+        var identity = (link.Account, link.Hash);
         var delete = ShareIconAction("trash", "删除分享");
-        delete.IsEnabled = !feedback.PendingDeletes.Contains(link.Hash);
-        ToolTipService.SetToolTip(delete, "删除分享后链接立即失效");
+        var status = new TextBlock
+        {
+            Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        info.Children.Add(status);
+        void ShowDeleteState()
+        {
+            var tracked = _shareDeletions.TryGetValue(identity, out var submission);
+            var blocked = tracked || _shareDeletions.Count >= ShareDeletionRecordLimit;
+            var label = !tracked
+                ? blocked ? "待核实记录过多，暂不接受新的删除。" : ""
+                : submission switch
+                {
+                    ShareDeletionState.Uncertain => "删除结果待核实，不能重复提交。",
+                    ShareDeletionState.Confirmed => "已确认删除，列表尚待刷新。",
+                    _ => "正在删除…",
+                };
+            if (status.Text != label) status.Text = label;
+            status.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+            if (blocked && delete.IsEnabled && row.XamlRoot is { } root &&
+                ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root), delete))
+                copy.Focus(FocusState.Keyboard);
+            delete.IsEnabled = !blocked;
+            AutomationProperties.SetHelpText(delete, status.Text);
+            ToolTipService.SetToolTip(delete, blocked ? status.Text : "删除分享后链接立即失效");
+        }
+
+        ShowDeleteState();
+        void UpdateDeletion()
+        {
+            if (current()) ShowDeleteState();
+        }
+        row.Loaded += (_, _) =>
+        {
+            ShareDeletionChanged -= UpdateDeletion;
+            ShareDeletionChanged += UpdateDeletion;
+            ShowDeleteState();
+        };
+        row.Unloaded += (_, _) => ShareDeletionChanged -= UpdateDeletion;
         delete.Click += async (_, _) =>
         {
-            if (!current() || !delete.IsEnabled || !feedback.PendingDeletes.Add(link.Hash)) return;
-            var canRetry = true;
-            delete.IsEnabled = false;
+            if (!current() || !delete.IsEnabled || _session?.Account != link.Account ||
+                _shareDeletions.Count >= ShareDeletionRecordLimit ||
+                !_shareDeletions.TryAdd(identity, ShareDeletionState.Submitting)) return;
+            ShareDeletionChanged?.Invoke();
             try
             {
-                var result = await service.DeleteAsync(link.Account, link.Hash, _lifetime.Token);
-                if (!current()) return;
-                if (result.Outcome == OperationOutcome.Confirmed)
+                ShareWriteResult result;
+                try { result = await service.DeleteAsync(link.Account, link.Hash, _lifetime.Token); }
+                catch (FilewayException error)
                 {
-                    canRetry = false;
-                    retireResult?.Invoke(link);
-                    feedback.ClearDetail();
-                    feedback.Show("分享已删除", InfoBarSeverity.Success);
-                    await refresh();
+                    if (!ShareDeletionDefinitelyRejected(error.Error.Code))
+                        _shareDeletions[identity] = ShareDeletionState.Uncertain;
+                    if (current())
+                    {
+                        if (_shareDeletions[identity] == ShareDeletionState.Uncertain) ShowUnknown();
+                        else feedback.Show("分享删除失败", InfoBarSeverity.Error,
+                            ShareReadbackMessage(error.Error.Code, "请刷新列表并核对这条分享。"));
+                    }
+                    return;
                 }
-                else
+                catch (Exception)
                 {
-                    canRetry = result.Outcome != OperationOutcome.OutcomeUnknown;
-                    if (!canRetry) retireResult?.Invoke(link);
-                    feedback.Show(canRetry ? "分享删除失败" : "删除结果尚未确认", InfoBarSeverity.Warning,
-                        result.Error?.Message ?? "请刷新列表并核对这条分享。");
+                    _shareDeletions[identity] = ShareDeletionState.Uncertain;
+                    if (current()) ShowUnknown();
+                    return;
                 }
-            }
-            catch (FilewayException error)
-            {
+
+                var confirmed = result.Outcome == OperationOutcome.Confirmed;
+                _shareDeletions[identity] = confirmed ? ShareDeletionState.Confirmed : ShareDeletionState.Uncertain;
                 if (!current()) return;
-                canRetry = error.Error.Code != ErrorCode.OutcomeUnknown;
-                if (!canRetry) retireResult?.Invoke(link);
-                feedback.Show(canRetry ? "分享删除失败" : "删除结果尚未确认", InfoBarSeverity.Error, error.Error.Message);
+                if (!confirmed)
+                {
+                    ShowUnknown();
+                    return;
+                }
+
+                ShareDeletionChanged?.Invoke();
+                retireResult?.Invoke(link);
+                feedback.ClearDetail();
+                feedback.Show("分享已删除", InfoBarSeverity.Success);
+                await refresh();
             }
             finally
             {
-                feedback.PendingDeletes.Remove(link.Hash);
-                if (current()) delete.IsEnabled = canRetry;
+                if (_shareDeletions.TryGetValue(identity, out var state) && state == ShareDeletionState.Submitting)
+                    _shareDeletions.Remove(identity);
+                ShareDeletionChanged?.Invoke();
             }
         };
+        void ShowUnknown()
+        {
+            retireResult?.Invoke(link);
+            feedback.Show("删除结果尚未确认", InfoBarSeverity.Warning,
+                "请刷新列表核对这条分享。即使它仍显示，本次删除也可能尚未完成。");
+        }
         actions.Children.Add(delete);
         row.Children.Add(actions);
         return row;
     }
+
+    // The current share API defines local validation and explicit 401/403
+    // as rejection. Transport/protocol failures (including a session change
+    // during the call) do not prove whether the remote deletion ran.
+    private static bool ShareDeletionDefinitelyRejected(ErrorCode code) =>
+        code is ErrorCode.InvalidRequest or ErrorCode.PermissionDenied or ErrorCode.AuthenticationExpired;
+
+    private static string ShareListError(Exception error) => error is FilewayException known
+        ? ShareReadbackMessage(known.Error.Code, "请稍后刷新列表。")
+        : "服务器返回的分享记录格式不受支持，请刷新列表。";
+
+    private static bool IsShareListError(Exception error)
+        => error is FilewayException or System.Text.Json.JsonException or FormatException
+            or ArgumentOutOfRangeException or OverflowException;
+
+    private static string ShareReadbackMessage(ErrorCode code, string fallback) => code switch
+    {
+        ErrorCode.AuthenticationExpired => "登录已失效，请重新连接。",
+        ErrorCode.PermissionDenied => "当前账户没有所需权限。",
+        ErrorCode.SourceChanged => "连接已更换，请回到当前账户核实。",
+        ErrorCode.Timeout => "服务器响应超时，请刷新列表后核对。",
+        ErrorCode.Canceled => "操作已取消。",
+        ErrorCode.InvalidRequest => "请求无效，请刷新列表后核对。",
+        _ => fallback,
+    };
 
     private static Grid ShareDialogLayout(UIElement pinned, UIElement scrollContent, ShareDialogFeedback feedback,
         double minWidth, double maxWidth, double maxHeight)
@@ -333,7 +434,14 @@ public sealed partial class MainPage
             refresh.IsEnabled = verifyButton.IsEnabled = false;
             try
             {
-                var links = await service.GetForResourceAsync(source, _lifetime.Token);
+                IReadOnlyList<ShareLink> links;
+                try { links = await service.GetForResourceAsync(source, _lifetime.Token); }
+                catch (Exception error) when (IsShareListError(error))
+                {
+                    if (DialogCurrent() && requestRevision == revision)
+                        feedback.Show("分享记录未能加载", InfoBarSeverity.Warning, ShareListError(error));
+                    return;
+                }
                 if (!DialogCurrent() || requestRevision != revision) return;
                 RenderShareLinks(linksHost, empty, links, service, () => RefreshLinks(), DialogCurrent, feedback, RetireResult);
                 if (verify)
@@ -350,11 +458,6 @@ public sealed partial class MainPage
                     }
                     SyncForm();
                 }
-            }
-            catch (FilewayException ex)
-            {
-                if (DialogCurrent() && requestRevision == revision)
-                    feedback.Show("分享记录未能加载", InfoBarSeverity.Warning, ex.Error.Message);
             }
             finally
             {
@@ -461,6 +564,16 @@ public sealed partial class MainPage
             TextWrapping = TextWrapping.Wrap, Style = SurfaceGeometry.Style("FwCaptionTextStyle"),
         };
         var content = new StackPanel { Spacing = 2 };
+        var progressLabel = new TextBlock
+        {
+            Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 6), Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetLiveSetting(progressLabel, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(progressLabel, "ShareManagerReadStatus");
+        var header = new StackPanel { Spacing = 0 };
+        header.Children.Add(summary);
+        header.Children.Add(progressLabel);
         var empty = new TextBlock
         {
             Text = "尚无分享。", Style = SurfaceGeometry.Style("FwCaptionTextStyle"), Visibility = Visibility.Collapsed,
@@ -470,34 +583,64 @@ public sealed partial class MainPage
         content.Children.Add(empty);
         var dialog = new ContentDialog
         {
-            Title = "分享管理", Content = ShareDialogLayout(summary, content, feedback, 380, 560, DialogOrdering.ContentMaxHeight(this, 480)),
+            Title = "分享管理", Content = ShareDialogLayout(header, content, feedback, 380, 560, DialogOrdering.ContentMaxHeight(this, 480)),
             PrimaryButtonText = "刷新", CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None,
         };
+        bool hasSnapshot = false;
         long revision = 0;
+        void SetListProgress(bool active)
+        {
+            var label = !active ? "" : hasSnapshot ? "正在刷新分享…" : "正在读取分享…";
+            progressLabel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if (progressLabel.Text == label) return;
+            progressLabel.Text = label;
+            if (active)
+                Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(progressLabel)?
+                    .RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        }
         async Task RefreshLinks()
         {
             if (!DialogCurrent()) return;
             var requestRevision = ++revision;
             dialog.IsPrimaryButtonEnabled = false;
+            // Keep usable previous rows. An old zero-result message is not a
+            // current result when the read is in progress or has failed.
+            empty.Visibility = Visibility.Collapsed;
+            feedback.ClearDetail();
+            SetListProgress(true);
             try
             {
-                var links = await service.ListAsync(session.Account, _lifetime.Token);
+                IReadOnlyList<ShareLink> links;
+                try { links = await service.ListAsync(session.Account, _lifetime.Token); }
+                catch (Exception error) when (IsShareListError(error))
+                {
+                    if (DialogCurrent() && requestRevision == revision)
+                        feedback.Show("分享列表未能加载", InfoBarSeverity.Warning, ShareListError(error));
+                    return;
+                }
                 if (!DialogCurrent() || requestRevision != revision) return;
+                // The account-wide list may retire records with an explicit
+                // successful write receipt. It never resolves unknown writes.
+                PruneConfirmedShareDeletions(session.Account, links);
                 feedback.ClearDetail();
                 RenderShareLinks(linksHost, empty, links, service, RefreshLinks, DialogCurrent, feedback);
-            }
-            catch (FilewayException ex)
-            {
-                if (DialogCurrent() && requestRevision == revision)
-                    feedback.Show("分享列表未能加载", InfoBarSeverity.Warning, ex.Error.Message);
+                hasSnapshot = true;
             }
             finally
             {
-                if (DialogCurrent() && requestRevision == revision) dialog.IsPrimaryButtonEnabled = true;
+                if (DialogCurrent() && requestRevision == revision)
+                {
+                    SetListProgress(false);
+                    dialog.IsPrimaryButtonEnabled = true;
+                }
             }
         }
         dialog.Opened += (_, _) => _ = RefreshLinks();
-        dialog.Closed += (_, _) => closed = true;
+        dialog.Closed += (_, _) =>
+        {
+            closed = true;
+            SetListProgress(false);
+        };
         dialog.PrimaryButtonClick += async (_, click) => { click.Cancel = true; await RefreshLinks(); };
         _shareDialog = dialog;
         _shareCurrentSource = Current;
@@ -511,7 +654,6 @@ public sealed partial class MainPage
 
     private sealed class ShareDialogFeedback : IDisposable
     {
-        internal HashSet<string> PendingDeletes { get; } = new(StringComparer.Ordinal);
         internal InfoBar Detail { get; } = new() { IsOpen = false, IsClosable = false, Visibility = Visibility.Collapsed };
         internal InfoBar Toast { get; } = new()
         {

@@ -19,13 +19,16 @@ public sealed partial class MainPage
         LocalServer,
         Settings,
         ServerUsers,
+        StartupFailure,
     }
 
     private MainPane _currentPane = MainPane.Connection;
+    private bool IsStartupFailure => _currentPane == MainPane.StartupFailure;
 
     private void ShowPane(MainPane pane)
     {
-        if (_disposed || Workspace is null || ConnectionPanel is null) return;
+        if (_disposed || Workspace is null || ConnectionPanel is null ||
+            IsStartupFailure && pane != MainPane.StartupFailure) return;
         var collectionStatusChanged = _currentPane != pane &&
             (_currentPane == MainPane.Collections || pane == MainPane.Collections);
         if (_currentPane != pane && pane is MainPane.Search or MainPane.Trash)
@@ -34,12 +37,18 @@ public sealed partial class MainPage
             foreach (var notice in _noticeLayouts.Keys)
                 if (Controls.FloatingNotice.IsCompact(notice)) notice.IsOpen = false;
         }
-        if (_currentPane != pane) ++_navigationRevision;
+        if (_currentPane != pane)
+        {
+            ++_navigationRevision;
+            if (_currentPane == MainPane.Browser) EndPathEdit();
+        }
         _currentPane = pane;
+        ApplicationCommandHost.Visibility = IsStartupFailure ? Visibility.Collapsed : Visibility.Visible;
         if (pane != MainPane.ServerUsers) RetireServerUsers();
 
         Workspace.Visibility = pane == MainPane.Browser ? Visibility.Visible : Visibility.Collapsed;
         ConnectionPanel.Visibility = pane == MainPane.Connection ? Visibility.Visible : Visibility.Collapsed;
+        StartupRecovery.Visibility = pane == MainPane.StartupFailure ? Visibility.Visible : Visibility.Collapsed;
         if (RecentPane is not null) RecentPane.Visibility = pane == MainPane.Recent ? Visibility.Visible : Visibility.Collapsed;
         if (SearchPane is not null) SearchPane.Visibility = pane == MainPane.Search ? Visibility.Visible : Visibility.Collapsed;
         if (NasTasksPane is not null) NasTasksPane.Visibility = pane == MainPane.Tasks ? Visibility.Visible : Visibility.Collapsed;
@@ -60,8 +69,9 @@ public sealed partial class MainPage
         if (pane != MainPane.Collections) CollectionsPanel?.SuspendView();
         if (pane != MainPane.LocalServer) LocalServerPane?.SuspendView();
 
-        if (pane == MainPane.Connection)
+        if (pane is MainPane.Connection or MainPane.Settings or MainPane.StartupFailure)
         {
+            ResetSidebarOverlayMode();
             PaneButton.Visibility = Visibility.Collapsed;
             SidebarColumn.Width = new GridLength(0);
             Sidebar.Visibility = Visibility.Collapsed;
@@ -74,6 +84,7 @@ public sealed partial class MainPage
             UpdateSidebarLayout();
         }
 
+        if (pane == MainPane.Settings) UpdateSettingsAvailability();
         UpdateApplicationMenus();
         UpdateNetworkPane();
         UpdateThumbnailContext();

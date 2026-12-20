@@ -40,6 +40,14 @@ internal enum PlaybackDiagnosticEvent
     SubtitlePickerOpenFailed,
     SubtitleFileInspectFailed,
     SubtitleLoadFailed,
+    SeekDispatched,
+    SeekCommandAccepted,
+    SeekPositionObserved,
+    HudMoveDuration,
+    HudResizeDuration,
+    VideoChildResizeDuration,
+    OverlaySyncDuration,
+    SettingsCreateStage,
 }
 
 internal sealed record PlaybackDiagnosticEntry(long Sequence, long ElapsedMicroseconds,
@@ -147,6 +155,14 @@ internal sealed class PlaybackResponsivenessDiagnostics : IDisposable
         if (kind == PlaybackDiagnosticEvent.SnapshotApplyDuration) Interlocked.Increment(ref _snapshotApplications);
         var now = _clock.GetTimestamp();
         var elapsed = Microseconds(started, now);
+        // Geometry is recorded only for actual window changes. Keep the individual
+        // native and HUD phases together for the bounded resize/move comparison.
+        if (kind is PlaybackDiagnosticEvent.HudMoveDuration or PlaybackDiagnosticEvent.HudResizeDuration or
+            PlaybackDiagnosticEvent.VideoChildResizeDuration or PlaybackDiagnosticEvent.OverlaySyncDuration)
+        {
+            Record(kind, elapsed);
+            return;
+        }
         ref var last = ref _lastSample[(int)kind];
         var previous = Volatile.Read(ref last);
         // Keep ordinary hot-path samples to one per second; retain slow calls.

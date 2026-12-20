@@ -9,6 +9,8 @@
       <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF8B9DB4" />
       <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FF1B1D21"/>
+      <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="#FF111318"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FF191B20"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#18FFFFFF"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#354356" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#40516A" />
@@ -70,14 +72,16 @@
       <StaticResource x:Key="FwCheckBoxCheckedBrush" ResourceKey="AccentFillColorDefaultBrush" />
       <StaticResource x:Key="FwCheckBoxGlyphBrush" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
       <Thickness x:Key="FwCheckBoxBorderThickness">1</Thickness>
-      <StaticResource x:Key="FwNavSelectedBackgroundBrush" ResourceKey="FwSurfaceHoverBrush" />
-      <SolidColorBrush x:Key="FwNavSelectedBorderBrush" Color="Transparent" />
-      <Thickness x:Key="FwNavSelectedBorderThickness">0</Thickness>
+      <SolidColorBrush x:Key="FwNavSelectedBackgroundBrush" Color="#FF2A303A" />
+      <SolidColorBrush x:Key="FwNavSelectedBorderBrush" Color="#596FA4F1" />
+      <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
     <ResourceDictionary x:Key="Light">
       <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF627890" />
       <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="#FFFFFFFF"/>
+      <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="#FFF5F7FA"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="#FFF5F6F8"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#10000000"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#E7EDF5" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#DCE5F1" />
@@ -139,12 +143,14 @@
       <StaticResource x:Key="FwCheckBoxCheckedBrush" ResourceKey="AccentFillColorDefaultBrush" />
       <StaticResource x:Key="FwCheckBoxGlyphBrush" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
       <Thickness x:Key="FwCheckBoxBorderThickness">1</Thickness>
-      <StaticResource x:Key="FwNavSelectedBackgroundBrush" ResourceKey="FwSurfaceHoverBrush" />
-      <SolidColorBrush x:Key="FwNavSelectedBorderBrush" Color="Transparent" />
-      <Thickness x:Key="FwNavSelectedBorderThickness">0</Thickness>
+      <SolidColorBrush x:Key="FwNavSelectedBackgroundBrush" Color="#FFE7EDF5" />
+      <SolidColorBrush x:Key="FwNavSelectedBorderBrush" Color="#4B466DA8" />
+      <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
     <ResourceDictionary x:Key="HighContrast">
       <SolidColorBrush x:Key="FileContentSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="FwWelcomeCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="FwRailGlazeBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="FileContentEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SystemColorHighlightColorBrush" />
       <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SystemColorHighlightColorBrush" />
@@ -198,6 +204,8 @@
       <Thickness x:Key="FwNavSelectedBorderThickness">1</Thickness>
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
+
+  <x:Double x:Key="FwDisabledCommandOpacity">0.35</x:Double>
 
   <ctl:FwBoolToVisibilityConverter x:Key="FwBoolToVisibilityConverter" />
 
@@ -435,7 +443,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1" CornerRadius="{TemplateBinding CornerRadius}">
+          <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal" />
@@ -456,7 +464,7 @@
                 <VisualState x:Name="Disabled">
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="Opacity"
-                                     To="0.35" Duration="0:0:0.12" />
+                                     To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12" />
                   </Storyboard>
                 </VisualState>
               </VisualStateGroup>
@@ -532,7 +540,7 @@
                 <VisualState x:Name="Disabled">
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="Opacity"
-                                     To="0.35" Duration="0:0:0.12" />
+                                     To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12" />
                   </Storyboard>
                 </VisualState>
               </VisualStateGroup>
@@ -599,6 +607,11 @@
   <!-- Viewer surfaces: styles carry ThemeResource so a code-built window still follows its element theme. -->
   <Style x:Key="FwViewerCanvasStyle" TargetType="Grid">
     <Setter Property="Background" Value="{ThemeResource FwCanvasBrush}" />
+  </Style>
+  <Style x:Key="FwViewerCommandStripStyle" TargetType="Border">
+    <Setter Property="Background" Value="{ThemeResource FileContentSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{ThemeResource FwStrokeStrongBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
   <Style x:Key="FwViewerChromeStyle" TargetType="ctl:ViewerChrome" BasedOn="{StaticResource FwViewerCanvasStyle}" />
   <Style x:Key="FwPhotoViewportStyle" TargetType="UserControl">
@@ -954,7 +967,7 @@
                 <VisualState x:Name="Disabled">
                   <Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="Opacity"
-                                     To="0.35" Duration="0:0:0.12" />
+                                     To="{ThemeResource FwDisabledCommandOpacity}" Duration="0:0:0.12" />
                   </Storyboard>
                 </VisualState>
               </VisualStateGroup>
@@ -978,6 +991,8 @@
                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                               AutomationProperties.AccessibilityView="Raw" />
+            <Border BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"
+                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
             <Border x:Name="FocusRingHalo" BorderThickness="2" BorderBrush="{ThemeResource FwCanvasBrush}"
                     CornerRadius="{TemplateBinding CornerRadius}" Margin="0" Visibility="Collapsed" IsHitTestVisible="False" />
             <Border x:Name="FocusRing" BorderThickness="2" BorderBrush="{ThemeResource FwTextPrimaryBrush}"

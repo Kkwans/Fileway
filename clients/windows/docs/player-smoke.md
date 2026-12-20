@@ -334,28 +334,52 @@ its observed app and Host exits are zero. Capture/analysis failures are fixed
 codes and cannot convert an abnormal application exit into a pass. A subsequent
 run without the debugger is required to verify a shutdown fix.
 
-### Existing internal responsiveness intervals
+### Internal responsiveness intervals
 
-When the bounded numeric responsiveness report is copied, the harness emits
-`player-internal-timing` records once, without adding product instrumentation.
-Metric 1 pairs SettingsInput with SettingsActivateEnd; metric 2 pairs a
-FullscreenInput/NativeFullscreenInput through an intervening FullscreenUiEntered
-with the matching FullscreenPresenterEnd; metric 3 pairs FullscreenUiEntered
-with its matching FullscreenPresenterEnd. Each numeric record retains the start
-event ID, settings action or fullscreen state, endpoint sequence numbers and
-elapsed microseconds. Input is limited to 512 validated entries. Missing entries,
-overlapping starts, mismatched states, absent endpoints and negative intervals
-produce no sample. A malformed report suffix rejects the whole derived set.
+When the opt-in numeric report is copied, the harness emits `player-internal-timing`
+records once. Durations are microseconds. Each record includes the start event ID,
+start/end sequence numbers and a metric-specific numeric value:
+
+| Metric | Interval | Value |
+| --- | --- | --- |
+| 1 | SettingsInput → SettingsActivateEnd | Settings action (3 = speed) |
+| 2 | FullscreenInput or NativeFullscreenInput → FullscreenPresenterEnd, with matching FullscreenUiEntered | Target state |
+| 3 | FullscreenUiEntered → matching FullscreenPresenterEnd | Target state |
+| 4 | SettingsCreateBegin → SettingsCreateEnd | 0 = older capture without stages, 1 = new shell, 2 = reused shell |
+| 5 | SettingsCreateBegin or preceding stage → SettingsCreateStage | 1 = WinUI base construction, 2 = presenter preparation, 3 = native frame, 4 = content attachment, 5 = backdrop request |
+| 6 | SeekDispatched → SeekCommandAccepted | Seek request ID |
+| 7 | SeekDispatched → SeekPositionObserved | Seek request ID |
+
+Stages 1–5 must be contiguous in stage order (unrelated events may intervene).
+Stage 6 marks reuse instead; never infer reuse just from a short duration. The
+stage-5 endpoint need not mean the compositor has attached the backdrop. The
+remaining setup between stage 5 and SettingsCreateEnd is included in metric 4.
+Seek endpoints are paired independently by request ID. A position observation is
+a non-seeking snapshot confirmed within 1.5 seconds of the requested media time,
+not proof of frame presentation. Settings and fullscreen have no operation IDs.
+
+The parser validates all 512 or fewer rows before emitting intervals. Gaps break
+pending pairs. Ambiguous, missing, or reversed endpoints produce no sample.
+Only subtitle failure events (29–33) permit signed HRESULTs. Geometry events
+37–40 carry nonnegative per-call durations for HUD translation, HUD resize,
+video-child resize and overlay synchronization. They are not additive: the
+overlay synchronization includes the relevant HUD operation. New events require
+a matching name, ID and value policy in the packaged parser. Malformed rows or
+unknown events reject the derived set, not just a suffix.
 `player-internal-timing-result` status 1 means parsing finished (possibly with
 zero usable samples); status 2 means unavailable. Neither grants latency
 acceptance or changes any interaction/exit gate.
 
-These are paired internal event intervals, not operation-ID correlation or
-physical input-to-visible-pixel measurements. CLI command durations include
-process startup, discovery and automation overhead; whole-step deltas also
-include deliberate waits and screenshots. Neither should be relabeled as UI
-response latency. Presenter/activation completion does not establish when the
-compositor first presented the new pixels.
+For a native comparison, run the same harness and pinned fixture with fresh
+evidence directories for both builds on an approved, unlocked, idle input
+desktop. Keep DPI, window geometry, display, transparency and power settings
+constant. Alternate build order and compare first speed open separately from
+subsequent opens. The full smoke exercises its documented controls; it does
+not itself drive an eight-step drag/resize or seek sequence. Those actions need
+a separate matched input run. Do not bypass the foreground/capture gates or
+treat a non-input desktop as equivalent. CLI wall time includes process startup,
+discovery, waits and screenshots. Internal intervals do not measure physical
+input-to-visible-pixel latency.
 
 ### Separate shutdown diagnostic scenarios
 

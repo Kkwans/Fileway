@@ -224,6 +224,32 @@ public sealed class PlaybackResponsivenessDiagnosticsTests
     }
 
     [Fact]
+    public async Task RapidGeometryAndSettingsMarkersSurviveOneSamplingIntervalInOrder()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ReadCycleAsync();
+        var geometry = new[] { PlaybackDiagnosticEvent.HudMoveDuration, PlaybackDiagnosticEvent.HudResizeDuration,
+            PlaybackDiagnosticEvent.VideoChildResizeDuration, PlaybackDiagnosticEvent.OverlaySyncDuration };
+        for (var frame = 0; frame < 8; frame++)
+        {
+            foreach (var kind in geometry)
+            {
+                var started = fixture.Clock.GetTimestamp();
+                fixture.Clock.Advance(TimeSpan.FromMilliseconds(1));
+                fixture.Recorder.RecordDuration(kind, started);
+            }
+        }
+        for (var stage = 1; stage <= 6; stage++)
+            fixture.Recorder.Record(PlaybackDiagnosticEvent.SettingsCreateStage, stage);
+        var entries = fixture.Recorder.Capture().Entries;
+        foreach (var kind in geometry)
+            Assert.Equal(8, entries.Count(row => row.Event == kind && row.Value == 1000));
+        Assert.Equal(new long[] { 1, 2, 3, 4, 5, 6 },
+            entries.Where(row => row.Event == PlaybackDiagnosticEvent.SettingsCreateStage).Select(row => row.Value));
+        Assert.Equal(41, (int)PlaybackDiagnosticEvent.SettingsCreateStage);
+    }
+
+    [Fact]
     public async Task NumericSchemaIsBoundedAndPairedOrUnfinishedStagesSurviveExport()
     {
         await using var fixture = new Fixture();

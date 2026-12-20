@@ -2,64 +2,102 @@
 <UserControl x:Class="Fileway.App.Controls.AboutContent"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Spacing="16" MaxWidth="460">
-        <Grid ColumnSpacing="14">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border Width="56" Height="56" CornerRadius="14" Background="{ThemeResource FwSurfaceRaisedBrush}"
-                    BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1">
-                <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"
-                       Width="40" Height="40" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw" />
-            </Border>
-            <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="栖卷 Fileway" FontSize="20" FontWeight="SemiBold" />
-                <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="Windows 原生文件客户端" />
-            </StackPanel>
-        </Grid>
-        <Border Background="{ThemeResource FwSurfaceBrush}" BorderBrush="{ThemeResource FwStrokeBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="14,10">
-            <Grid RowSpacing="6" ColumnSpacing="8">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="版本" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionText" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                </StackPanel>
-                <Button Grid.Column="1" Content="复制构建信息" x:Name="CopyBuild" Click="CopyBuild_Click"
-                        AutomationProperties.AutomationId="CopyWindowsBuild" ToolTipService.ToolTip="复制版本、构建标识和本机包来源"
-                        Style="{StaticResource FwSecondaryButtonStyle}"/>
-                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" x:Name="BuildText" Style="{StaticResource FwCaptionTextStyle}"
-                           AutomationProperties.AutomationId="WindowsBuildId" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
-                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" x:Name="SourceText" Style="{StaticResource FwCaptionTextStyle}"
-                           AutomationProperties.AutomationId="WindowsPackageSource" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
-            </Grid>
-        </Border>
-        <Border Style="{StaticResource FwFormCardStyle}">
-            <StackPanel Spacing="8">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ActionLabel">
+            <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"/>
+        </DataTemplate>
+        <Style x:Key="AboutAction" TargetType="Button" BasedOn="{StaticResource FwSecondaryButtonStyle}">
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="Height" Value="Auto"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="ContentTemplate" Value="{StaticResource ActionLabel}"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid x:Name="AboutLayout" Width="460" RowSpacing="12">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"
+                   Width="40" Height="40" Stretch="Uniform" VerticalAlignment="Center"
+                   AutomationProperties.AccessibilityView="Raw"/>
+            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                 <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBlock Text="应用更新" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                        <HyperlinkButton x:Name="ReleaseLink" Content="查看发布" Visibility="Collapsed"
-                                         AutomationProperties.AutomationId="OpenWindowsRelease"/>
-                        <Button x:Name="CheckButton" Content="检查更新" Click="CheckUpdate_Click"
-                                Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.AutomationId="CheckAppUpdate"/>
-                    </StackPanel>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ProductName" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.HeadingLevel="Level1"/>
+                    <TextBlock x:Name="VersionText" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}" FontSize="14"
+                               VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
                 </Grid>
-                <TextBlock Text="手动检查 GitHub 上的 Windows x64 正式版和预览版。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-                <TextBlock x:Name="UpdateStatus" Text="可手动检查可用版本。" TextWrapping="Wrap"
-                           AutomationProperties.AutomationId="AppUpdateStatus" AutomationProperties.LiveSetting="Polite"/>
-                <ProgressBar x:Name="UpdateProgress" IsIndeterminate="False" Visibility="Collapsed"/>
+                <TextBlock x:Name="ProductDescription" Style="{StaticResource FwCaptionTextStyle}"/>
             </StackPanel>
-        </Border>
-        <TextBlock Text="登录凭据保存在当前 Windows 用户下。"
-                   Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-        <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="项目主页" Click="OpenSource_Click" Style="{StaticResource FwSecondaryButtonStyle}"/>
-                <Button Content="许可证" Click="OpenLicense_Click" Style="{StaticResource FwSecondaryButtonStyle}"/>
-            </StackPanel>
-            <Button Grid.Column="1" Content="关闭" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}"/>
         </Grid>
-    </StackPanel>
+        <ScrollViewer x:Name="AboutScroll" Grid.Row="1" HorizontalScrollMode="Disabled"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      HorizontalContentAlignment="Stretch">
+            <StackPanel Spacing="16" Padding="0,0,8,4">
+                <Border CornerRadius="10" Padding="12" Background="{ThemeResource FwSurfaceBrush}"
+                        BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1">
+                    <StackPanel Spacing="8">
+                        <Grid x:Name="BuildHeader" ColumnSpacing="10" RowSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <TextBlock x:Name="BuildHeading" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                                       VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
+                            <Button Grid.Column="1" x:Name="CopyBuild" Click="CopyBuild_Click" Style="{StaticResource AboutAction}"
+                                    AutomationProperties.AutomationId="CopyWindowsBuild" AutomationProperties.LiveSetting="Polite"/>
+                        </Grid>
+                        <Grid x:Name="BuildFields" RowSpacing="6" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="BuildLabel" Style="{StaticResource FwCaptionTextStyle}"/>
+                            <TextBlock x:Name="BuildText" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}"
+                                       Foreground="{ThemeResource FwTextPrimaryBrush}" FontFamily="Consolas"
+                                       IsTextSelectionEnabled="True" AutomationProperties.AutomationId="WindowsBuildId"/>
+                            <TextBlock x:Name="ModuleLabel" Grid.Row="1" Style="{StaticResource FwCaptionTextStyle}"/>
+                            <TextBlock x:Name="ModuleText" Grid.Row="1" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}"
+                                       Foreground="{ThemeResource FwTextPrimaryBrush}" FontFamily="Consolas"
+                                       IsTextSelectionEnabled="True" AutomationProperties.AutomationId="WindowsModuleId"/>
+                            <TextBlock x:Name="SourceLabel" Grid.Row="2" Style="{StaticResource FwCaptionTextStyle}"/>
+                            <TextBlock x:Name="SourceText" Grid.Row="2" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}"
+                                       Foreground="{ThemeResource FwTextPrimaryBrush}" IsTextSelectionEnabled="True"
+                                       AutomationProperties.AutomationId="WindowsPackageSource" AutomationProperties.LiveSetting="Polite"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="UpdateLabel" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                               AutomationProperties.HeadingLevel="Level2"/>
+                    <TextBlock x:Name="UpdateStatus" Style="{StaticResource FwCaptionTextStyle}"
+                               AutomationProperties.AutomationId="AppUpdateStatus" AutomationProperties.LiveSetting="Polite"/>
+                    <ProgressBar x:Name="UpdateProgress" IsIndeterminate="False" Visibility="Collapsed"/>
+                    <Grid x:Name="UpdateActions" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="78*"/><ColumnDefinition Width="100*"/></Grid.ColumnDefinitions>
+                        <Button x:Name="CheckButton" Click="CheckUpdate_Click" HorizontalAlignment="Stretch"
+                                Style="{StaticResource AboutAction}" AutomationProperties.AutomationId="CheckAppUpdate"/>
+                        <HyperlinkButton x:Name="ReleaseLink" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Stretch"
+                                         HorizontalContentAlignment="Center" Height="Auto" MinHeight="36" Padding="10,6"
+                                         ContentTemplate="{StaticResource ActionLabel}" AutomationProperties.AutomationId="OpenWindowsRelease"/>
+                    </Grid>
+                </StackPanel>
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="CredentialNote" Style="{StaticResource FwCaptionTextStyle}"/>
+                    <Grid x:Name="ResourceActions" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Button x:Name="ProjectLink" Click="OpenSource_Click" Style="{StaticResource AboutAction}" HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="1" x:Name="LicenseLink" Click="OpenLicense_Click" Style="{StaticResource AboutAction}"
+                                HorizontalAlignment="Stretch"/>
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}" Padding="0,12,0,0">
+            <Button x:Name="CloseAbout" HorizontalAlignment="Right" MinWidth="98" Click="Close_Click"
+                    Style="{StaticResource AccentButtonStyle}" Height="Auto" MinHeight="36" CornerRadius="8" Padding="16,6"
+                    ContentTemplate="{StaticResource ActionLabel}"/>
+        </Border>
+    </Grid>
 </UserControl>

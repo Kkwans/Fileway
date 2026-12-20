@@ -63,6 +63,9 @@ jobs:
         run: ./eng/Install-WindowsTools.ps1 -ToolsRoot $env:FILEWAY_TOOLS_ROOT
       - name: Check interactive desktop and capture before application build
         run: ./eng/Test-TransferSmoke.ps1 -PreflightOnly -WinAppPath "$env:FILEWAY_TOOLS_ROOT\winapp-0.7.1\winapp.exe" -OutputRoot $env:FILEWAY_SMOKE_EVIDENCE
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
       - name: Build native application without publishing a package
         run: ./eng/Build-Windows.ps1 -ToolsRoot $env:FILEWAY_TOOLS_ROOT -ArtifactsRoot $env:FILEWAY_ARTIFACTS_ROOT -NuGetPackagesRoot $env:FILEWAY_NUGET_PACKAGES -Configuration Release
       - name: Build real loopback transfer server

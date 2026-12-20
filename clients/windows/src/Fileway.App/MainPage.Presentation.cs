@@ -21,6 +21,143 @@ public sealed partial class MainPage
     private StackPanel? _typeFilterOptions;
     private StackPanel? _sortOptions;
 
+    private bool _browserEnglish;
+    private string BrowserText(string key) => Localization.T(key, _browserEnglish);
+
+    private void LocalizeBrowserCommands()
+    {
+        void Describe(FrameworkElement control, string label, string tip)
+        {
+            AutomationProperties.SetName(control, BrowserText(label));
+            ToolTipService.SetToolTip(control, tip);
+        }
+
+        NewButtonLabel.Text = BrowserText("新建");
+        UploadFileButtonLabel.Text = BrowserText("上传");
+        DownloadFileButtonLabel.Text = BrowserText("下载");
+        Describe(NewButton, "新建", NewButtonLabel.Text);
+        Describe(UploadFileButton, "上传文件", BrowserText("上传文件或文件夹"));
+        Describe(DownloadFileButton, "下载", BrowserText("下载所选项目"));
+        Describe(MoreBrowserActionsButton, "更多文件操作", BrowserText("更多文件操作"));
+        NewFolderMenuItem.Text = BrowserText("文件夹");
+        NewFileMenuItem.Text = BrowserText("空文件");
+        ChooseUploadFileItem.Text = BrowserText("选择文件…");
+        ChooseUploadFolderItem.Text = BrowserText("选择文件夹…");
+        BrowserDetailsItem.Text = BrowserText("详细信息");
+        LastResultsButton.Text = BrowserText("上次操作的完整结果");
+        UpdateDownloadAvailability();
+
+        Describe(BackButton, "返回", BrowserText("返回") + " (Alt+Left)");
+        Describe(ForwardButton, "前进", BrowserText("前进") + " (Alt+Right)");
+        Describe(UpButton, "上一级", BrowserText("上一级") + " (Alt+Up)");
+        Describe(RefreshFolderButton, "刷新目录", BrowserText("刷新") + " (F5)");
+        Describe(EditPathButton, "编辑路径", BrowserText("编辑路径") + " (Ctrl+L)");
+        Describe(PathBox, "目录路径，按 Enter 导航，Esc 取消", BrowserText("Enter 导航，Esc 取消"));
+        PathBox.PlaceholderText = BrowserText("输入目录路径");
+        AutomationProperties.SetName(PathBreadcrumb, BrowserText("目录导航"));
+
+        BrowserSearchText.Text = BrowserText("搜索文件");
+        SearchBox.PlaceholderText = BrowserText("输入文件名筛选当前列表");
+        LabelNameFilterClear();
+        CloseBrowserSearchButton.Content = BrowserText("收起");
+        Describe(CloseBrowserSearchButton, "关闭文件搜索", BrowserText("收起") + " (Esc)");
+        SearchSubfoldersLabel.Text = BrowserText("搜索此处及子目录");
+        Describe(SearchSubfoldersButton, "搜索此处及子目录", SearchSubfoldersLabel.Text + " (Enter)");
+        ClearBrowserFiltersButton.Content = BrowserText("清除筛选");
+        ClearBrowserNameFilterLabel.Text = BrowserText("清除");
+        Describe(ClearBrowserNameFilterButton, "清除名称筛选", BrowserText("清除名称筛选"));
+        UpdateActiveNameFilter();
+        RetryLoadButton.Content = BrowserText("重新加载");
+        UpdateBrowserSearch();
+        if (_session is not null && EmptyState.Visibility == Visibility.Visible) UpdateBrowserEmptyState();
+        UpdateSearchLabel();
+
+        ListNameHeader.Text = BrowserText("名称");
+        ListTypeHeader.Text = BrowserText("类型");
+        ListSizeHeader.Text = BrowserText("大小");
+        ListModifiedHeader.Text = BrowserText("修改时间");
+        AutomationProperties.SetName(FileList, BrowserText("文件列表"));
+        AutomationProperties.SetName(SortBox, BrowserText("文件排序"));
+        AutomationProperties.SetName(TypeFilterBox, BrowserText("文件类型筛选，可多选"));
+        AutomationProperties.SetName(ViewOptionsButton, BrowserText("文件布局"));
+        SortTitle.Text = BrowserText("排序");
+        TypeFilterTitle.Text = BrowserText("此目录 · 可多选");
+        IconSizeTitle.Text = BrowserText("图标大小");
+        foreach (var (choice, key) in _browserChoiceLabels)
+            choice.Content = BrowserText(key);
+        UpdateViewLabel();
+        RefreshTypeFilterLabel();
+        UpdateSortMenu();
+        UpdateFileCommandLabels();
+    }
+
+    private void UpdateSearchLabel()
+    {
+        if (BrowserSearchPopup.IsOpen) SearchSubfoldersButton.IsEnabled = CanSearchSubfolders;
+        var label = BrowserText(string.IsNullOrWhiteSpace(SearchBox.Text) ? "筛选与搜索文件" : "筛选与搜索文件（已筛选）");
+        AutomationProperties.SetName(BrowserSearchButton, label);
+        ToolTipService.SetToolTip(BrowserSearchButton, label + " (Ctrl+F)");
+    }
+
+    private void UpdateActiveNameFilter()
+    {
+        if (BrowserActiveNameFilter is null) return;
+        var query = SearchBox.Text;
+        bool active = BrowserReady && !string.IsNullOrWhiteSpace(query);
+        BrowserActiveNameFilter.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        if (!active)
+        {
+            BrowserActiveNameFilterText.Text = BrowserActiveNameFilterCount.Text = "";
+            ToolTipService.SetToolTip(BrowserActiveNameFilterText, null);
+            return;
+        }
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var caption = string.Format(culture, BrowserText("名称含“{0}”"), query);
+        var count = string.Format(culture, BrowserText("已加载 {0:N0} 项 · 匹配 {1:N0} 项"), _items.Count, _rows.Count);
+        if (BrowserActiveNameFilterText.Text != caption)
+        {
+            BrowserActiveNameFilterText.Text = caption;
+            ToolTipService.SetToolTip(BrowserActiveNameFilterText, caption);
+        }
+        if (BrowserActiveNameFilterCount.Text != count) BrowserActiveNameFilterCount.Text = count;
+    }
+
+    private void ClearBrowserNameFilter_Click(object sender, RoutedEventArgs args)
+    {
+        if (!BrowserReady || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
+        // Focus a stable main-shell control before the focused strip collapses.
+        // Do not open the popup or write the directory's independent type preference.
+        BrowserSearchButton.Focus(FocusState.Keyboard);
+        SearchBox.Text = "";
+        ApplyFilter();
+    }
+
+    private void UpdateViewLabel()
+    {
+        var active = _browserPreferences.ViewMode switch
+        {
+            BrowserViewMode.Mosaic => MosaicViewItem,
+            BrowserViewMode.CompactGrid => CompactGridViewItem,
+            BrowserViewMode.WindowsIcons => WindowsIconsViewItem,
+            BrowserViewMode.CompactList => CompactListViewItem,
+            _ => DetailsViewItem,
+        };
+        ViewOptionsButton.Content = active.Content;
+        AutomationProperties.SetHelpText(ViewOptionsButton, active.Content?.ToString() ?? "");
+    }
+
+    // Keep each original XAML label, not its previous translation. Changing
+    // languages must not replace controls or disturb focus, tags and checks.
+    private readonly List<(ToggleButton Choice, string Key)> _browserChoiceLabels = [];
+
+    private void RegisterChoiceLabels(Panel panel)
+    {
+        foreach (var child in panel.Children)
+            if (child is ToggleButton { Content: string label } choice) _browserChoiceLabels.Add((choice, label));
+            else if (child is Panel nested) RegisterChoiceLabels(nested);
+    }
+
     private void InitializePresentation()
     {
         BrowserBody.Children.Remove(DetailsPanel);
@@ -55,7 +192,8 @@ public sealed partial class MainPage
     private void AttachChoices(DropDownButton button)
     {
         if (button.Flyout is not Flyout { Content: FrameworkElement content } flyout) return;
-        content.Margin = new Thickness(0); content.Width = 136; content.MinWidth = 0;
+        if (content is Panel choices) RegisterChoiceLabels(choices);
+        content.Margin = new Thickness(0); content.MinWidth = 152; content.Width = double.NaN;
         flyout.Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft;
         Controls.SurfaceStyles.Apply(flyout);
         flyout.Opening += (_, _) =>
@@ -145,6 +283,7 @@ public sealed partial class MainPage
 
     private void DisposePresentation()
     {
+        CloseCinema();
         _detailsPopup?.Dispose(); _detailsPopup = null;
 
         if (_compactNoticeLayer is { } layer && _observingCompactNoticeLayout)
@@ -164,18 +303,40 @@ public sealed partial class MainPage
 
     private void TypeFilter_Click(object sender, RoutedEventArgs args)
     {
-        if (_applyingPreferences || sender is not ToggleButton { Tag: string tag } item ||
-            !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value)) return;
-        _typeFiltersEdited = true;
+        if (_applyingPreferences || !BrowserReady || sender is not ToggleButton { Tag: string tag } item ||
+            !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value) || !Enum.IsDefined(value)) return;
         if (value == BrowserFileTypeFilter.All) _typeFilters.Clear();
         else if (item.IsChecked == true) _typeFilters.Add(value);
         else _typeFilters.Remove(value);
+        CommitTypeFilters();
+    }
+
+    private void ClearBrowserFilters_Click(object sender, RoutedEventArgs args)
+    {
+        if (!BrowserReady || LoadingRing.IsActive || _loadStateTitle is not null ||
+            _rows.Count > 0 || _items.Count == 0) return;
+        SearchBox.Text = "";
+        if (_typeFilters.Count > 0)
+        {
+            _typeFilters.Clear();
+            CommitTypeFilters();
+        }
+        else ApplyFilter();
+        ActiveFiles.Focus(FocusState.Keyboard);
+    }
+
+    private void CommitTypeFilters()
+    {
+        _pendingVisit = null;
+        _typeFiltersEdited = true;
         ++_preferenceRevision;
-        _browserPreferences = _browserPreferences with { TypeFilter = _typeFilters.Order().FirstOrDefault() };
+        _browserPreferences = _browserPreferences.WithTypeFilters(_typeFilters);
         if (_directory is { } directory)
         {
-            if (_directoryTypeFilters.Count >= 128) _directoryTypeFilters.Remove(_directoryTypeFilters.Keys.First());
-            _directoryTypeFilters[(directory.Account, directory.WirePath)] = _typeFilters.ToArray();
+            var key = (directory.Account, directory.WirePath);
+            if (_directoryTypeFilters.Count >= 128 && !_directoryTypeFilters.ContainsKey(key))
+                _directoryTypeFilters.Remove(_directoryTypeFilters.Keys.First());
+            _directoryTypeFilters[key] = _typeFilters.ToArray();
         }
         UpdateTypeFilterMenu(); ApplyFilter(); QueuePreferenceSave();
     }
@@ -192,89 +353,44 @@ public sealed partial class MainPage
         if (!_typeFiltersEdited)
         {
             _typeFilters.Clear();
-            if (_browserPreferences.TypeFilter != BrowserFileTypeFilter.All) _typeFilters.Add(_browserPreferences.TypeFilter);
+            _typeFilters.UnionWith(_browserPreferences.TypeFilters);
         }
+        else
+        {
+            // A later view/sort save must include the same directory filters shown on screen.
+            _browserPreferences = _browserPreferences.WithTypeFilters(_typeFilters);
+        }
+        RefreshTypeFilterLabel();
+    }
+
+    private void RefreshTypeFilterLabel()
+    {
         if (_typeFilterOptions is not { } panel) return;
         var labels = new List<string>();
         foreach (var item in panel.Children.OfType<ToggleButton>())
         {
             if (item.Tag is not string tag || !Enum.TryParse<BrowserFileTypeFilter>(tag, out var value)) continue;
             item.IsChecked = value == BrowserFileTypeFilter.All ? _typeFilters.Count == 0 : _typeFilters.Contains(value);
+            item.ContentTemplate = item.IsChecked == true ? (DataTemplate)Resources["CheckedBrowserTypeLabel"] : null;
+            AutomationProperties.SetName(item, item.Content?.ToString() ?? "");
             if (value != BrowserFileTypeFilter.All && item.IsChecked == true) labels.Add(item.Content?.ToString() ?? "");
         }
-        TypeFilterBox.Content = labels.Count switch { 0 => "全部类型", 1 => labels[0], _ => $"{labels.Count} 种类型" };
-        ToolTipService.SetToolTip(TypeFilterBox, labels.Count == 0 ? "显示全部类型，可多选" : string.Join("、", labels));
+        TypeFilterBox.Content = labels.Count switch
+        {
+            0 => BrowserText("全部类型"),
+            1 => labels[0],
+            _ => _browserEnglish ? $"{labels.Count} types" : $"{labels.Count} 种类型",
+        };
+        var tip = labels.Count == 0 ? BrowserText("显示全部类型，可多选") : string.Join(_browserEnglish ? ", " : "、", labels);
+        ToolTipService.SetToolTip(TypeFilterBox, tip);
+        AutomationProperties.SetHelpText(TypeFilterBox, tip);
     }
 
     private bool MatchesTypeFilters(RemoteFile file) => _typeFilters.Count == 0 || _typeFilters.Any(type => FileRow.MatchesType(file, type));
 
     private void PresentationSettings_Click(object sender, RoutedEventArgs args)
     {
-        var panel = new StackPanel { Spacing = 16, Width = 480, Margin = new Thickness(16) };
-        TextBlock Heading(string text) => new()
-        {
-            Text = text,
-            FontSize = 13,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        };
-        var toast = new Slider { Minimum = 2, Maximum = 30, StepFrequency = 1, Value = PresentationPreferences.ToastSeconds };
-        var controls = new Slider { Minimum = 2, Maximum = 30, StepFrequency = 1, Value = PresentationPreferences.ControlsHideSeconds };
-        StackPanel SliderField(string label, Slider slider)
-        {
-            var caption = (Style)Application.Current.Resources["FwCaptionTextStyle"];
-            var value = new TextBlock
-            {
-                Text = $"{(int)slider.Value} 秒",
-                Style = caption,
-                HorizontalAlignment = HorizontalAlignment.Right,
-            };
-            slider.ValueChanged += (_, args) => value.Text = $"{(int)args.NewValue} 秒";
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, label);
-            var header = new Grid();
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.Children.Add(new TextBlock { Text = label, Style = caption });
-            Grid.SetColumn(value, 1); header.Children.Add(value);
-            var field = new StackPanel { Spacing = 4 };
-            field.Children.Add(header); field.Children.Add(slider);
-            return field;
-        }
-        var remember = new ToggleSwitch { Header = "再次打开视频", OnContent = "保留上次窗口大小", OffContent = "按视频比例自动调整", IsOn = PresentationPreferences.RememberPlayerSize };
-        var material = new Controls.ChoiceBox { Header = "侧栏与顶栏背景", HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var label in new[] { "中性底色", "实时模糊", "壁纸取色" }) material.Items.Add(label);
-        material.SelectedIndex = PresentationPreferences.ShellMaterial;
-        var tone = new Controls.ChoiceBox { Header = "中性底色配色", HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var label in new[] { "雾灰", "暖灰", "冷灰", "自定义取色" }) tone.Items.Add(label);
-        tone.SelectedIndex = PresentationPreferences.ShellTone; tone.IsEnabled = material.SelectedIndex == 0;
-        var color = new ColorPicker { Color = PresentationPreferences.ShellTint, IsAlphaEnabled = false, IsHexInputVisible = true, IsMoreButtonVisible = false, IsColorSliderVisible = true, Width = 228, Visibility = material.SelectedIndex == 0 && tone.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed };
-        color.ColorChanged += (_, args) => Save(() => PresentationPreferences.ShellTint = args.NewColor);
-        material.SelectionChanged += (_, _) => { tone.IsEnabled = material.SelectedIndex == 0; color.Visibility = material.SelectedIndex == 0 && tone.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed; Save(() => PresentationPreferences.ShellMaterial = material.SelectedIndex); };
-        tone.SelectionChanged += (_, _) => { color.Visibility = material.SelectedIndex == 0 && tone.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed; Save(() => PresentationPreferences.ShellTone = tone.SelectedIndex); };
-        remember.Toggled += (_, _) => Save(() => PresentationPreferences.RememberPlayerSize = remember.IsOn);
-        toast.ValueChanged += (_, _) => Save(() => PresentationPreferences.ToastSeconds = (int)toast.Value);
-        controls.ValueChanged += (_, _) => Save(() => PresentationPreferences.ControlsHideSeconds = (int)controls.Value);
-        var playback = new StackPanel { Spacing = 12 };
-        playback.Children.Add(Heading("提示与播放"));
-        playback.Children.Add(SliderField("提示自动消失", toast));
-        playback.Children.Add(SliderField("播放控件自动隐藏", controls));
-        playback.Children.Add(remember);
-        var appearance = new StackPanel { Spacing = 12 };
-        appearance.Children.Add(Heading("界面背景"));
-        appearance.Children.Add(material);
-        appearance.Children.Add(tone);
-        appearance.Children.Add(color);
-        var columns = new Grid { ColumnSpacing = 24 };
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        columns.Children.Add(playback);
-        Grid.SetColumn(appearance, 1);
-        columns.Children.Add(appearance);
-        panel.Children.Add(columns);
-        panel.Children.Add(new TextBlock { Text = "自定义取色会自动生成可读的浅色与深色底色。", FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.7 });
-        panel.Children.Add(new TextBlock { Text = "修改会立即保存。", FontSize = 12, Opacity = 0.7 });
-        var dialog = new ContentDialog { Title = "交互与外观", CloseButtonText = "完成", Content = new ScrollViewer { Content = panel, MaxHeight = Controls.DialogOrdering.ContentMaxHeight(this, 520), HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
-        Fileway.App.Controls.DialogOrdering.FocusCloseButton(dialog);
-        _ = ShowBrowserDialogAsync(dialog);
-        void Save(Action action) { try { action(); } catch (Exception) { SetNotice("偏好未保存", "请检查当前用户的设置权限。", InfoBarSeverity.Warning); } }
+        Settings_Click(sender, args);
+        SettingsPane.ShowAppearance();
     }
 }

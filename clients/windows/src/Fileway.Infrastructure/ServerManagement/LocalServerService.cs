@@ -225,7 +225,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
 
     public async Task<LocalServerStatus> DeployAndStartAsync(LocalServerDeploymentRequest request, CancellationToken cancellationToken)
     {
-        ServerInstaller.Validate(request);
+        string filesRoot = ServerInstaller.Validate(request, _layout.FilesRoot);
         await EnterAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -240,7 +240,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
             document.Port = request.Port;
             document.Address = request.Address;
             document.MountsWholeComputer = request.MountsWholeComputer;
-            document.FilesRoot = request.MountsWholeComputer ? _layout.FilesRoot : Path.GetFullPath(request.FilesRoot);
+            document.FilesRoot = filesRoot;
             document.AdminUsername = request.AdminUsername;
             document.DeployedAt = DateTimeOffset.Now;
             document.AutoRestart = existing?.AutoRestart ?? false;
@@ -257,6 +257,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
     public Task<LocalServerStatus> RetryStartAsync(CancellationToken cancellationToken) => MutateAsync(async token =>
     {
         var document = RequireDeployed();
+        _ = LocalServerLayout.RootArgument(document);
         document.LastError = null;
         document.LastExitCode = null;
         document.RestartAttempts = 0;
@@ -315,9 +316,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
     {
         ServerInstaller.ValidateEndpoint(request.Port, request.Address);
         ServerInstaller.ValidateAccount(request.AdminUsername, request.AdminPassword);
-        if (!request.MountsWholeComputer &&
-            (string.IsNullOrWhiteSpace(request.FilesRoot) || !Path.IsPathFullyQualified(request.FilesRoot)))
-            throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "限定共享范围时需要一个完整的文件夹路径。"));
+        string filesRoot = request.MountsWholeComputer ? _layout.FilesRoot : LocalServerLayout.NormalizeSharedFolder(request.FilesRoot);
         var document = RequireDeployed();
         if (!_layout.TryReadReceipt(out ServerBuildReceipt? receipt)) throw ComponentMissing();
         if (request.Port != document.Port) EnsurePortAvailable(request.Port);
@@ -356,7 +355,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
         document.Port = request.Port;
         document.Address = request.Address;
         document.MountsWholeComputer = request.MountsWholeComputer;
-        document.FilesRoot = request.MountsWholeComputer ? _layout.FilesRoot : Path.GetFullPath(request.FilesRoot);
+        document.FilesRoot = filesRoot;
         if (request.AdminUsername is not null) document.AdminUsername = request.AdminUsername;
         document.LastError = null;
         _layout.WriteDocument(document);
@@ -459,6 +458,7 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
     /// <summary>Launches, then waits for /health instead of a window that never appears.</summary>
     private async Task<LocalServerStatus> StartCoreAsync(LocalServerDocument document, ServerBuildReceipt receipt, CancellationToken cancellationToken)
     {
+        IReadOnlyList<string> arguments = _layout.LaunchArguments(document);
         if (!IsIntegrityVerified(document, receipt)) throw ComponentMissing();
         if (await ProbeAsync(document, cancellationToken).ConfigureAwait(false))
         {
@@ -486,14 +486,15 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
         SafeProcessHandle handle;
         try
         {
-            handle = ServerProcess.Start(_layout.ExecutablePath, _layout.LaunchArguments(document), _layout.DataRoot,
+            handle = ServerProcess.Start(_layout.ExecutablePath, arguments, _layout.DataRoot,
                 _layout.DiagnosticsLogPath, Path.Combine(_layout.LogRoot, "output.log"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            document.LastError = error.Message;
+            FilewayException failure = LocalServerFailureText.StartFailure(error);
+            document.LastError = failure.Error.Message;
             _layout.WriteDocument(document);
-            throw new FilewayException(new ErrorInfo(ErrorCode.LocalStorageUnavailable, error.Message, Retryable: true), error);
+            throw failure;
         }
 
         _owned?.Dispose();
@@ -629,7 +630,11 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
         }
         if (_userStopping || !_expectRunning) return;
         var document = _layout.ReadDocument();
-        if (document is not { AutoRestart: true }) { _expectRunning = false; return; }
+        if (document is not { AutoRestart: true } || !LocalServerLayout.TryRootArgument(document, out _))
+        {
+            _expectRunning = false;
+            return;
+        }
         if (_consecutiveFailures >= MaximumAutomaticRestarts) return;
 
         _consecutiveFailures++;
@@ -786,11 +791,14 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
         bool ours = handle is not null && (ReferenceEquals(handle, _owned) || Matches(handle, document));
         TimeSpan? uptime = state == LocalServerState.Running && startedAt is not null ? DateTimeOffset.Now - startedAt.Value : null;
         var deployment = new LocalServerDeployment(document.Port, document.Address, document.MountsWholeComputer,
-            document.MountsWholeComputer ? LocalServerLayout.ComputerRootLabel : document.FilesRoot, _layout.DataRoot,
+            document.MountsWholeComputer ? LocalServerLayout.ComputerRootLabel : document.FilesRoot ?? string.Empty, _layout.DataRoot,
             _layout.LogRoot, document.AdminUsername, document.DeployedAt ?? DateTimeOffset.Now);
-        ErrorInfo? error = string.IsNullOrEmpty(document.LastError)
-            ? null
-            : new ErrorInfo(document.LastExitCode is null or 0 ? ErrorCode.Unknown : ErrorCode.HostExited, document.LastError!, Retryable: true);
+        // Keep lifecycle state (including an already running process that can still be stopped).
+        ErrorInfo? error = !LocalServerLayout.TryRootArgument(document, out _)
+            ? LocalServerLayout.InvalidSharedFolder
+            : string.IsNullOrEmpty(document.LastError)
+                ? null
+                : new ErrorInfo(document.LastExitCode is null or 0 ? ErrorCode.Unknown : ErrorCode.HostExited, LocalServerFailureText.DescribeRecorded(document.LastError!), Retryable: true);
         return new LocalServerStatus(state, deployment, Endpoint(document), ours ? document.ProcessId : null,
             startedAt, uptime, receipt?.Version, MatchesStartup(document), document.AutoRestart,
             document.RestartAttempts, document.LastExitCode, error, _detected);
@@ -822,8 +830,8 @@ public sealed class LocalServerService : ILocalServerManagementService, IAsyncDi
         }
     }
 
-    private bool MatchesStartup(LocalServerDocument document) => document.AutoStart &&
-        StartupRegistration.IsRegistered(StartupRegistration.Command(_layout.ExecutablePath, _layout.LaunchArguments(document)));
+    private bool MatchesStartup(LocalServerDocument document) =>
+        StartupRegistration.MatchesDeployment(_layout, document, StartupRegistration.Read);
 
     private void Raise(LocalServerStatus status)
     {

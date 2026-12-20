@@ -7,6 +7,88 @@
         <ResourceDictionary Source="ms-appx:///Styles/Design.xaml" />
         <!-- Other merged dictionaries here -->
       </ResourceDictionary.MergedDictionaries>
+      <!-- Opt-in tabs for transfer and server-task pages. Other toggle controls
+           (layout choices, media controls, etc.) keep their existing templates. -->
+      <Style x:Key="FwWorkspaceTabStyle" TargetType="ToggleButton">
+        <Setter Property="MinWidth" Value="84"/>
+        <Setter Property="MinHeight" Value="44"/>
+        <Setter Property="Padding" Value="12,6,12,14"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{ThemeResource FwTextSecondaryBrush}"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="FocusVisualMargin" Value="-2"/>
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ToggleButton">
+              <Grid Background="Transparent">
+                <VisualStateManager.VisualStateGroups>
+                  <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal"/>
+                    <VisualState x:Name="PointerOver">
+                      <VisualState.Setters>
+                        <Setter Target="Hover.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
+                        <Setter Target="Label.Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Pressed">
+                      <VisualState.Setters>
+                        <Setter Target="Hover.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Disabled">
+                      <VisualState.Setters>
+                        <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Checked">
+                      <VisualState.Setters>
+                        <Setter Target="Label.Foreground" Value="{ThemeResource FwPrimaryButtonBackgroundBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="CheckedPointerOver">
+                      <VisualState.Setters>
+                        <Setter Target="Label.Foreground" Value="{ThemeResource FwPrimaryButtonBackgroundBrush}"/>
+                        <Setter Target="Hover.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="CheckedPressed">
+                      <VisualState.Setters>
+                        <Setter Target="Label.Foreground" Value="{ThemeResource FwPrimaryButtonBackgroundBrush}"/>
+                        <Setter Target="Hover.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="CheckedDisabled">
+                      <VisualState.Setters>
+                        <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}"/>
+                        <Setter Target="Indicator.Background" Value="{ThemeResource TextFillColorDisabledBrush}"/>
+                      </VisualState.Setters>
+                    </VisualState>
+                  </VisualStateGroup>
+                </VisualStateManager.VisualStateGroups>
+                <Border x:Name="Hover" Margin="0,0,0,8" CornerRadius="8" IsHitTestVisible="False"/>
+                <ContentPresenter x:Name="Label" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                  AutomationProperties.AccessibilityView="Raw"/>
+                <Border x:Name="Indicator" Height="3" VerticalAlignment="Bottom" CornerRadius="2,2,0,0"
+                        Background="{ThemeResource FwPrimaryButtonBackgroundBrush}" IsHitTestVisible="False"
+                        Visibility="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource FwBoolToVisibilityConverter}}"/>
+              </Grid>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+      <!-- Keep the platform's selection, accessibility and keyboard states.
+           The content supplies one separator instead of a border on every row. -->
+      <Style x:Key="FwWorkspaceRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="FocusVisualMargin" Value="-2"/>
+      </Style>
       <DataTemplate x:Key="FilewayChoiceLabelTemplate">
         <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="8,6" ToolTipService.ToolTip="{Binding}" />
       </DataTemplate>

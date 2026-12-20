@@ -1,112 +1,43 @@
-using System.Text.Json;
 using Microsoft.UI.Xaml;
 
 namespace Fileway.App;
-
-internal readonly record struct WindowBounds(int X, int Y, int Width, int Height);
-
-internal readonly record struct WindowState(WindowBounds? Bounds, bool Maximized);
 
 internal enum PopupMaterial { Acrylic, SoftBlur, Solid }
 
 internal static class UiPreferences
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
-    private static string? _path;
+    private static readonly UiPreferenceStore Store = new();
 
-    private sealed class Preferences
+    internal static void Configure(string dataDirectory) => Store.Configure(dataDirectory);
+    internal static string CinemaKey(Fileway.Core.Contracts.AccountKey account) => UiPreferenceStore.CinemaKey(account);
+    internal static CinemaPreferences ReadCinema(string key) => Store.ReadCinema(key);
+    internal static event Action<string, bool>? CinemaNumbersChanged
     {
-        public string? Theme { get; set; }
-        public string? PopupMaterial { get; set; }
-        public WindowBounds? Window { get; set; }
-        public bool Maximized { get; set; }
-        public bool SidebarCollapsed { get; set; }
+        add => Store.CinemaNumbersChanged += value;
+        remove => Store.CinemaNumbersChanged -= value;
     }
 
-    internal static void Configure(string dataDirectory) =>
-        _path = Path.Combine(dataDirectory, "ui-preferences.json");
+    internal static bool SetCinemaNumbers(string key, bool numbers) => Store.SetCinemaNumbers(key, numbers);
+    internal static bool SaveCinemaDisplay(string key, CinemaPreferences initial, CinemaPreferences edited, out CinemaPreferences? saved) =>
+        Store.SaveCinemaDisplay(key, initial, edited, out saved);
+    internal static void RememberCinemaWindow(string key, WindowBounds? bounds, bool maximized, bool? changedSource) =>
+        Store.RememberCinemaWindow(key, bounds, maximized, changedSource);
+    internal static bool TryGetOfflineCopies(string key, out List<OfflineCopy> copies) =>
+        Store.TryGetOfflineCopies(key, out copies);
+    internal static bool TryRecordOfflineCopy(string key, OfflineCopy copy, out List<OfflineCopy> copies) =>
+        Store.TryRecordOfflineCopy(key, copy, out copies);
 
-    internal static ElementTheme LoadTheme()
-    {
-        var theme = Read().Theme;
-        return Enum.TryParse<ElementTheme>(theme, out var parsed) ? parsed : ElementTheme.Default;
-    }
-
-    internal static void SaveTheme(ElementTheme theme)
-    {
-        var preferences = Read();
-        preferences.Theme = theme.ToString();
-        Write(preferences);
-    }
+    internal static ElementTheme LoadTheme() =>
+        Enum.TryParse<ElementTheme>(Store.Theme, out var theme) && Enum.IsDefined(theme) ? theme : ElementTheme.Default;
+    internal static bool TrySaveTheme(ElementTheme theme) => Store.TrySaveTheme(theme.ToString());
 
     internal static PopupMaterial LoadPopupMaterial() =>
-        Enum.TryParse<PopupMaterial>(Read().PopupMaterial, out var material) && Enum.IsDefined(material)
+        Enum.TryParse<PopupMaterial>(Store.PopupMaterial, out var material) && Enum.IsDefined(material)
             ? material : PopupMaterial.Acrylic;
+    internal static void SavePopupMaterial(PopupMaterial material) => Store.SavePopupMaterial(material.ToString());
 
-    internal static void SavePopupMaterial(PopupMaterial material)
-    {
-        var preferences = Read();
-        preferences.PopupMaterial = material.ToString();
-        WriteAtomically(preferences);
-    }
-
-    internal static WindowState LoadWindowState()
-    {
-        var preferences = Read();
-        return new WindowState(preferences.Window, preferences.Maximized);
-    }
-
-    internal static bool LoadSidebarCollapsed() => Read().SidebarCollapsed;
-
-    internal static void SaveSidebarCollapsed(bool collapsed)
-    {
-        var preferences = Read();
-        preferences.SidebarCollapsed = collapsed;
-        Write(preferences);
-    }
-
-    internal static void SaveWindowState(WindowBounds? bounds, bool maximized)
-    {
-        var preferences = Read();
-        if (bounds is { } saved) preferences.Window = saved;
-        preferences.Maximized = maximized;
-        Write(preferences);
-    }
-
-    private static Preferences Read()
-    {
-        try
-        {
-            if (_path is null || !File.Exists(_path)) return new Preferences();
-            return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(_path), JsonOptions) ?? new Preferences();
-        }
-        catch (Exception) { return new Preferences(); }
-    }
-
-    private static void Write(Preferences preferences)
-    {
-        try { WriteAtomically(preferences); }
-        catch (Exception) { }
-    }
-
-    private static void WriteAtomically(Preferences preferences)
-    {
-        var path = _path ?? throw new InvalidOperationException("Preferences are not configured.");
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(preferences, JsonOptions));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
+    internal static WindowState LoadWindowState() => Store.LoadWindowState();
+    internal static bool LoadSidebarCollapsed() => Store.SidebarCollapsed;
+    internal static void SaveSidebarCollapsed(bool collapsed) => Store.SaveSidebarCollapsed(collapsed);
+    internal static void SaveWindowState(WindowBounds? bounds, bool maximized) => Store.SaveWindowState(bounds, maximized);
 }

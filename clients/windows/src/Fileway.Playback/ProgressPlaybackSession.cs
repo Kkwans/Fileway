@@ -67,10 +67,13 @@ internal sealed class ProgressPlaybackSession : IPlaybackSession, IPlaybackResum
 
     private PlaybackSnapshot Decorate(PlaybackSnapshot snapshot)
     {
-        var prompt = IsActiveResource(snapshot) && _mediaReady && (_resumePrompt?.Mode != PlaybackResumeMode.Resume || _resumeConfirmed)
+        var active = IsActiveResource(snapshot);
+        var prompt = active && _mediaReady && (_resumePrompt?.Mode != PlaybackResumeMode.Resume || _resumeConfirmed)
             ? _resumePrompt : null;
-        return snapshot with { ResumePrompt = prompt, Diagnostics = snapshot.Diagnostics with
-            { ProgressError = IsActiveResource(snapshot) ? _progressError : null } };
+        var error = active ? _progressError : null;
+        if (snapshot.Diagnostics.ProgressError == error)
+            return snapshot.ResumePrompt == prompt ? snapshot : snapshot with { ResumePrompt = prompt };
+        return snapshot with { ResumePrompt = prompt, Diagnostics = snapshot.Diagnostics with { ProgressError = error } };
     }
 
     private void PublishLocked(PlaybackSnapshot snapshot)

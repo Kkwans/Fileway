@@ -22,6 +22,17 @@ internal static class StartupRegistration
 
     internal static bool IsRegistered(string command) => Read() == command;
 
+    internal static bool MatchesDeployment(LocalServerLayout layout, LocalServerDocument document, Func<string?> read)
+    {
+        if (!layout.TryLaunchArguments(document, out var arguments))
+        {
+            // A legacy entry can still be turned off even if the recorded setting is stale.
+            return !string.IsNullOrEmpty(read());
+        }
+
+        return document.AutoStart && read() == Command(layout.ExecutablePath, arguments);
+    }
+
     internal static void Apply(string command)
     {
         using RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
@@ -36,7 +47,7 @@ internal static class StartupRegistration
         key.DeleteValue(ValueName, throwOnMissingValue: false);
     }
 
-    private static string? Read()
+    internal static string? Read()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
         return key?.GetValue(ValueName) as string;

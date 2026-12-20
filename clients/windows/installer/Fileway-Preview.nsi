@@ -71,6 +71,9 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Fileway contributors"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
 
+; AllowSkipFiles off uses the no-ignore text; English keeps the NSIS default.
+LangString ^FileError_NoIgnore ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$0$\r$\n$\r$\n请重试；若仍无法写入，可取消安装。"
+
 LangString ProductName ${LANG_SIMPCHINESE} "栖卷"
 LangString ProductName ${LANG_ENGLISH} "Fileway"
 LangString WelcomeTitle ${LANG_SIMPCHINESE} "安装栖卷"

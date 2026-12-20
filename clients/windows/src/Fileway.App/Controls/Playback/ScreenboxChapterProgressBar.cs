@@ -22,6 +22,9 @@ public sealed partial class ScreenboxChapterProgressBar : UserControl
     private double[] _starts = [];
     private double[] _chapterPositions = [];
     private double _duration;
+    private IReadOnlyList<PlaybackChapter>? _observedChapters;
+    private IReadOnlyList<BufferedTimeRange>? _observedRanges;
+    private int _playedSegment;
     private BufferedTimeRange[] _bufferedRanges = [];
 
     public ScreenboxChapterProgressBar()
@@ -32,14 +35,15 @@ public sealed partial class ScreenboxChapterProgressBar : UserControl
     public void Apply(double duration, double position, IReadOnlyList<BufferedTimeRange>? bufferedRanges, IReadOnlyList<PlaybackChapter>? chapters)
     {
         var durationChanged = _duration != duration;
-        var chaptersChanged = !ChapterPositionsMatch(chapters);
+        var chaptersChanged = !ReferenceEquals(_observedChapters, chapters) && !ChapterPositionsMatch(chapters);
+        _observedChapters = chapters;
         var starts = _starts;
         if (durationChanged || chaptersChanged || _segments.Count == 0)
         {
             if (chaptersChanged) _chapterPositions = (chapters ?? []).Select(chapter => chapter.Position.TotalSeconds).ToArray();
             starts = _chapterPositions.Where(start => start > 0 && start < duration).Prepend(0).Distinct().Order().ToArray();
         }
-        var rebuild = durationChanged || !_starts.SequenceEqual(starts) || _segments.Count == 0;
+        var rebuild = durationChanged || chaptersChanged && !_starts.SequenceEqual(starts) || _segments.Count == 0;
         if (rebuild)
         {
             _duration = duration; _starts = starts;
@@ -57,15 +61,24 @@ public sealed partial class ScreenboxChapterProgressBar : UserControl
                 _segments.Add(new Segment(starts[index], end, buffer, progress));
             }
         }
-        var rangesChanged = !BufferedRangesMatch(bufferedRanges);
+        var rangesChanged = !ReferenceEquals(_observedRanges, bufferedRanges) && !BufferedRangesMatch(bufferedRanges);
+        _observedRanges = bufferedRanges;
         if (rangesChanged)
         {
             _bufferedRanges = bufferedRanges?.ToArray() ?? [];
             ScreenboxBufferedTimelineLayout.MergeRanges(_bufferedRanges, _mergedRanges);
         }
         var updateBuffer = rebuild || rangesChanged;
-        foreach (var segment in _segments)
+        int found = Array.BinarySearch(_starts, position);
+        int current = found >= 0 ? found : Math.Max(0, ~found - 1);
+        // Only the playhead's segment changes between ordinary frames. A seek
+        // also updates intervening chapters, and buffer changes retain their full topology.
+        int first = updateBuffer ? 0 : Math.Min(current, _playedSegment);
+        int last = updateBuffer ? _segments.Count - 1 : Math.Max(current, _playedSegment);
+        _playedSegment = current;
+        for (int index = first; index <= last; index++)
         {
+            var segment = _segments[index];
             var length = segment.End - segment.Start;
             var value = Math.Clamp(position - segment.Start, 0, length);
             if (segment.Progress.Value != value) segment.Progress.Value = value;

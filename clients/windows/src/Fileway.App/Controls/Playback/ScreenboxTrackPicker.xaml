@@ -20,6 +20,16 @@
                   SelectionChanged="Tracks_SelectionChanged"/>
         <Grid x:Name="SubtitleActions" Grid.Row="2" Margin="8,4,8,0" Padding="0,4,0,0" Visibility="Collapsed"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Button x:Name="RemoteSubtitleButton" Grid.Row="1" Visibility="Collapsed" Margin="0,4,0,0"
+                    Height="40" MinHeight="40" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                    Style="{StaticResource FwTextIconButtonStyle}" AutomationProperties.Name="从服务器加载字幕"
+                    ToolTipService.ToolTip="查看同目录的服务器字幕">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ui:LucideIcon IconName="cloud-download" Width="16" Height="16" VerticalAlignment="Center"/>
+                    <TextBlock Text="从服务器加载字幕…" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
             <Button x:Name="AddSubtitleButton" Click="AddSubtitle_Click"
                     Height="40" MinHeight="40" Padding="12,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                     Style="{StaticResource FwSecondaryButtonStyle}" BorderBrush="{ThemeResource FwStrokeStrongBrush}"

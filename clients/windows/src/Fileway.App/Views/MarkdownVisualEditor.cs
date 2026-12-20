@@ -17,6 +17,10 @@ internal sealed class MarkdownVisualEditor : IDisposable
     private CoreWebView2Find? _finder;
     private TaskCompletionSource<bool>? _loaded;
     private TaskCompletionSource<string>? _snapshot;
+    private TaskCompletionSource<bool>? _format;
+    private int _formatRequest;
+    private bool _editable;
+    internal enum Format { Bold, Italic, OrderedList, BulletList }
     private int _documentId, _requestId;
     private int? _findRequest;
     private bool _findStarted;
@@ -32,11 +36,19 @@ internal sealed class MarkdownVisualEditor : IDisposable
     internal event Action<int, int, int>? FindResult;
     internal event Action? SaveRequested;
     internal event Action<Uri>? LinkRequested;
+    internal event Action? OutlineChanged;
+    internal const int MaximumOutlineHeadings = 256;
+    private const int MaximumOutlineTitle = 256;
+    internal readonly record struct Heading(int Level, string Title);
+    internal IReadOnlyList<Heading> Headings { get; private set; } = [];
+    internal bool OutlineTruncated { get; private set; }
+    internal int OutlineDocument => _documentId;
+    private int _outlineDocument;
 
     internal MarkdownVisualEditor()
     {
         AutomationProperties.SetAutomationId(View, "MarkdownVisualEditor");
-        AutomationProperties.SetName(View, "Markdown 阅读与编辑");
+        RefreshAccessibilityName();
     }
 
     internal async Task<bool> LoadAsync(string text, CancellationToken token)
@@ -45,12 +57,51 @@ internal sealed class MarkdownVisualEditor : IDisposable
         if (!_started) { _started = true; _ = InitializeAsync(); }
         if (!await _connected.Task.WaitAsync(TimeSpan.FromSeconds(18), token) || _disposed) return false;
         ClearFind();
+        _editable = false;
+        _format?.TrySetResult(false);
         IsReady = false;
+        Headings = [];
+        OutlineTruncated = false;
+        OutlineChanged?.Invoke();
         _loaded?.TrySetResult(false);
         var load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _loaded = load;
-        Send(new { kind = "load", id = ++_documentId, text });
+        RefreshAccessibilityName();
+        Send(new { kind = "load", id = ++_documentId, text, locale = Localization.IsEnglish ? "en-US" : "zh-CN" });
         return await load.Task.WaitAsync(TimeSpan.FromSeconds(12), token);
+    }
+
+    private void RefreshAccessibilityName() => AutomationProperties.SetName(View,
+        Localization.IsEnglish ? "Markdown reading and editing" : "Markdown 阅读与编辑");
+
+    internal bool JumpToHeading(int index, int document)
+    {
+        if (_disposed || !IsReady || document != _documentId || document != _outlineDocument ||
+            index < 0 || index >= Headings.Count) return false;
+        Send(new { kind = "outlineJump", id = document, index });
+        return true;
+    }
+
+    private void ReadOutline(JsonElement message)
+    {
+        if (_outlineDocument == _documentId || !message.TryGetProperty("items", out var items) ||
+            items.ValueKind != JsonValueKind.Array || items.GetArrayLength() > MaximumOutlineHeadings ||
+            !message.TryGetProperty("truncated", out var truncated) ||
+            truncated.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return;
+        var headings = new List<Heading>(items.GetArrayLength());
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.TryGetProperty("level", out var level) || level.ValueKind != JsonValueKind.Number ||
+                !level.TryGetInt32(out var depth) || depth is < 1 or > 6 ||
+                !item.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String ||
+                title.GetString() is not { Length: <= MaximumOutlineTitle } label) return;
+            headings.Add(new(depth, label));
+        }
+        Headings = headings;
+        OutlineTruncated = truncated.GetBoolean();
+        _outlineDocument = _documentId;
+        OutlineChanged?.Invoke();
     }
 
     internal async Task<string> SnapshotAsync(CancellationToken token)
@@ -65,7 +116,27 @@ internal sealed class MarkdownVisualEditor : IDisposable
 
     internal void SetEditable(bool value)
     {
+        _editable = !_disposed && IsReady && value;
         if (IsReady) Send(new { kind = "editable", id = _documentId, value });
+    }
+
+    internal async Task<bool> FormatAsync(Format format, CancellationToken token)
+    {
+        if (_disposed || !IsReady || !_editable || _format is not null) return false;
+        var action = format switch
+        {
+            Format.Bold => "bold",
+            Format.Italic => "italic",
+            Format.OrderedList => "ordered",
+            Format.BulletList => "bullet",
+            _ => null,
+        };
+        if (action is null) return false;
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _format = result;
+        Send(new { kind = "format", id = _documentId, request = ++_formatRequest, action });
+        try { return await result.Task.WaitAsync(TimeSpan.FromSeconds(5), token); }
+        finally { if (ReferenceEquals(result, _format)) _format = null; }
     }
 
     internal void SetTheme(bool dark)
@@ -176,6 +247,16 @@ internal sealed class MarkdownVisualEditor : IDisposable
                     IsReady = true;
                     _loaded?.TrySetResult(true);
                     break;
+                case "outline" when IsReady:
+                    ReadOutline(message);
+                    break;
+                case "formatResult" when IsReady:
+                    if (message.TryGetProperty("request", out var formatId) && formatId.ValueKind == JsonValueKind.Number &&
+                        formatId.TryGetInt32(out var formatting) && formatting == _formatRequest &&
+                        message.TryGetProperty("applied", out var applied) &&
+                        applied.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        _format?.TrySetResult(applied.GetBoolean());
+                    break;
                 case "unsupported":
                 case "failed":
                     _loaded?.TrySetResult(false);
@@ -208,6 +289,7 @@ internal sealed class MarkdownVisualEditor : IDisposable
         _connected.TrySetResult(false);
         _loaded?.TrySetResult(false);
         _snapshot?.TrySetException(new InvalidOperationException("Markdown editor stopped."));
+        _format?.TrySetResult(false);
         IsReady = false;
         Failed?.Invoke();
     }
@@ -219,6 +301,7 @@ internal sealed class MarkdownVisualEditor : IDisposable
         _connected.TrySetResult(false);
         _loaded?.TrySetResult(false);
         _snapshot?.TrySetCanceled();
+        _format?.TrySetCanceled();
         if (_core is { } core) core.WebMessageReceived -= Receive;
         if (_finder is { } finder)
         {

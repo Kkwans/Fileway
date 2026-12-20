@@ -1,0 +1,499 @@
+using Fileway.App.Controls;
+using Fileway.App.MediaSurfaces;
+using Fileway.App.Windowing;
+using Fileway.Core.Contracts;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Windows.Foundation;
+using Windows.Graphics;
+using Windows.System;
+using Windows.UI.Text;
+using Windows.UI.ViewManagement;
+
+namespace Fileway.App.Views;
+
+/// <summary>A browsing window owns page loads. The playback service owns any session it accepts.</summary>
+public sealed partial class CinemaWindow : Window, IDisposable
+{
+    private readonly ConnectionSession _session;
+    private readonly ICinemaService _service;
+    private readonly IPlaybackService _player;
+    private readonly FramelessWindowChrome _chrome;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Stack<Destination> _back = [];
+    private readonly Stack<Destination> _next = [];
+    private readonly DispatcherTimer _carousel = new() { Interval = TimeSpan.FromSeconds(10) };
+    private readonly SemaphoreSlim _images = new(5);
+    private readonly UISettings _ui = new();
+    private readonly AccessibilitySettings _access = new();
+    private readonly List<Action<double>> _measure = [];
+    private readonly string _preferencesKey;
+    private CinemaPreferences _preferences;
+    private int? _previewPosterWidth;
+    private bool _savingDisplay;
+    private bool? _changedSource;
+    private WindowBounds? _bounds;
+    private CinemaScope _scope;
+    private CancellationTokenSource? _current;
+    private Destination _page = new();
+    private bool _ready, _closed, _starting, _hovered;
+    private sealed record Destination(CinemaCard? Card = null, CinemaLibrary? Library = null, string? Query = null,
+        string? Row = null, string? Season = null, double Offset = 0,
+        CinemaQuery? Filter = null, CinemaPerson? Person = null, CinemaCollectionRef? Collection = null,
+        SearchKind Kind = SearchKind.Works, CatalogFacetLabels? FacetLabels = null);
+
+    internal CinemaWindow(ConnectionSession session, ICinemaService service, IPlaybackService player)
+    {
+        _session = session;
+        _service = service;
+        _player = player;
+        _preferencesKey = UiPreferences.CinemaKey(session.Account);
+        _preferences = UiPreferences.ReadCinema(_preferencesKey);
+        if (session.Permissions.Download)
+        {
+            _indexUnreadable = !UiPreferences.TryGetOfflineCopies(_preferencesKey, out var copies);
+            _copies.AddRange(copies);
+        }
+        _scope = new(session.Account, session.Id, session.Permissions.Admin && _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
+        InitializeComponent();
+        Title = "栖卷影视";
+        Root.Children.Remove(CaptionContent);
+        Chrome.SetBrowserMenu(CaptionContent, [HistoryBar, SearchRegion, DisplaySettings]);
+        _chrome = new FramelessWindowChrome(this, Chrome);
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
+        var scale = NativeVideoWindow.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
+        var saved = _preferences.Bounds;
+        var area = saved is { } rect
+            ? DisplayArea.GetFromPoint(new PointInt32(rect.X + rect.Width / 2, rect.Y + rect.Height / 2), DisplayAreaFallback.Primary).WorkArea
+            : DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        int w = Math.Min(area.Width, saved?.Width ?? (int)(1280 * scale));
+        int h = Math.Min(area.Height, saved?.Height ?? (int)(820 * scale));
+        int x = Math.Clamp(saved?.X ?? area.X + (area.Width - w) / 2, area.X, area.X + area.Width - w);
+        int y = Math.Clamp(saved?.Y ?? area.Y + (area.Height - h) / 2, area.Y, area.Y + area.Height - h);
+        AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+        _bounds = new(x, y, w, h);
+        if (AppWindow.Presenter is OverlappedPresenter presenter && _preferences.Maximized) presenter.Maximize();
+        Sources.Items.Add("栖卷影视库");
+        if (session.Permissions.Admin) Sources.Items.Add("绿联影视库");
+        Sources.SelectedIndex = _scope.Source == CinemaSource.UGreen ? 1 : 0;
+        Sources.IsEnabled = Sources.Items.Count > 1;
+        var searchKey = new KeyboardAccelerator { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
+        searchKey.Invoked += (_, args) => { Search.Focus(FocusState.Keyboard); args.Handled = true; };
+        Root.KeyboardAccelerators.Add(searchKey);
+        _chrome.ExitRequested += (_, _) => RequestClose();
+        AppWindow.Closing += HandleClosing;
+        AppWindow.Changed += OnWindowChanged;
+        UiPreferences.CinemaNumbersChanged += OnCinemaNumbersChanged;
+        Closed += (_, _) => Dispose();
+        Root.Loaded += (_, _) =>
+        {
+            if (_ready || _closed) return;
+            _ready = true;
+            _ = RenderAsync();
+        };
+    }
+
+    private bool _closePrompt;
+    private bool _closeAuthorized;
+
+    internal void CloseForAccountChange()
+    {
+        _closeAuthorized = true;
+        Close();
+    }
+
+    private void HandleClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_closed || _closeAuthorized || _download == null) return;
+        args.Cancel = true;
+        RequestClose();
+    }
+
+    private async void RequestClose()
+    {
+        if (_closed || _closePrompt) return;
+        if (_download == null) { Close(); return; }
+        _closePrompt = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "正在下载原画",
+                Content = "关闭影视中心会取消未完成的下载。已经保存到本机的文件会保留。",
+                PrimaryButtonText = "取消下载并关闭",
+                CloseButtonText = "继续下载",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = Root.XamlRoot, RequestedTheme = ElementTheme.Dark,
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !_closed)
+            {
+                _closeAuthorized = true;
+                Close();
+            }
+        }
+        catch (System.Runtime.InteropServices.COMException) { /* Another dialog already owns this window. */ }
+        finally { _closePrompt = false; }
+    }
+
+    private void OnWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_closed || sender.Presenter is not OverlappedPresenter presenter) return;
+        if (presenter.State == OverlappedPresenterState.Restored && sender.Size.Width >= 800 && sender.Size.Height >= 600)
+            _bounds = new(sender.Position.X, sender.Position.Y, sender.Size.Width, sender.Size.Height);
+        if (presenter.State != OverlappedPresenterState.Minimized)
+            _preferences = _preferences with { Bounds = _bounds, Maximized = presenter.State == OverlappedPresenterState.Maximized };
+    }
+
+    private void OnCinemaNumbersChanged(string key, bool numbers)
+    {
+        if (_closed || key != _preferencesKey || _preferences.Numbers == numbers) return;
+        _preferences = _preferences with { Numbers = numbers };
+        if (_page.Card != null && !_savingDisplay)
+        {
+            if (_refreshDetailEpisodeMode is { } refresh) refresh();
+            else
+            {
+                _page = _page with { Offset = Scroll.VerticalOffset };
+                _ = RenderAsync();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_closed) return;
+        _closed = true;
+        _unlistedManagedLibrary = null;
+        _unlistedManagementReceipts.Clear();
+        _retireDetailSeason?.Invoke();
+        _retireDetailSeason = _refreshDetailEpisodeMode = null;
+        FloatingNotice.Detach(Notice);
+        AppWindow.Changed -= OnWindowChanged;
+        AppWindow.Closing -= HandleClosing;
+        UiPreferences.CinemaNumbersChanged -= OnCinemaNumbersChanged;
+        StopCarousel();
+        _current?.Cancel();
+        _current?.Dispose();
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        // Persist placement only. The player or an open settings dialog may own newer values.
+        UiPreferences.RememberCinemaWindow(_preferencesKey, _bounds, _preferences.Maximized, _changedSource);
+        _chrome.Dispose();
+        _measure.Clear();
+        GC.SuppressFinalize(this);
+    }
+
+    private void WindowLayoutChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (Rail is null || BrandColumn is null || SearchRegion is null) return;
+        double width = args.NewSize.Width;
+        Rail.Width = new GridLength(Math.Clamp(Math.Round(width * .148), 164, 232));
+        BrandColumn.Width = new GridLength(Rail.Width.Value);
+        SearchRegion.Width = Math.Clamp(Math.Min(width * .37, width - Rail.Width.Value - 408), 166, 560);
+        UpdateSearchHint();
+        foreach (var measure in _measure) measure(ContentWidth);
+    }
+
+    private void SearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => UpdateSearchHint();
+
+    private void UpdateSearchHint()
+    {
+        if (SearchKey is null || SearchRegion is null || Search is null) return;
+        SearchKey.Visibility = SearchRegion.Width >= 288 && Search.Text.Length == 0
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private double ContentWidth => Math.Max(320, Root.ActualWidth - Rail.Width.Value - 48);
+    private void ScrollChanged(object sender, ScrollViewerViewChangedEventArgs args)
+    {
+        Scene.Opacity = Math.Clamp(1 - Scroll.VerticalOffset / Math.Max(1, Scene.Height * .8), 0, 1);
+    }
+
+    private void SourceChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_ready || _closed) return;
+        _preferences = _preferences with { Green = _session.Permissions.Admin && Sources.SelectedIndex == 1 };
+        if (_session.Permissions.Admin) _changedSource = _preferences.Green;
+        _scope = new(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
+        _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
+        Search.Text = "";
+        _page = new();
+        _ = RenderAsync();
+    }
+
+    private void Go(Destination page, Button? catalogFocusAnchor = null)
+    {
+        if (_closed) return;
+        _back.Push(_page with { Offset = Scroll.VerticalOffset });
+        _next.Clear();
+        _page = page;
+        _ = RenderAsync(catalogFocusAnchor);
+    }
+    private void Traverse(Stack<Destination> source, Stack<Destination> destination)
+    {
+        if (!source.TryPop(out var target)) return;
+        destination.Push(_page with { Offset = Scroll.VerticalOffset });
+        _page = target;
+        _ = RenderAsync();
+    }
+    private void Back_Click(object sender, RoutedEventArgs args) => Traverse(_back, _next);
+    private void Forward_Click(object sender, RoutedEventArgs args) => Traverse(_next, _back);
+    private void Refresh_Click(object sender, RoutedEventArgs args)
+    {
+        if (_page.Row == LibraryManagementRow && _managementOperationActive) return;
+        _ = RenderAsync();
+    }
+    private void SubmitSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        if (!string.IsNullOrWhiteSpace(args.QueryText)) Go(new(Query: args.QueryText.Trim()));
+    }
+    private void SearchClick(object sender, RoutedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(Search.Text)) Search.Focus(FocusState.Keyboard);
+        else Go(new(Query: Search.Text.Trim()));
+    }
+
+    private async Task RenderAsync(Button? catalogFocusAnchor = null)
+    {
+        if (_closed) return;
+        _retireDetailSeason?.Invoke();
+        _retireDetailSeason = _refreshDetailEpisodeMode = null;
+        _current?.Cancel(); _current?.Dispose();
+        _current = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = _current.Token;
+        var page = _page;
+        StopCarousel();
+        SetSceneRoute((page with { Offset = 0 }) == new Destination(), page.Card is not null);
+        Sections.Spacing = page.Card is null ? 18 : 15;
+        _measure.Clear();
+        Sections.Children.Clear();
+        Scene.Opacity = 1;
+        Notice.IsOpen = false;
+        Busy.Visibility = Visibility.Visible;
+        Busy.IsActive = true;
+        Back.IsEnabled = _back.Count > 0;
+        Forward.IsEnabled = _next.Count > 0;
+        Search.Text = page.Query ?? "";
+        foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
+            SelectNavigation(item, page);
+        Scroll.ChangeView(null, 0, null, true);
+        try
+        {
+            if (page.Row == LibraryManagementRow) await ShowLibraryManagementAsync(token);
+            else if (page.Row == DownloadsRow && CanDownload) ShowDownloads();
+            else if (page.Card is not null) await DetailAsync(page.Card, token);
+            else if (page.Library != null || page.Query != null || page.Row != null || page.Filter != null || page.Person != null || page.Collection != null)
+            {
+                await ShowCatalogAsync(page, catalogFocusAnchor, token);
+            }
+            else await HomeAsync(token);
+            if (token.IsCancellationRequested) return;
+            if (page.Offset > 0) DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!token.IsCancellationRequested) Scroll.ChangeView(null, page.Offset, null, true);
+            });
+        }
+        catch (Exception error)
+        {
+            if (token.IsCancellationRequested) return;
+            StopCarousel();
+            _measure.Clear();
+            ApplyBackdrop(null);
+            Sections.Children.Clear();
+            ShowMessage("暂时无法读取影视内容", Explain(error), () => _ = RenderAsync());
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                Busy.IsActive = false;
+                Busy.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private static string Explain(Exception e) => e is FilewayException known ? known.Error.Message : "请检查连接后重试。";
+    private void ShowMessage(string title, string body, Action? retry = null)
+    {
+        var panel = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 108, 0, 0) };
+        panel.Children.Add(Label(title, 22, true));
+        panel.Children.Add(Label(body, 14, muted: true, lines: 4));
+        if (retry != null) panel.Children.Add(Command("重新加载", retry));
+        Sections.Children.Add(panel);
+    }
+
+    private void Warn(string message)
+    {
+        Notice.Severity = InfoBarSeverity.Warning;
+        Notice.Title = message;
+        FloatingNotice.Show(Notice);
+    }
+
+    private static string RowName(string id) => id switch
+    {
+        "continue" => "继续观看", "recently-added" => "最近添加", "recently-updated-series" => "最近更新剧集",
+        "hero" => "精选推荐", "movies" => "电影", "series" => "电视剧", _ => "更多作品",
+    };
+
+    private static TextBlock Label(string value, double size = 14, bool strong = false, bool muted = false, int lines = 1) =>
+        new() { Text = value, FontSize = size, FontWeight = strong ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = lines,
+            VerticalAlignment = VerticalAlignment.Center, Opacity = muted ? .78 : 1 };
+
+    private static Button Command(string text, Action action, string? icon = null, bool primary = false)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (icon != null) content.Children.Add(new LucideIcon { IconName = icon, Width = 17, Height = 17,
+            VerticalAlignment = VerticalAlignment.Center, Margin = icon == "play" ? new Thickness(2, 0, 0, 0) : new Thickness(0) });
+        content.Children.Add(Label(text, 14, primary));
+        var button = new Button { Content = content, MinHeight = 38, Padding = new Thickness(12, 0, 14, 0),
+            Style = (Style)Application.Current.Resources[primary ? "FwPrimaryButtonStyle" : "FwTextIconButtonStyle"] };
+        if (primary && !new AccessibilitySettings().HighContrast)
+        {
+            button.Background = Accent;
+            button.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+        button.Click += (_, _) => action();
+        AutomationProperties.SetName(button, text);
+        ToolTipService.SetToolTip(button, text);
+        return button;
+    }
+
+    private void ShowNavigation(CinemaHome home)
+    {
+        _managementHome = home;
+        Navigation.Children.Clear();
+        Utilities.Children.Clear();
+        void Add(string name, Destination? page, string icon, bool utility = false)
+        {
+            var button = Command(name, () =>
+            {
+                if (page != null) Go(page);
+            });
+            button.Style = (Style)Root.Resources["CinemaNavigationButtonStyle"];
+            button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Padding = new Thickness(16, 0, 6, 0);
+            button.CornerRadius = new CornerRadius(7);
+            button.MinHeight = button.Height = 37;
+            button.Tag = page;
+            var line = new Grid { ColumnSpacing = 12 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            FrameworkElement glyph = icon switch
+            {
+                "home" => new SymbolIcon(Symbol.Home),
+                "heart" => new FontIcon { Glyph = "\uEB51", FontSize = 17 },
+                _ => new LucideIcon { IconName = icon, Width = 18, Height = 18 },
+            };
+            glyph.VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(glyph);
+            var text = Label(name, 15);
+            text.Margin = new Thickness(0, 0, 8, 0);
+            Grid.SetColumn(text, 1);
+            line.Children.Add(text);
+            button.Content = line;
+            SelectNavigation(button, _page);
+            (utility ? Utilities : Navigation).Children.Add(button);
+        }
+        Add("首页", new(), "home");
+        if (home.Rows.Any(x => x.Id == "continue"))
+            Add("继续观看", new(Row: "continue"), "clock");
+        Search.PlaceholderText = "搜索影视作品";
+        if (_service is ICinemaDiscoveryService discovery)
+        {
+            var capabilities = discovery.GetDiscoveryCapabilities(home.Scope);
+            if (capabilities.Favorites) Add("我的收藏", new(Filter: new CinemaQuery(home.Scope, FavoritesOnly: true)), "heart");
+            if (capabilities.StructureKind)
+            {
+                Add("电影", new(Filter: new CinemaQuery(home.Scope, StructureKind: "movie")), "film-strip");
+                Add("电视剧", new(Filter: new CinemaQuery(home.Scope, StructureKind: "series")), "list-video");
+            }
+            if (capabilities.People)
+                Search.PlaceholderText = capabilities.Collections ? "搜索作品、人物或合集" : "搜索作品或人物";
+        }
+        if (CanDownload) Add("下载管理", new(Row: DownloadsRow), "download-simple", utility: true);
+        if (CanManageLibraries) Add("媒体库管理", new(Row: LibraryManagementRow), "gear", utility: true);
+        if (home.Libraries.Count > 0)
+        {
+            var group = Label("媒体库", 13, muted: true);
+            group.Margin = new Thickness(14, 20, 0, 5);
+            Navigation.Children.Add(group);
+        }
+        foreach (var library in home.Libraries) Add(library.Name, new(Library: library), "film-strip");
+    }
+
+    private void SelectNavigation(Button button, Destination page)
+    {
+        bool selected = button.Tag is Destination target && MatchesNavigation(target, page);
+        bool contrast = _access.HighContrast;
+        button.Background = selected && !contrast ? CinemaNavSelectedSurface : CinemaTransparent;
+        button.BorderBrush = selected
+            ? contrast ? new SolidColorBrush(_ui.UIElementColor(UIElementType.WindowText)) : CinemaNavSelectedStroke
+            : CinemaTransparent;
+        button.BorderThickness = selected ? new Thickness(contrast ? 2 : 1) : new Thickness(0);
+        if (button.Content is Grid line && line.Children[1] is TextBlock label)
+            ApplyNavigationLabel(label, selected, contrast);
+        AutomationProperties.SetItemStatus(button, selected ? "当前位置" : "");
+    }
+
+    private static bool MatchesNavigation(Destination target, Destination page)
+    {
+        if (target == (page with { Offset = 0, FacetLabels = null })) return true;
+        if (page.Card != null)
+            return target.Library?.Id == page.Card.Ref.LibraryId;
+        if (page.Kind != SearchKind.Works || page.Query != null || page.Row != null || page.Person != null || page.Collection != null)
+            return false;
+        if (target.Library is { } library)
+            return page.Library is { } current && current.Id == library.Id && current.Scope == library.Scope &&
+                (page.Filter == null || page.Filter.LibraryId == library.Id && page.Filter.Scope == library.Scope);
+        return target.Filter != null && page.Filter != null && page.Library == null &&
+            target == (page with { Offset = 0, Filter = WithoutFacets(page.Filter), FacetLabels = null });
+    }
+
+    private static void ApplyNavigationLabel(TextBlock label, bool selected, bool highContrast)
+    {
+        label.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        // Drop the previous ordinary brush so the current system theme can supply the text color.
+        if (highContrast) label.ClearValue(TextBlock.ForegroundProperty);
+        else label.Foreground = selected ? HeroTitleBrush : HeroSecondaryBrush;
+    }
+
+    private async Task HomeAsync(CancellationToken token)
+    {
+        var home = await _service.GetHomeAsync(_scope, token);
+        token.ThrowIfCancellationRequested();
+        Search.IsEnabled = CinemaSearchSubmit.IsEnabled = home.CanSearch;
+        ShowNavigation(home);
+        if (_scope.Source == CinemaSource.UGreen)
+        {
+            await GreenSectionsAsync(home, token);
+            return;
+        }
+        var rows = home.Rows.ToList();
+        var featured = rows.FirstOrDefault(r => r.Id == "hero")?.Page.Items ?? [];
+        if (featured.Count == 0) featured = rows.SelectMany(r => r.Page.Items).Where(x => x.Backdrop != null).DistinctBy(x => x.Ref).Take(5).ToArray();
+        if (featured.Count > 0 && !RowHidden("hero")) ShowFeatured(featured, token);
+        foreach (var row in rows.Where(x => x.Id != "hero" && !RowHidden(x.Id)).OrderBy(x => RowOrder(x.Id)))
+        {
+            var data = row.Page;
+            if (row.State == "deferred")
+            {
+                try { data = await _service.GetRowAsync(_scope, row.Id, null, token); }
+                catch (FilewayException) { if (!token.IsCancellationRequested) Sections.Children.Add(Command($"重试加载{RowName(row.Id)}", () => Go(new(Row: row.Id)))); continue; }
+            }
+            token.ThrowIfCancellationRequested();
+            if (data.Items.Count == 0) continue;
+            var library = _scope.Source == CinemaSource.UGreen ? home.Libraries.FirstOrDefault(l => l.Id == row.Id) : null;
+            Sections.Children.Add(RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",
+                () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token));
+        }
+        if (Sections.Children.Count == 0) ShowMessage("还没有可浏览的影视", home.Libraries.Count == 0
+            ? "当前来源暂无可见媒体库。请检查授权或先在服务端添加媒体库。" : "选择左侧媒体库，或在扫描完成后刷新。", () => _ = RenderAsync());
+    }
+}

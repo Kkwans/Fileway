@@ -36,6 +36,79 @@ public sealed class BatchTransferSafetyTests
     }
 
     [Fact]
+    public async Task ReceiptLookupRejectsACyclicPageEvenIfItContainsAnApparentHit()
+    {
+        var pages = new Queue<(IReadOnlyList<string> Items, string? NextCursor)>(
+            [([], "a"), ([], "b"), (["apparent receipt"], "a")]);
+        var requested = new List<string?>();
+        var result = await BatchTransferPolicy.FindSubmittedAsync<string>((cursor, _) =>
+        {
+            requested.Add(cursor);
+            return Task.FromResult(pages.Dequeue());
+        }, () => true, _ => true, TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.Equal([null, "a", "b"], requested);
+    }
+
+    [Fact]
+    public async Task ReceiptLookupSkipsUnrelatedItemsAndAllowsEmptyIntermediatePages()
+    {
+        var pages = new Queue<(IReadOnlyList<string> Items, string? NextCursor)>(
+            [(["unrelated"], "A"), ([], "a"), (["receipt"], null)]);
+        var result = await BatchTransferPolicy.FindSubmittedAsync<string>((_, _) => Task.FromResult(pages.Dequeue()),
+            () => true, item => item == "receipt", TestContext.Current.CancellationToken);
+
+        Assert.Equal("receipt", result);
+        Assert.Empty(pages);
+    }
+
+    [Fact]
+    public async Task ReceiptLookupIgnoresResultsFromRetiredActivations()
+    {
+        bool active = true;
+        var result = await BatchTransferPolicy.FindSubmittedAsync<string>((_, _) =>
+        {
+            active = false;
+            return Task.FromResult<(IReadOnlyList<string>, string?)>((["late"], null));
+        }, () => active, _ => true, TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.False(active);
+    }
+
+    [Fact]
+    public async Task ReceiptLookupBoundsEvenAnEndlessStreamOfUniqueCursors()
+    {
+        int requests = 0;
+        var result = await BatchTransferPolicy.FindSubmittedAsync<string>((_, _) =>
+            Task.FromResult<(IReadOnlyList<string>, string?)>(([], (++requests).ToString(System.Globalization.CultureInfo.InvariantCulture))),
+            () => true, _ => true, TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.Equal(BatchTransferPolicy.MaximumReceiptPages, requests);
+    }
+
+    [Fact]
+    public async Task ReceiptLookupReturnsWithoutASecondReadIfAnInFlightReadIgnoresCancellation()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var stalled = new TaskCompletionSource<(IReadOnlyList<string>, string?)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int requests = 0;
+        var pending = BatchTransferPolicy.FindSubmittedAsync<string>((_, _) =>
+        {
+            ++requests;
+            return stalled.Task;
+        }, () => true, _ => true, cancellation.Token);
+        await cancellation.CancelAsync();
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        stalled.SetResult((["late"], "next"));
+
+        Assert.Null(result);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
     public void TreeOverLimitRetainsProofOfTheFirstExtraFileAndBlocksAdmission()
     {
         var root = Directory.CreateTempSubdirectory("fileway-limit-");

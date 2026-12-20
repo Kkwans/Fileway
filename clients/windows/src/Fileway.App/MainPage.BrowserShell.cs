@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Fileway.App.Controls;
 using Fileway.Core.Contracts;
 using Microsoft.UI.Xaml;
@@ -16,7 +17,8 @@ public sealed partial class MainPage
     private bool _sidebarCollapsed;
     private bool _sidebarOverlay;
     private bool _sidebarOpen;
-    private bool _pathNavigating;
+    private WeakReference<Control>? _sidebarReturnFocus;
+    private PathNavigationRequest? _pathNavigation;
     private long _navigationRevision;
 
     private void SetConnectionView(bool visible) => ShowPane(visible ? MainPane.Connection : MainPane.Browser);
@@ -25,7 +27,8 @@ public sealed partial class MainPage
     {
         _applicationTitleBar = titleBar;
         Shell.Children.Remove(ApplicationCommandHost);
-        titleBar.SetBrowserMenu(ApplicationCommandHost, [PaneButton, ApplicationMenus]);
+        titleBar.SetBrowserMenu(ApplicationCommandHost, [PaneButton, ApplicationMenuButton, ApplicationMenus], showBrand: true);
+        titleBar.SetWelcomeMode(ConnectionPanel.Visibility == Visibility.Visible);
         _compactNoticeLayer = compactNoticeLayer;
         AddNavigationAccelerators(titleBar);
         titleBar.KeyDown += Overlay_KeyDown;
@@ -56,19 +59,26 @@ public sealed partial class MainPage
         var paneAccelerator = new KeyboardAccelerator { Key = VirtualKey.B, Modifiers = VirtualKeyModifiers.Control };
         paneAccelerator.Invoked += (_, args) =>
         {
-            if (_disposed) return;
+            if (_disposed || IsStartupFailure) return;
             args.Handled = true;
             Pane_Click(this, new RoutedEventArgs());
         };
         owner.KeyboardAccelerators.Add(paneAccelerator);
         Add(VirtualKey.L, VirtualKeyModifiers.Control, () => BeginPathEdit());
-        Add(VirtualKey.Left, VirtualKeyModifiers.Menu, () => Back_Click(this, new RoutedEventArgs()));
+        Add(VirtualKey.Left, VirtualKeyModifiers.Menu, async () => await NavigateHistoryAsync(forward: false, keyboard: true));
+        Add(VirtualKey.Right, VirtualKeyModifiers.Menu, async () => await NavigateHistoryAsync(forward: true, keyboard: true));
         Add(VirtualKey.Up, VirtualKeyModifiers.Menu, () => Up_Click(this, new RoutedEventArgs()));
         Add(VirtualKey.F5, VirtualKeyModifiers.None, () => Refresh_Click(this, new RoutedEventArgs()));
         void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
         {
             var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-            accelerator.Invoked += (_, args) => { if (_session is null || _connecting || _disposed) return; args.Handled = true; action(); };
+            accelerator.Invoked += (_, args) =>
+            {
+                if (args.Handled || _session is null || _connecting || _disposed || IsStartupFailure || IsSidebarModal) return;
+                if (modifiers == VirtualKeyModifiers.Menu && !CanUseFolderShortcut()) return;
+                args.Handled = true;
+                action();
+            };
             owner.KeyboardAccelerators.Add(accelerator);
         }
     }
@@ -77,16 +87,50 @@ public sealed partial class MainPage
     {
         if (Sidebar is null) return;
         var overlay = args.NewSize.Width < 960;
-        if (_sidebarOverlay != overlay) { _sidebarOverlay = overlay; _sidebarOpen = false; }
+        if (_sidebarOverlay != overlay)
+        {
+            _sidebarOverlay = overlay;
+            _sidebarOpen = false;
+            _sidebarReturnFocus = null;
+        }
         BrowserSearchSurface.MaxWidth = Math.Max(0, args.NewSize.Width - 32);
+        UpdateSidebarLayout();
+    }
+
+    private (Button Button, TextBlock Label, string Key)[] SidebarCommands() =>
+        [
+            (MyFilesButton, MyFilesLabel, "我的文件"), (RecentAccessButton, RecentAccessLabel, "最近访问"),
+            (CinemaButton, CinemaLabel, "影视中心"),
+            (TransferCenterButton, TransferCenterLabel, "传输中心"), (NasTasksButton, NasTasksLabel, "文件任务"),
+            (StorageToolsButton, StorageToolsLabel, "存储工具"), (TrashPageButton, TrashPageLabel, "回收站"),
+            (ConnectionButton, SidebarConnectionActionLabel, _session is null ? "连接服务器" : "切换连接"),
+            (LocalServerButton, LocalServerLabel, "本地服务端"), (SettingsButton, SettingsLabel, "设置"),
+        ];
+
+    private void LocalizeSidebar()
+    {
+        foreach (var (button, label, key) in SidebarCommands())
+        {
+            label.Text = BrowserText(key);
+            AutomationProperties.SetName(button, button == MyFilesButton ? BrowserText("我的文件根目录") : label.Text);
+        }
+        AutomationProperties.SetName(SidebarDismiss, BrowserText("关闭导航侧栏"));
+        AutomationProperties.SetName(SidebarResize, BrowserText("调整导航侧栏宽度，方向键调整"));
+        ToolTipService.SetToolTip(SidebarResize, BrowserText("拖动调整侧栏宽度，或使用左右方向键"));
+        if (_applicationMenusReady)
+        {
+            var connectionView = ConnectionPanel.Visibility == Visibility.Visible;
+            UpdateSidebarCurrent(connectionView, BrowserReady && !connectionView);
+        }
         UpdateSidebarLayout();
     }
 
     private void UpdateSidebarLayout()
     {
-        if (SidebarColumn is null || Sidebar is null) return;
-        if (ConnectionPanel is { Visibility: Visibility.Visible })
+        if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null) return;
+        if (_currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible })
         {
+            ResetSidebarOverlayMode();
             SidebarColumn.Width = new GridLength(0);
             Sidebar.Visibility = Visibility.Collapsed;
             SidebarResize.Visibility = Visibility.Collapsed;
@@ -101,29 +145,28 @@ public sealed partial class MainPage
         Grid.SetColumnSpan(Sidebar, _sidebarOverlay ? 2 : 1);
         Sidebar.Visibility = !_sidebarOverlay || _sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
         SidebarOverlayBackground.Visibility = _sidebarOverlay ? Visibility.Visible : Visibility.Collapsed;
-        SidebarNavigationScroll.Padding = rail ? new Thickness(0) : new Thickness(0, 0, 12, 0);
+        CinemaLaunchGlyph.Visibility = rail || width < 214 ? Visibility.Collapsed : Visibility.Visible;
         var labelVisibility = rail ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionLabel.Visibility = SidebarCollections.Visibility = labelVisibility;
-        foreach (var (button, label, tip) in new (Button Button, TextBlock Label, string Tip)[]
+        ConnectionLabel.Visibility = SidebarCollections.Visibility = BrowserRailLabel.Visibility =
+            BrowserRailToolsLabel.Visibility = labelVisibility;
+        BrowserRailLabel.Text = BrowserText("文件空间");
+        BrowserRailToolsLabel.Text = BrowserText("管理与任务");
+        foreach (var (button, label, _) in SidebarCommands())
         {
-            (MyFilesButton, MyFilesLabel, "我的文件"), (RecentAccessButton, RecentAccessLabel, "最近访问"),
-            (TransferCenterButton, TransferCenterLabel, "传输中心"), (NasTasksButton, NasTasksLabel, "文件任务"),
-            (StorageToolsButton, StorageToolsLabel, "存储工具"), (TrashPageButton, TrashPageLabel, "回收站"),
-            (ConnectionButton, SidebarConnectionActionLabel, SidebarConnectionActionLabel.Text),
-            (LocalServerButton, LocalServerLabel, "本地服务端"), (SettingsButton, SettingsLabel, "设置"),
-        })
-        {
+            var tip = button == CinemaButton ? BrowserText("在独立窗口打开影视中心") : label.Text;
             label.Visibility = labelVisibility;
             button.HorizontalContentAlignment = rail ? HorizontalAlignment.Center : HorizontalAlignment.Left;
             button.Padding = rail ? new Thickness(0) : new Thickness(12, 0, 12, 0);
-            ToolTipService.SetToolTip(button, rail ? tip : null);
+            ToolTipService.SetToolTip(button, rail || button == CinemaButton ? tip : null);
             ToolTipService.SetPlacement(button, rail ? Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Right : Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Top);
         }
-        var paneAction = _sidebarOverlay ? _sidebarOpen ? "隐藏导航侧栏" : "显示导航侧栏"
-            : rail ? "展开导航侧栏" : "折叠导航侧栏";
+        var paneAction = BrowserText(_sidebarOverlay ? _sidebarOpen ? "隐藏导航侧栏" : "显示导航侧栏"
+            : rail ? "展开导航侧栏" : "折叠导航侧栏");
         AutomationProperties.SetName(PaneButton, paneAction);
         ToolTipService.SetToolTip(PaneButton, paneAction + " (Ctrl+B)");
-        SidebarDismiss.Visibility = _sidebarOverlay && _sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
+        SidebarDismiss.Visibility = IsSidebarModal ? Visibility.Visible : Visibility.Collapsed;
+        Sidebar.TabFocusNavigation = IsSidebarModal ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;
+        SidebarResize.IsTabStop = !IsSidebarModal;
         SidebarResize.Visibility = !rail && Sidebar.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         // The transparent 8 DIP target straddles the actual material boundary.
         SidebarResize.Margin = new Thickness(width - 4, 0, 0, 0);
@@ -131,46 +174,121 @@ public sealed partial class MainPage
 
     private void Pane_Click(object sender, RoutedEventArgs args)
     {
-        if (_disposed || ConnectionPanel is { Visibility: Visibility.Visible }) return;
-        if (_sidebarOverlay) _sidebarOpen = !_sidebarOpen;
-        else
+        if (_disposed || _currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible }) return;
+        if (_sidebarOverlay)
         {
-            _sidebarCollapsed = !_sidebarCollapsed;
-            UiPreferences.SaveSidebarCollapsed(_sidebarCollapsed);
+            var fromButton = ReferenceEquals(sender, PaneButton);
+            var state = fromButton && PaneButton.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
+            if (IsSidebarModal) CloseSidebarOverlay(restoreOrigin: true, focusState: state);
+            else OpenSidebarOverlay(fromButton ? PaneButton : GetSidebarRootFocus(), state);
+            return;
         }
+        _sidebarCollapsed = !_sidebarCollapsed;
+        UiPreferences.SaveSidebarCollapsed(_sidebarCollapsed);
         UpdateSidebarLayout();
     }
-    private void PaneDismiss_Click(object sender, RoutedEventArgs args) => CloseSidebarOverlay();
-    private void CloseSidebarOverlay() { if (!_sidebarOpen) return; _sidebarOpen = false; UpdateSidebarLayout(); PaneButton.Focus(FocusState.Keyboard); }
+
+    private bool IsSidebarModal => _sidebarOverlay && _sidebarOpen;
+
+    private Control? GetSidebarRootFocus() => XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as Control : null;
+
+    private bool InSidebar(DependencyObject? target)
+    {
+        for (var item = target; item is not null; item = VisualTreeHelper.GetParent(item))
+            if (ReferenceEquals(item, Sidebar)) return true;
+        return false;
+    }
+
+    private void ResetSidebarOverlayMode()
+    {
+        _sidebarOpen = false;
+        _sidebarReturnFocus = null;
+        Sidebar.TabFocusNavigation = KeyboardNavigationMode.Local;
+        SidebarResize.IsTabStop = true;
+    }
+
+    private void OpenSidebarOverlay(Control? origin, FocusState state)
+    {
+        if (_disposed || IsStartupFailure || XamlRoot is null || SidebarHasTransientSurface()) return;
+        _sidebarReturnFocus = origin is not null && !InSidebar(origin) ? new(origin) : null;
+        _sidebarOpen = true;
+        UpdateSidebarLayout();
+        if (FocusSidebarEntry(state)) return;
+        // Newly visible controls may not have reached their first layout.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed && IsSidebarModal && !InSidebar(GetSidebarRootFocus())) FocusSidebarEntry(state);
+        });
+    }
+
+    private bool FocusSidebarEntry(FocusState state)
+    {
+        var first = FocusManager.FindFirstFocusableElement(Sidebar) as Control;
+        return (first ?? MyFilesButton).Focus(state);
+    }
+
+    private void PaneDismiss_Click(object sender, RoutedEventArgs args) =>
+        CloseSidebarOverlay(restoreOrigin: true, focusState: FocusState.Pointer);
+
+    private void CloseSidebarOverlay(bool restoreOrigin = false, FocusState focusState = FocusState.Keyboard)
+    {
+        if (!_sidebarOpen) return;
+        var origin = _sidebarReturnFocus;
+        ResetSidebarOverlayMode();
+        UpdateSidebarLayout();
+        if (restoreOrigin && origin is not null && origin.TryGetTarget(out var opener) &&
+            opener.IsLoaded && opener.XamlRoot == XamlRoot && opener.Focus(focusState)) return;
+        PaneButton.Focus(focusState);
+    }
+
+    private bool SidebarHasTransientSurface() =>
+        _browserDialog is not null || _storageDialog is not null || CollectionsPanel.HasOpenDialog ||
+        XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
+
+    private bool TryDismissSidebarWithEscape(DependencyObject? source)
+    {
+        if (!IsSidebarModal || IsTextInput(source) || SidebarHasTransientSurface()) return false;
+        CloseSidebarOverlay(restoreOrigin: true);
+        return true;
+    }
+
     private void Overlay_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Handled || args.Key != VirtualKey.Escape || !_sidebarOverlay || !_sidebarOpen || IsTextInput(args.OriginalSource as DependencyObject)
-            || _browserDialog is not null || _storageDialog is not null || CollectionsPanel.HasOpenDialog
-            || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0) return;
-        args.Handled = true; CloseSidebarOverlay();
+        if (!args.Handled && args.Key == VirtualKey.Escape)
+            args.Handled = TryDismissSidebarWithEscape(args.OriginalSource as DependencyObject);
     }
     private void SidebarResize_DragDelta(object sender, DragDeltaEventArgs args)
     {
-        if (_sidebarCollapsed && !_sidebarOverlay) return;
+        if (IsStartupFailure || _sidebarCollapsed && !_sidebarOverlay) return;
         _sidebarWidth = Math.Clamp(_sidebarWidth + args.HorizontalChange, 192, 320);
         UpdateSidebarLayout();
     }
     private void SidebarResize_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (_sidebarCollapsed && !_sidebarOverlay) return;
+        if (IsStartupFailure || _sidebarCollapsed && !_sidebarOverlay) return;
         if (args.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
         args.Handled = true;
         _sidebarWidth = args.Key switch { VirtualKey.Home => 192, VirtualKey.End => 320, VirtualKey.Left => Math.Max(192, _sidebarWidth - 8), _ => Math.Min(320, _sidebarWidth + 8) };
         UpdateSidebarLayout();
     }
 
+    private BreadcrumbEntry? _rootBreadcrumb;
+
     private void UpdateBreadcrumbs()
     {
         if (PathBreadcrumb is null) return;
-        PathBreadcrumb.ItemsSource = _trail.Select((resource, index) => new BreadcrumbEntry(index == 0 ? "我的文件" : resource.DisplayName, resource)).ToArray();
+        var entries = _trail.Select((resource, index) =>
+            new BreadcrumbEntry(index == 0 ? BrowserText("我的文件") : resource.DisplayName, resource, index == _trail.Count - 1)).ToArray();
+        _rootBreadcrumb = entries.FirstOrDefault();
+        PathBreadcrumb.ItemsSource = entries;
         EditPathButton.IsEnabled = _directory is not null && !_connecting;
         if (_directory is null) EndPathEdit();
     }
+    private void PathLocationHost_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (PathBreadcrumb is not null) PathBreadcrumb.MaxWidth = Math.Max(1, args.NewSize.Width - 46);
+    }
+
     private void EditPath_Click(object sender, RoutedEventArgs args) => BeginPathEdit();
     private void PathLocationHost_Tapped(object sender, TappedRoutedEventArgs args)
     {
@@ -194,24 +312,58 @@ public sealed partial class MainPage
     }
     private void EndPathEdit()
     {
+        _pathNavigation = null;
         PathBox.Visibility = Visibility.Collapsed; PathBreadcrumb.Visibility = Visibility.Visible;
         EditPathButton.Visibility = Visibility.Visible;
     }
-    private void PathBox_LostFocus(object sender, RoutedEventArgs args) { if (!_pathNavigating) EndPathEdit(); }
+    private void PathBox_LostFocus(object sender, RoutedEventArgs args)
+    {
+        if (_pathNavigation is null) EndPathEdit();
+    }
+
     private async void PathBox_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key == VirtualKey.Escape) { args.Handled = true; EndPathEdit(); ActiveFiles.Focus(FocusState.Keyboard); }
-        if (args.Key != VirtualKey.Enter || _pathNavigating) return;
-        args.Handled = true;
-        if (_directory is not { } directory) return;
+        if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            CancelPathEdit();
+        }
+        else if (args.Key == VirtualKey.Enter && _pathNavigation is null)
+        {
+            args.Handled = true;
+            await NavigateEnteredPathAsync();
+        }
+    }
+
+    private sealed class PathNavigationRequest { }
+
+    private void CancelPathEdit()
+    {
+        // Withdraw just this address entry. A listing that already began
+        // remains ordinary folder navigation; do not roll it back or stop it.
+        EndPathEdit();
+        ActiveFiles.Focus(FocusState.Keyboard);
+    }
+
+    private async Task NavigateEnteredPathAsync()
+    {
+        if (_pathNavigation is not null || _directory is not { } directory) return;
         if (!TryResolveEnteredPath(PathBox.Text, directory, out var target))
         {
             SetNotice("目录路径无效", "请使用以 / 开头的完整目录路径，目录名之间用 / 分隔。", InfoBarSeverity.Warning);
             return;
         }
-        _pathNavigating = true;
-        try { if (await NavigateToResourceAsync(target)) EndPathEdit(); }
-        finally { _pathNavigating = false; }
+        var request = new PathNavigationRequest();
+        _pathNavigation = request;
+        try
+        {
+            if (await NavigateToResourceAsync(target, request) && ReferenceEquals(_pathNavigation, request))
+                EndPathEdit();
+        }
+        finally
+        {
+            if (ReferenceEquals(_pathNavigation, request)) _pathNavigation = null;
+        }
     }
 
     private static bool TryResolveEnteredPath(string displayPath, RemoteResourceRef current, out RemoteResourceRef target)
@@ -239,11 +391,13 @@ public sealed partial class MainPage
         if (args.Item is BreadcrumbEntry entry) await NavigateToResourceAsync(entry.Resource);
     }
 
-    private async Task<bool> NavigateToResourceAsync(RemoteResourceRef requested)
+    private async Task<bool> NavigateToResourceAsync(RemoteResourceRef requested, PathNavigationRequest? pathRequest = null)
     {
         if (_files is null || _root is not { } root || _session is not { } session || _connecting || requested.Account != session.Account) return false;
         var generation = _generation; var navigation = ++_navigationRevision;
-        bool Current() => !_disposed && !_connecting && _generation == generation && _navigationRevision == navigation && _session?.Id == session.Id && _session.Account == session.Account;
+        bool Current() => !_disposed && !_connecting && _generation == generation && _navigationRevision == navigation
+            && _session?.Id == session.Id && _session.Account == session.Account
+            && (pathRequest is null || ReferenceEquals(_pathNavigation, pathRequest));
         try
         {
             if (!IsValidRawPath(requested.WirePath)) throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "目录路径无效。"));
@@ -259,12 +413,13 @@ public sealed partial class MainPage
                     var metadata = await _files.GetAsync(new RemoteResourceRef(session.Account, prefix, segment, prefix), _lifetime.Token);
                     if (!Current()) return false;
                     if (!metadata.IsDirectory) throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "目标不是文件夹。"));
+                    if (metadata.Resource.Account != session.Account)
+                        throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "此目录不属于当前连接。"));
                     trail.Add(metadata.Resource);
                 }
             }
             if (!Current()) return false;
-            _history.Push(_trail.ToArray()); _trail.Clear(); _trail.AddRange(trail);
-            HideCollections(); await LoadAsync(trail[^1]); return true;
+            return await NavigateFolderAsync(trail);
         }
         catch (OperationCanceledException) { return false; }
         catch (Exception error) { if (Current()) SetNotice("无法导航到目录", ErrorMessage(error), InfoBarSeverity.Error); return false; }
@@ -294,8 +449,20 @@ public sealed partial class MainPage
         return true;
     }
 
-    private sealed record BreadcrumbEntry(string Label, RemoteResourceRef Resource)
+    private sealed class BreadcrumbEntry(string label, RemoteResourceRef resource, bool isCurrent) : INotifyPropertyChanged
     {
+        public string Label { get; private set; } = label;
+        public RemoteResourceRef Resource { get; } = resource;
+        public Windows.UI.Text.FontWeight Weight => isCurrent ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void UpdateRootLabel(string text)
+        {
+            if (Label == text) return;
+            Label = text;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Label)));
+        }
+
         public override string ToString() => Label;
     }
 }

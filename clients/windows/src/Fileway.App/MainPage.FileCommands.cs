@@ -45,35 +45,51 @@ public sealed partial class MainPage
     {
         menu.Items.Clear();
         var rows = SelectedRows(); var selected = rows.Length > 0; var permissions = _session?.Permissions;
-        if (rows.Length == 1) Add("打开", async () => await OpenSelectedAsync(), BrowserReady);
-        if (rows.Any(row => !row.File.IsDirectory) && permissions?.Download == true)
-        {
-            Add("下载到默认目录…", () => DownloadFile_Click(this, new RoutedEventArgs()), CanDownloadSelection, DownloadDisabledReason());
-            if (rows.Length == 1) Add("下载另存为…", () => DownloadSaveAs_Click(this, new RoutedEventArgs()), CanDownloadSaveAsSelection);
-        }
-        if (rows.Length > 1 || rows.Length == 1 && rows[0].File.IsDirectory)
-            Add("下载为 ZIP…", async () => await DownloadSelectionAsArchiveAsync(), CanDownloadSelection, DownloadDisabledReason());
         if (selected)
         {
+            if (rows.Length == 1) Add("打开", async () => await OpenSelectedAsync(), BrowserReady);
+            Add("详细信息", () => { SetDetailsVisible(true); UpdateSelection(); }, BrowserReady);
+            if (rows.Length == 1)
+            {
+                Add("所在目录", () => DetailsLocation_Click(this, new RoutedEventArgs()), BrowserReady);
+                Add("媒体信息…", () => MediaInfo_Click(this, new RoutedEventArgs()), CanMediaInfoSelection);
+                Add("校验…", () => FileChecksum_Click(this, new RoutedEventArgs()), CanChecksumSelection);
+            }
+
+            int group = menu.Items.Count;
+            if (rows.Any(row => !row.File.IsDirectory) && permissions?.Download == true)
+            {
+                Add("下载到默认目录…", () => DownloadFile_Click(this, new RoutedEventArgs()), CanDownloadSelection, DownloadDisabledReason());
+                if (rows.Length == 1) Add("下载另存为…", () => DownloadSaveAs_Click(this, new RoutedEventArgs()), CanDownloadSaveAsSelection);
+            }
+            if (rows.Length > 1 || rows.Length == 1 && rows[0].File.IsDirectory)
+                Add("下载为 ZIP…", async () => await DownloadSelectionAsArchiveAsync(), CanDownloadSelection, DownloadDisabledReason());
+            if (rows.Length == 1) Add("分享…", () => ShareResource_Click(this, new RoutedEventArgs()), CanShareSelection);
+            SeparateGroup(group);
+
+            group = menu.Items.Count;
             Add("复制", () => CaptureClipboard(FileTransferAction.Copy), CanCaptureClipboard(FileTransferAction.Copy));
             Add("剪切", () => CaptureClipboard(FileTransferAction.Move), CanCaptureClipboard(FileTransferAction.Move));
-            Add("详细信息", () => { SetDetailsVisible(true); UpdateSelection(); }, BrowserReady);
-            if (rows.Length == 1) Add("校验…", () => FileChecksum_Click(this, new RoutedEventArgs()), CanChecksumSelection);
-            if (rows.Length == 1) Add("所在目录", () => DetailsLocation_Click(this, new RoutedEventArgs()), BrowserReady);
-            if (rows.Length == 1) Add("分享…", () => ShareResource_Click(this, new RoutedEventArgs()), CanShareSelection);
-            if (rows.Length == 1) Add("媒体信息…", () => MediaInfo_Click(this, new RoutedEventArgs()), CanMediaInfoSelection);
             if (permissions?.Rename == true)
             {
                 if (rows.Length == 1 || FileManagement is not null) Add(rows.Length == 1 ? "重命名" : "批量重命名…", () => Rename_Click(this, new RoutedEventArgs()), CanWrite(p => p.Rename));
-                if (FileManagement is not null) Add("移动到…", () => Transfer_Click(FileTransferAction.Move), CanWrite(p => p.Rename));
+                if (FileManagement is not null)
+                    Add("移动到…", () => Transfer_Click(FileTransferAction.Move), CanWrite(CanMoveToFolder),
+                        permissions.Create ? null : BrowserText("移动还需要创建权限。"));
             }
             if (permissions?.Create == true && FileManagement is not null) Add("复制到…", () => Transfer_Click(FileTransferAction.Copy), CanWrite(p => p.Create));
-            if (permissions?.Delete == true) Add("移入回收站…", () => Trash_Click(this, new RoutedEventArgs()), CanWrite(p => p.Delete));
             if (rows.Length == 1 && _collections is not null)
             {
-                menu.Items.Add(new MenuFlyoutSeparator());
                 Add(CollectionsPanel.IsCurrentResourceFavorite ? "取消收藏" : "收藏", () => FavoriteResource_Click(this, new RoutedEventArgs()), !_connecting && CollectionsPanel.CanManageCurrentResource);
                 Add("标记…", () => TagResource_Click(this, new RoutedEventArgs()), !_connecting && CollectionsPanel.CanManageCurrentResource);
+            }
+            SeparateGroup(group);
+
+            if (permissions?.Delete == true)
+            {
+                group = menu.Items.Count;
+                Add("移入回收站…", () => Trash_Click(this, new RoutedEventArgs()), CanWrite(p => p.Delete));
+                SeparateGroup(group);
             }
             return;
         }
@@ -95,6 +111,12 @@ public sealed partial class MainPage
             item.Click += (_, _) => ChangeBrowserPreferences(_browserPreferences with { ViewMode = choice.Item2 }); views.Items.Add(item);
         }
         menu.Items.Add(views);
+
+        void SeparateGroup(int first)
+        {
+            if (first > 0 && first < menu.Items.Count) menu.Items.Insert(first, new MenuFlyoutSeparator());
+        }
+
         void Add(string label, Action action, bool enabled, string? disabledReason = null)
         {
             var item = new MenuFlyoutItem { Text = label, IsEnabled = enabled };
@@ -205,20 +227,12 @@ public sealed partial class MainPage
                 var draft = new BatchRenameDraft(draftId, editor.Changes);
                 var preview = await management.PreviewBatchRenameAsync(draft, _lifetime.Token);
                 if (!Current() || preview.DraftId != draftId || preview.Account != session.Account || preview.SessionId != session.Id) return;
-                var summary = new StackPanel { Spacing = 8, MaxWidth = 460 };
-                summary.Children.Add(new TextBlock { Text = $"更改 {draft.Items.Count} 项 · 保留原名 {rows.Length - draft.Items.Count} 项", TextWrapping = TextWrapping.Wrap });
-                if (preview.Error is { } failure)
-                    summary.Children.Add(new TextBlock { Text = failure.Message, TextWrapping = TextWrapping.Wrap });
-                summary.Children.Add(new TextBlock
-                {
-                    Text = string.Join("\n", preview.Items.Select(item => $"{item.Source.DisplayName} → {item.Target.DisplayName}" +
-                        (item.Valid ? "" : $"\n  {item.Error?.Message ?? item.Status ?? "无效"}"))),
-                    FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-                });
+                var summary = new BatchRenameReview();
+                summary.Configure(this, preview, rows, draft.Items.Count);
                 var confirm = new ContentDialog
                 {
                     Title = preview.Valid ? "确认批量重命名" : "请修改命名冲突",
-                    Content = BatchPreview(summary), PrimaryButtonText = preview.Valid ? "执行重命名" : "",
+                    Content = summary, PrimaryButtonText = preview.Valid ? "执行重命名" : "",
                     IsPrimaryButtonEnabled = preview.Valid && preview.Executable is not null,
                     SecondaryButtonText = "返回修改", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
                 };
@@ -351,10 +365,14 @@ public sealed partial class MainPage
         await ShowBrowserDialogAsync(new ContentDialog { Title = saved.Label + " · 完整逐项结果", CloseButtonText = "关闭", Content = new ScrollViewer { MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxWidth = 520 } } });
     }
 
+    private static bool CanMoveToFolder(PermissionSet permissions) => permissions.Create && permissions.Rename;
+
     private async void Transfer_Click(FileTransferAction action) => await TransferAsync(action);
     private async Task TransferAsync(FileTransferAction action, RemoteClipboardSnapshot? clipboard = null)
     {
-        bool Allowed(PermissionSet permissions) => permissions.Create && (action != FileTransferAction.Move || permissions.Rename);
+        bool Allowed(PermissionSet permissions) => action == FileTransferAction.Move
+            ? CanMoveToFolder(permissions)
+            : permissions.Create;
         if (!CanWrite(Allowed) || _session is not { } session || _directory is not { } directory || FileManagement is not { } management || _files is null) return;
         var resources = clipboard?.Sources.ToArray() ?? SelectedRows().Select(row => row.File.Resource).ToArray(); var generation = _generation;
         bool ClipboardCurrent() => clipboard is null || _remoteClipboard.IsCurrent(clipboard, _session);

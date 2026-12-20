@@ -132,9 +132,24 @@ public sealed partial class MainPage
             else if (info.Location is { } location && !string.IsNullOrEmpty(location))
                 results.Children.Add(new TextBlock { Text = location, FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
             else
-                results.Children.Add(new TextBlock { Text = "该文件未提供可识别的位置信息。", FontSize = 12, TextWrapping = TextWrapping.Wrap, Style = caption });
-            if (!string.IsNullOrEmpty(info.TechnicalError))
-                results.Children.Add(new TextBlock { Text = "部分技术信息无法读取：" + info.TechnicalError, FontSize = 12, TextWrapping = TextWrapping.Wrap, Style = caption, Margin = new Thickness(0, 8, 0, 0) });
+            {
+                // A partial probe can lack location because the server could not inspect the file.
+                // Only a completed probe with no value can be presented as having no location.
+                var message = string.IsNullOrWhiteSpace(info.TechnicalError)
+                    ? "该文件未提供可识别的位置信息。"
+                    : "无法确认文件是否包含位置信息：服务器未能读取这项数据。";
+                results.Children.Add(new TextBlock { Text = message, FontSize = 12, TextWrapping = TextWrapping.Wrap, Style = caption });
+            }
+            // The probe detail can contain server paths or runtime messages. Keep it out of
+            // the ordinary dialog; the partial result still preserves the available fields.
+            if (!string.IsNullOrWhiteSpace(info.TechnicalError))
+                results.Children.Add(new TextBlock
+                {
+                    Text = Localization.IsEnglish
+                        ? "Some technical details are unavailable. Basic information is still shown."
+                        : "部分技术信息暂不可用，仍可查看基本信息。",
+                    FontSize = 12, TextWrapping = TextWrapping.Wrap, Style = caption, Margin = new Thickness(0, 8, 0, 0),
+                });
             results.Visibility = Visibility.Visible;
         }
         async Task LoadAsync(bool includeLocation)

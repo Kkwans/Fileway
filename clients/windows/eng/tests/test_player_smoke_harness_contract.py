@@ -331,8 +331,17 @@ class HarnessGuards(unittest.TestCase):
         self.assertNotIn("latencyAccepted", powershell)
         app = (ENG.parent / "src/Fileway.App/MediaSurfaces/PlaybackResponsivenessDiagnostics.cs").read_text(encoding="utf-8")
         entries = [line.strip().rstrip(",") for line in app.split("internal enum PlaybackDiagnosticEvent", 1)[1].split("{", 1)[1].split("}", 1)[0].splitlines() if line.strip()]
-        self.assertEqual(len(entries), 29)
-        for index, name in {2:"FullscreenInput",3:"SettingsInput",5:"NativeFullscreenInput",6:"FullscreenUiEntered",8:"FullscreenPresenterEnd",18:"SettingsActivateEnd"}.items():
+        # Adding an event requires the matching name and a reviewed payload
+        # policy in the packaged parser, not just increasing an upper bound.
+        mirror = native.split("enum AppEvent : long", 1)[1].split("{", 1)[1].split("}", 1)[0]
+        self.assertEqual(entries, [name.strip() for name in mirror.split(",") if name.strip()])
+        policy = native.split("static bool ValidValue(", 1)[1].split("default: return false;", 1)[0]
+        self.assertCountEqual(entries, re.findall(r"case AppEvent\.(\w+):", policy))
+        for index, name in {2:"FullscreenInput",3:"SettingsInput",5:"NativeFullscreenInput",6:"FullscreenUiEntered",8:"FullscreenPresenterEnd",
+                            9:"SettingsCreateBegin",10:"SettingsCreateEnd",18:"SettingsActivateEnd",
+                            29:"SubtitlePickerConstructionFailed",33:"SubtitleLoadFailed",34:"SeekDispatched",
+                            35:"SeekCommandAccepted",36:"SeekPositionObserved",37:"HudMoveDuration",38:"HudResizeDuration",
+                            39:"VideoChildResizeDuration",40:"OverlaySyncDuration",41:"SettingsCreateStage"}.items():
             self.assertEqual(entries[index], name)
 
     def test_shutdown_scenarios_are_explicit_and_cannot_grant_full_acceptance(self):
@@ -383,10 +392,13 @@ class HarnessGuards(unittest.TestCase):
             root = Path(temporary)
             (root / "Native.cs").write_text(native, encoding="utf-8")
             (root / "diagnostics").mkdir()
-            report = dict(Format=1, EventsRecorded=2, ContendedWrites=0, HitTests=0, SnapshotApplications=0,
+            report = dict(Format=1, EventsRecorded=5, ContendedWrites=0, HitTests=0, SnapshotApplications=0,
                           ProbePending=False, ProbeAgeMicroseconds=0, Entries=[
                               dict(Sequence=1,ElapsedMicroseconds=100,Event=3,Value=3),
-                              dict(Sequence=2,ElapsedMicroseconds=200,Event=18,Value=0)])
+                              dict(Sequence=2,ElapsedMicroseconds=110,Event=33,Value=-2147467259),
+                              dict(Sequence=3,ElapsedMicroseconds=130,Event=37,Value=5201),
+                              dict(Sequence=4,ElapsedMicroseconds=150,Event=40,Value=7034),
+                              dict(Sequence=5,ElapsedMicroseconds=200,Event=18,Value=0)])
             (root / "diagnostics/player-responsiveness.json").write_text(json.dumps(report), encoding="utf-8")
             script = r'''$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
 Add-Type -Path (Join-Path $PSScriptRoot 'Native.cs')
@@ -1387,7 +1399,32 @@ class Program {
   Equal("1|3|3|1|3|100;2|2|1|2|5|150;3|6|1|4|5|30",Row(1,100,3,3),Row(2,110,2),Row(3,200,18),Row(4,230,6,1),Row(5,260,8,1));
   Reject(null); Reject(new long[3]); Reject(Row(0,0,3,3)); Reject(Row(1,-1,3,3));
   Reject(Row(1,100,3,0)); Reject(Row(1,100,3,9)); Reject(Row(1,100,2,1)); Reject(Row(1,100,5,1));
-  Reject(Row(1,100,6,2)); Reject(Row(1,100,8,2)); Reject(Row(1,100,18,1)); Reject(Row(1,100,29));
+  Reject(Row(1,100,6,2)); Reject(Row(1,100,8,2)); Reject(Row(1,100,18,1)); Reject(Row(1,100,Int32.MaxValue));
+  for(int kind=29;kind<=33;kind++) {
+   Equal("",Row(1,100,kind,-2147467259)); Equal("",Row(1,100,kind,Int32.MinValue));
+   Reject(Row(1,100,kind,(long)Int32.MaxValue+1)); Reject(Row(1,100,kind,(long)Int32.MinValue-1));
+  }
+  for(int kind=34;kind<=36;kind++) { Reject(Row(1,100,kind,0)); Reject(Row(1,100,kind,-1)); }
+  for(int kind=37;kind<=40;kind++) { Equal("",Row(1,100,kind,0)); Reject(Row(1,100,kind,-1)); }
+  Equal("4|9|0|1|2|150",Row(1,100,9),Row(2,250,10)); // Pre-stage recordings.
+  Equal("4|9|2|1|3|150",Row(1,100,9),Row(2,101,41,6),Row(3,250,10));
+  Equal("4|9|1|1|7|60;5|9|1|1|2|10;5|41|2|2|3|10;5|41|3|3|4|10;5|41|4|4|5|10;5|41|5|5|6|10",
+      Row(1,10,9),Row(2,20,41,1),Row(3,30,41,2),Row(4,40,41,3),Row(5,50,41,4),Row(6,60,41,5),Row(7,70,10));
+  Equal("",Row(1,10,9),Row(2,20,41,2),Row(3,30,10)); // Out of order.
+  Equal("",Row(1,10,9),Row(2,20,41,1),Row(3,30,10)); // Incomplete.
+  Equal("",Row(1,10,9),Row(2,20,41,6),Row(3,30,41,6),Row(4,40,10));
+  Equal("",Row(1,10,9),Row(2,20,41,6),Row(3,15,10));
+  Equal("",Row(1,10,9),Row(3,30,10)); Equal("",Row(1,10,9),Row(2,20,9),Row(3,30,10));
+  Reject(Row(1,10,41,7)); Reject(Row(1,10,41,0)); Reject(Row(1,10,15,3)); Reject(Row(1,10,24,2));
+  Equal("6|34|4294967296|1|2|100;7|34|4294967296|1|3|120",
+      Row(1,10,34,4294967296L),Row(2,110,35,4294967296L),Row(3,130,36,4294967296L));
+  Equal("6|34|7|1|4|60;7|34|7|1|3|40;6|34|8|2|5|80",
+      Row(1,10,34,7),Row(2,20,34,8),Row(3,50,36,7),Row(4,70,35,7),Row(5,100,35,8));
+  Equal("",Row(1,10,34,7),Row(2,20,35,8),Row(3,30,36,9)); // Never bridge request IDs.
+  Equal("",Row(1,10,34,7),Row(3,30,36,7)); Equal("",Row(1,10,34,7),Row(2,20,34,7),Row(3,30,35,7));
+  Equal("",Row(1,10,34,7),Row(2,20,35,7),Row(3,30,35,7));
+  Equal("",Row(1,10,35,7),Row(2,20,34,7),Row(3,30,36,7));
+  Reject(Row(1,10,34,7),Row(2,20,35,7),Row(3,30,-1));
   Reject(Row(1,100,3,3),Row(1,110,18)); Reject(Row(2,100,3,3),Row(1,110,18));
   Reject(Row(1,100,3,3),Row(2,110,18),Row(3,120,-1)); // No valid prefix on bad suffix.
   var capacity=new long[512][];

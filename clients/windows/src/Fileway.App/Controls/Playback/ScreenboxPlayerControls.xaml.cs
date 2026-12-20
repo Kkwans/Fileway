@@ -47,12 +47,23 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private SubtitlePreferences? _pendingSubtitlePreferences;
     private bool _subtitleStyleRunning;
     private double? _seekTarget;
+    private double? _queuedSeek;
+    private bool _dispatchingSeek;
+    private long _seekRequest;
     private long _seekRequestedAt;
     private readonly DispatcherQueueTimer _noticeTimer;
     private bool _applying;
+    private bool _painted;
+    private string? _layoutState;
+    private PlaybackChapter? _displayedChapter;
+    private (long Position, long? Duration)? _displayedClock;
+    private (bool Loading, bool Seeking, double? Percent) _busyState;
+    private long _lastActivity;
+    private long _lastHideSettingRead;
+    private TimeSpan _hideAfter;
     private bool _seeking;
     private bool _keyboardSeeking;
-    private long _seekEditGeneration;
+    private readonly PlaybackSeekEditBuffer _seekEdits = new();
     private bool _menuOpen;
     private bool _fullscreen;
     private bool _audioOnly;
@@ -67,6 +78,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private readonly ScreenboxVolumeControl _inlineVolumeControl;
     private ScreenboxTrackPicker? _trackPicker;
     private FlyoutBase? _activeFlyout;
+    private Flyout? _subtitleStyleFlyout;
     private double? _pendingRate;
     private double? _pendingVolume;
     private bool _rateRunning;
@@ -96,7 +108,9 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         InlineVolumeHost.Content = _inlineVolumeControl;
         InitializeTransportToolTips();
         _hideTimer = DispatcherQueue.CreateTimer();
-        _hideTimer.Interval = TimeSpan.FromSeconds(PresentationPreferences.ControlsHideSeconds);
+        _hideAfter = TimeSpan.FromSeconds(PresentationPreferences.ControlsHideSeconds);
+        _lastHideSettingRead = TimeProvider.System.GetTimestamp();
+        _hideTimer.Interval = _hideAfter;
         _hideTimer.IsRepeating = false;
         _hideTimer.Tick += HideTimer_Tick;
         _resumeTimer = DispatcherQueue.CreateTimer();
@@ -109,6 +123,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         SeekSlider.AddHandler(PointerPressedEvent, new PointerEventHandler(Seek_PointerPressed), true);
         SeekSlider.AddHandler(PointerReleasedEvent, new PointerEventHandler(Seek_PointerReleased), true);
         SeekSlider.AddHandler(PointerCanceledEvent, new PointerEventHandler(Seek_PointerCanceled), true);
+        SeekSlider.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(Seek_PointerCaptureLost), true);
         SeekSlider.PreviewKeyDown += Seek_PreviewKeyDown;
         SeekSlider.LostFocus += Seek_LostFocus;
         Loaded += Controls_Loaded;
@@ -237,6 +252,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         UpdateBusyAccessibility(_snapshot.Status == PlaybackStatus.Seeking);
         UpdateTitle();
         UpdateVideoActions();
+        UpdateDownloadRate();
         UpdateNextVideoVisibility();
         UpdateLayout(ActualWidth);
         if (audioOnly && videoActionFocused) MoreButton.Focus(FocusState.Keyboard);
@@ -255,12 +271,10 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     public void ApplySnapshot(PlaybackSnapshot snapshot)
     {
         if (_disposed) return;
-        var previousStatus = _snapshot.Status;
-        var previousSyncError = _snapshot.Diagnostics.ProgressError;
-        var wasPlaying = _snapshot.Status == PlaybackStatus.Playing;
-        var cinemaVersion = (_session as ICinemaEpisodeSession)?.ActiveVersion;
-        if (_snapshot.Generation != snapshot.Generation || _snapshot.Origin != snapshot.Origin ||
-            !ReferenceEquals(_cinemaVersion, cinemaVersion))
+        var previous = _snapshot;
+        var cinemaVersion = snapshot.CinemaSource is null ? null : (_session as ICinemaEpisodeSession)?.ActiveVersion;
+        bool sourceChanged = !PlaybackSeekEditBuffer.SameSource(previous, _cinemaVersion, snapshot, cinemaVersion);
+        if (sourceChanged)
         {
             _cinemaVersion = cinemaVersion;
             if (_session is ICinemaEpisodeSession { EpisodeQueue: not null })
@@ -269,8 +283,9 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
                 SetTransportToolTipText(NextVideoButton, "播放下一集");
             }
             if (_cinemaPicker is { } picker) CloseSettingsFlyout(picker);
-            _seekTarget = null;
-            ++_seekEditGeneration;
+            _seekTarget = _queuedSeek = null;
+            ++_seekRequest;
+            _seekEdits.Reset();
             _seeking = _keyboardSeeking = false;
             PreviewText.Visibility = Visibility.Collapsed;
             ResetSpritePreview();
@@ -280,50 +295,118 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             Notice.IsOpen = false;
         }
         _snapshot = snapshot;
-        UpdateSubtitleViewport();
+        // A style editor's capabilities belong to the source it was opened for.
+        // Close only that editor once the new identity is current; leave the
+        // live track picker and unrelated playback settings alone.
+        if (sourceChanged && _subtitleStyleFlyout is { } subtitleStyle)
+            CloseSettingsFlyout(subtitleStyle);
+        bool refresh = !_painted || sourceChanged;
+        _painted = true;
+        bool statusChanged = refresh || previous.Status != snapshot.Status;
+        bool durationChanged = refresh || previous.Duration != snapshot.Duration;
+        bool tracksChanged = refresh || !ReferenceEquals(previous.Tracks, snapshot.Tracks);
+        bool seekableChanged = refresh || previous.Seekable != snapshot.Seekable;
+        if (refresh || previous.DisplayAspectRatio != snapshot.DisplayAspectRatio) UpdateSubtitleViewport();
+
+        _episodePanel?.ApplyPosition(snapshot);
         _applying = true;
-        UpdateTitle();
-        var pauseAction = PlaybackPausePolicy.GetAction(snapshot);
-        PlayIcon.IconName = pauseAction.IconName;
-        AutomationProperties.SetName(PlayButton, pauseAction.AutomationName);
-        PlayButton.IsEnabled = snapshot.Status is PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Ended or PlaybackStatus.Buffering;
-        SeekSlider.IsEnabled = snapshot.Seekable && snapshot.Duration is { TotalSeconds: > 0 };
-        if (_seekTarget is { } pending && (Math.Abs((snapshot.ConfirmedPosition ?? TimeSpan.MinValue).TotalSeconds - pending) <= 1.5 && snapshot.Status != PlaybackStatus.Seeking ||
-            TimeProvider.System.GetElapsedTime(_seekRequestedAt) > TimeSpan.FromSeconds(15) || snapshot.Error is not null)) _seekTarget = null;
-        if (!_seeking)
+        try
         {
-            SeekSlider.Maximum = Math.Max(1, snapshot.Duration?.TotalSeconds ?? 1);
-            SeekSlider.Value = Math.Clamp(_seekTarget ?? (snapshot.ConfirmedPosition ?? snapshot.Position).TotalSeconds, 0, SeekSlider.Maximum);
+            if (refresh || previous.DisplayName != snapshot.DisplayName) UpdateTitle();
+            if (statusChanged || previous.IsPaused != snapshot.IsPaused)
+            {
+                var pauseAction = PlaybackPausePolicy.GetAction(snapshot);
+                PlayIcon.IconName = pauseAction.IconName;
+                AutomationProperties.SetName(PlayButton, pauseAction.AutomationName);
+                PlayButton.IsEnabled = snapshot.Status is PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Ended or PlaybackStatus.Buffering;
+            }
+            if (durationChanged || seekableChanged)
+                SeekSlider.IsEnabled = snapshot.Seekable && snapshot.Duration is { TotalSeconds: > 0 };
+            if (_seekTarget is { } pending && _queuedSeek is null)
+            {
+                if (snapshot.ConfirmedPosition is { } confirmed && snapshot.Status != PlaybackStatus.Seeking &&
+                    Math.Abs(confirmed.TotalSeconds - pending) <= 1.5)
+                {
+                    _responsiveness?.Record(PlaybackDiagnosticEvent.SeekPositionObserved, _seekRequest);
+                    _seekTarget = null;
+                }
+                else if (TimeProvider.System.GetElapsedTime(_seekRequestedAt) > TimeSpan.FromSeconds(15) || snapshot.Error is not null)
+                    _seekTarget = null;
+            }
+            if (!_seeking)
+            {
+                double maximum = Math.Max(1, snapshot.Duration?.TotalSeconds ?? 1);
+                if (SeekSlider.Maximum != maximum) SeekSlider.Maximum = maximum;
+                double value = Math.Clamp(_seekEdits.Target ?? _seekTarget ?? (snapshot.ConfirmedPosition ?? snapshot.Position).TotalSeconds, 0, maximum);
+                if (SeekSlider.Value != value) SeekSlider.Value = value;
+            }
+            UpdateTime();
+            UpdateChapterProgress();
+            if (refresh || !ReferenceEquals(previous.Chapters, snapshot.Chapters))
+                ChapterButton.Visibility = snapshot.Chapters is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+            var chapter = CurrentChapter(snapshot);
+            if (refresh || !ReferenceEquals(_displayedChapter, chapter))
+            {
+                _displayedChapter = chapter;
+                ChapterTitle.Text = chapter?.Title ?? "章节";
+                SetTransportToolTipText(ChapterButton, chapter?.Title ?? "选择章节");
+            }
+            if (refresh || previous.PlaybackRate != snapshot.PlaybackRate)
+            {
+                var rate = FormatRate(snapshot.PlaybackRate);
+                SpeedButton.Content = rate;
+                AutomationProperties.SetName(SpeedButton, "播放速度 " + rate);
+                _speedControl?.ApplyConfirmedRate(snapshot.PlaybackRate, _rateRunning);
+            }
+            if (refresh || previous.Volume != snapshot.Volume || previous.IsMuted != snapshot.IsMuted)
+            {
+                AutomationProperties.SetName(VolumeButton, $"音量 {snapshot.Volume:0}%");
+                VolumeIcon.IconName = ScreenboxVolumeControl.IconFor(snapshot.Volume, snapshot.IsMuted);
+                _volumeControl?.ApplyConfirmed(snapshot.Volume, snapshot.IsMuted, _volumeRunning);
+                _inlineVolumeControl.ApplyConfirmed(snapshot.Volume, snapshot.IsMuted, _volumeRunning);
+            }
+            if (refresh || previous.DownloadBytesPerSecond != snapshot.DownloadBytesPerSecond) UpdateDownloadRate();
+            UpdateDownloadStatus();
+            if (tracksChanged)
+            {
+                _trackPicker?.ApplyTracks(snapshot.Tracks);
+                AudioButton.Visibility = snapshot.Tracks.Any(track => track.Kind == MediaTrackKind.Audio) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (tracksChanged || previous.SubtitleCapabilities != snapshot.SubtitleCapabilities ||
+                previous.Diagnostics.VideoWidth != snapshot.Diagnostics.VideoWidth ||
+                previous.Diagnostics.VideoHeight != snapshot.Diagnostics.VideoHeight)
+                UpdateVideoActions();
+            if (refresh || snapshot.Diagnostics.ProgressError != previous.Diagnostics.ProgressError)
+            {
+                var error = snapshot.Diagnostics.ProgressError;
+                ProgressSyncText.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+                ToolTipService.SetToolTip(ProgressSyncText, error?.Message);
+                AutomationProperties.SetHelpText(ProgressSyncText, error?.Message ?? "");
+                if (snapshot.CinemaSource is not null && error is not null) ShowNotice(error.Message, informational: true);
+            }
         }
-        UpdateTime();
-        UpdateChapterProgress();
-        ChapterButton.Visibility = snapshot.Chapters is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-        var chapter = snapshot.Chapters?.LastOrDefault(item => item.Position <= (snapshot.ConfirmedPosition ?? snapshot.Position));
-        ChapterTitle.Text = chapter?.Title ?? "章节";
-        SetTransportToolTipText(ChapterButton, chapter?.Title ?? "选择章节");
-        SpeedButton.Content = FormatRate(snapshot.PlaybackRate);
-        AutomationProperties.SetName(SpeedButton, "播放速度 " + FormatRate(snapshot.PlaybackRate));
-        AutomationProperties.SetName(VolumeButton, $"音量 {snapshot.Volume:0}%");
-        VolumeIcon.IconName = ScreenboxVolumeControl.IconFor(snapshot.Volume, snapshot.IsMuted);
-        _speedControl?.ApplyConfirmedRate(snapshot.PlaybackRate, _rateRunning);
-        _volumeControl?.ApplyConfirmed(snapshot.Volume, snapshot.IsMuted, _volumeRunning);
-        _inlineVolumeControl.ApplyConfirmed(snapshot.Volume, snapshot.IsMuted, _volumeRunning);
-        UpdateDownloadRate();
-        UpdateDownloadStatus();
-        _trackPicker?.ApplyTracks(snapshot.Tracks);
-        AudioButton.Visibility = snapshot.Tracks.Any(track => track.Kind == MediaTrackKind.Audio) ? Visibility.Visible : Visibility.Collapsed;
-        UpdateVideoActions();
-        ProgressSyncText.Visibility = snapshot.Diagnostics.ProgressError is null ? Visibility.Collapsed : Visibility.Visible;
-        ToolTipService.SetToolTip(ProgressSyncText, snapshot.Diagnostics.ProgressError?.Message);
-        AutomationProperties.SetHelpText(ProgressSyncText, snapshot.Diagnostics.ProgressError?.Message ?? "");
-        if (snapshot.CinemaSource is not null && snapshot.Diagnostics.ProgressError is { } syncError &&
-            syncError != previousSyncError) ShowNotice(syncError.Message, informational: true);
-        _applying = false;
-        UpdateResumePrompt();
+        finally { _applying = false; }
+        if (statusChanged || seekableChanged || previous.ResumePrompt != snapshot.ResumePrompt) UpdateResumePrompt();
+        if (!statusChanged) return;
         if (snapshot.Status is PlaybackStatus.Preparing or PlaybackStatus.Failed or PlaybackStatus.Ended) ShowControls();
-        else if (wasPlaying != (snapshot.Status == PlaybackStatus.Playing) ||
-            previousStatus == PlaybackStatus.Seeking && snapshot.Status is (PlaybackStatus.Paused or PlaybackStatus.Buffering))
+        else if ((previous.Status == PlaybackStatus.Playing) != (snapshot.Status == PlaybackStatus.Playing) ||
+            previous.Status == PlaybackStatus.Seeking && snapshot.Status is (PlaybackStatus.Paused or PlaybackStatus.Buffering))
             NotifyActivity();
+    }
+
+    // MpvPlaybackSession publishes chapters sorted by their start time.
+    private static PlaybackChapter? CurrentChapter(PlaybackSnapshot snapshot)
+    {
+        if (snapshot.Chapters is not { Count: > 0 } chapters) return null;
+        var position = snapshot.ConfirmedPosition ?? snapshot.Position;
+        int low = 0, high = chapters.Count;
+        while (low < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (chapters[mid].Position <= position) low = mid + 1;
+            else high = mid;
+        }
+        return low > 0 ? chapters[low - 1] : null;
     }
 
     private void UpdateTitle()
@@ -331,8 +414,10 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var name = _snapshot.DisplayName;
         var extension = System.IO.Path.GetExtension(name).ToLowerInvariant();
         var showFilename = !_audioOnly && extension is (".mp4" or ".mkv" or ".webm" or ".mov" or ".avi" or ".m4v" or ".ts" or ".m2ts" or ".wmv" or ".flv" or ".mp3" or ".flac" or ".m4a" or ".wav" or ".ogg");
-        TitleText.Text = showFilename ? name[..^extension.Length] : name;
-        SubtitleText.Visibility = Visibility.Collapsed;
+        var series = (_session as ICinemaEpisodeSession)?.EpisodeQueue?.SeriesTitle;
+        TitleText.Text = series ?? (showFilename ? name[..^extension.Length] : name);
+        SubtitleText.Text = series is not null && series != name ? name : "";
+        SubtitleText.Visibility = SubtitleText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(TitleText, name);
     }
 
@@ -343,8 +428,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         SubtitleButton.Visibility = _audioOnly ? Visibility.Collapsed : Visibility.Visible;
         SubtitleStyleButton.Visibility = hasSubtitles && (caps.CanScale || caps.CanPosition || caps.CanDelay || caps.CanChangeFont) ? Visibility.Visible : Visibility.Collapsed;
         var resolution = SourceResolution(_snapshot);
-        ResolutionButton.Visibility = resolution is null ? Visibility.Collapsed : Visibility.Visible;
-        ResolutionText.Text = resolution ?? "";
+        ResolutionButton.Visibility = !_audioOnly && (resolution is not null || SupportsCompatibilityPlayback) ? Visibility.Visible : Visibility.Collapsed;
+        ResolutionText.Text = resolution ?? "画质";
         AutomationProperties.SetName(ResolutionButton, "当前视频流 " + ResolutionText.Text);
         SetTransportToolTipText(ResolutionButton, "当前视频流分辨率与播放信息");
     }
@@ -352,6 +437,9 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     internal void SetTransientLoading(bool loading, bool seeking)
     {
         if (_disposed) return;
+        var next = (loading, loading && seeking, loading ? _snapshot.BufferingPercent : null);
+        if (_busyState == next) return;
+        _busyState = next;
         PlaybackBusyRing.IsActive = loading;
         PlaybackBusyRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         PlaybackBusyText.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
@@ -377,26 +465,35 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         if (_disposed) return;
         _synchronizePointerPosition?.Invoke();
         ShowControls();
-        _hideTimer.Stop();
-        if (_audioOnly) return;
-        _hideTimer.Interval = TimeSpan.FromSeconds(PresentationPreferences.ControlsHideSeconds);
-        if (_snapshot.Status is PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Buffering && !_seeking && !_menuOpen && _visibleResumePrompt is null) _hideTimer.Start();
+        if (_audioOnly || _snapshot.Status is not (PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Buffering) ||
+            _seeking || _menuOpen || _visibleResumePrompt is not null)
+        {
+            if (_hideTimer.IsRunning) _hideTimer.Stop();
+            return;
+        }
+        _lastActivity = TimeProvider.System.GetTimestamp();
+        if (_hideTimer.IsRunning) return;
+        // Reading the setting hits the registry or the isolated preferences file. Avoid I/O per mouse move.
+        if (TimeProvider.System.GetElapsedTime(_lastHideSettingRead, _lastActivity) >= TimeSpan.FromSeconds(1))
+        {
+            _hideAfter = TimeSpan.FromSeconds(PresentationPreferences.ControlsHideSeconds);
+            _lastHideSettingRead = _lastActivity;
+        }
+        _hideTimer.Interval = _hideAfter;
+        _hideTimer.Start();
     }
 
     public void ShowControls()
     {
-        if (_disposed) return;
+        if (_disposed || ControlsVisible) return;
         // Hidden snapshots retain their data without allocating/rendering
         // buffer geometry. Refresh synchronously before revealing the HUD.
-        if (!ControlsVisible) UpdateChapterProgress(force: true);
+        UpdateChapterProgress(force: true);
         _fade?.Stop();
         Chrome.Opacity = 1;
         Chrome.IsHitTestVisible = true;
-        if (!ControlsVisible)
-        {
-            ControlsVisible = true;
-            ControlsVisibilityChanged?.Invoke(this, EventArgs.Empty);
-        }
+        ControlsVisible = true;
+        ControlsVisibilityChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void Controls_Loaded(object sender, RoutedEventArgs args)
@@ -409,6 +506,9 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
 
     private void Controls_Unloaded(object sender, RoutedEventArgs args)
     {
+        _seekEdits.Reset();
+        _seeking = _keyboardSeeking = _seekPointerOver = false;
+        HideSeekPreview();
         CloseTransportToolTips();
         CloseSettingsFlyout();
         _hideTimer.Stop();
@@ -476,11 +576,18 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private void HideTimer_Tick(DispatcherQueueTimer sender, object args)
     {
         if (_audioOnly || _snapshot.Status is not (PlaybackStatus.Playing or PlaybackStatus.Paused or PlaybackStatus.Buffering) || _seeking || _seekPointerOver || _menuOpen || Notice.IsOpen || _visibleResumePrompt is not null) return;
+        var remaining = _hideAfter - TimeProvider.System.GetElapsedTime(_lastActivity);
+        if (remaining > TimeSpan.FromMilliseconds(1))
+        {
+            sender.Interval = remaining;
+            sender.Start();
+            return;
+        }
         ControlsVisible = false;
         Chrome.IsHitTestVisible = false;
         ControlsVisibilityChanged?.Invoke(this, EventArgs.Empty);
         var animations = true;
-        try { animations = _uiSettings.AnimationsEnabled; } catch (System.Runtime.InteropServices.COMException) { animations = false; }
+        try { animations = !PresentationPreferences.ReduceMotion && _uiSettings.AnimationsEnabled; } catch (System.Runtime.InteropServices.COMException) { animations = false; }
         if (!animations) { Chrome.Opacity = 0; return; }
         _fade = new Storyboard();
         var animation = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(280), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
@@ -488,35 +595,75 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         _fade.Children.Add(animation); _fade.Begin();
     }
 
-    private void Seek_PointerPressed(object sender, PointerRoutedEventArgs args) { if (!SeekSlider.IsEnabled) return; ++_seekEditGeneration; _seeking = true; ShowSeekPreview(SeekSlider.Value); NotifyActivity(); }
+    private void Seek_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (_disposed || !SeekSlider.IsEnabled ||
+            (args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+                !args.GetCurrentPoint(SeekSlider).Properties.IsLeftButtonPressed) ||
+            !_seekEdits.BeginPointer(args.Pointer.PointerId)) return;
+        _keyboardSeeking = false;
+        _seeking = true;
+        ShowSeekPreview(SeekSlider.Value);
+        NotifyActivity();
+    }
     private async void Seek_PointerReleased(object sender, PointerRoutedEventArgs args)
     {
-        if (!_seeking) return;
-        var target = SeekSlider.Value; ++_seekEditGeneration; _seeking = false; PreviewText.Visibility = Visibility.Collapsed;
+        if (_disposed ||
+            (args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+                args.GetCurrentPoint(SeekSlider).Properties.IsLeftButtonPressed) ||
+            !_seekEdits.EndPointer(args.Pointer.PointerId)) return;
+        var target = SeekSlider.Value;
+        _seeking = false;
+        PreviewText.Visibility = Visibility.Collapsed;
         if (!_seekPointerOver) HideSeekPreview();
         await CommitSeekAsync(target); NotifyActivity();
     }
-    private void Seek_PointerCanceled(object sender, PointerRoutedEventArgs args) { ++_seekEditGeneration; _seeking = false; PreviewText.Visibility = Visibility.Collapsed; HideSeekPreview(); ApplySnapshot(_session.Snapshot); NotifyActivity(); }
+    private void Seek_PointerCanceled(object sender, PointerRoutedEventArgs args) =>
+        CancelSeekPointer(args.Pointer.PointerId);
+
+    private void Seek_PointerCaptureLost(object sender, PointerRoutedEventArgs args)
+    {
+        var pointer = args.Pointer.PointerId;
+        if (_disposed || _seekEdits.CaptureToken(pointer) is not { } token) return;
+        // Slider may release capture inside its routed PointerReleased handler.
+        // Let a normal release commit first. An interrupted drag must not leave
+        // auto-hide or keyboard seeking locked, even if mouse IDs are reused.
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => CancelSeekPointer(pointer, token));
+    }
+
+    private void CancelSeekPointer(uint pointer, long? token = null)
+    {
+        if (_disposed || !_seekEdits.EndPointer(pointer, token)) return;
+        _seeking = false;
+        _seekPointerOver = false;
+        PreviewText.Visibility = Visibility.Collapsed;
+        HideSeekPreview();
+        ApplySnapshot(_session.Snapshot);
+        NotifyActivity();
+    }
     private void Seek_ValueChanged(object sender, RangeBaseValueChangedEventArgs args)
     {
-        if (_applying) return;
+        if (_disposed || _applying || !double.IsFinite(args.NewValue) || args.NewValue < 0) return;
         var target = args.NewValue;
-        PreviewText.Text = Clock(TimeSpan.FromSeconds(target));
         if (_seeking) ShowSeekPreview(target);
-        TimeText.Text = PreviewText.Text + " / " + (_snapshot.Duration is { } duration ? Clock(duration) : "--:--");
-        UpdateChapterProgress();
-        var generation = ++_seekEditGeneration;
-        // A native UIA range edit has no pointer/key release. Defer until routed input
-        // completes so a pointer press can claim the edit before this commit path.
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, async () =>
-        {
-            if (!_disposed && !_seeking && generation == _seekEditGeneration)
-                await CommitSeekAsync(target);
-        });
+        UpdateClock(TimeSpan.FromSeconds(target));
+        UpdateChapterProgress(edit: target);
+        if (_seeking || !_seekEdits.Offer(target)) return;
+        // A native UIA range edit has no release. Let the routed input finish,
+        // then drain one latest value instead of posting a callback per change.
+        if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, DrainSeekEdit))
+            _seekEdits.Drain();
+    }
+
+    private async void DrainSeekEdit()
+    {
+        if (_seekEdits.Drain() is { } target && !_disposed && !_seeking)
+            await CommitSeekAsync(target);
     }
     private void Seek_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (!SeekSlider.IsEnabled || !IsSeekKey(args.Key)) return;
+        if (_disposed || _seekEdits.HasPointer || !SeekSlider.IsEnabled || !IsSeekKey(args.Key)) return;
+        _seekEdits.Cancel();
         _keyboardSeeking = true; _seeking = true; ShowSeekPreview(SeekSlider.Value); NotifyActivity();
     }
     private void Seek_LostFocus(object sender, RoutedEventArgs args)
@@ -524,16 +671,17 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         if (!_keyboardSeeking) return;
         var focus = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         while (focus is not null) { if (focus == SeekSlider) return; focus = VisualTreeHelper.GetParent(focus); }
-        _keyboardSeeking = false; _seeking = false; ++_seekEditGeneration;
+        _keyboardSeeking = false; _seeking = false; _seekEdits.Cancel();
         PreviewText.Visibility = Visibility.Collapsed; ApplySnapshot(_session.Snapshot); NotifyActivity();
         if (!_seekPointerOver) HideSeekPreview();
     }
     private async void Seek_KeyUp(object sender, KeyRoutedEventArgs args)
     {
+        if (_disposed) return;
         if (IsSeekKey(args.Key) && _keyboardSeeking)
         {
             var target = SeekSlider.Value;
-            _keyboardSeeking = false; _seeking = false; ++_seekEditGeneration; PreviewText.Visibility = Visibility.Collapsed;
+            _keyboardSeeking = false; _seeking = false; _seekEdits.Cancel(); PreviewText.Visibility = Visibility.Collapsed;
             if (!_seekPointerOver) HideSeekPreview();
             await CommitSeekAsync(target);
         }
@@ -542,27 +690,71 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private static bool IsSeekKey(VirtualKey key) => key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown;
     private void UpdateTime()
     {
-        var position = _seeking ? TimeSpan.FromSeconds(SeekSlider.Value) : _seekTarget is { } target ? TimeSpan.FromSeconds(target) : _snapshot.ConfirmedPosition ?? _snapshot.Position;
+        var position = _seeking ? TimeSpan.FromSeconds(SeekSlider.Value)
+            : (_seekEdits.Target ?? _seekTarget) is { } target ? TimeSpan.FromSeconds(target)
+            : _snapshot.ConfirmedPosition ?? _snapshot.Position;
+        UpdateClock(position);
+    }
+
+    private void UpdateClock(TimeSpan position)
+    {
+        var clock = (position.Ticks / TimeSpan.TicksPerSecond, _snapshot.Duration?.Ticks / TimeSpan.TicksPerSecond);
+        if (_displayedClock == clock) return;
+        _displayedClock = clock;
         TimeText.Text = Clock(position) + " / " + (_snapshot.Duration is { } duration ? Clock(duration) : "--:--");
         AutomationProperties.SetHelpText(SeekSlider, "当前位置 " + TimeText.Text);
     }
-    private void UpdateChapterProgress(bool force = false)
+    private void UpdateChapterProgress(bool force = false, double? edit = null)
     {
         if (!ControlsVisible && !force) return;
         var duration = _snapshot.Duration?.TotalSeconds ?? 0;
-        SeekSlider.ApplyTimeline(duration,
-            _seeking ? SeekSlider.Value : _seekTarget ?? (_snapshot.ConfirmedPosition ?? _snapshot.Position).TotalSeconds, _snapshot.BufferedRanges, _snapshot.Chapters);
+        var position = edit ?? (_seeking ? SeekSlider.Value
+            : _seekEdits.Target ?? _seekTarget ?? (_snapshot.ConfirmedPosition ?? _snapshot.Position).TotalSeconds);
+        SeekSlider.ApplyTimeline(duration, position, _snapshot.BufferedRanges, _snapshot.Chapters);
     }
 
     private async Task CommitSeekAsync(double target)
     {
-        _seekTarget = target;
-        _seekRequestedAt = TimeProvider.System.GetTimestamp();
-        await RunAsync(async token =>
+        _seekTarget = _queuedSeek = target;
+        ++_seekRequest;
+        if (_dispatchingSeek) return;
+        _dispatchingSeek = true;
+        try
         {
-            try { await _session.SeekAsync(TimeSpan.FromSeconds(target), token); }
-            catch { if (_seekTarget == target) _seekTarget = null; throw; }
-        });
+            // Preserve the current in-flight exact seek. During a burst, the next
+            // command needs only the most recent requested position.
+            while (!_disposed && _queuedSeek is { } next)
+            {
+                // A source switch can outrun the low-priority UI snapshot or an
+                // in-flight seek. Do not seek the newly selected episode by mistake.
+                var current = _session.Snapshot;
+                var version = current.CinemaSource is null ? null : (_session as ICinemaEpisodeSession)?.ActiveVersion;
+                if (!PlaybackSeekEditBuffer.SameSource(_snapshot, _cinemaVersion, current, version) ||
+                    !current.Seekable || current.Duration is not { TotalSeconds: > 0 })
+                {
+                    _queuedSeek = _seekTarget = null;
+                    ApplySnapshot(current);
+                    break;
+                }
+                var request = _seekRequest;
+                _queuedSeek = null;
+                _seekRequestedAt = TimeProvider.System.GetTimestamp();
+                _responsiveness?.Record(PlaybackDiagnosticEvent.SeekDispatched, request);
+                try
+                {
+                    await _session.SeekAsync(TimeSpan.FromSeconds(next), _lifetime.Token);
+                    _responsiveness?.Record(PlaybackDiagnosticEvent.SeekCommandAccepted, request);
+                }
+                catch (Exception error)
+                {
+                    if (_disposed || request != _seekRequest) continue;
+                    _seekTarget = null;
+                    if (error is not OperationCanceledException) ShowError(MainPage.ErrorMessage(error));
+                }
+                if (!_disposed && request == _seekRequest) ApplySnapshot(_session.Snapshot);
+            }
+        }
+        finally { _dispatchingSeek = false; }
     }
 
     private void UpdateDownloadRate()
@@ -618,7 +810,6 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         await _session.SetPausedAsync(action.TargetPaused, token);
     });
     private void NextVideo_Click(object sender, RoutedEventArgs args) => NextVideoRequested?.Invoke(this, EventArgs.Empty);
-
     internal void SetNextVideoAvailable(bool available)
     {
         _nextVideoAvailable = available;
@@ -642,8 +833,19 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
 
     private void Audio_Click(object sender, RoutedEventArgs args) { _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsInput, 1); ShowTracks(AudioButton, MediaTrackKind.Audio); }
     private void Subtitle_Click(object sender, RoutedEventArgs args) { _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsInput, 2); ShowTracks(SubtitleButton, MediaTrackKind.Subtitle); }
-    private string? SourceResolution(PlaybackSnapshot snapshot) => !_audioOnly && snapshot.Diagnostics is { VideoWidth: > 0, VideoHeight: > 0 } d
-        ? Math.Max(d.VideoWidth.Value / 16d * 9, d.VideoHeight.Value) switch { >= 4000 => "8K", >= 2000 => "4K", >= 1300 => "2K", >= 1000 => "1080p", >= 700 => "720p", _ => "标清" } : null;
+    private string? SourceResolution(PlaybackSnapshot snapshot)
+    {
+        if (_audioOnly || snapshot.Diagnostics is not { VideoWidth: > 0, VideoHeight: > 0 } d) return null;
+        return (d.VideoWidth.Value, d.VideoHeight.Value) switch
+        {
+            (7680, 4320) => "8K",
+            (3840 or 4096, 2160) => "4K",
+            (2560, 1440) => "1440p",
+            (1920, 1080) => "1080p",
+            (1280, 720) => "720p",
+            var (width, height) => $"{width}×{height}",
+        };
+    }
 
     private static MenuFlyoutItem SourceResolutionItem(string resolution) =>
         new() { Text = "当前视频流 · " + resolution, IsEnabled = false };
@@ -651,15 +853,42 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private void Resolution_Click(object sender, RoutedEventArgs args)
     {
         _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsInput, 8);
-        if (SourceResolution(_snapshot) is not { } resolution) return;
+        if (_disposed || _audioOnly) return;
         var menu = new MenuFlyout();
-        menu.Items.Add(SourceResolutionItem(resolution));
-        menu.Items.Add(new MenuFlyoutSeparator());
+        if (SourceResolution(_snapshot) is { } resolution)
+        {
+            menu.Items.Add(SourceResolutionItem(resolution));
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        if (SupportsCompatibilityPlayback)
+        {
+            foreach (var (label, quality) in new[] { ("播放原文件", "source"), ("兼容播放 · 2160p", "2160p"),
+                ("兼容播放 · 1080p", "1080p"), ("兼容播放 · 720p", "720p"), ("兼容播放 · 480p", "480p") })
+            {
+                bool requested = quality == (CompatibilityQuality ?? "source");
+                var item = new MenuFlyoutItem { Text = requested ? label + "  ·  当前请求" : label };
+                item.Click += (_, _) =>
+                {
+                    CloseSettingsFlyout(menu);
+                    if (!_audioOnly && !_disposed)
+                        QualitySelected?.Invoke(this, quality);
+                };
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         var info = new MenuFlyoutItem { Text = "媒体信息…" };
         info.Click += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, ShowMediaInformation);
         menu.Items.Add(info);
-        ShowFlyout(menu, ResolutionButton);
+        ShowFlyout(menu, ResolutionButton.Visibility == Visibility.Visible ? ResolutionButton : MoreButton);
     }
+    internal static string PlaybackOriginLabel(CinemaSource? source, bool download, bool remote) => source switch
+    {
+        CinemaSource.UGreen => "绿联影视",
+        CinemaSource.Fileway => Localization.IsEnglish ? "Fileway Cinema" : "栖卷影视",
+        _ => download ? "下载任务" : remote ? "服务器文件" : "本地文件",
+    };
+
     private void ShowMediaInformation()
     {
         if (_disposed || _audioOnly) return;
@@ -667,19 +896,28 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var panel = new StackPanel { Width = 300, Margin = new Thickness(20), Spacing = 16 };
         panel.Children.Add(new TextBlock { Text = "媒体信息", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         panel.Children.Add(new TextBlock { Text = _cinemaVersion?.DisplayName ?? _snapshot.DisplayName, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-        var origin = _snapshot.CinemaSource switch
-        {
-            CinemaSource.UGreen => "绿联影视",
-            CinemaSource.Fileway => "Fileway 影视",
-            _ => _snapshot.Download is not null ? "下载任务" : _snapshot.Origin is null ? "本地文件" : "服务器文件",
-        };
+        var origin = PlaybackOriginLabel(_snapshot.CinemaSource, _snapshot.Download is not null, _snapshot.Origin is not null);
         var mode = CompatibilityQuality is { } quality ? $"兼容播放（请求 {quality}）" : "直接播放";
         var dimensions = d is { VideoWidth: > 0, VideoHeight: > 0 } ? $"{d.VideoWidth} × {d.VideoHeight}" : "未知";
-        var rows = $"来源  {origin}\n播放方式  {mode}\n当前视频流  {dimensions}\n" +
-            $"视频编码  {d.VideoCodec ?? "未知"}\n音频编码  {d.AudioCodec ?? "未知"}\n" +
-            $"解码方式  {d.Decoder ?? "未知"}\n渲染接口  {d.ActualOutputMode ?? "未知"}\n" +
-            $"显示输出  {d.SwapChainColorSpace ?? "尚未确认"}";
-        panel.Children.Add(new TextBlock { Text = rows, TextWrapping = TextWrapping.Wrap, LineHeight = 26, IsTextSelectionEnabled = true });
+        var range = d.SourceDynamicRange?.ToLowerInvariant() switch
+        {
+            "pq" => "PQ（HDR 信号）",
+            "hlg" => "HLG（HDR 信号）",
+            "sdr" => "SDR",
+            _ => "未知",
+        };
+        var systemHdr = d.DisplayHdrEnabled switch { true => "已开启", false => "未开启", null => "尚未确认" };
+        void Section(string label, string body)
+        {
+            var group = new StackPanel { Spacing = 6 };
+            group.Children.Add(new TextBlock { Text = label, Opacity = .76, FontSize = 12 });
+            group.Children.Add(new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, LineHeight = 23,
+                IsTextSelectionEnabled = true });
+            panel.Children.Add(group);
+        }
+        Section("播放来源", $"{origin}  ·  {mode}");
+        Section("当前视频流", $"{dimensions}  ·  {range}\n视频  {d.VideoCodec ?? "未知"}    音频  {d.AudioCodec ?? "未知"}\n解码方式  {d.Decoder ?? "未知"}");
+        Section("显示与输出", $"渲染接口  {d.ActualOutputMode ?? "未知"}\n系统 HDR  {systemHdr}\n输出色彩空间  {d.SwapChainColorSpace ?? "尚未确认"}");
         ShowFlyout(new Flyout { Content = panel }, ResolutionButton.Visibility == Visibility.Visible ? ResolutionButton : MoreButton);
     }
 
@@ -706,22 +944,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         Add("小窗模式", "picture-in-picture", () => MiniWindowRequested?.Invoke(this, EventArgs.Empty));
         if (!audioOnly)
         {
-            if (SupportsCompatibilityPlayback)
-            {
-                var qualities = new MenuFlyoutSubItem { Text = "兼容画质" };
-                foreach (var (label, value) in new[] { ("原画（直连）", "source"), ("2160p", "2160p"), ("1080p", "1080p"), ("720p", "720p"), ("480p", "480p") })
-                {
-                    var item = new MenuFlyoutItem { Text = label };
-                    string quality = value;
-                    item.Click += (_, _) =>
-                    {
-                        CloseSettingsFlyout(menu);
-                        if (!_audioOnly && !_disposed) QualitySelected?.Invoke(this, quality);
-                    };
-                    qualities.Items.Add(item);
-                }
-                menu.Items.Add(qualities);
-            }
+            if (SupportsCompatibilityPlayback) Add("切换画质…", "film-strip", () => Resolution_Click(MoreButton, args));
             if (SupportsRemoteSubtitles) Add("从服务器加载字幕…", "cloud-download", () => RemoteSubtitleRequested?.Invoke(this, EventArgs.Empty));
             if (SubtitleStyleButton.Visibility == Visibility.Visible) Add("字幕样式", "type", () => SubtitleStyle_Click(MoreButton, args));
         }
@@ -748,7 +971,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         if (!_audioOnly)
         {
             var controls = new Slider { Header = "控件自动隐藏（秒）", Minimum = 2, Maximum = 30, StepFrequency = 1, Value = PresentationPreferences.ControlsHideSeconds };
-            controls.ValueChanged += (_, _) => { try { PresentationPreferences.ControlsHideSeconds = (int)controls.Value; NotifyActivity(); } catch (Exception) { ShowError("无法保存控件隐藏偏好。"); } };
+            controls.ValueChanged += (_, _) => { try { PresentationPreferences.ControlsHideSeconds = (int)controls.Value; _hideAfter = TimeSpan.FromSeconds(controls.Value); NotifyActivity(); } catch (Exception) { ShowError("无法保存控件隐藏偏好。"); } };
             panel.Children.Add(controls);
         }
         var toast = new Slider { Header = "提示自动消失（秒）", Minimum = 2, Maximum = 30, StepFrequency = 1, Value = PresentationPreferences.ToastSeconds };
@@ -764,7 +987,15 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         Flyout? flyout = null;
         _trackPicker = new ScreenboxTrackPicker(kind, _snapshot.Tracks,
             async id => await RunAsync(token => _session.SelectTrackAsync(kind, id, token)),
-            () => { CloseSettingsFlyout(flyout); AddSubtitleRequested?.Invoke(this, EventArgs.Empty); });
+            () => { CloseSettingsFlyout(flyout); AddSubtitleRequested?.Invoke(this, EventArgs.Empty); },
+            SupportsRemoteSubtitles ? () =>
+            {
+                CloseSettingsFlyout(flyout);
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (!_disposed && !_audioOnly) RemoteSubtitleRequested?.Invoke(this, EventArgs.Empty);
+                });
+            } : null);
         flyout = new Flyout { Content = _trackPicker };
         ShowFlyout(flyout, anchor);
     }
@@ -842,18 +1073,30 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         var position = new Slider { Header = "垂直位置（100 以上仅全屏生效）", Minimum = 0, Maximum = 150, Value = _subtitlePreferences.VerticalPositionPercent, StepFrequency = 1, IsEnabled = caps.CanPosition };
         var size = new Slider { Header = "字号", Minimum = 16, Maximum = 96, Value = _subtitlePreferences.FontSize, StepFrequency = 1, IsEnabled = caps.CanChangeFont };
         var scale = new Slider { Header = "大小比例", Minimum = 0.5, Maximum = 2, Value = _subtitlePreferences.Scale, StepFrequency = 0.05, IsEnabled = caps.CanScale };
-        var delay = new NumberBox { Header = "延迟（秒）", Minimum = -60, Maximum = 60, Value = _subtitlePreferences.Delay.TotalSeconds, SmallChange = 0.1, IsEnabled = caps.CanDelay };
+        var delay = new NumberBox { Header = "字幕延迟（秒）", Minimum = -60, Maximum = 60,
+            Value = _subtitlePreferences.Delay.TotalSeconds, SmallChange = 0.1, IsEnabled = caps.CanDelay,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        var delaySlider = new Slider { Minimum = -60, Maximum = 60, StepFrequency = .1, SmallChange = .1,
+            Value = delay.Value, IsEnabled = caps.CanDelay };
+        AutomationProperties.SetName(delaySlider, "字幕延迟（秒）");
+        delaySlider.ValueChanged += (_, _) =>
+        {
+            if (!double.IsFinite(delay.Value) || Math.Abs(delay.Value - delaySlider.Value) >= .05)
+                delay.Value = Math.Round(delaySlider.Value, 1);
+        };
+        delay.ValueChanged += (_, _) => { if (double.IsFinite(delay.Value)) delaySlider.Value = delay.Value; };
         var font = new Fileway.App.Controls.ChoiceBox { Header = "字体", HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = caps.CanChangeFont, PlaceholderText = "正在读取系统字体…", MaxDropDownHeight = 280 };
         font.ItemsSource = string.IsNullOrEmpty(_subtitlePreferences.FontFamily) ? DefaultFontChoices : new[] { DefaultFontChoices[0], _subtitlePreferences.FontFamily };
         font.SelectedIndex = string.IsNullOrEmpty(_subtitlePreferences.FontFamily) ? 0 : 1;
         var margins = new ToggleSwitch { Header = "使用上下黑边放置字幕", IsOn = _subtitlePreferences.UseWindowArea, IsEnabled = caps.CanPosition, OnContent = "整个窗口", OffContent = "视频画面内" };
         var preserve = new CheckBox { Content = "保留 ASS 原始排版", IsChecked = !_subtitlePreferences.OverrideScriptStyle, Visibility = caps.PreservesScriptStyle ? Visibility.Visible : Visibility.Collapsed };
-        panel.Children.Add(preserve); panel.Children.Add(position); panel.Children.Add(margins); panel.Children.Add(font); panel.Children.Add(size); panel.Children.Add(scale); panel.Children.Add(delay);
+        panel.Children.Add(preserve); panel.Children.Add(position); panel.Children.Add(margins); panel.Children.Add(font); panel.Children.Add(size); panel.Children.Add(scale); panel.Children.Add(delay); panel.Children.Add(delaySlider);
         panel.Children.Add(new TextBlock { Text = caps.PreservesScriptStyle ? "保留影片字体与特效，位置可独立调整；移位可能影响特效与画面对齐。" : "窗口模式会保持字幕在可见范围内，全屏时可向下调整到黑边。", TextWrapping = TextWrapping.Wrap, Opacity = 0.7, FontSize = 12 });
         var flyout = new Flyout { Content = new ScrollViewer { Content = panel, MaxHeight = 560 } };
         void Apply()
         {
-            if (!double.IsFinite(delay.Value)) return;
+            ShowSliderValues();
+            if (!ReferenceEquals(_subtitleStyleFlyout, flyout) || !double.IsFinite(delay.Value)) return;
             var editable = !caps.PreservesScriptStyle || preserve.IsChecked != true;
             position.IsEnabled = margins.IsEnabled = caps.CanPosition;
             size.IsEnabled = font.IsEnabled = caps.CanChangeFont && editable;
@@ -862,6 +1105,13 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
                 font.SelectedIndex <= 0 ? null : font.SelectedItem as string, TimeSpan.FromSeconds(Math.Clamp(delay.Value, -60, 60)),
                 caps.PreservesScriptStyle && preserve.IsChecked != true, margins.IsOn, size.Value));
         }
+        void ShowSliderValues()
+        {
+            position.Header = $"垂直位置  ·  {position.Value:0}%" + (position.Value > 100 ? "（仅全屏）" : "");
+            size.Header = $"字号  ·  {size.Value:0}";
+            scale.Header = $"大小比例  ·  {scale.Value:P0}";
+        }
+        ShowSliderValues();
         var authorStyle = caps.PreservesScriptStyle && preserve.IsChecked == true;
         position.IsEnabled = margins.IsEnabled = caps.CanPosition;
         size.IsEnabled = font.IsEnabled = caps.CanChangeFont && !authorStyle;
@@ -869,7 +1119,11 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         position.ValueChanged += (_, _) => Apply(); size.ValueChanged += (_, _) => Apply(); scale.ValueChanged += (_, _) => Apply();
         delay.ValueChanged += (_, _) => Apply(); margins.Toggled += (_, _) => Apply();
         preserve.Checked += (_, _) => Apply(); preserve.Unchecked += (_, _) => Apply();
-        ShowFlyout(flyout, SubtitleStyleButton);
+        _subtitleStyleFlyout = flyout;
+        ShowFlyout(flyout, sender as FrameworkElement ?? SubtitleStyleButton, () =>
+        {
+            if (ReferenceEquals(_subtitleStyleFlyout, flyout)) _subtitleStyleFlyout = null;
+        });
         var families = await InstalledFonts.GetAsync();
         if (_disposed || _activeFlyout != flyout) return;
         var names = DefaultFontChoices.Concat(families).ToArray();
@@ -1062,8 +1316,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     }
     private void Controls_SizeChanged(object sender, SizeChangedEventArgs args)
     {
-        UpdateDownloadRate();
         UpdateLayout(args.NewSize.Width);
+        PlaceSeekPreview(force: true);
         UpdateSubtitleSafeArea();
         NotifyMaterialBoundsChanged();
     }
@@ -1072,6 +1326,8 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     {
         var expanded = !_audioOnly && width >= ExpandedControlsMinWidth;
         var audioCompact = _audioOnly && width >= AudioControlsMinWidth;
+        var state = expanded ? "Expanded" : audioCompact ? "AudioCompact" : "AdaptiveHidden";
+        if (_layoutState == state) return;
         var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         var moveFocus = false;
         var moveVolumeFocus = false;
@@ -1082,7 +1338,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             if (focused == ChapterContainer) { moveFocus = !expanded; break; }
             focused = VisualTreeHelper.GetParent(focused);
         }
-        VisualStateManager.GoToState(this, expanded ? "Expanded" : audioCompact ? "AudioCompact" : "AdaptiveHidden", false);
+        if (VisualStateManager.GoToState(this, state, false)) _layoutState = state;
         if (moveFocus) MoreButton.Focus(FocusState.Keyboard);
         if (moveVolumeFocus) VolumeButton.Focus(FocusState.Keyboard);
     }
@@ -1118,9 +1374,11 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             {
                 _pendingSubtitleSafeArea = null;
                 // Layout maintenance must not show chrome or restart its timer.
-                await RunAsync(token => _session.SetSubtitleSafeAreaAsync(next, token), notifyActivity: false);
+                await _session.SetSubtitleSafeAreaAsync(next, _lifetime.Token);
             }
         }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { if (!_disposed) ShowError(MainPage.ErrorMessage(error)); }
         finally { _subtitleSafeAreaRunning = false; }
     }
     private async void UpdateSubtitleViewport()
@@ -1154,6 +1412,15 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     {
         if (_disposed) return;
         _disposed = true; _pendingSubtitleSafeArea = null; BottomBar.SizeChanged -= BottomBar_SizeChanged;
+        _seekEdits.Reset();
+        SeekSlider.RemoveHandler(PointerPressedEvent, new PointerEventHandler(Seek_PointerPressed));
+        SeekSlider.RemoveHandler(PointerReleasedEvent, new PointerEventHandler(Seek_PointerReleased));
+        SeekSlider.RemoveHandler(PointerCanceledEvent, new PointerEventHandler(Seek_PointerCanceled));
+        SeekSlider.RemoveHandler(PointerCaptureLostEvent, new PointerEventHandler(Seek_PointerCaptureLost));
+        SeekSlider.PreviewKeyDown -= Seek_PreviewKeyDown;
+        SeekSlider.LostFocus -= Seek_LostFocus;
+        _episodePanel?.Dispose();
+        _episodePanel = null;
         SeekSlider.RemoveHandler(PointerEnteredEvent, new PointerEventHandler(Sprite_PointerEntered));
         SeekSlider.RemoveHandler(PointerMovedEvent, new PointerEventHandler(Sprite_PointerMoved));
         SeekSlider.RemoveHandler(PointerExitedEvent, new PointerEventHandler(Sprite_PointerExited));

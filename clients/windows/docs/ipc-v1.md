@@ -84,6 +84,21 @@ first, and indicates truncation. Each read returns at most 2 MiB of JPEG or
 PNG content (base64 in JSON), with no upstream request or cache timestamp
 change. Eviction may remove an entry between listing and reading.
 
+The Windows-only `cache_gallery_inspect` operation accepts the same two fields
+and returns bounded preview data and an in-memory ticket. The Windows service
+binds the first observation to the original session, row and exact content.
+An unused ticket expires after 15 minutes; revisiting the page does not
+extend it. Expired previews return `changed` and require a fresh selection.
+A canceled removal consumes its ticket. Completed receipts remain readable
+until evicted. Both preview read paths reject files with multiple hard links.
+For `cache_gallery_remove` and `cache_gallery_result`, `cacheItem` must instead be
+the ticket. Neither accepts a root or session override. Removal holds the
+active lease and cache locks, refuses in-use or replaced files, rechecks the
+file identity and content, and deletes only the inspected thumbnail by handle.
+Results are `removed`, `protected`, `changed`, `canceled` or `unknown`. A lost
+acknowledgement is checked with the read-only result operation. Missing or
+evicted receipts stay unknown. Neither operation requests upstream bytes.
+
 See [cache storage](cache-storage.md) for version, quota and failure semantics.
 
 ## Verification

@@ -90,7 +90,7 @@ internal static class DownloadPresentationPolicy
     internal static string Detail(DownloadItem item) => item.CanResume ? ResumeDetail(item)
         : (item.Snapshot.Phase, item.Snapshot.Error?.Code) is (TransferPhase.Failed, ErrorCode.SourceChanged)
             ? "此任务没有可续传的临时文件。可重新下载，创建一个新任务。"
-        : item.Snapshot.Error?.Message ?? EffectiveStatus(item) switch
+        : EffectiveStatus(item) switch
     {
         DownloadStatus.Completed => "文件已校验并保存到确认的位置。",
         DownloadStatus.Canceled => "下载已停止，已确认清理本任务拥有的未发布临时文件。",
@@ -99,9 +99,13 @@ internal static class DownloadPresentationPolicy
         DownloadStatus.SourceChanged => "远端文件的版本或大小已变化。请重新查看文件后选择下载。",
         DownloadStatus.Canceling => "正在等待写入停止并清理本任务的临时文件，尚不能认为取消已完成。",
         DownloadStatus.Reconciling => "只核实本地文件证据，不会重新开始网络下载。",
-        DownloadStatus.Stopped or DownloadStatus.WaitingNetwork or DownloadStatus.WaitingAuthentication or DownloadStatus.Failed
-            => "此任务没有可续传的进度。可重新下载，创建一个新任务。",
-        _ => "接收进度与磁盘写入确认分别显示。关闭此进度对话框不会取消下载。",
+        DownloadStatus.WaitingNetwork => "网络暂不可用。恢复网络后，可重新创建下载任务。",
+        DownloadStatus.WaitingAuthentication => "重新登录后，可重新创建下载任务。",
+        DownloadStatus.Failed when item.Snapshot.Error is { } error =>
+            TransferErrorPresentation.Describe(error, TransferErrorSurface.Download),
+        DownloadStatus.Stopped or DownloadStatus.Failed => "此任务没有可续传的进度。可重新下载，创建一个新任务。",
+        _ => item.Snapshot.Error is { } error ? TransferErrorPresentation.Describe(error, TransferErrorSurface.Download)
+            : "接收进度与磁盘写入确认分别显示。关闭此进度对话框不会取消下载。",
     };
 
     private static string ResumeDetail(DownloadItem item) => EffectiveStatus(item) switch

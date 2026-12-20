@@ -10,15 +10,18 @@ public sealed partial class MainPage
 {
     private bool _keyboardOpenPending;
 
-    // ListView/GridView item class handling can consume Enter before bubbling
-    // KeyDown. Intercept only a plain Enter on the active file item in preview.
+    // GridView consumes Alt+Left/Right as a plain arrow before page-level
+    // accelerators run. Only claim an unmodified history chord on a file row.
     private async void FileList_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Handled || e.Key != VirtualKey.Enter || !ReferenceEquals(sender, ActiveFiles) ||
-            IsTextInput(e.OriginalSource as DependencyObject)) return;
-        foreach (var modifier in new[] { VirtualKey.Control, VirtualKey.Menu, VirtualKey.Shift })
-            if (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(modifier)
-                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        if (e.Handled || e.Key is not (VirtualKey.Enter or VirtualKey.Left or VirtualKey.Right) ||
+            !ReferenceEquals(sender, ActiveFiles) || IsTextInput(e.OriginalSource as DependencyObject)) return;
+
+        static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var history = e.Key != VirtualKey.Enter;
+        if (Down(VirtualKey.Menu) != history || Down(VirtualKey.Control) || Down(VirtualKey.Shift) ||
+            Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) return;
         var source = e.OriginalSource as DependencyObject;
         while (source is not null && !ReferenceEquals(source, sender) && source is not SelectorItem)
         {
@@ -26,6 +29,13 @@ public sealed partial class MainPage
             source = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source);
         }
         if (source is not SelectorItem { Content: FileRow row } || sender is not ListViewBase view) return;
+        if (history)
+        {
+            if (!CanUseFolderShortcut()) return;
+            e.Handled = true;
+            if (!e.KeyStatus.WasKeyDown) await NavigateHistoryAsync(forward: e.Key == VirtualKey.Right, keyboard: true);
+            return;
+        }
         e.Handled = true;
         if (_keyboardOpenPending || e.KeyStatus.WasKeyDown) return;
         _keyboardOpenPending = true;

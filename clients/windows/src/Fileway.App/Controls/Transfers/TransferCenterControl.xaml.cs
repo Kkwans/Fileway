@@ -103,6 +103,10 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         RefreshButton.IsEnabled = !loading;
         MoreButton.IsEnabled = !loading;
         MoreButton.Visibility = hasLoaded && (canLoadMore || loading) ? Visibility.Visible : Visibility.Collapsed;
+        // Never count a pending/failed first read as zero. Keep filtered counts
+        // and a reachable continuation even when this page has no matching rows.
+        ListFooter.Visibility = _total > 0 || MoreButton.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
         if (error != LoadError.Message)
         {
             LoadError.IsOpen = error is not null;
@@ -159,7 +163,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         {
             string title = key switch
             {
-                TransferBand.Active => _direction == TransferDirection.Upload ? "正在上传" : "正在下载",
+                TransferBand.Active => "进行中",
                 TransferBand.Attention => "需要处理", TransferBand.Paused => "已暂停",
                 TransferBand.Completed => "已完成", TransferBand.Folder => "文件夹上传", _ => "已结束",
             };
@@ -181,6 +185,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         if (attention > 0) label += $" · {attention} 个需要处理";
         if (speed > 0) label += $" · 当前列表总速度 {DownloadPresentationPolicy.FormatBytes((long)speed)}/s";
         if (_more && _loaded) label += " · 还有更多记录";
+        if (_total == 0 && _loaded && _loading) label = "正在读取更多记录…";
         if (LoadedText.Text != label) LoadedText.Text = label;
     }
 

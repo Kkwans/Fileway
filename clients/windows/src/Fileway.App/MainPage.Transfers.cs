@@ -166,7 +166,7 @@ public sealed partial class MainPage
                         ? UploadPresentationPolicy.PreferUploadItem(current, item) : item;
             }
             catch (OperationCanceledException) { _transferUploads.FailLoad(token, "记录读取已停止，可以重试。"); }
-            catch (Exception error) { if (IsCurrentUploadContext(context)) _transferUploads.FailLoad(token, ErrorMessage(error)); }
+            catch (Exception error) { if (IsCurrentUploadContext(context)) _transferUploads.FailLoad(token, TransferErrorPresentation.Describe(DescribeError(error), TransferErrorSurface.History)); }
         }
         else
         {
@@ -184,7 +184,7 @@ public sealed partial class MainPage
                         ? DownloadPresentationPolicy.Prefer(current, item) : item;
             }
             catch (OperationCanceledException) { _transferDownloads.FailLoad(token, "记录读取已停止，可以重试。"); }
-            catch (Exception error) { if (IsCurrentDownloadContext(context)) _transferDownloads.FailLoad(token, ErrorMessage(error)); }
+            catch (Exception error) { if (IsCurrentDownloadContext(context)) _transferDownloads.FailLoad(token, TransferErrorPresentation.Describe(DescribeError(error), TransferErrorSurface.History)); }
         }
         if (!_disposed) { RenderTransferCenter(); UpdateDownloadContext(); }
     }

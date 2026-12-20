@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ENG = Path(__file__).resolve().parents[1]
 SOURCE = (ENG / "Test-TransferSmoke.ps1").read_text(encoding="utf-8")
@@ -89,8 +90,63 @@ class TransferSmokeContract(unittest.TestCase):
         self.assertIn("'reparse_path_rejected'", SOURCE)
         self.assertNotRegex(SOURCE, r"(?i)\b(?:Remove-Item|DeleteFile|DeleteDirectory)\b")
 
+    def test_logged_out_form_names_match_both_native_journeys_and_verify_privacy(self):
+        xaml = ET.parse(APP / "MainPage.xaml")
+        def by_id(name):
+            return xaml.findall(".//*[@{http://schemas.microsoft.com/winfx/2006/xaml}Name='" + name + "']")
+        for name, kind, label in (("ConnectionNameBox", "TextBox", "连接名称，可选"), ("ServerBox", "TextBox", "服务器地址"),
+                                  ("AuthenticationBox", "ChoiceBox", "认证方式"), ("KeepSignedInBox", "CheckBox", "保持登录"),
+                                  ("ConnectButton", "Button", "连接并浏览")):
+            nodes = by_id(name)
+            self.assertEqual(len(nodes), 1)
+            self.assertEqual(nodes[0].tag.split("}")[-1], kind)
+            self.assertEqual(nodes[0].get("AutomationProperties.Name", nodes[0].get("Content")), label)
+            for source in (SOURCE, (ENG / "Test-RemoteImageSmoke.ps1").read_text(encoding="utf-8")):
+                self.assertIn("'^" + label + "$'", source)
+                self.assertIn("'CheckBox' 'toggle-off'", source)
+                self.assertIn("$privacy['automationId'] -cne 'KeepSignedInBox'", source)
+                self.assertIn("$privacy['toggleState'] -cne 'off'", source)
+                self.assertLess(source.index("'connection_persistence_not_off'"), source.index("Act $script:window '^连接并浏览$'"))
+        self.assertEqual(by_id("KeepSignedInBox")[0].get("AutomationProperties.AutomationId"), "KeepSignedInBox")
+        self.assertEqual(sum(x.get("Content") == "无需认证" for x in by_id("AuthenticationBox")[0]), 1)
+
+    def test_native_transfer_identity_fields_and_commands_match_product(self):
+        xaml = ET.parse(APP / "MainPage.xaml")
+        ns = {"x": "http://schemas.microsoft.com/winfx/2006/xaml", "p": "http://schemas.microsoft.com/winfx/2006/xaml/presentation"}
+        download, = xaml.findall(".//p:Button[@x:Name='DownloadFileButton']", ns)
+        self.assertEqual((download.get("AutomationProperties.Name"), download.get("Click")), ("下载", "DownloadFile_Click"))
+        upload, = xaml.findall(".//p:Button[@x:Name='UploadFileButton']", ns)
+        self.assertEqual(upload.get("AutomationProperties.Name"), "上传文件")
+        single, = upload.findall("p:Button.Flyout/p:MenuFlyout/p:MenuFlyoutItem[@Click='UploadFile_Click']", ns)
+        self.assertEqual(single.get("Text"), "选择文件…")
+        begin = SOURCE[SOURCE.index("function Upload-File"):SOURCE.index("function Download-File")]
+        pick = "Invoke-OwnedFileMenuItem $script:window '选择文件…'"
+        self.assertLess(begin.index("Act $script:window '^上传文件$'"), begin.index(pick))
+        self.assertLess(begin.index(pick), begin.index("Accept-UploadPicker $picker"))
+        uploads = (APP / "MainPage.Uploads.cs").read_text(encoding="utf-8")
+        downloads = (APP / "MainPage.Downloads.cs").read_text(encoding="utf-8")
+        for product, ids in ((uploads, (("reviewName", "UploadReviewName"), ("destinationPath", "UploadReviewFolder"),
+                                        ("Name", "UploadResultName"), ("Stage", "UploadResultStage"))),
+                             (downloads, (("reviewName", "DownloadReviewName"), ("reviewDestination", "DownloadReviewDestination"),
+                                          ("remoteName", "SaveAsReviewRemote"), ("localName", "SaveAsReviewLocal"),
+                                          ("destination", "SaveAsReviewDestination"), ("Name", "DownloadResultName"),
+                                          ("Stage", "DownloadResultStage"), ("Destination", "DownloadResultDestination")))):
+            for control, automation_id in ids:
+                self.assertEqual(product.count(f'AutomationProperties.SetAutomationId({control}, "{automation_id}")'), 1)
+        for text in ('Text = "上传到"', 'Text = parent.DisplayPath', 'var name = Path.GetFileName(filePath)',
+                     'var reviewName = new TextBlock { Text = name,', 'view.Stage.Text = UploadItemStatusLabel(item)'):
+            self.assertIn(text, uploads)
+        for text in ('Text = "保存到"', 'var reviewName = new TextBlock { Text = preview.Name,',
+                     'var reviewDestination = new TextBlock { Text = preview.DestinationDisplayPath,',
+                     'view.Stage.Text = DownloadPolicy.Stage(item)', 'item.DestinationDisplayPath + "\\n本机副本，修改不会自动上传。"'):
+            self.assertIn(text, downloads)
+        for text in ("Test-TransferField $fields 'UploadReviewName' $fileName", "Test-TransferField $fields 'UploadReviewFolder' '/'",
+                     "Test-TransferField $fields 'DownloadReviewName' $fileName", "Test-TransferField $fields 'DownloadReviewDestination' $Destination",
+                     "Wait-TransferResult 'Upload' $fileName $ExpectedStage", "Wait-TransferResult 'Download' $fileName $ExpectedStage"):
+            self.assertIn(text, SOURCE)
+
     def test_confirmations_and_real_statuses_match_product_source(self):
-        self.assertIn('Label="下载"', (APP / "MainPage.xaml").read_text(encoding="utf-8"))
+        self.assertIn("Act $script:window '^下载$'", SOURCE)
         for literal in ("确认下载位置", "保存到：", "开始下载"):
             self.assertIn(literal, SOURCE)
             self.assertIn(literal, (APP / "MainPage.Downloads.cs").read_text(encoding="utf-8"))
@@ -181,8 +237,10 @@ foreach($PreflightOnly in @($true,$false)) {
     def test_save_as_real_two_phase_confirmation_and_independent_bytes(self):
         helper = SOURCE[SOURCE.index('function Download-SaveAs'):SOURCE.index('function Assert-Payload')]
         for value in ("Invoke-SaveAsMenuItem $script:window", "'^下载另存为的本地文件名$'", "'^核对保存位置$'", "'^开始下载$'",
-                      "'远端文件：' + $RemoteName", "'本地文件名：' + $LocalName", "'保存到：' + $Destination",
-                      "Wait-Text '下载已完成'", "Close-TransferDialog '文件下载'"):
+                      "Test-TransferField $fields 'SaveAsReviewRemote' $RemoteName", "Test-TransferField $fields 'SaveAsReviewLocal' $LocalName",
+                      "Test-TransferField $fields 'SaveAsReviewDestination' $Destination", "Test-TransferField $fields 'DownloadResultDestination' $receipt",
+                      "'保存到：' + $Destination + \"`n本机副本，修改不会自动上传。\"", "Wait-TransferResult 'Download' $LocalName '下载已完成'",
+                      "Close-TransferDialog '文件下载'"):
             self.assertIn(value, helper)
         self.assertLess(helper.index('save_as_confirmation_identity_mismatch'), helper.index("Capture 'download-save-as-confirm.png'"))
         self.assertLess(helper.index("Capture 'download-save-as-confirm.png'"), helper.index("$script:stage = 'download-save-as-submit'"))
@@ -192,13 +250,14 @@ foreach($PreflightOnly in @($true,$false)) {
             self.assertIn(value, SOURCE)
         self.assertIn("$saveAsName = $name.Replace('.bin', '-save-as.bin')", SOURCE)
         app = (APP / 'MainPage.Downloads.cs').read_text(encoding='utf-8')
-        for value in ('下载另存为的本地文件名', '核对保存位置', '本地文件名：', '远端文件：'):
+        for value in ('下载另存为的本地文件名', '核对保存位置', 'Field("本地文件名", localName)', 'Text = "远端文件"', 'Field("保存到", destination)',
+                      'remoteName.Text = preview.Source.DisplayName', 'localName.Text = preview.Name', 'destination.Text = preview.DestinationDisplayPath'):
             self.assertIn(value, app)
         self.assertIn('下载另存为…', (APP / 'MainPage.FileCommands.cs').read_text(encoding='utf-8'))
 
     def test_save_as_menu_resolves_exact_owned_popup_before_mutation(self):
         helper = SOURCE[SOURCE.index('function Invoke-OwnedFileMenuItem'):SOURCE.index('function Open-FileContextMenu')]
-        for value in ("[ValidateSet('下载另存为…')]", "'--ancestors'", "@($tree.windows).Count -ne 1",
+        for value in ("[ValidateSet('下载另存为…', '选择文件…')]", "'--ancestors'", "@($tree.windows).Count -ne 1",
                       "$context.Contains('hwnd')", "$context.Contains('elements')", "$_.selector -ceq $element.selector",
                       'Native]::ProcessId($popup) -ne $script:app.Id', 'Native]::InFamily($popup, $Window)',
                       "$popup.ToInt64().ToString()", "$result.hwnd -ne $popup.ToInt64()", "$result.performedAction -cne 'invoke'"):
@@ -666,7 +725,7 @@ if($actual.Count -ne 1 -or $script:reads -ne 1 -or $script:delays -ne 0){throw '
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell unavailable; actual fixed menu core runs in Windows CI")
-    def test_actual_owned_menu_core_accepts_only_save_as_label(self):
+    def test_actual_owned_menu_core_accepts_only_save_as_and_single_file(self):
         helpers = SOURCE[SOURCE.index('function Find-Elements'):SOURCE.index('function Elements(')]
         core = SOURCE[SOURCE.index('function Invoke-OwnedFileMenuItem'):SOURCE.index('function Open-FileContextMenu')]
         command = "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest;function Stop-Smoke($Code){throw $Code};" + helpers + core + r"""
@@ -684,15 +743,76 @@ function Invoke-WinApp {param([string[]]$Arguments)
     if(($Arguments -join '|') -cne 'ui|invoke|fixed-menu|-w|8|--action|invoke|--json'){throw 'wrong_popup_invoke'}
     $script:invokes++;return @{hwnd=8;performedAction='invoke'}
 }
-$script:label='下载另存为…'
-Invoke-OwnedFileMenuItem ([IntPtr]7) $script:label
-if($script:invokes -ne 1 -or $script:inspections -ne 1 -or $script:controls -ne 1){throw 'fixed_action_not_verified'}
-foreach($invalidLabel in @('计算校验和…','删除')) {
+foreach ($script:label in @('下载另存为…', '选择文件…')) {
+    Invoke-OwnedFileMenuItem ([IntPtr]7) $script:label
+}
+if($script:invokes -ne 2 -or $script:inspections -ne 2 -or $script:controls -ne 2){throw 'fixed_action_not_verified'}
+foreach($invalidLabel in @('计算校验和…','删除','选择文件夹…','选择文件','选择文件… ')) {
     $code=$null;try{Invoke-OwnedFileMenuItem ([IntPtr]7) $invalidLabel}catch{$code=$_.FullyQualifiedErrorId}
-    if($null -eq $code -or $script:invokes -ne 1 -or $script:inspections -ne 1 -or $script:controls -ne 1){throw 'other_menu_action_accepted'}
+    if($null -eq $code -or $script:invokes -ne 2 -or $script:inspections -ne 2 -or $script:controls -ne 2){throw 'other_menu_action_accepted'}
 }
 """
         result = subprocess.run([shutil.which("pwsh"), '-NoProfile', '-Command', command], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell unavailable; the Windows job exercises the real dialog helpers")
+    def test_owned_dialog_values_are_exact_unique_and_bound_to_this_transfer(self):
+        helpers = (SOURCE[SOURCE.index("function Find-Elements"):SOURCE.index("function Elements(")]
+                   + SOURCE[SOURCE.index("function Find-TransferDialog"):SOURCE.index("function Find-DialogClose")]
+                   + SOURCE[SOURCE.index("function Get-TransferDialogElements"):SOURCE.index("function Find-PickerAccept")])
+        command = "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest;" + helpers + r"""
+Add-Type 'namespace Fileway.PlayerSmoke { public static class Native { public static uint Owner=123u; public static uint ProcessId(System.IntPtr w){return Owner;} } }'
+$script:window=[IntPtr]7;$script:app=@{Id=123}
+function Stop-Smoke($Code){throw $Code}
+function Wait-Condition($Check,$Code,$Timeout=15000){$value=& $Check;if(!$value){throw $Code};return $value}
+function Elements($Window){if($Window -ne 7){throw 'wrong_window'};return @($script:dialog,$script:decoy)}
+function Invoke-WinApp {param([string[]]$Arguments)
+    if(($Arguments -join '|') -cne 'ui|inspect|review|-w|7|--depth|16|--json'){throw 'unexpected_action'}
+    return $script:tree
+}
+function Row($Id,$Value){return @{selector=$Id;type='Text';automationId=$Id;name=$Value;isEnabled=$true;isOffscreen=$false}}
+function Reset-Tree {
+    [Fileway.PlayerSmoke.Native]::Owner=123
+    $script:dialog=@{selector='review';type='Pane';name='文件下载';automationId='Receipt';isEnabled=$true;isOffscreen=$false}
+    $script:decoy=Row 'DownloadResultName' 'artifact.bin'
+    $script:stage=Row 'DownloadResultStage' '下载已完成'
+    $script:name=$script:decoy.Clone()
+    $script:target=Row 'DownloadResultDestination' "保存到：C:\a\artifact.bin`r`n本机副本，修改不会自动上传。"
+    $script:windowTree=@{hwnd=[long]7;elements=@($script:dialog.Clone(),$script:stage,$script:name,$script:target)}
+    $script:tree=@{windows=@($script:windowTree)}
+}
+function Read-Result { Wait-TransferResult 'Download' 'artifact.bin' '下载已完成' }
+Reset-Tree
+Read-Result
+$values=@(Get-TransferDialogElements '文件下载')
+if(-not (Test-TransferField $values 'DownloadResultDestination' "保存到：C:\a\artifact.bin`n本机副本，修改不会自动上传。")){throw 'exact_multiline_rejected'}
+foreach($bad in @('保存到：C:\a\artifact.bin', "保存到：C:\a\artifact.bin`n本机副本，修改不会自动上传。suffix", 'C:\a\artifact.bin')){
+    if(Test-TransferField $values 'DownloadResultDestination' $bad){throw 'partial_value_accepted'}
+}
+foreach($case in @('owner','foreign','coerced','windows','stale','hidden','unnamed','disabled','nonText','changedId','duplicate','conflict','wrongCase','oldStage','absent')){
+    Reset-Tree
+    $expected=switch($case){
+        'owner' {[Fileway.PlayerSmoke.Native]::Owner=777;'transfer_dialog_owner_mismatch'}
+        'foreign' {$script:windowTree.hwnd=[long]9;'transfer_dialog_owner_mismatch'}
+        'coerced' {$script:windowTree.hwnd='7';'transfer_dialog_owner_mismatch'}
+        'windows' {$script:tree.windows+=@{hwnd=7;elements=@()};'transfer_dialog_window_ambiguous'}
+        'stale' {$script:windowTree.elements[0].selector='new';'transfer_dialog_identity_changed'}
+        'hidden' {$script:name.isOffscreen=$true;'transfer_result_name_mismatch'}
+        'unnamed' {$script:name.Remove('name');'transfer_result_name_mismatch'}
+        'disabled' {$script:name.isEnabled=$false;'transfer_result_name_mismatch'}
+        'nonText' {$script:name.type='Button';'transfer_result_name_mismatch'}
+        'changedId' {$script:name.automationId='downloadresultname';'transfer_result_name_mismatch'}
+        'duplicate' {$other=$script:name.Clone();$other.selector='second';$script:windowTree.elements+=$other;'transfer_field_ambiguous'}
+        'conflict' {$other=$script:name.Clone();$other.name='not this file';$script:windowTree.elements+=$other;'inspect_selector_metadata_mismatch'}
+        'wrongCase' {$script:name.name='Artifact.bin';'transfer_result_name_mismatch'}
+        'oldStage' {$script:stage.name='旧状态';'expected_stage_not_observed'}
+        'absent' {$script:windowTree.elements=@($script:dialog.Clone(),$script:stage);'transfer_result_name_mismatch'}
+    }
+    $code=$null;try{Read-Result}catch{$code=$_.Exception.Message}
+    if($expected -cne $code){throw "fixture_failed_$case expected=$expected got=$code"}
+}
+"""
+        result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_conflict_asserts_same_bytes_after_real_ui_operation(self):

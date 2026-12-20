@@ -116,6 +116,182 @@ public sealed class ImageCacheAndRootsTests
     }
 
     [Fact]
+    public async Task GalleryRemovesOnlyAnInspectedThumbnailWithoutRequestingOriginalOrTouchingDownloads()
+    {
+        await using var fixture = new HttpFixture(request => Response(request, Png));
+        using var directory = new StorageTestDirectory();
+        var defaults = Settings(directory, "gallery");
+        var store = new InMemoryProfileStore();
+        await using var realHost = await GoHostClient.StartAsync(HarnessFixture.RealOptions, Token);
+        var host = new ObservedHost(realHost);
+        await using var settings = new LocalStorageSettingsService(store, defaults, host);
+        await settings.InitializeCacheAsync(Token);
+        await using var service = new FilewayClientServices(host, store, new InMemoryCredentialVault(), settings);
+        var session = await service.ConnectAsync(Profile(fixture), Login, Token);
+        await using (var preview = await service.OpenThumbnailAsync(Resource(session), Token))
+            Assert.Equal(Png.Length, preview.Length);
+        var owner = OwnerDirectory(defaults.CacheDirectory, session.Account);
+        var cached = Assert.Single(Directory.GetFiles(owner, "fileway-chunk-preview-*", SearchOption.AllDirectories));
+        Directory.CreateDirectory(defaults.DownloadDirectory);
+        var downloaded = Path.Combine(defaults.DownloadDirectory, Path.GetFileName(cached));
+        File.Copy(cached, downloaded);
+        int before = fixture.Count;
+        var gallery = await service.ListCacheImagesAsync(session.Account, Token);
+        var row = Assert.Single(gallery.Images);
+        await Assert.ThrowsAsync<FilewayException>(() => service.RemoveCacheImageAsync(session.Account, row, Token));
+        Assert.Equal(Png, await service.ReadCacheImageAsync(session.Account, row, Token));
+        await Assert.ThrowsAsync<FilewayException>(() => service.RemoveCacheImageAsync(session.Account, row with { }, Token));
+        Assert.Equal(CacheImageRemoval.Removed, await service.RemoveCacheImageAsync(session.Account, row, Token));
+        Assert.False(File.Exists(cached));
+        Assert.Equal(Png, await File.ReadAllBytesAsync(downloaded, Token));
+        Assert.Empty((await service.ListCacheImagesAsync(session.Account, Token)).Images);
+        Assert.Equal(CacheImageRemoval.Removed, await service.RemoveCacheImageAsync(session.Account, row, Token));
+        Assert.Equal(before, fixture.Count);
+        var write = Assert.Single(host.Calls, call => call.Operation == "cache_gallery_remove");
+        Assert.Equal(HostCallSafety.Mutation, write.Safety);
+        Assert.NotEqual(row.Id, write.Parameters!.Value.GetProperty("cacheItem").GetString());
+        Assert.DoesNotContain(host.Calls, call => call.Operation is "cache_cleanup" or "cache_cleanup_owner");
+        Assert.DoesNotContain(Drain(fixture), request => request.Target == RawTarget);
+    }
+
+    [Theory]
+    [InlineData("removed", CacheImageRemoval.Removed)]
+    [InlineData("unknown", CacheImageRemoval.Unknown)]
+    [InlineData("changed", CacheImageRemoval.Changed)]
+    [InlineData("protected", CacheImageRemoval.Protected)]
+    public async Task GalleryLostAcknowledgementUsesOnlyTheOriginalReadOnlyReceipt(string result, CacheImageRemoval expected)
+    {
+        var ticket = Guid.NewGuid().ToString("N");
+        await using var host = new CoreReadHost
+        {
+            ErrorForCall = call => call.Operation == "cache_gallery_remove" ? new HostError("OutcomeUnknown", "fixture", false) : null,
+            Dispatch = (call, _) => Task.FromResult<object>(call.Operation switch
+            {
+                "cache_gallery_list" => new { items = new[] { new { id = "fixture", bytes = Png.Length, used = DateTimeOffset.UtcNow } }, truncated = false },
+                "cache_gallery_inspect" => new { data = Png, ticket },
+                "cache_gallery_result" => result,
+                _ => throw new InvalidOperationException(),
+            }),
+        };
+        await using var service = new FilewayClientServices(host);
+        var session = await service.ConnectAsync(CoreReadHost.Profile(), CoreReadHost.Login, Token);
+        var row = Assert.Single((await service.ListCacheImagesAsync(session.Account, Token)).Images);
+        await service.ReadCacheImageAsync(session.Account, row, Token);
+        Assert.Equal(expected, await service.RemoveCacheImageAsync(session.Account, row, Token));
+        Assert.Equal(expected, await service.RemoveCacheImageAsync(session.Account, row, Token));
+        var write = Assert.Single(host.Calls, call => call.Operation == "cache_gallery_remove");
+        var reads = host.Calls.Where(call => call.Operation == "cache_gallery_result").ToList();
+        Assert.Equal(2, reads.Count);
+        Assert.All(reads, call =>
+        {
+            Assert.Equal(HostCallSafety.ReadOnly, call.Safety);
+            Assert.Equal(write.Parameters!.Value.GetRawText(), call.Parameters!.Value.GetRawText());
+        });
+    }
+
+    [Fact]
+    public async Task GalleryChangingBytesOnRevisitInvalidatesThePriorSelection()
+    {
+        var replacement = (byte[])Png.Clone();
+        replacement[^1] ^= 1;
+        int reads = 0;
+        await using var host = new CoreReadHost
+        {
+            Dispatch = (call, _) => Task.FromResult<object>(call.Operation switch
+            {
+                "cache_gallery_list" => new { items = new[] { new { id = "fixture", bytes = Png.Length, used = DateTimeOffset.UtcNow } }, truncated = false },
+                "cache_gallery_inspect" => new { data = ++reads == 1 ? Png : replacement, ticket = Guid.NewGuid().ToString("N") },
+                _ => throw new InvalidOperationException(),
+            }),
+        };
+        await using var service = new FilewayClientServices(host);
+        var session = await service.ConnectAsync(CoreReadHost.Profile(), CoreReadHost.Login, Token);
+        var row = Assert.Single((await service.ListCacheImagesAsync(session.Account, Token)).Images);
+        Assert.Equal(Png, await service.ReadCacheImageAsync(session.Account, row, Token));
+        var stale = await Assert.ThrowsAsync<FilewayException>(() => service.ReadCacheImageAsync(session.Account, row, Token));
+        Assert.Equal(ErrorCode.SourceChanged, stale.Error.Code);
+        Assert.Equal(CacheImageRemoval.Changed, await service.RemoveCacheImageAsync(session.Account, row, Token));
+        Assert.DoesNotContain(host.Calls, call => call.Operation == "cache_gallery_remove");
+    }
+
+    [Fact]
+    public async Task GalleryMalformedAcknowledgementIsReconciledWithoutReplayingTheMutation()
+    {
+        var first = Guid.NewGuid().ToString("N");
+        int reads = 0;
+        await using var host = new CoreReadHost
+        {
+            Dispatch = (call, _) => Task.FromResult<object>(call.Operation switch
+            {
+                "cache_gallery_list" => new { items = new[] { new { id = "fixture", bytes = Png.Length, used = DateTimeOffset.UtcNow } }, truncated = false },
+                "cache_gallery_inspect" => new { data = Png, ticket = ++reads == 1 ? first : Guid.NewGuid().ToString("N") },
+                "cache_gallery_remove" => new { incomplete = true },
+                "cache_gallery_result" => "removed",
+                _ => throw new InvalidOperationException(),
+            }),
+        };
+        await using var service = new FilewayClientServices(host);
+        var session = await service.ConnectAsync(CoreReadHost.Profile(), CoreReadHost.Login, Token);
+        var row = Assert.Single((await service.ListCacheImagesAsync(session.Account, Token)).Images);
+        await service.ReadCacheImageAsync(session.Account, row, Token);
+        await service.ReadCacheImageAsync(session.Account, row, Token);
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RemoveCacheImageAsync(session.Account, row, canceled.Token));
+        Assert.DoesNotContain(host.Calls, call => call.Operation == "cache_gallery_remove");
+        Assert.Equal(CacheImageRemoval.Removed, await service.RemoveCacheImageAsync(session.Account, row, Token));
+        var write = Assert.Single(host.Calls, call => call.Operation == "cache_gallery_remove");
+        var read = Assert.Single(host.Calls, call => call.Operation == "cache_gallery_result");
+        Assert.Equal(HostCallSafety.ReadOnly, read.Safety);
+        Assert.Equal(first, write.Parameters!.Value.GetProperty("cacheItem").GetString());
+        Assert.Equal(write.Parameters.Value.GetRawText(), read.Parameters!.Value.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"items\":[{}],\"truncated\":true}")]
+    [InlineData("{\"items\":[{\"id\":42,\"bytes\":12,\"used\":true}],\"truncated\":false}")]
+    [InlineData("{\"items\":[],\"truncated\":\"no\"}")]
+    public async Task GalleryMalformedListHasOneSafeFailureAndCannotAuthorizeCleanup(string json)
+    {
+        using var parsed = JsonDocument.Parse(json);
+        await using var host = new CoreReadHost
+        {
+            Dispatch = (call, _) => Task.FromResult<object>(call.Operation == "cache_gallery_list"
+                ? parsed.RootElement : throw new InvalidOperationException()),
+        };
+        await using var service = new FilewayClientServices(host);
+        var session = await service.ConnectAsync(CoreReadHost.Profile(), CoreReadHost.Login, Token);
+        var error = await Assert.ThrowsAsync<FilewayException>(() => service.ListCacheImagesAsync(session.Account, Token));
+        Assert.Equal(ErrorCode.ProtocolMismatch, error.Error.Code);
+        Assert.DoesNotContain(host.Calls, call => call.Operation == "cache_gallery_remove");
+    }
+
+    [Fact]
+    public async Task GalleryObservationCannotFollowAReconnectedAccount()
+    {
+        await using var host = new CoreReadHost
+        {
+            Dispatch = (call, _) => Task.FromResult<object>(call.Operation switch
+            {
+                "cache_gallery_list" => new { items = new[] { new { id = "fixture", bytes = Png.Length, used = DateTimeOffset.UtcNow } }, truncated = false },
+                "cache_gallery_inspect" => new { data = Png, ticket = Guid.NewGuid().ToString("N") },
+                _ => throw new InvalidOperationException(),
+            }),
+        };
+        await using var service = new FilewayClientServices(host);
+        var profile = CoreReadHost.Profile();
+        var original = await service.ConnectAsync(profile, CoreReadHost.Login, Token);
+        var row = Assert.Single((await service.ListCacheImagesAsync(original.Account, Token)).Images);
+        await service.ReadCacheImageAsync(original.Account, row, Token);
+        await service.DisconnectAsync(original.Account, Token);
+        var next = await service.ConnectAsync(profile, CoreReadHost.Login, Token);
+        var stale = await Assert.ThrowsAsync<FilewayException>(() => service.RemoveCacheImageAsync(next.Account, row, Token));
+        Assert.Equal(ErrorCode.SourceChanged, stale.Error.Code);
+        Assert.DoesNotContain(host.Calls, call => call.Operation == "cache_gallery_remove");
+    }
+
+    [Fact]
     public async Task InitializationSeedsKnownAndPendingOwnersBeforeAnyAcquisitionAndClearPreservesOtherData()
     {
         await using var fixture = new HttpFixture(request => Response(request, Png));

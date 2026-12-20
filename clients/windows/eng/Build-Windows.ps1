@@ -9,31 +9,23 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Use-WindowsEnvironment.ps1') -ToolsRoot $ToolsRoot -ArtifactsRoot $ArtifactsRoot -NuGetPackagesRoot $NuGetPackagesRoot
 $windowsRoot = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot 'Restore-CodePreview.ps1') -ArtifactsRoot $env:FilewayArtifactsRoot
 & (Join-Path $PSScriptRoot 'Build-GoHost.ps1') -Configuration $Configuration -ToolsRoot $ToolsRoot -ArtifactsRoot $ArtifactsRoot -NuGetPackagesRoot $NuGetPackagesRoot
 & (Join-Path $PSScriptRoot 'Build-GoServer.ps1') -Configuration $Configuration -ToolsRoot $ToolsRoot -ArtifactsRoot $ArtifactsRoot -NuGetPackagesRoot $NuGetPackagesRoot
-$repo = Split-Path -Parent (Split-Path -Parent $windowsRoot)
-$acePackage = Join-Path $repo 'server/frontend/node_modules/ace-builds'
-$aceOutput = Join-Path $env:FilewayArtifactsRoot 'code-preview/ace'
-New-Item -ItemType Directory -Path $aceOutput -Force | Out-Null
-$aceModules = @('ace', 'theme-github_light_default', 'theme-tomorrow_night',
-    'mode-csharp', 'mode-c_cpp', 'mode-golang', 'mode-json', 'mode-javascript', 'mode-typescript',
-    'mode-python', 'mode-java', 'mode-kotlin', 'mode-rust', 'mode-sh', 'mode-batchfile',
-    'mode-powershell', 'mode-sql', 'mode-html', 'mode-css', 'mode-xml', 'mode-yaml', 'mode-toml', 'mode-ini')
-foreach ($module in $aceModules) {
-    Copy-Item -LiteralPath (Join-Path $acePackage "src-noconflict/$module.js") -Destination $aceOutput -Force
-}
-Copy-Item -LiteralPath (Join-Path $acePackage 'LICENSE') -Destination (Join-Path $aceOutput 'LICENSE') -Force
+. (Join-Path $PSScriptRoot 'EditorPayload.ps1')
 $editorSource = Join-Path $windowsRoot 'editor'
 $editorWork = Join-Path $env:FilewayArtifactsRoot 'markdown-editor-work'
-New-Item -ItemType Directory -Path $editorWork -Force | Out-Null
-foreach ($name in 'package.json', 'pnpm-lock.yaml', 'vite.config.js', 'index.html', 'editor.js', 'editor.css') {
-    Copy-Item -LiteralPath (Join-Path $editorSource $name) -Destination $editorWork -Force
-}
+Copy-MarkdownEditorInputs -EditorSource $editorSource -WorkDirectory $editorWork
 $editorPackageManager = (Get-Content -LiteralPath (Join-Path $editorSource 'package.json') -Raw | ConvertFrom-Json).packageManager
 & corepack $editorPackageManager --dir $editorWork install --frozen-lockfile
 if ($LASTEXITCODE -ne 0) { throw 'Markdown editor dependencies could not be restored.' }
-& corepack $editorPackageManager --dir $editorWork exec vite build
+$editorInputDigest = Get-MarkdownEditorInputDigest $editorWork
+$editorDist = Join-Path $editorWork 'dist'
+if (Get-Item -LiteralPath $editorDist -Force -ErrorAction SilentlyContinue) { Assert-MarkdownOutputDirectory $editorDist }
+& corepack $editorPackageManager --dir $editorWork exec vite build --emptyOutDir
 if ($LASTEXITCODE -ne 0) { throw 'Markdown editor bundle failed.' }
+if ((Get-MarkdownEditorInputDigest $editorWork) -cne $editorInputDigest) { throw 'Markdown editor inputs changed during the build.' }
+Write-MarkdownEditorSnapshot -Dist $editorDist -InputDigest $editorInputDigest
 $project = Join-Path $windowsRoot 'src\Fileway.App\Fileway.App.csproj'
 if (-not $MediaRuntimeRoot) { $MediaRuntimeRoot = Join-Path $env:FilewayArtifactsRoot 'media-runtime\x64' }
 $mediaProperty = "-p:FilewayMediaRuntimeRoot=$([System.IO.Path]::GetFullPath($MediaRuntimeRoot))"

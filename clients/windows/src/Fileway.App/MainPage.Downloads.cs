@@ -26,7 +26,7 @@ public sealed partial class MainPage
     private bool _downloadPlaybackOpening;
     private long _downloadViewGeneration;
     private (string Title, ErrorInfo Error)? _pendingDownloadError;
-    private (TransferTaskRef Task, ErrorInfo Error)? _downloadDetailError;
+    private (TransferTaskRef Task, ErrorInfo Error, string? LocalMessage)? _downloadDetailError;
     private DownloadContext? _downloadAutoResumeApplied;
 
     private sealed record DownloadNoticeLink(DownloadContext Context, TransferTaskRef? Task, ErrorInfo? Error,
@@ -55,12 +55,12 @@ public sealed partial class MainPage
 
     private string? DownloadDisabledReason()
     {
-        if (_session?.Permissions.Download == false) return "当前账号没有下载权限。";
-        if (_disposed || _downloads is null || ActiveDownloadContext is null) return "下载尚未就绪，请检查当前连接。";
-        if (!BrowserReady) return "请先打开一个目录。";
-        if (LoadingRing.IsActive) return "目录仍在加载，请稍候。";
-        if (_downloadOperationBusy || _downloadPreparing) return "下载操作进行中，请稍候。";
-        return ActiveFiles.SelectedItems.Count == 0 ? "请先选择要下载的项目。" : null;
+        if (_session?.Permissions.Download == false) return BrowserText("当前账号没有下载权限。");
+        if (_disposed || _downloads is null || ActiveDownloadContext is null) return BrowserText("下载尚未就绪，请检查当前连接。");
+        if (!BrowserReady) return BrowserText("请先打开一个目录。");
+        if (LoadingRing.IsActive) return BrowserText("目录仍在加载，请稍候。");
+        if (_downloadOperationBusy || _downloadPreparing) return BrowserText("下载操作进行中，请稍候。");
+        return ActiveFiles.SelectedItems.Count == 0 ? BrowserText("请先选择要下载的项目。") : null;
     }
 
     private void UpdateDownloadAvailability()
@@ -71,6 +71,7 @@ public sealed partial class MainPage
         DownloadFileButtonHost.Visibility = _session?.Permissions.Download == false ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(DownloadFileButtonHost, reason);
         AutomationProperties.SetHelpText(DownloadFileButton, reason ?? "");
+        AutomationProperties.SetHelpText(MenuDownloadItem, reason ?? "");
         AutomationProperties.SetHelpText(DetailsDownloadButton, reason ?? "");
     }
 
@@ -220,7 +221,9 @@ public sealed partial class MainPage
                 throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "下载确认的源文件与原选择不一致。"));
             var caption = (Style)Application.Current.Resources["FwCaptionTextStyle"];
             var content = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 440 };
-            content.Children.Add(new TextBlock { Text = preview.Name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            var reviewName = new TextBlock { Text = preview.Name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(reviewName, "DownloadReviewName");
+            content.Children.Add(reviewName);
             var details = new StackPanel { Spacing = 10 };
             var sizeField = new StackPanel { Spacing = 2 };
             sizeField.Children.Add(new TextBlock { Text = "大小", Style = caption });
@@ -228,7 +231,9 @@ public sealed partial class MainPage
             details.Children.Add(sizeField);
             var destinationField = new StackPanel { Spacing = 2 };
             destinationField.Children.Add(new TextBlock { Text = "保存到", Style = caption });
-            destinationField.Children.Add(new TextBlock { Text = preview.DestinationDisplayPath, FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            var reviewDestination = new TextBlock { Text = preview.DestinationDisplayPath, FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            AutomationProperties.SetAutomationId(reviewDestination, "DownloadReviewDestination");
+            destinationField.Children.Add(reviewDestination);
             details.Children.Add(destinationField);
             content.Children.Add(new Border { Style = (Style)Application.Current.Resources["FwPreviewCardStyle"], Child = details });
             content.Children.Add(new TextBlock { Text = "使用已生效的默认下载目录。仅下载这个文件；同名文件会保留并报告冲突。", Style = caption });
@@ -296,6 +301,9 @@ public sealed partial class MainPage
                 row.Children.Add(value);
                 return row;
             }
+            AutomationProperties.SetAutomationId(remoteName, "SaveAsReviewRemote");
+            AutomationProperties.SetAutomationId(localName, "SaveAsReviewLocal");
+            AutomationProperties.SetAutomationId(destination, "SaveAsReviewDestination");
             previewPanel.Children.Add(Field("本地文件名", localName));
             previewPanel.Children.Add(Field("大小", size));
             previewPanel.Children.Add(Field("保存到", destination));
@@ -359,7 +367,7 @@ public sealed partial class MainPage
                 catch (Exception failure)
                 {
                     if (!state.IsClosed && CurrentSource() && preparedNameRevision == nameRevision)
-                    { error.Message = ErrorMessage(failure); error.IsOpen = true; }
+                    { error.Message = TransferErrorPresentation.Describe(DescribeError(failure), TransferErrorSurface.Download); error.IsOpen = true; }
                 }
                 finally
                 {
@@ -515,7 +523,8 @@ public sealed partial class MainPage
     private bool ShowDownloadToast(string title, InfoBarSeverity severity, string key, DownloadNoticeLink? link, bool repeat = false)
     {
         DownloadNotice.Title = title;
-        DownloadNotice.Message = string.Empty;
+        DownloadNotice.Message = link?.Error is { } error
+            ? TransferErrorPresentation.Describe(error, TransferErrorSurface.Download) : string.Empty;
         DownloadNotice.Severity = severity;
         DownloadDetailsButton.Tag = link;
         DownloadDetailsButton.Visibility = link is null ? Visibility.Collapsed : Visibility.Visible;
@@ -531,7 +540,7 @@ public sealed partial class MainPage
             _downloadDialog is not null || _browserDialog is not null || _storageDialog is not null) return;
         DownloadNotice.IsOpen = false;
         if (link.Task is { } task) await ShowDownloadDetailsAsync(task);
-        else if (link.Error is { } error) await ShowErrorDetailsAsync(error);
+        else if (link.Error is { } error) await ShowTransferDiagnosticAsync(error, TransferErrorSurface.Download);
         else if (link.OpenHistory) await ShowTransferCenterAsync(TransferDirection.Download);
     }
 
@@ -544,6 +553,7 @@ public sealed partial class MainPage
         catch (Exception error) { ShowDownloadError("下载详情未能打开", error); return; }
         var dialog = new ContentDialog { Title = "文件下载", Content = new ScrollViewer { Content = view.Content, MaxHeight = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None };
         _downloadDialog = dialog; _downloadDetails = view; _downloadDetailTask = task;
+        view.CopyDiagnostic.Click += CopyTransferDiagnostic_Click;
         _pendingDownloadNotices.Remove(task);
         view.Play.Click += async (_, _) => { if (_downloadDetailTask is { } current) await PlayDownloadAsync(current); };
         dialog.SecondaryButtonClick += (_, click) =>
@@ -615,9 +625,13 @@ public sealed partial class MainPage
         view.Activity.Visibility = view.Activity.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         view.Flushed.Text = showProgress ? progress.FlushedText : string.Empty;
         view.Flushed.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
-        view.Detail.Text = (_downloadDetailError is { } error && error.Task == task ? error.Error.Message : null) ??
-            (view.RetryInProgress ? "正在准备重新下载…" :
+        var detailError = _downloadDetailError;
+        if (detailError?.Task != task) detailError = null;
+        view.Detail.Text = detailError?.LocalMessage ?? (detailError is { } reported
+            ? TransferErrorPresentation.Describe(reported.Error, TransferErrorSurface.Download)
+            : view.RetryInProgress ? "正在准备重新下载…" :
             completed || reviewingRetry ? string.Empty : DownloadPolicy.Detail(item));
+        SetTransferDiagnostic(view.CopyDiagnostic, detailError?.Error ?? item.Snapshot.Error);
         view.Detail.Visibility = view.Detail.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         view.Play.Visibility = DownloadPolicy.CanPlay(item) && _downloads is IDownloadPlaybackSourceProvider && _playback is not null
             ? Visibility.Visible : Visibility.Collapsed;
@@ -792,12 +806,12 @@ public sealed partial class MainPage
         ShowDownloadError(title, DescribeError(error), task, owner);
 
     private void ShowDownloadError(string title, string message, TransferTaskRef task, DownloadDetailsView? owner) =>
-        ShowDownloadError(title, new ErrorInfo(ErrorCode.Unknown, message), task, owner);
+        ShowDownloadError(title, new ErrorInfo(ErrorCode.Unknown, message), task, owner, localMessage: message);
 
-    private void ShowDownloadError(string title, ErrorInfo error, TransferTaskRef? task, DownloadDetailsView? owner)
+    private void ShowDownloadError(string title, ErrorInfo error, TransferTaskRef? task, DownloadDetailsView? owner, string? localMessage = null)
     {
         if (task is { } detailTask && owner is not null && ReferenceEquals(_downloadDetails, owner) && _downloadDetailTask == detailTask)
-            _downloadDetailError = (detailTask, error);
+            _downloadDetailError = (detailTask, error, localMessage);
         else
             _pendingDownloadError = (title, error);
         RenderDownloadNotice(); RenderDownloadDetails();
@@ -815,6 +829,7 @@ public sealed partial class MainPage
               <StackPanel Spacing="4"><TextBlock x:Name="Name" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock x:Name="Destination" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
               <Border x:Name="ProgressCard" Padding="16" CornerRadius="10" Background="{ThemeResource FwSurfaceBrush}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1"><StackPanel Spacing="8"><TextBlock x:Name="Stage" FontWeight="SemiBold" TextWrapping="Wrap"/><Border x:Name="ProgressTrack" Height="6" CornerRadius="3" Background="{ThemeResource FwStrokeBrush}"><ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Height="4" VerticalAlignment="Center" Background="Transparent" CornerRadius="2" AutomationProperties.Name="下载接收活动进度，完成还需校验与保存"/></Border><TextBlock x:Name="Activity" FontSize="12" TextWrapping="Wrap"/><TextBlock x:Name="Flushed" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border>
               <TextBlock x:Name="Detail" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"/>
+              <Button x:Name="CopyDiagnostic" Content="复制错误代码" HorizontalAlignment="Left" Style="{StaticResource FwTextIconButtonStyle}" Visibility="Collapsed" AutomationProperties.AutomationId="DownloadCopyDiagnostic"/>
               <StackPanel x:Name="Actions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed"><Button x:Name="Play" Content="边下边播" HorizontalAlignment="Left" Style="{StaticResource FwSecondaryButtonStyle}" Visibility="Collapsed" AutomationProperties.Name="播放正在下载的视频" ToolTipService.ToolTip="读取已下载内容；未下载片段需要等待，部分视频需取得更多数据才能开始。"/></StackPanel>
               <Border x:Name="RetryReview" Visibility="Collapsed" Padding="12" CornerRadius="10" Background="{ThemeResource FwSurfaceBrush}" BorderThickness="1" BorderBrush="{ThemeResource FwStrokeBrush}">
                 <StackPanel Spacing="6">
@@ -828,6 +843,9 @@ public sealed partial class MainPage
             """);
         public DownloadDetailsView()
         {
+            AutomationProperties.SetAutomationId(Name, "DownloadResultName");
+            AutomationProperties.SetAutomationId(Stage, "DownloadResultStage");
+            AutomationProperties.SetAutomationId(Destination, "DownloadResultDestination");
             var resources = Application.Current.Resources;
             if (resources["FwSecondaryButtonStyle"] is Style secondary)
             {
@@ -844,6 +862,7 @@ public sealed partial class MainPage
         public TextBlock Flushed => (TextBlock)Content.FindName("Flushed");
         public TextBlock Detail => (TextBlock)Content.FindName("Detail");
         public StackPanel Actions => (StackPanel)Content.FindName("Actions");
+        public Button CopyDiagnostic => (Button)Content.FindName("CopyDiagnostic");
         public Button Play => (Button)Content.FindName("Play");
         public bool RetryInProgress { get; set; }
         public DownloadPreview? RetryPreview { get; set; }

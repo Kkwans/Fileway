@@ -712,7 +712,7 @@ public sealed class ImageWindow : Window, IAsyncDisposable
 
     private void AnimateImageTransition()
     {
-        try { if (!_systemSettings.AnimationsEnabled) return; }
+        try { if (PresentationPreferences.ReduceMotion || !_systemSettings.AnimationsEnabled) return; }
         catch (System.Runtime.InteropServices.COMException) { return; }
         _imageTransition = new Storyboard();
         var fade = new DoubleAnimation

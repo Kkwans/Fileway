@@ -153,8 +153,13 @@ public sealed partial class TextWindow
     private void HandleDocumentEscape()
     {
         if (_closed) return;
-        if (IsFindOpen) CloseFind();
-        else Close();
+        if (_outlineFlyout is { IsOpen: true } outline) { outline.Hide(); return; }
+        if (IsFindOpen) { CloseFind(); return; }
+        // WebView keyboard messages must obey the same edit boundary as
+        // native keys: Window.Close() bypasses AppWindow.Closing.
+        if (_editing || _saving || _confirmingClose || _switchingMarkdown || _formatInFlight || _pendingSave is not null) return;
+        if (_codeMenuOpen) { _codeMenu?.Hide(); return; }
+        Close();
     }
 
     private void CloseFind()

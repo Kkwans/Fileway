@@ -31,6 +31,8 @@ public sealed partial class MainPage
     private long _uploadViewGeneration;
     private string? _uploadErrorTitle;
     private string? _uploadErrorMessage;
+    private ErrorInfo? _uploadErrorCode;
+    private TransferTaskRef? _uploadErrorTask;
 
     public void SetUploadService(IUploadService uploads, Microsoft.UI.WindowId owner)
     {
@@ -74,7 +76,7 @@ public sealed partial class MainPage
         _uploadContext = null; _latestUpload = null;
         _uploadNoticeTask = null; _uploadNoticeOpensHistory = false;
         _uploadNoticeResults.Clear(); _uploadBatchNoticeResults.Clear();
-        _uploadErrorTitle = _uploadErrorMessage = null;
+        ClearUploadError();
         _uploadItems.Clear(); _uploadOrigins.Clear(); _uploadRefreshes.Clear(); _uploadBatchRefreshes.Clear();
         if (UploadNotice is not null) UploadNotice.IsOpen = false;
         ClearTransferUploadPresentation();
@@ -120,10 +122,13 @@ public sealed partial class MainPage
             }
             var name = Path.GetFileName(filePath);
             var content = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 440 };
-            content.Children.Add(new TextBlock { Text = name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            var reviewName = new TextBlock { Text = name, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(reviewName, "UploadReviewName");
+            content.Children.Add(reviewName);
             var destinationLabel = new TextBlock { Text = "上传到" };
             destinationLabel.Style = (Style)Application.Current.Resources["FwCaptionTextStyle"];
             var destinationPath = new TextBlock { Text = parent.DisplayPath, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(destinationPath, "UploadReviewFolder");
             content.Children.Add(new StackPanel { Spacing = 4, Children = { destinationLabel, destinationPath } });
             var note = new TextBlock { Text = "仅上传这个文件。遇到同名项目会停止并报告冲突，不覆盖现有文件。" };
             note.Style = (Style)Application.Current.Resources["FwCaptionTextStyle"];
@@ -134,7 +139,7 @@ public sealed partial class MainPage
             try { confirmed = await ShowBrowserDialogAsync(confirm); }
             finally { if (ReferenceEquals(_uploadDialog, confirm)) _uploadDialog = null; }
             if (confirmed != ContentDialogResult.Primary || !CurrentDestination()) return;
-            _uploadErrorTitle = _uploadErrorMessage = null;
+            ClearUploadError();
             _uploadCommandBusy = true; UpdateUploadContext();
             var item = await service.SubmitAsync(new UploadSubmission(Guid.NewGuid(), context, parent, filePath), _lifetime.Token);
             if (!IsCurrentUploadContext(context)) return;
@@ -299,7 +304,7 @@ public sealed partial class MainPage
         finally { if (ReferenceEquals(_uploadDialog, dialog)) _uploadDialog = null; }
         if (choice != ContentDialogResult.Primary || !canSubmit) return;
 
-        _uploadErrorTitle = _uploadErrorMessage = null;
+        ClearUploadError();
         _uploadCommandBusy = true;
         UpdateUploadContext();
         var id = Guid.NewGuid();
@@ -324,7 +329,7 @@ public sealed partial class MainPage
                     _batchRefreshNeeded = true;
                     report.Accept();
                 }
-                catch (Exception error) { report.Fail(error, ErrorMessage(error)); break; }
+                catch (Exception error) { report.Fail(error, TransferErrorPresentation.Describe(DescribeError(error), TransferErrorSurface.Upload)); break; }
             }
             for (int index = 0; report.Accepted >= directories.Length && index < files.Count && Current(); index++)
             {
@@ -336,7 +341,7 @@ public sealed partial class MainPage
                 catch (Exception error)
                 {
                     item = await FindSubmittedUploadAsync(service, context, requestId);
-                    if (item is null) { report.Fail(error, ErrorMessage(error)); break; }
+                    if (item is null) { report.Fail(error, TransferErrorPresentation.Describe(DescribeError(error), TransferErrorSurface.Upload)); break; }
                 }
                 report.Accept();
                 if (IsCurrentUploadContext(context))
@@ -365,23 +370,13 @@ public sealed partial class MainPage
         }
     }
 
-    private async Task<UploadItem?> FindSubmittedUploadAsync(IUploadService service, UploadContext context, Guid id)
-    {
-        try
+    private Task<UploadItem?> FindSubmittedUploadAsync(IUploadService service, UploadContext context, Guid id) =>
+        BatchTransferPolicy.FindSubmittedAsync<UploadItem>(async (cursor, token) =>
         {
-            string? cursor = null;
-            while (IsCurrentUploadContext(context))
-            {
-                var page = await service.ListAsync(context, cursor, 30, _lifetime.Token);
-                if (!IsCurrentUploadContext(context)) break;
-                if (page.Items.FirstOrDefault(item => item.Snapshot.Task == new TransferTaskRef(context.Account, id)) is { } hit) return hit;
-                if (page.NextCursor is null || page.NextCursor == cursor) break;
-                cursor = page.NextCursor;
-            }
-        }
-        catch (Exception) { /* No proof of admission. Keep the request unresolved. */ }
-        return null;
-    }
+            var page = await service.ListAsync(context, cursor, BatchTransferPolicy.ReceiptPageSize, token);
+            return (page.Items, page.NextCursor);
+        }, () => IsCurrentUploadContext(context),
+            item => item.Context == context && item.Snapshot.Task == new TransferTaskRef(context.Account, id), _lifetime.Token);
 
     private void FilesArea_DragOver(object sender, DragEventArgs args)
     {
@@ -535,7 +530,7 @@ public sealed partial class MainPage
             TryRefreshCompletedUpload(previous);
             return;
         }
-        _uploadErrorTitle = _uploadErrorMessage = null;
+        ClearUploadError();
         _uploadItems[item.Snapshot.Task] = item; _latestUpload = item;
         RenderUploadNotice(); RenderUploadDetails();
         ObserveTransferUpload(item);
@@ -574,7 +569,7 @@ public sealed partial class MainPage
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (IsCurrentUploadContext(item.Context)) ShowUploadError("上传已完成，目录刷新失败", error);
+            if (IsCurrentUploadContext(item.Context)) ShowUploadError("上传已完成，目录刷新失败", error, item.Snapshot.Task);
         }
     }
 
@@ -586,11 +581,12 @@ public sealed partial class MainPage
         UploadDetailsButton.IsEnabled = _uploadNoticeTask is not null && !_uploadCommandBusy;
         if (_uploadErrorMessage is { } message && ActiveUploadContext is not null)
         {
-            _uploadNoticeTask = _latestUpload?.Snapshot.Task;
+            _uploadNoticeTask = _uploadErrorTask;
             _uploadNoticeOpensHistory = false;
-            SetUploadNoticeActionLabel("上传详情");
-            UploadDetailsButton.Visibility = _uploadNoticeTask is null ? Visibility.Collapsed : Visibility.Visible;
-            UploadDetailsButton.IsEnabled = _uploadNoticeTask is not null && !_uploadCommandBusy;
+            SetUploadNoticeActionLabel(_uploadNoticeTask is null ? "错误详情" : "上传详情");
+            var canOpen = _uploadNoticeTask is not null || _uploadErrorCode is not null;
+            UploadDetailsButton.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
+            UploadDetailsButton.IsEnabled = canOpen && !_uploadCommandBusy;
             UploadNotice.Title = _uploadErrorTitle;
             UploadNotice.Message = message;
             UploadNotice.Severity = InfoBarSeverity.Warning;
@@ -650,7 +646,13 @@ public sealed partial class MainPage
 
     private async void UploadDetails_Click(object sender, RoutedEventArgs args)
     {
-        if (_uploadNoticeTask is not { } task) return;
+        if (_uploadNoticeTask is not { } task)
+        {
+            if (_uploadErrorCode is not { } error || ActiveUploadContext is null) return;
+            UploadNotice.IsOpen = false;
+            await ShowTransferDiagnosticAsync(error, TransferErrorSurface.Upload);
+            return;
+        }
         UploadNotice.IsOpen = false;
         if (_uploadNoticeOpensHistory) await ShowTransferCenterAsync(TransferDirection.Upload);
         else await ShowUploadDetailsAsync(task);
@@ -665,6 +667,7 @@ public sealed partial class MainPage
         catch (Exception error) { ShowUploadError("上传详情未能打开", error); return; }
         var dialog = new ContentDialog { Title = "文件上传", Content = view.Content, CloseButtonText = "关闭", DefaultButton = ContentDialogButton.None };
         _uploadDialog = dialog; _uploadDetails = view; _uploadDetailTask = task;
+        view.CopyDiagnostic.Click += CopyTransferDiagnostic_Click;
         view.Cancel.Click += (_, _) => { view.CancelConfirmation.Visibility = Visibility.Visible; view.Cancel.IsEnabled = false; RenderUploadDetails(); };
         view.Keep.Click += (_, _) => { view.CancelConfirmation.Visibility = Visibility.Collapsed; RenderUploadDetails(); };
         view.ConfirmCancel.Click += async (_, _) => await RunUploadCommandAsync(task, UploadCommand.Cancel);
@@ -703,8 +706,10 @@ public sealed partial class MainPage
         view.Progress.IsIndeterminate = progress.IsIndeterminate;
         view.Progress.Value = progress.Value;
         view.ProgressTrack.Visibility = item.Status == UploadStatus.Completed ? Visibility.Collapsed : Visibility.Visible;
-        view.Detail.Text = _uploadErrorMessage ?? UploadDetailLabel(item);
-        var cancel = CanCancelUpload(item.Status);
+        var actionFailedForTask = _uploadErrorTask == task;
+        view.Detail.Text = (actionFailedForTask ? _uploadErrorMessage : null) ?? UploadDetailLabel(item);
+        SetTransferDiagnostic(view.CopyDiagnostic, (actionFailedForTask ? _uploadErrorCode : null) ?? item.Snapshot.Error);
+        var cancel = CanCancelUpload(item);
         if (!cancel) view.CancelConfirmation.Visibility = Visibility.Collapsed;
         var confirmingCancel = view.CancelConfirmation.Visibility == Visibility.Visible;
         view.Cancel.Visibility = cancel && !confirmingCancel ? Visibility.Visible : Visibility.Collapsed;
@@ -719,9 +724,9 @@ public sealed partial class MainPage
     {
         if (_uploadCommandBusy || _uploads is not { } service || !_uploadItems.TryGetValue(task, out var item)
             || !IsCurrentUploadContext(item.Context)) return;
-        if (command == UploadCommand.Cancel ? !CanCancelUpload(item.Status) : PrimaryUploadCommand(item) != command) return;
+        if (command == UploadCommand.Cancel ? !CanCancelUpload(item) : PrimaryUploadCommand(item) != command) return;
         var context = item.Context;
-        _uploadErrorTitle = _uploadErrorMessage = null;
+        ClearUploadError();
         _uploadCommandBusy = true; UpdateUploadContext();
         try
         {
@@ -738,22 +743,33 @@ public sealed partial class MainPage
             if (_uploadDetails is { } view) view.CancelConfirmation.Visibility = Visibility.Collapsed;
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (IsCurrentUploadContext(context)) ShowUploadError("上传操作未能完成", error); }
+        catch (Exception error) { if (IsCurrentUploadContext(context)) ShowUploadError("上传操作未能完成", error, task); }
         finally { _uploadCommandBusy = false; if (!_disposed) UpdateUploadContext(); }
     }
 
     private async void UploadHistory_Click(object sender, RoutedEventArgs args) => await ShowTransferCenterAsync(TransferDirection.Upload);
 
-    private void ShowUploadError(string title, Exception error)
+    private void ShowUploadError(string title, Exception error, TransferTaskRef? task = null)
     {
-        _uploadErrorTitle = title; _uploadErrorMessage = ErrorMessage(error);
+        _uploadErrorTitle = title;
+        var described = DescribeError(error);
+        _uploadErrorCode = described;
+        _uploadErrorTask = task;
+        _uploadErrorMessage = TransferErrorPresentation.Describe(described, TransferErrorSurface.Upload);
         RenderUploadNotice(); RenderUploadDetails();
     }
 
     private void ShowUploadMessage(string title, string message)
     {
-        _uploadErrorTitle = title; _uploadErrorMessage = message;
+        _uploadErrorTitle = title; _uploadErrorMessage = message; _uploadErrorCode = null; _uploadErrorTask = null;
         RenderUploadNotice(); RenderUploadDetails();
+    }
+
+    private void ClearUploadError()
+    {
+        _uploadErrorTitle = _uploadErrorMessage = null;
+        _uploadErrorCode = null;
+        _uploadErrorTask = null;
     }
 
     private sealed record UploadOrigin(ConnectionSession Session, RemoteResourceRef Parent, long Generation);
@@ -766,12 +782,15 @@ public sealed partial class MainPage
               <StackPanel Spacing="4"><TextBlock x:Name="Name" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock x:Name="Destination" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
               <Border Padding="16" CornerRadius="10" Background="{ThemeResource FwSurfaceBrush}" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1"><StackPanel Spacing="8"><TextBlock x:Name="Stage" FontWeight="SemiBold" TextWrapping="Wrap"/><Border x:Name="ProgressTrack" Height="6" CornerRadius="3" Background="{ThemeResource FwStrokeBrush}"><ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Height="4" VerticalAlignment="Center" Background="Transparent" CornerRadius="2" AutomationProperties.Name="上传接收活动进度，完成还需服务器确认与保存"/></Border><TextBlock x:Name="Confirmed" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border>
               <TextBlock x:Name="Detail" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              <Button x:Name="CopyDiagnostic" Content="复制错误代码" HorizontalAlignment="Left" Style="{StaticResource FwTextIconButtonStyle}" Visibility="Collapsed" AutomationProperties.AutomationId="UploadCopyDiagnostic"/>
               <Button x:Name="Cancel" Content="取消上传…" HorizontalAlignment="Left" Style="{StaticResource FwSecondaryButtonStyle}"/>
               <Border x:Name="CancelConfirmation" Visibility="Collapsed" Padding="12" CornerRadius="10" Background="{ThemeResource FwSurfaceBrush}" BorderThickness="1" BorderBrush="{ThemeResource FwStrokeBrush}"><StackPanel Spacing="10"><TextBlock Text="确认取消这个上传？已传输的数据需要由服务器核实并清理；取消请求不代表远端已取消。" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="Keep" Content="继续上传" Style="{StaticResource FwSecondaryButtonStyle}"/><Button x:Name="ConfirmCancel" Content="确认取消" Style="{StaticResource FwPrimaryButtonStyle}"/></StackPanel></StackPanel></Border>
             </StackPanel>
             """);
         public UploadDetailsView()
         {
+            AutomationProperties.SetAutomationId(Name, "UploadResultName");
+            AutomationProperties.SetAutomationId(Stage, "UploadResultStage");
             var resources = Application.Current.Resources;
             if (resources["FwSecondaryButtonStyle"] is Style secondary) { Cancel.Style = secondary; Keep.Style = secondary; }
             if (resources["FwPrimaryButtonStyle"] is Style primary) ConfirmCancel.Style = primary;
@@ -783,6 +802,7 @@ public sealed partial class MainPage
         public Border ProgressTrack => (Border)Content.FindName("ProgressTrack");
         public TextBlock Confirmed => (TextBlock)Content.FindName("Confirmed");
         public TextBlock Detail => (TextBlock)Content.FindName("Detail");
+        public Button CopyDiagnostic => (Button)Content.FindName("CopyDiagnostic");
         public Button Cancel => (Button)Content.FindName("Cancel");
         public Border CancelConfirmation => (Border)Content.FindName("CancelConfirmation");
         public Button Keep => (Button)Content.FindName("Keep");

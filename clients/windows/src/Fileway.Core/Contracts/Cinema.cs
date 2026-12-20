@@ -18,7 +18,23 @@ public sealed record CinemaArtwork(CinemaScope Scope, string Id)
 public sealed record CinemaCard(CinemaItemRef Ref, string Title, int? Year, string? Overview,
     CinemaArtwork? Poster, CinemaArtwork? Backdrop, double? Rating, TimeSpan? Duration,
     bool CanPlay, string Availability, int? EpisodeCount = null, CinemaVersion? ContinueVersion = null,
-    TimeSpan? Position = null, double? Progress = null, int? SeasonNumber = null, int? EpisodeNumber = null);
+    TimeSpan? Position = null, double? Progress = null, int? SeasonNumber = null, int? EpisodeNumber = null)
+{
+    public string? OriginalTitle { get; init; }
+    public string? GenreLabel { get; init; }
+    // Presentation only; never use a localized display label as an episode identifier.
+    public CinemaEpisodeCaption? ContinueCaption { get; init; }
+}
+
+public sealed record CinemaEpisodeCaption(string SeriesTitle, int Number);
+public sealed record CinemaHeroResume(CinemaVersion Version, int? EpisodeNumber = null, CinemaEpisodeSequence? Queue = null);
+
+/// <summary>Optional, bounded read for the visible Fileway recommendation. Never resolves playback.</summary>
+public interface ICinemaHeroService
+{
+    Task<string?> GetSynopsisAsync(CinemaItemRef item, CancellationToken cancellationToken);
+    Task<CinemaHeroResume?> GetHeroResumeAsync(CinemaCard card, CancellationToken cancellationToken);
+}
 
 public sealed record CinemaPage<T>(IReadOnlyList<T> Items, string? NextCursor = null);
 public sealed record CinemaRow(string Id, string State, CinemaPage<CinemaCard> Page);

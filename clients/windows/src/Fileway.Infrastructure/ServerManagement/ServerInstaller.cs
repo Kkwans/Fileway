@@ -28,7 +28,7 @@ internal static class ServerInstaller
 
     internal static string GenerateUsername() => "fileway-" + Guid.NewGuid().ToString("N")[..6].ToLowerInvariant();
 
-    internal static void Validate(LocalServerDeploymentRequest request)
+    internal static string Validate(LocalServerDeploymentRequest request, string defaultFilesRoot)
     {
         ValidateEndpoint(request.Port, request.Address);
         if (string.IsNullOrWhiteSpace(request.AdminUsername) || request.AdminUsername.Length > 64 ||
@@ -37,9 +37,7 @@ internal static class ServerInstaller
         if (request.AdminPassword.Length < MinimumPasswordLength || request.AdminPassword.Length > 128 ||
             request.AdminPassword.Contains('\0', StringComparison.Ordinal))
             throw Invalid($"管理员密码需要至少 {MinimumPasswordLength} 位，且不超过 128 位。");
-        if (!request.MountsWholeComputer &&
-            (string.IsNullOrWhiteSpace(request.FilesRoot) || !Path.IsPathFullyQualified(request.FilesRoot)))
-            throw Invalid("限定共享范围时需要一个完整的文件夹路径。");
+        return request.MountsWholeComputer ? defaultFilesRoot : LocalServerLayout.NormalizeSharedFolder(request.FilesRoot);
     }
 
     internal static void ValidateEndpoint(int port, string address)
@@ -80,9 +78,9 @@ internal static class ServerInstaller
     /// <summary>Creates the database and its single administrator; never adopts a foreign database.</summary>
     internal static async Task PrepareAsync(LocalServerLayout layout, LocalServerDocument document, string password, CancellationToken cancellationToken)
     {
+        string root = LocalServerLayout.RootArgument(document);
         layout.EnsureDirectories();
-        if (!document.MountsWholeComputer && !string.IsNullOrWhiteSpace(document.FilesRoot))
-            Directory.CreateDirectory(document.FilesRoot);
+        if (!document.MountsWholeComputer) Directory.CreateDirectory(root);
         if (File.Exists(layout.DatabasePath))
         {
             // The deployment document is what makes a database ours; a stray file must not be adopted.
@@ -96,12 +94,12 @@ internal static class ServerInstaller
             "--database", layout.DatabasePath,
             "--address", document.Address,
             "--port", document.Port.ToString(CultureInfo.InvariantCulture),
-            "--root", LocalServerLayout.RootArgument(document),
+            "--root", root,
             "--log", layout.RuntimeLogPath,
             "--disableExec=true",
         ], cancellationToken).ConfigureAwait(false);
         if (!File.Exists(layout.DatabasePath))
-            throw Failure("服务端没有创建数据库，请检查数据目录是否可写。", string.Empty);
+            throw Failure("服务端没有创建数据库，请检查数据目录是否可写。");
 
         try
         {
@@ -155,7 +153,7 @@ internal static class ServerInstaller
         process.ErrorDataReceived += (_, e) => { if (e.Data is not null) _ = error.Append(e.Data).Append('\n'); };
         try
         {
-            if (!process.Start()) throw Failure("无法启动服务端安装步骤。", string.Empty);
+            if (!process.Start()) throw Failure("无法启动服务端安装步骤。");
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -167,12 +165,12 @@ internal static class ServerInstaller
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 SafeKill(process);
-                throw Failure("服务端安装步骤超时。", string.Empty);
+                throw Failure("服务端安装步骤超时。");
             }
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
-            throw Failure("无法运行服务端安装步骤。", exception.Message);
+            throw LocalServerFailureText.InstallationFailure(exception);
         }
 
         process.WaitForExit();
@@ -183,12 +181,12 @@ internal static class ServerInstaller
             if (arguments.Count > 1 && arguments[0] == "users" && arguments[1] == "update")
             {
                 if (detail.Contains("resource not found", StringComparison.OrdinalIgnoreCase))
-                    throw Failure("原管理员账号未找到，请在服务端核对当前账号后重试。", string.Empty);
+                    throw Failure("原管理员账号未找到，请在服务端核对当前账号后重试。");
                 if (detail.Contains("密码太短", StringComparison.Ordinal))
-                    throw Failure("当前服务端设置的最短密码长度较长，请先调整服务器设置。", string.Empty);
-                throw Failure("管理员账号修改失败，请核对账号和服务端设置。", string.Empty);
+                    throw Failure("当前服务端设置的最短密码长度较长，请先调整服务器设置。");
+                throw Failure("管理员账号修改失败，请核对账号和服务端设置。");
             }
-            throw Failure("服务端初始化失败（退出码 " + process.ExitCode.ToString(CultureInfo.InvariantCulture) + "），请检查数据目录和服务端日志。", string.Empty);
+            throw Failure("服务端初始化失败（退出码 " + process.ExitCode.ToString(CultureInfo.InvariantCulture) + "），请检查数据目录和服务端日志。");
         }
     }
 
@@ -214,6 +212,5 @@ internal static class ServerInstaller
 
     private static FilewayException Invalid(string message) => new(new ErrorInfo(ErrorCode.InvalidRequest, message));
 
-    private static FilewayException Failure(string message, string detail) => new(new ErrorInfo(ErrorCode.LocalStorageUnavailable,
-        string.IsNullOrEmpty(detail) ? message : message + " " + detail));
+    private static FilewayException Failure(string message) => new(new ErrorInfo(ErrorCode.LocalStorageUnavailable, message));
 }

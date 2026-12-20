@@ -157,7 +157,7 @@ func (b *Broker) CacheGalleryRead(ctx context.Context, owner, id string) ([]byte
 	}
 	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(opened, info) {
+	if err != nil || !os.SameFile(opened, info) || !privateGalleryFile(f) {
 		return nil, errGalleryUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(f, n+1))

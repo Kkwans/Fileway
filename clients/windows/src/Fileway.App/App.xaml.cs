@@ -15,6 +15,8 @@ using Fileway.App.Windowing;
 
 namespace Fileway.App;
 
+internal enum StartupFailureKind { DataInUse, CoreTimeout, LocalComponent }
+
 public partial class App : Application, IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
@@ -62,7 +64,7 @@ public partial class App : Application, IAsyncDisposable
             _window = new MainWindow();
             _window.CloseRequested += MainWindow_CloseRequested;
             _window.ExitRequested += (_, _) => RequestExit();
-            try { _tray = new ApplicationTray(ShowMainWindow, RequestExit); }
+            try { _tray = new ApplicationTray(ShowMainWindow, RequestExit, TrySetCloseToTray); }
             catch (Exception error) { RecordStartupFailure(error); }
             _window.Activate();
             _startup = InitializeServicesAsync();
@@ -101,6 +103,16 @@ public partial class App : Application, IAsyncDisposable
         catch (Exception) { }
     }
 
+    private sealed class StartupDataInUseException(IOException cause)
+        : IOException("Local client data is in use.", cause);
+
+    private static StartupFailureKind ClassifyStartupFailure(Exception error) => error switch
+    {
+        StartupDataInUseException => StartupFailureKind.DataInUse,
+        FilewayException { Error.Code: ErrorCode.Timeout } => StartupFailureKind.CoreTimeout,
+        _ => StartupFailureKind.LocalComponent,
+    };
+
     private async Task InitializeServicesAsync()
     {
         try
@@ -115,9 +127,11 @@ public partial class App : Application, IAsyncDisposable
                 _dataDirectoryLock = new FileStream(Path.Combine(dataDirectory, ".client.lock"), FileMode.OpenOrCreate,
                     FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException)
+            // Only a real Win32 sharing/lock violation proves that the data file
+            // is in use. Generic I/O failures and upstream Busy are other causes.
+            catch (IOException error) when (error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021))
             {
-                throw new FilewayException(new ErrorInfo(ErrorCode.Busy, "已有栖卷窗口使用此数据目录。请使用现有窗口，或关闭它后重新打开。"));
+                throw new StartupDataInUseException(error);
             }
             _host = await GoHostClient.StartAsync(new HostClientOptions(
                 Path.Combine(directory, "fileway-host.exe"),
@@ -161,10 +175,9 @@ public partial class App : Application, IAsyncDisposable
             RecordStartupFailure(exception);
             if (!_closing)
             {
-                var message = exception is FilewayException known
-                    ? known.Error.Message
-                    : "无法启动原生核心或媒体组件。请完整解压预览包后运行 Fileway.App.exe。";
-                _window?.ShowStartupError(message);
+                // Service diagnostics may contain developer-facing English.
+                // The recovery view describes only known failure categories.
+                _window?.ShowStartupError(ClassifyStartupFailure(exception));
             }
             return;
         }
@@ -218,10 +231,28 @@ public partial class App : Application, IAsyncDisposable
         _window.Activate();
     }
 
+    internal bool TrayAvailable => _tray is not null;
     internal bool CloseToTray => _tray?.CloseToTray ?? false;
-    internal void SetCloseToTray(bool enabled)
+    internal event Action<bool>? CloseToTraySaveCompleted;
+
+    internal bool TrySetCloseToTray(bool enabled)
     {
-        if (_tray is not null) _tray.CloseToTray = enabled;
+        if (_closing || _closed) return false;
+        bool saved = false;
+        if (_tray is not null)
+        {
+            try
+            {
+                _tray.CloseToTray = enabled;
+                saved = true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // The menu and settings switch must both return to the persisted value.
+            }
+        }
+        CloseToTraySaveCompleted?.Invoke(saved);
+        return saved;
     }
 
     internal void RequestExit()
@@ -236,7 +267,24 @@ public partial class App : Application, IAsyncDisposable
 
     private async Task CompleteCloseAsync()
     {
-        try { await DisposeAsync().ConfigureAwait(true); }
+        try
+        {
+            if (_window is { } owner && owner.AdmitExplicitExit() is { Length: > 0 } drafts)
+            {
+                try
+                {
+                    // A tray Exit may arrive while the owner is hidden. Only
+                    // restore it for the requested draft-protection explanation.
+                    if (!owner.AppWindow.IsVisible ||
+                        owner.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+                        ShowMainWindow();
+                    await owner.ShowExitDraftProtectionAsync(drafts);
+                }
+                finally { _closeRequested = false; }
+                return;
+            }
+            await DisposeAsync().ConfigureAwait(true);
+        }
         catch (Exception error)
         {
             RecordStartupFailure(error);

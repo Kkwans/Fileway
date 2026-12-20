@@ -164,7 +164,10 @@ internal sealed class SearchResultsController : IDisposable
         lock (_gate) return CanOpenCore(hit);
     }
 
-    internal async Task OpenAsync(SearchHit hit, Func<RemoteFile, Task> opened,
+    internal Task OpenAsync(SearchHit hit, Func<RemoteFile, Task> opened, CancellationToken cancellationToken = default) =>
+        OpenAsync(hit, opened, containingFolder: false, cancellationToken);
+
+    internal async Task OpenAsync(SearchHit hit, Func<RemoteFile, Task> opened, bool containingFolder,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(hit); ArgumentNullException.ThrowIfNull(opened);
@@ -186,13 +189,32 @@ internal sealed class SearchResultsController : IDisposable
         {
             cancellation.Token.ThrowIfCancellationRequested();
             var file = await context.Files.GetAsync(hit.Resource!, cancellation.Token);
+            var expected = hit.Resource!;
+            if (containingFolder)
+            {
+                lock (_gate)
+                {
+                    if (!IsCurrentOpen(context, epoch, cancellation) || cancellation.IsCancellationRequested || !Contains(hit)) return;
+                    if (file?.Resource is not { } source || source.Account != context.Account || source.WirePath != expected.WirePath ||
+                        file.IsDirectory != hit.IsDirectory || file.Size < 0 || source.WirePath.EndsWith('/') ||
+                        !source.WirePath.StartsWith(context.Directory.WirePath.TrimEnd('/') + "/", StringComparison.Ordinal))
+                        throw InvalidResponse();
+                    // Only split the opaque server path. A display alias can include literal
+                    // percent sequences or look like an entirely different directory.
+                    var cut = source.WirePath.LastIndexOf('/');
+                    var wire = cut == 0 ? "/" : source.WirePath[..cut];
+                    expected = wire == context.Directory.WirePath ? context.Directory :
+                        new RemoteResourceRef(context.Account, wire, "", "");
+                }
+                file = await context.Files.GetAsync(expected, cancellation.Token);
+            }
             Task openedTask;
             lock (_gate)
             {
                 if (!IsCurrentOpen(context, epoch, cancellation) || cancellation.IsCancellationRequested || !Contains(hit)) return;
                 if (file?.Resource is not { } resource || resource.Account != context.Account ||
-                    !string.Equals(resource.WirePath, hit.Resource!.WirePath, StringComparison.Ordinal) ||
-                    file.IsDirectory != hit.IsDirectory || file.Size < 0)
+                    !string.Equals(resource.WirePath, expected.WirePath, StringComparison.Ordinal) ||
+                    file.IsDirectory != (containingFolder || hit.IsDirectory) || file.Size < 0)
                     throw InvalidResponse();
                 // Match RecentAccessListController's final handoff gate. Once started, retirement
                 // fences this request but does not close a media surface already owned by the caller.

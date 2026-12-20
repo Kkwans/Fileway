@@ -40,7 +40,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     public SearchResultsControl()
     {
         InitializeComponent();
-        SurfaceStyles.AttachPopup(QueryPopup, QuerySurface, SearchHeader);
+        SearchNotice.Closed += (_, _) => SearchNotice.Visibility = Visibility.Collapsed;
         SearchRecords.ItemsSource = _rows;
         _controller.Changed += Controller_Changed;
         QueryBox.TextCompositionStarted += (_, _) => { ++_compositionRevision; _queryComposing = true; UpdateCommands(); };
@@ -62,6 +62,8 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         RemoteResourceRef? baseDirectory) => OnUi(() =>
     {
         var generation = _controller.Generation;
+        bool ownerChanged = _session?.Id != session?.Id || _session?.Account != session?.Account;
+        bool permissionChanged = _session?.Permissions.Download != session?.Permissions.Download;
         _search = search; _files = files; _session = session; _directory = baseDirectory;
         _controller.SetContext(search, files, session, baseDirectory);
         if (generation != _controller.Generation)
@@ -70,16 +72,20 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
             ++_compositionRevision; _queryComposing = false;
             _submittedSearch = null; _presentationError = null; _suspended = false;
             _lastActionOpening = _openingCanceled = false;
+            if (ownerChanged) { QueryBox.Text = ""; ScopeBox.SelectedIndex = 1; ResultType.SelectedIndex = 0; }
             ResetRows();
             UpdateSubmittedSummary();
         }
+        else if (permissionChanged) ResetRows();
+        SearchHeader.Subtitle = baseDirectory is null ? "尚未连接" : "起始目录  " + baseDirectory.DisplayPath;
+        ToolTipService.SetToolTip(SearchHeader, baseDirectory?.DisplayPath);
         // A repeated context refresh must leave the user's unsubmitted query/scope untouched.
         QueueRender();
     });
 
     public Task SearchAsync(string query, SearchScope scope) => OnUiAsync(() =>
     {
-        EditSearchButton.Focus(FocusState.Keyboard);
+        QueryBox.Focus(FocusState.Keyboard);
         return SearchCoreAsync(query, scope, copyToDraft: true);
     });
 
@@ -95,19 +101,18 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     {
         if (Visibility != Visibility.Visible) return;
         _viewActive = true;
-        if (QueryPopup.IsOpen) FocusQueryInput();
-        else QueryPopup.IsOpen = true;
+        FocusQueryInput();
         QueueRender();
     });
 
     private void FocusQueryInput()
     {
-        if (!_disposed && QueryPopup.IsOpen && QueryBox.Focus(FocusState.Keyboard)) QueryBox.SelectAll();
+        if (!_disposed && QueryBox.Focus(FocusState.Keyboard)) QueryBox.SelectAll();
     }
 
     public void SuspendView() => OnUi(() =>
     {
-        QueryPopup.IsOpen = false;
+        CancelPreviews();
         _viewActive = false; _suspended = true;
         ++_compositionRevision; _queryComposing = false;
         ++_viewRevision; ++_handoffRevision;
@@ -177,32 +182,38 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         }
         if (_viewActive && !_suspended)
         {
-            if (_rows.Count > items.Count || _rows.Count > 0 &&
-                !ReferenceEquals(_rows[^1].Hit, items[_rows.Count - 1])) ResetRows();
+            if (_processed > items.Count || _processed > 0 && !ReferenceEquals(_lastProcessed, items[_processed - 1])) ResetRows();
             _rendering = true;
             try
             {
-                var count = Math.Min(items.Count, _rows.Count + MaximumRowsPerRender);
-                while (_rows.Count < count) _rows.Add(new SearchResultRow(items[_rows.Count]));
+                var count = Math.Min(items.Count, _processed + MaximumRowsPerRender);
+                while (_processed < count)
+                {
+                    var hit = _lastProcessed = items[_processed++];
+                    if (ResultType.SelectedIndex <= 0 || SearchResultRow.TypeOf(hit) == ResultType.SelectedIndex)
+                        _rows.Add(new SearchResultRow(hit));
+                }
             }
             finally { _rendering = false; }
         }
 
         var hasRows = _rows.Count > 0;
         var busy = state.IsSearching || state.IsOpening;
-        var status = ResultStatus(state.End, _presentationError ?? state.Error, hasRows);
+        var status = ResultStatus(state.End, _presentationError ?? state.Error, items.Count > 0);
         SearchActivityRing.IsActive = busy;
         SearchActivityText.Text = state.IsOpening ? "正在核对资源…" : "正在搜索…";
         SearchActivityText.Visibility = state.IsOpening || state.IsSearching && hasRows ? Visibility.Visible : Visibility.Collapsed;
         SearchActions.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
 
-        if (hasRows && status is { } notice)
+        if (items.Count > 0 && status is { } notice)
         {
+            bool changed = SearchNotice.Title != notice.Title || SearchNotice.Message != notice.Description || SearchNotice.Severity != notice.Severity;
             SearchNotice.Title = notice.Title;
             SearchNotice.Message = notice.Description;
             SearchNotice.Severity = notice.Severity;
+            if (changed) SearchNotice.IsOpen = true;
         }
-        SearchNotice.IsOpen = hasRows && status is not null;
+        else { SearchNotice.IsOpen = false; SearchNotice.Message = ""; }
         SearchNotice.Visibility = SearchNotice.IsOpen ? Visibility.Visible : Visibility.Collapsed;
 
         SearchHeaders.Visibility = hasRows ? Visibility.Visible : Visibility.Collapsed;
@@ -210,18 +221,20 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         (SearchEmptyState.Title, SearchEmptyState.Description) = !HasContext
             ? ("连接服务器后搜索", "连接服务器后，输入条件并选择搜索范围。")
             : state.IsSearching ? ("正在搜索服务器", "结果会逐步显示，你可以随时取消。")
+            : items.Count > 0 && ResultType.SelectedIndex > 0 ? ("已加载结果中没有此类型", "选择全部类型可查看其他搜索结果。")
             : status is { } emptyStatus ? (emptyStatus.Title, emptyStatus.Description)
             : state.End?.Reason == SearchEndReason.Completed ? ("没有找到匹配项", _submittedSearch?.Scope == SearchScope.Current
                 ? "可调整搜索条件，或选择含子目录后重新搜索。" : "可调整搜索条件后重新搜索。")
-            : ("搜索服务器文件", "选择「修改条件」或按 Ctrl+F 开始搜索。");
+            : ("搜索服务器文件", "输入关键词并选择范围，按 Enter 搜索。");
 
-        SearchCount.Text = items.Count > _rows.Count ? $"已显示 {_rows.Count} / 已收到 {items.Count} 项"
+        SearchCount.Text = ResultType.SelectedIndex > 0 ? $"筛选已加载结果 · 显示 {_rows.Count} / 已收到 {items.Count} 项"
+            : items.Count > _processed ? $"已显示 {_rows.Count} / 已收到 {items.Count} 项"
             : state.End?.Reason == SearchEndReason.Completed ? $"{items.Count} 项结果" : $"已收到 {items.Count} 项";
         if (state.End?.ServerCount is { } serverCount && serverCount != items.Count)
             SearchCount.Text += $" · 服务器报告 {serverCount} 项";
         SearchCount.Visibility = state.IsSearching && items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         UpdateCommands(state);
-        if (_viewActive && !_suspended && _rows.Count < items.Count) QueueRender();
+        if (_viewActive && !_suspended && _processed < items.Count) QueueRender();
     }
 
     private (string Title, string Description, InfoBarSeverity Severity)? ResultStatus(SearchEnd? end, string? error, bool hasRows)
@@ -252,6 +265,10 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
 
     private void ResetRows()
     {
+        _processed = 0;
+        _lastProcessed = null;
+        CancelPreviews();
+        ClearInspector();
         _rendering = true;
         try { if (_rows.Count > 0) _rows.Clear(); }
         finally { _rendering = false; }
@@ -270,9 +287,11 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         OpenSelectedButton.Visibility = SearchRecords.SelectedItem is SearchResultRow ? Visibility.Visible : Visibility.Collapsed;
         OpenSelectedButton.IsEnabled = _viewActive && !_suspended && Visibility == Visibility.Visible
             && _openResourceAsync is not null && SearchRecords.SelectedItem is SearchResultRow row && _controller.CanOpen(row.Hit);
+        ParentButton.IsEnabled = OpenSelectedButton.IsEnabled;
+        ResultType.IsEnabled = !state.IsOpening;
     }
 
-    private async Task OpenSelectedAsync()
+    private async Task OpenSelectedAsync(bool containingFolder = false)
     {
         if (_disposed || !_viewActive || _suspended || Visibility != Visibility.Visible || _openResourceAsync is not { } open
             || _session is not { } session || SearchRecords.SelectedItem is not SearchResultRow row || !_controller.CanOpen(row.Hit)) return;
@@ -284,7 +303,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         try
         {
             await _controller.OpenAsync(row.Hit, file => DispatchOpenAsync(file, open, session.Account,
-                session.Id, generation, viewGeneration, viewRevision, handoffRevision));
+                session.Id, generation, viewGeneration, viewRevision, handoffRevision), containingFolder: containingFolder);
         }
         catch (Exception)
         {
@@ -318,7 +337,6 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     private Task SubmitQueryAsync()
     {
         if (!SearchButton.IsEnabled || DraftScope is not { } scope) return Task.CompletedTask;
-        QueryPopup.IsOpen = false;
         return SearchCoreAsync(QueryBox.Text, scope);
     }
 
@@ -336,20 +354,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         catch (Exception) { _presentationError = "暂时无法返回文件，请重试。"; QueueRender(); }
     }
     private async void Search_Click(object sender, RoutedEventArgs args) => await SubmitQueryAsync();
-    private void EditSearch_Click(object sender, RoutedEventArgs args) => FocusQuery();
-    private void QueryPopup_Opened(object sender, object args) => DispatcherQueue.TryEnqueue(FocusQueryInput);
-    private void CloseQuery_Click(object sender, RoutedEventArgs args) => QueryPopup.IsOpen = false;
-    private void QuerySurface_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
-    {
-        if (args.Key != VirtualKey.Escape || _queryComposing) return;
-        args.Handled = true;
-        QueryPopup.IsOpen = false;
-    }
-
-    private void QuerySurface_KeyDown(object sender, KeyRoutedEventArgs args)
-    {
-        if (_queryComposing && args.Key == VirtualKey.Escape) args.Handled = true;
-    }
+    private async void Parent_Click(object sender, RoutedEventArgs args) => await OpenSelectedAsync(containingFolder: true);
     private async void Retry_Click(object sender, RoutedEventArgs args) => await RefreshAsync();
     private void Cancel_Click(object sender, RoutedEventArgs args) => CancelSearch();
     private async void Open_Click(object sender, RoutedEventArgs args) => await OpenSelectedAsync();
@@ -359,7 +364,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         if (_submittedSearch is { } submitted)
         {
             var scope = submitted.Scope switch { SearchScope.Current => "当前目录", SearchScope.Recursive => "含子目录", _ => "范围待确认" };
-            var summary = $"已提交 · {scope} · “{submitted.Query}”";
+            var summary = $"{scope} · “{submitted.Query}”";
             var directory = _directory is { } source ? $"起始目录：{source.DisplayPath}" : "";
             SearchSubmittedSummary.Text = summary;
             AutomationProperties.SetHelpText(SearchSubmittedSummary, directory);
@@ -368,11 +373,11 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
                 Text = $"{directory}\n{summary}", MaxWidth = 480, MaxLines = 6,
                 TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
             });
-            SearchSummaryBar.Visibility = Visibility.Visible;
+            ResultTools.Visibility = SearchSummaryBar.Visibility = Visibility.Visible;
         }
         else
         {
-            SearchSummaryBar.Visibility = Visibility.Collapsed;
+            ResultTools.Visibility = SearchSummaryBar.Visibility = Visibility.Collapsed;
             SearchSubmittedSummary.Text = "";
             AutomationProperties.SetHelpText(SearchSubmittedSummary, "");
             ToolTipService.SetToolTip(SearchSubmittedSummary, null);
@@ -387,7 +392,12 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
         SearchDraftHint.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
     }
     private void Scope_Changed(object sender, SelectionChangedEventArgs args) { UpdateDraftHint(); UpdateCommands(); }
-    private void Record_Changed(object sender, SelectionChangedEventArgs args) { if (!_rendering) UpdateCommands(); }
+    private void Record_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (_rendering || _disposed) return;
+        UpdateCommands();
+        InspectSelection();
+    }
     private async void Query_KeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Handled || _queryComposing || args.Key != VirtualKey.Enter || args.KeyStatus.WasKeyDown) return;
@@ -414,16 +424,19 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
     }
     private void Panel_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Handled || _queryComposing || QueryPopup.IsOpen || args.Key != VirtualKey.Escape) return;
+        if (args.Handled || _queryComposing || ScopeBox.IsDropDownOpen || ResultType.IsDropDownOpen || args.Key != VirtualKey.Escape) return;
         args.Handled = true;
         if (_controller.IsSearching || _controller.IsOpening) CancelSearch();
+        else if (Inspector.Visibility == Visibility.Visible) DismissInspector_Click(this, new());
         else Close_Click(this, new RoutedEventArgs());
     }
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (sender is Grid grid) grid.Padding = new Thickness(args.NewSize.Width < 560 ? 12 : 20, 12,
-            args.NewSize.Width < 560 ? 12 : 20, 12);
-        QuerySurface.MaxWidth = Math.Max(0, args.NewSize.Width - 40);
+        if (sender is not Grid grid) return;
+        grid.Padding = WorkspaceListLayout.Insets(args.NewSize.Width);
+        // On resize, WinUI keeps the previous ListViewItem extent for the duration
+        // of its focus animation. The item's visual bounds belong to this pane.
+        grid.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };
     }
 
     private void OnUi(Action action)
@@ -461,7 +474,7 @@ public sealed partial class SearchResultsControl : UserControl, IDisposable
 
         void ClearView()
         {
-            QueryPopup.IsOpen = false;
+            CancelPreviews();
             _rows.Clear();
         }
     }

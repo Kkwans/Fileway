@@ -43,7 +43,7 @@ internal static class UploadPresentationPolicy
         UploadStatus.Publishing => "正在发布", UploadStatus.Reconciling => "正在核实结果", UploadStatus.Completed => "上传已完成",
         UploadStatus.Canceled => "上传已取消", UploadStatus.Skipped => "已跳过", _ => "上传状态待核实",
     };
-    internal static string UploadDetailLabel(UploadItem item) => item.Snapshot.Error?.Message ?? item.Status switch
+    internal static string UploadDetailLabel(UploadItem item) => item.Status switch
     {
         UploadStatus.Completed => "服务器已确认文件发布完成。",
         UploadStatus.Canceled => item.Snapshot.RemoteCanceled ? "服务器已确认取消。"
@@ -55,11 +55,13 @@ internal static class UploadPresentationPolicy
         UploadStatus.SourceChanged => "原始文件发生变化，不能继续这个上传任务。",
         UploadStatus.WaitingAuthentication => "重新登录后，可从上传记录手动恢复。",
         UploadStatus.Canceling or UploadStatus.Reconciling => "正在核对服务器状态，尚不能认为已取消或已完成。",
-        _ => "进度仅显示服务器已确认的字节。关闭此窗口不会暂停或取消上传。",
+        _ => item.Snapshot.Error is { } error ? TransferErrorPresentation.Describe(error, TransferErrorSurface.Upload)
+            : "进度仅显示服务器已确认的字节。关闭此窗口不会暂停或取消上传。",
     };
     internal static bool IsActiveUpload(UploadStatus status) => status is UploadStatus.Queued or UploadStatus.Preparing or UploadStatus.Uploading
         or UploadStatus.Pausing or UploadStatus.Canceling or UploadStatus.Verifying or UploadStatus.Publishing or UploadStatus.Reconciling;
-    internal static bool CanCancelUpload(UploadStatus status) => status is not (UploadStatus.Completed or UploadStatus.Canceled or UploadStatus.Skipped or UploadStatus.Canceling);
+    internal static bool CanCancelUpload(UploadItem item) => item.Snapshot.Intent != TransferIntent.Cancel &&
+        item.Status is not (UploadStatus.Completed or UploadStatus.Canceled or UploadStatus.Skipped or UploadStatus.Canceling);
     internal static UploadCommand? PrimaryUploadCommand(UploadItem item) => item.Status switch
     {
         UploadStatus.Queued or UploadStatus.Preparing or UploadStatus.Uploading => UploadCommand.Pause,

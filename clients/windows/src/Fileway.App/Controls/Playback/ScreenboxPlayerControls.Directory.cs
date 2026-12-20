@@ -9,51 +9,28 @@ public sealed partial class ScreenboxPlayerControls
 {
     private Flyout? _cinemaPicker;
 
+    private CinemaEpisodePanel? _episodePanel;
+
     internal void ShowCinemaEpisodes(CinemaEpisodeSequence queue, CinemaVersion current, Action<CinemaItemRef> select)
     {
         if (_disposed || _audioOnly || queue.Find(current.Item) is null) return;
-        var panel = new StackPanel { Width = 344, Margin = new Thickness(16), Spacing = 10 };
-        panel.Children.Add(new TextBlock { Text = "选集", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        var list = new ListView { Height = 300, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true };
-        AutomationProperties.SetName(list, "剧集列表");
-        panel.Children.Add(list);
-        var rows = new string[queue.Episodes.Count];
-        var labels = new HashSet<string>(StringComparer.Ordinal);
-        int playing = -1;
-        for (int i = 0; i < rows.Length; i++)
-        {
-            var card = queue.Episodes[i];
-            if (card.Ref == current.Item) playing = i;
-            string season = card.SeasonNumber is int n ? $"第 {n} 季  " : "";
-            string episode = card.EpisodeNumber is int e ? $"第 {e} 集" : $"第 {i + 1} 项";
-            string state = playing == i ? "  ·  正在播放" : !card.CanPlay || card.Availability != "available" ? "  ·  暂不可用" : "";
-            rows[i] = $"{season}{episode}{state}\n{card.Title}";
-            // ItemClick returns the displayed string. Disambiguate duplicate episode labels.
-            while (!labels.Add(rows[i])) rows[i] += $"  ·  第 {i + 1} 项";
-        }
-        var flyout = new Flyout { Content = panel };
-        list.ContainerContentChanging += (_, args) =>
-        {
-            if (args.InRecycleQueue || args.ItemIndex < 0 || args.ItemIndex >= rows.Length) return;
-            var card = queue.Episodes[args.ItemIndex];
-            args.ItemContainer.IsEnabled = card.CanPlay && card.Availability == "available";
-            ToolTipService.SetToolTip(args.ItemContainer, rows[args.ItemIndex]);
-        };
-        list.ItemsSource = rows;
-        list.SelectedIndex = playing;
-        list.ItemClick += (_, args) =>
+        var flyout = new Flyout();
+        var panel = new CinemaEpisodePanel(queue, current, _snapshot, target =>
         {
             if (_cinemaPicker != flyout || !ReferenceEquals(current, _cinemaVersion)) return;
-            int index = list.Items.IndexOf(args.ClickedItem);
-            if (index < 0 || index == playing || index >= queue.Episodes.Count) return;
-            var card = queue.Episodes[index];
-            if (!card.CanPlay || card.Availability != "available") return;
             CloseSettingsFlyout(flyout);
-            select(card.Ref);
-        };
+            select(target);
+        }, () => CloseSettingsFlyout(flyout));
         _cinemaPicker = flyout;
-        ShowFlyout(flyout, MoreButton, () => { if (_cinemaPicker == flyout) _cinemaPicker = null; });
-        if (playing >= 0) list.ScrollIntoView(rows[Math.Max(0, playing - 2)], ScrollIntoViewAlignment.Leading);
+        _episodePanel = panel;
+        flyout.Content = panel;
+        ShowFlyout(flyout, MoreButton, () =>
+        {
+            panel.Dispose();
+            if (_cinemaPicker != flyout) return;
+            _cinemaPicker = null;
+            _episodePanel = null;
+        });
     }
 
     internal async Task<RemoteResourceRef?> PickDirectoryItemAsync(bool subtitles,

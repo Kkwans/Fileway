@@ -12,6 +12,8 @@ const editorEntries = [
     .map((name) => "@milkdown/crepe/theme/common/" + name + ".css"),
   "@milkdown/crepe/theme/frame.css",
   "@milkdown/kit/core",
+  "@milkdown/kit/preset/commonmark",
+  "@milkdown/kit/prose/state",
   "remark-gfm",
   "remark-parse",
   "unified",
@@ -19,6 +21,8 @@ const editorEntries = [
 
 export default defineConfig({
   base: "./",
+  // All editor inputs are explicit; never copy untracked public files from the build workspace.
+  publicDir: false,
   // Resolve the editor entry points through Node before bundling on Windows pnpm junctions.
   resolve: {
     alias: editorEntries.map((name) => ({ find: name, replacement: fileURLToPath(import.meta.resolve(name)) })),

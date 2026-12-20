@@ -37,7 +37,8 @@ public sealed class SidebarCollectionsControl : UserControl
         var generation = ++_generation;
         if (_account != snapshot?.Account) { _expandedGroups.Clear(); _account = snapshot?.Account; }
         _favorites.Children.Clear(); _tags.Children.Clear();
-        if (snapshot is null) { _favorites.Children.Add(Empty("连接后显示收藏")); _tags.Children.Add(Empty("连接后显示标签")); return; }
+        Content.Visibility = snapshot is null ? Visibility.Collapsed : Visibility.Visible;
+        if (snapshot is null) return;
         foreach (var favorite in snapshot.Favorites.Where(item => string.IsNullOrEmpty(item.GroupId)).OrderBy(item => item.Order)) _favorites.Children.Add(FavoriteButton(favorite));
         foreach (var group in snapshot.FavoriteGroups.OrderBy(item => item.Order))
         {
@@ -57,7 +58,7 @@ public sealed class SidebarCollectionsControl : UserControl
             _favorites.Children.Add(Empty("分组不可用"));
             foreach (var favorite in missing) _favorites.Children.Add(FavoriteButton(favorite));
         }
-        if (snapshot.Favorites.Count == 0 && snapshot.FavoriteGroups.Count == 0) _favorites.Children.Add(Empty("选中文件后即可收藏。"));
+        if (snapshot.Favorites.Count == 0 && snapshot.FavoriteGroups.Count == 0) _favorites.Children.Add(Empty("暂无收藏"));
         foreach (var tag in snapshot.Tags)
         {
             var content = new Grid { ColumnSpacing = 8 };
@@ -74,7 +75,7 @@ public sealed class SidebarCollectionsControl : UserControl
             button.Click += (_, _) => { if (generation == _generation && _account == tag.Account) TagRequested?.Invoke(this, tag); };
             _tags.Children.Add(button);
         }
-        if (snapshot.Tags.Count == 0) _tags.Children.Add(Empty("选中文件后可添加标签。"));
+        if (snapshot.Tags.Count == 0) _tags.Children.Add(Empty("暂无标签"));
     }
 
     private static Expander FavoriteGroup(string name, int count, UIElement content, bool expanded)
@@ -173,5 +174,5 @@ public sealed class SidebarCollectionsControl : UserControl
         return section;
     }
     private static Button NavigationButton(UIElement content) => new() { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(4), FontSize = 14, MinHeight = 36, Padding = new Thickness(12, 8, 12, 8) };
-    private static TextBlock Empty(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 4, 12, 4), FontSize = 12 };
+    private static TextBlock Empty(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 4, 12, 4), Style = (Style)Application.Current.Resources["FwCaptionTextStyle"] };
 }

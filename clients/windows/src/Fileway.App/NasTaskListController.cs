@@ -3,6 +3,10 @@ using Fileway.Core.Contracts;
 
 namespace Fileway.App;
 
+// Page reads are separate from mutation receipts and whole-journal verification.
+// Never retain exception details or infer the page state from a localized notice.
+internal enum NasTaskPageFailure { None, Unavailable, AccessDenied, SignInRequired }
+
 /// <summary>
 /// Own-account NAS file tasks and their operation journal. Reads are replaceable; a single
 /// action/reconciliation slot remains occupied until its provider settles, even after retirement.
@@ -34,6 +38,8 @@ internal sealed class NasTaskListController : IDisposable
     private string? _error;
     private string? _operationsError;
     private string? _verificationError;
+    private NasTaskPageFailure _taskPageFailure;
+    private NasTaskPageFailure _operationPageFailure;
     private long _total;
     private long _generation;
     private long _viewGeneration;
@@ -55,6 +61,8 @@ internal sealed class NasTaskListController : IDisposable
     internal string? OperationNextCursor { get { lock (_gate) return _operationNextCursor; } }
     internal string? Error { get { lock (_gate) return _error; } }
     internal string? OperationsError { get { lock (_gate) return _operationsError ?? _verificationError; } }
+    internal NasTaskPageFailure TaskPageFailure { get { lock (_gate) return _taskPageFailure; } }
+    internal NasTaskPageFailure OperationPageFailure { get { lock (_gate) return _operationPageFailure; } }
     internal long Total { get { lock (_gate) return _total; } }
     internal long Generation { get { lock (_gate) return _generation; } }
     internal long ViewGeneration { get { lock (_gate) return _viewGeneration; } }
@@ -131,6 +139,7 @@ internal sealed class NasTaskListController : IDisposable
             query = normalized with { Cursor = refresh ? null : _nextCursor };
             previous = _listRequest; detail = _detailRequest;
             request = new(caller); _listRequest = request; _detailRequest = null; _detail = null; _error = null;
+            _taskPageFailure = NasTaskPageFailure.None;
             context = CaptureContext();
         }
         previous?.Cancel(); detail?.Cancel();
@@ -161,7 +170,9 @@ internal sealed class NasTaskListController : IDisposable
         {
             lock (_gate)
                 if (IsCurrent(context, request, _listRequest) && !request.Token.IsCancellationRequested)
-                    _error = ReadError(error, "暂时无法读取 文件任务，请重试。");
+                {
+                    (_taskPageFailure, _error) = PageFailure(error, "暂时无法读取文件任务，请重试。");
+                }
         }
         finally
         {
@@ -399,6 +410,7 @@ internal sealed class NasTaskListController : IDisposable
             if (!refresh && (_operationsRequest is not null || !_hasLoadedOperations || _operationNextCursor is null)) return;
             context = CaptureContext(); previous = _operationsRequest; request = new(caller);
             _operationsRequest = request; _operationsError = null; cursor = refresh ? null : _operationNextCursor;
+            _operationPageFailure = NasTaskPageFailure.None;
         }
         previous?.Cancel();
         try
@@ -427,7 +439,7 @@ internal sealed class NasTaskListController : IDisposable
                 if (IsCurrent(context, request, _operationsRequest) && !request.Token.IsCancellationRequested)
                 {
                     _hasVerifiedOperations = false;
-                    _operationsError = ReadError(error, "暂时无法读取操作记录；未知结果仍需核实。");
+                    (_operationPageFailure, _operationsError) = PageFailure(error, "暂时无法读取操作记录；未知结果仍需核实。");
                 }
         }
         finally
@@ -496,6 +508,7 @@ internal sealed class NasTaskListController : IDisposable
             _hasVerifiedOperations = false;
             retire = RetireReadsCore();
             _error = _operationsError = null;
+            _taskPageFailure = _operationPageFailure = NasTaskPageFailure.None;
         }
         Cancel(retire);
     }
@@ -550,6 +563,7 @@ internal sealed class NasTaskListController : IDisposable
         _detail = null; _total = 0; _nextCursor = _operationNextCursor = null;
         _hasLoaded = _hasLoadedOperations = _hasVerifiedOperations = false; _error = _operationsError = _verificationError = null;
         _taskCursors.Clear(); _operationCursors.Clear();
+        _taskPageFailure = _operationPageFailure = NasTaskPageFailure.None;
     }
 
     private void UpdateUnknownActionCore(OperationRecord record)
@@ -689,6 +703,19 @@ internal sealed class NasTaskListController : IDisposable
             Error: new(ErrorCode.OutcomeUnknown, "操作结果未知，请核实操作记录；不要重复提交。"));
     private static FilewayException InvalidResponse() => new(new(ErrorCode.ProtocolMismatch,
         "任务响应与当前请求不一致，请刷新后核实。"));
+    private static (NasTaskPageFailure Failure, string Notice) PageFailure(Exception error, string fallback)
+    {
+        var info = (error as FilewayException)?.Error;
+        return info switch
+        {
+            { HttpStatus: 403 } or { Code: ErrorCode.PermissionDenied } =>
+                (NasTaskPageFailure.AccessDenied, "当前账号没有操作权限。"),
+            { HttpStatus: 401 } or { Code: ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable } =>
+                (NasTaskPageFailure.SignInRequired, "登录已过期，请重新连接。"),
+            _ => (NasTaskPageFailure.Unavailable, NasTaskPresentationPolicy.SafeError(info, fallback)),
+        };
+    }
+
     private static string ReadError(Exception error, string fallback) =>
         NasTaskPresentationPolicy.SafeError((error as FilewayException)?.Error, fallback);
     private static void Cancel(IEnumerable<RequestCancellation?> requests)

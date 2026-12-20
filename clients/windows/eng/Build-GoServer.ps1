@@ -23,14 +23,18 @@ if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot 
 $webSource = Join-Path $repositoryRoot 'server\frontend'
 $embedded = Join-Path $repositoryRoot 'server\backend\frontend\dist'
 if (-not $SkipWebBuild) {
-    if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) { throw 'pnpm is required to build the bundled Web UI. Install it or pass -SkipWebBuild against a prepared dist.' }
+    $corepack = Get-Command corepack -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $corepack) { throw 'Corepack is required to restore and build the bundled Web UI.' }
+    $packageManager = (Get-Content -LiteralPath (Join-Path $webSource 'package.json') -Raw | ConvertFrom-Json).packageManager
+    if ($packageManager -isnot [string] -or $packageManager -cnotmatch '^pnpm@[0-9]+\.[0-9]+\.[0-9]+(?:\+sha512\.[0-9a-f]{128})?\z') {
+        throw 'The bundled Web UI manifest does not pin pnpm to a concrete version.'
+    }
     Push-Location -LiteralPath $webSource
     try {
-        if (-not (Test-Path -LiteralPath (Join-Path $webSource 'node_modules'))) {
-            & pnpm install --frozen-lockfile
-            if ($LASTEXITCODE -ne 0) { throw 'Web dependency install failed.' }
-        }
-        & pnpm exec vite build
+        # The directory may be stale or partial. Only a successful frozen restore may unlock the build.
+        & $corepack.Source $packageManager install --frozen-lockfile --verify-store-integrity
+        if ($LASTEXITCODE -ne 0) { throw 'Could not restore locked Web dependencies. Check access to the package registry or the local cache.' }
+        & $corepack.Source $packageManager exec vite build
         if ($LASTEXITCODE -ne 0) { throw 'Web UI build failed.' }
     }
     finally { Pop-Location }

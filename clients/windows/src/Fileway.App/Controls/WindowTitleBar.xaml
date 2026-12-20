@@ -50,15 +50,17 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
+        <Border x:Name="WelcomeBackdrop" Grid.ColumnSpan="4" Visibility="Collapsed"
+                Background="{ThemeResource FwWelcomeCanvasBrush}" IsHitTestVisible="False" />
         <!-- The native owner uses exactly this rectangle for caption dragging. -->
         <Grid x:Name="DragSurface" Background="Transparent">
-         <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-         <Grid x:Name="BrandSurface" Padding="16,0,16,0" ColumnSpacing="12">
+         <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="*"/><ColumnDefinition x:Name="NavigationColumn" Width="Auto"/></Grid.ColumnDefinitions>
+         <Grid x:Name="BrandSurface" Padding="22,0,12,0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="BrandIconColumn" Width="24" />
+                <ColumnDefinition x:Name="BrandIconColumn" Width="20" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Image x:Name="BrandIcon" Width="24" Height="24" VerticalAlignment="Center" Stretch="Uniform"
+            <Image x:Name="BrandIcon" Width="20" Height="20" VerticalAlignment="Center" Stretch="Uniform"
                    Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png"
                    IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
             <Grid Grid.Column="1">
@@ -66,7 +68,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="CaptionText" FontSize="14" FontWeight="SemiBold"
+                <TextBlock x:Name="CaptionText" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,2"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" IsHitTestVisible="False" />
                 <TextBlock x:Name="CaptionDetails" Grid.Column="1" Style="{StaticResource FwCaptionTextStyle}"
@@ -77,10 +79,10 @@
          <ContentPresenter x:Name="NavigationPresenter" Grid.Column="1" Visibility="Collapsed" Margin="0,0,12,0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
         </Grid>
         <Button x:Name="MinimizeButton" Grid.Column="1" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" Loaded="CaptionButton_Loaded">
-            <ui:LucideIcon IconName="minus" Width="20" Height="20" Foreground="{Binding Foreground, ElementName=MinimizeButton}" />
+            <ui:LucideIcon IconName="minus" Width="16" Height="16" Foreground="{Binding Foreground, ElementName=MinimizeButton}" />
         </Button>
         <Button x:Name="MaximizeButton" Grid.Column="2" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" Loaded="CaptionButton_Loaded">
-            <ui:LucideIcon x:Name="MaximizeIcon" IconName="square" Width="20" Height="20" Foreground="{Binding Foreground, ElementName=MaximizeButton}" />
+            <ui:LucideIcon x:Name="MaximizeIcon" IconName="square" Width="14" Height="14" Foreground="{Binding Foreground, ElementName=MaximizeButton}" />
         </Button>
         <Button x:Name="CloseButton" Grid.Column="3" Style="{StaticResource CaptionButtonStyle}" Click="Close_Click" Loaded="CaptionButton_Loaded">
             <Button.Resources>
@@ -101,7 +103,7 @@
                     </ResourceDictionary.ThemeDictionaries>
                 </ResourceDictionary>
             </Button.Resources>
-            <ui:LucideIcon IconName="x" Width="20" Height="20" Foreground="{Binding Foreground, ElementName=CloseButton}" />
+            <ui:LucideIcon IconName="x" Width="18" Height="18" Foreground="{Binding Foreground, ElementName=CloseButton}" />
         </Button>
     </Grid>
 </UserControl>

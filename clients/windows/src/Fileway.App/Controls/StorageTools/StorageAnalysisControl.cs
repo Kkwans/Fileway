@@ -27,7 +27,16 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     private readonly InfoBar _notice = new() { IsOpen = false, IsClosable = true, Severity = InfoBarSeverity.Informational, Visibility = Visibility.Collapsed };
     private readonly ProgressRing _progress = new() { IsActive = false, Visibility = Visibility.Collapsed };
     private readonly StackPanel _results = new() { Spacing = 10 };
-    private readonly Button _capacityRetry = new() { Content = "重试读取报告", Visibility = Visibility.Collapsed };
+    private readonly Button _capacityRetry = new() { Content = "重试读取同一报告", Visibility = Visibility.Collapsed };
+    private readonly Button _capacityGuidance = new() { Content = "查看处理方式", Visibility = Visibility.Collapsed };
+    private readonly TextBlock _capacityStale = new()
+    {
+        Text = "下方是上一次完成的报告，不是本次结果。",
+        Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap,
+    };
+    private bool _capacitySubmissionUnknown;
+    private bool _capacityHasReport;
+    private bool _capacityReportIsStale;
     private ServerTaskRef? _capacityTask;
     private ServerTaskRef? _duplicateTask;
     private readonly Button _duplicateRetry = new() { Content = "重试读取报告", Visibility = Visibility.Collapsed };
@@ -50,7 +59,8 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         AutomationProperties.SetAutomationId(this, "StorageAnalysisView");
         foreach (var (element, id) in new (DependencyObject, string)[] {
             (_start, "StorageAnalysisStart"), (_notice, "StorageAnalysisNotice"),
-            (_capacityRetry, "StorageAnalysisRetry"), (_duplicateRetry, "StorageDuplicateScanRetry"),
+            (_capacityRetry, "StorageAnalysisRetry"), (_capacityGuidance, "StorageAnalysisGuidance"),
+            (_capacityStale, "StorageAnalysisPriorReport"), (_duplicateRetry, "StorageDuplicateScanRetry"),
             (_cleanupRetry, "StorageDuplicateCleanupRetry"),
             (_duplicateStart, "StorageDuplicatesStart"), (_analysisTabButton, "StorageAnalysisTab"),
             (_duplicateNotice, "StorageDuplicatesNotice"),
@@ -66,6 +76,7 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         var analysisRoot = new StackPanel { Spacing = 12 };
         _start.Click += async (_, _) => await StartAsync();
         _capacityRetry.Click += async (_, _) => await ReadCapacityAsync();
+        _capacityGuidance.Click += async (_, _) => await ShowCapacityGuidanceAsync();
         _duplicateRetry.Click += async (_, _) => await ReadDuplicateScanAsync();
         _cleanupRetry.Click += async (_, _) => await RetryCleanupAsync();
         foreach (var permission in new[] { _capacityPermission, _duplicatePermission })
@@ -74,7 +85,9 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
             permission.Text = "当前账户缺少下载权限，无法扫描。";
             permission.TextWrapping = TextWrapping.Wrap;
         }
-        foreach (var retry in new[] { _capacityRetry, _duplicateRetry, _cleanupRetry })
+        _capacityStale.Style = (Style)resources["FwCaptionTextStyle"];
+        AutomationProperties.SetLiveSetting(_capacityStale, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        foreach (var retry in new[] { _capacityRetry, _capacityGuidance, _duplicateRetry, _cleanupRetry })
             retry.Style = (Style)resources["FwSecondaryButtonStyle"];
         _notice.ActionButton = _capacityRetry;
         _duplicateNotice.ActionButton = _duplicateRetry;
@@ -89,6 +102,7 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
             "分析范围", _scopeBox, _start, _capacityPermission));
         analysisRoot.Children.Add(_notice);
         analysisRoot.Children.Add(_progress);
+        analysisRoot.Children.Add(_capacityStale);
         analysisRoot.Children.Add(_results);
 
         _duplicateStart.Click += async (_, _) => await StartDuplicateScanAsync();
@@ -150,6 +164,7 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         _canDownload = permissions.Download;
         _canDelete = permissions.Delete;
         _capacityPermission.Visibility = _duplicatePermission.Visibility = _canDownload ? Visibility.Collapsed : Visibility.Visible;
+        UpdateCapacityReportVisibility();
         SetBusy(_busy);
     }
 
@@ -178,7 +193,10 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     {
         _busy = busy;
         bool active = !_token.IsCancellationRequested && _directory is not null && !busy;
-        _start.IsEnabled = active && _canDownload && _service is not null;
+        _start.IsEnabled = active && _canDownload && _service is not null &&
+            !_capacitySubmissionUnknown && _capacityRetry.Visibility != Visibility.Visible;
+        _capacityGuidance.IsEnabled = active && _canDownload && _capacitySubmissionUnknown;
+        _start.Content = _capacitySubmissionUnknown ? "分析已暂缓" : _capacityHasReport ? "重新分析" : "开始分析";
         _duplicateStart.IsEnabled = active && _canDownload && _duplicates is not null &&
             (_cleanup is null || _cleanupFinished);
         _capacityRetry.IsEnabled = _duplicateRetry.IsEnabled = active && _canDownload;
@@ -189,7 +207,7 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     {
         _notice.Message = message;
         _notice.Severity = severity;
-        _notice.IsClosable = _capacityRetry.Visibility != Visibility.Visible;
+        _notice.IsClosable = !_capacitySubmissionUnknown && _capacityRetry.Visibility != Visibility.Visible;
         _notice.IsOpen = true;
     }
 
@@ -234,10 +252,11 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
 
     private async Task StartAsync()
     {
-        if (!_start.IsEnabled || _directory is not { } directory) return;
+        if (!_start.IsEnabled || _capacitySubmissionUnknown || _directory is not { } directory) return;
         _capacityTask = null;
         _capacityRetry.Visibility = Visibility.Collapsed;
-        _results.Children.Clear();
+        _capacityReportIsStale = _capacityHasReport;
+        UpdateCapacityReportVisibility();
         SetBusy(true);
         try
         {
@@ -246,13 +265,56 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
             await ObserveCapacityAsync(_capacityTask.Value);
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { ReportCapacityReadFailure(error); }
+        catch (FilewayException error) when (_capacityTask is null && error.Error.Code == ErrorCode.OutcomeUnknown)
+        {
+            if (_token.IsCancellationRequested) return;
+            _capacitySubmissionUnknown = true;
+            _capacityGuidance.Visibility = Visibility.Visible;
+            _notice.ActionButton = _capacityGuidance;
+            SetNotice("提交结果未知。服务器可能已开始分析，请先核实，不要重复提交。", InfoBarSeverity.Warning);
+        }
+        catch (Exception error) when (_capacityTask is not null) { ReportCapacityReadFailure(error); }
+        catch (Exception error) { ReportCapacityStartFailure(error); }
         finally { SetBusy(false); }
+    }
+
+    private void UpdateCapacityReportVisibility()
+    {
+        _results.Visibility = _canDownload ? Visibility.Visible : Visibility.Collapsed;
+        _capacityStale.Visibility = _canDownload && _capacityReportIsStale ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ReportCapacityStartFailure(Exception error)
+    {
+        if (_token.IsCancellationRequested) return;
+        SetNotice(error is FilewayException known ? known.Error.Message : "暂时无法提交容量分析，请检查连接。", InfoBarSeverity.Warning);
+    }
+
+    private async Task ShowCapacityGuidanceAsync()
+    {
+        if (!_capacitySubmissionUnknown || !_capacityGuidance.IsEnabled) return;
+        var dialog = new ContentDialog
+        {
+            Title = "核实容量分析",
+            Content = ReportCaption("没有收到任务编号，栖卷无法定位这一次分析。请先在服务器端确认是否仍在运行。"
+                + "解除暂缓只恢复开始按钮，不会自动提交；如果服务器仍在运行，请保持暂缓。"),
+            PrimaryButtonText = "解除暂缓", CloseButtonText = "保持暂缓", DefaultButton = ContentDialogButton.None,
+        };
+        DialogOrdering.FocusCloseButton(dialog);
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || _token.IsCancellationRequested ||
+            _resumeObservation is not null || !_canDownload || !_capacitySubmissionUnknown) return;
+
+        _capacitySubmissionUnknown = false;
+        _capacityGuidance.Visibility = Visibility.Collapsed;
+        _notice.ActionButton = _capacityRetry;
+        SetNotice("已解除暂缓，尚未提交新的分析。", InfoBarSeverity.Informational);
+        SetBusy(false);
+        _start.Focus(FocusState.Programmatic);
     }
 
     private async Task ReadCapacityAsync()
     {
-        if (_busy || !_canDownload || _capacityTask is not { } task) return;
+        if (_busy || !_canDownload || !_capacityRetry.IsEnabled || _capacitySubmissionUnknown || _capacityTask is not { } task) return;
         SetBusy(true);
         _capacityRetry.Visibility = Visibility.Collapsed;
         try { await ObserveCapacityAsync(task); }
@@ -265,7 +327,9 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
     {
         if (_token.IsCancellationRequested) return;
         _capacityRetry.Visibility = _capacityTask is null ? Visibility.Collapsed : Visibility.Visible;
-        SetNotice(error is FilewayException known ? known.Error.Message : "暂时无法读取容量报告，请检查连接。", InfoBarSeverity.Warning);
+        SetNotice(error is FilewayException { Error.Code: ErrorCode.Timeout }
+            ? "暂未等到任务结束。可以继续读取同一任务，不需要重新分析。"
+            : "暂时无法读取已提交任务的报告，请重试读取同一报告。", InfoBarSeverity.Warning);
     }
 
     private async Task ObserveCapacityAsync(ServerTaskRef task)
@@ -292,8 +356,10 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
                 return;
             }
             _notice.IsOpen = false;
-            _start.Content = "重新分析";
             Render(report);
+            _capacityHasReport = true;
+            _capacityReportIsStale = false;
+            UpdateCapacityReportVisibility();
         }
         finally
         {
@@ -334,32 +400,6 @@ public sealed partial class StorageAnalysisControl : UserControl, IDisposable
         ServerTaskStatus.Interrupted => $"{operation}已中断",
         _ => $"{operation}状态待更新",
     };
-
-    private void Render(StorageAnalysisReport report)
-    {
-        _results.Children.Clear();
-        var summary = new StackPanel { Spacing = 4 };
-        summary.Children.Add(Section("容量报告"));
-        summary.Children.Add(ReportCaption($"{FormatBytes(report.ScannedBytes)} · {report.ScannedFiles:N0} 个文件 · {report.ScannedDirectories:N0} 个目录"));
-        if (report.Truncated || report.SkippedCount > 0)
-            summary.Children.Add(ReportCaption((report.Truncated ? "报告仅显示服务器返回的部分结果。" : "") +
-                (report.SkippedCount > 0 ? $"分析跳过 {report.SkippedCount:N0} 项。" : "")));
-        _results.Children.Add(summary);
-        if (report.LargestFiles.Count > 0)
-            AddCapacitySection("最大的文件", report.LargestFiles.Take(10)
-                .Select(file => ReportRow(file.Path, "file", FormatBytes(file.Size))));
-        if (report.LargestDirectories.Count > 0)
-            AddCapacitySection("最大的目录", report.LargestDirectories.Take(10)
-                .Select(directory => ReportRow(directory.Path, "folder", $"{FormatBytes(directory.Bytes)} · {directory.Files:N0} 个文件")));
-    }
-
-    private void AddCapacitySection(string title, IEnumerable<FwResourceRow> rows)
-    {
-        var list = new StackPanel { Spacing = 2 };
-        foreach (var row in rows) list.Children.Add(row);
-        _results.Children.Add(Section(title));
-        _results.Children.Add(ReportCard(list));
-    }
 
     private static TextBlock ReportCaption(string text) =>
         new() { Text = text, Style = SurfaceGeometry.Style("FwCaptionTextStyle"), TextWrapping = TextWrapping.Wrap };

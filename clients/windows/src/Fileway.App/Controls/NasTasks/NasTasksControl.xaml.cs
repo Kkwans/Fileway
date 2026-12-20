@@ -30,6 +30,8 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     private string? _uiMessage;
     private InfoBarSeverity _uiSeverity = InfoBarSeverity.Informational;
     private string? _relatedTaskId;
+    private OperationRef? _pendingHistoryReceipt;
+    private bool _historyReceiptUnavailable;
     private long _viewEpoch;
     private readonly long _visibilityCallback;
     private bool _active;
@@ -63,7 +65,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         if (generation != _controller.Generation)
         {
             RetireUi(); _active = false; _historyMode = false; _detailReference = null; _standaloneDetail = null;
-            _relatedTaskId = null; _shownOperation = null; _uiMessage = null;
+            ClearHistoryNavigation(); _shownOperation = null; _uiMessage = null;
             _rendering = true;
             try { StatusFilter.SelectedIndex = TypeFilter.SelectedIndex = 0; ArchivedFilter.IsChecked = false; }
             finally { _rendering = false; }
@@ -181,11 +183,17 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
             var hasFilter = StatusFilter.SelectedIndex > 0 || TypeFilter.SelectedIndex > 0 || ArchivedFilter.IsChecked == true;
             var hasLoaded = _historyMode ? _controller.HasLoadedOperations : _controller.HasLoaded;
+            bool more = _historyMode ? _controller.OperationNextCursor is not null : _controller.NextCursor is not null;
+            var failure = _historyMode ? _controller.OperationPageFailure : _controller.TaskPageFailure;
             (EmptyState.Title, EmptyState.Description) = (Busy, Active, hasLoaded, _historyMode, hasFilter) switch
             {
                 (true, _, _, _, _) => ("正在读取服务器记录", ""),
                 (_, false, _, _, _) => ("尚未连接服务器", "连接后可查看当前账号的文件任务。"),
+                _ when failure == NasTaskPageFailure.AccessDenied => ("无权读取记录", "请检查当前账号的访问权限。"),
+                _ when failure == NasTaskPageFailure.SignInRequired => ("需要重新登录", "请重新连接服务器，再读取记录。"),
+                _ when failure == NasTaskPageFailure.Unavailable => ("记录暂不可用", "可刷新后重试，不会重新提交任务。"),
                 (_, _, false, _, _) => ("尚未读取任务记录", "可刷新后重试。"),
+                _ when more => ("已加载范围内暂无记录", "还有未读取的记录，请选择“加载更多”。"),
                 (_, _, _, true, _) => ("暂无任务操作记录", "任务操作会记录在这里，结果未确认时可核实。"),
                 (_, _, _, _, true) => ("暂无匹配的文件任务", "调整筛选条件，或刷新任务。"),
                 _ => ("暂无文件任务", "从文件列表发起复制或移动后，任务会显示在这里。"),
@@ -193,14 +201,20 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             LoadedText.Text = _historyMode
                 ? _controller.HasLoadedOperations ? $"当前账号 · 已加载 {_operations.Count.ToString(CultureInfo.CurrentCulture)} 条任务操作记录" : "尚未读取操作记录"
                 : _controller.HasLoaded ? $"当前筛选 · 已加载 {_tasks.Count.ToString(CultureInfo.CurrentCulture)} / {_controller.Total.ToString(CultureInfo.CurrentCulture)} 条服务器任务" : "尚未读取服务器任务";
-            bool more = _historyMode ? _controller.OperationNextCursor is not null : _controller.NextCursor is not null;
             MoreButton.Visibility = more ? Visibility.Visible : Visibility.Collapsed;
+            UpdateHistoryReceiptHint(more);
             MoreButton.IsEnabled = Active && !HasOpenDialog && (_historyMode ? _controller.CanLoadMoreOperations : _controller.CanLoadMore);
-            AuthorityHint.Visibility = !_controller.HasVerifiedOperations || _controller.IsVerifyingOperations ? Visibility.Visible : Visibility.Collapsed;
-            AuthorityHint.Text = !Active ? "连接后仅显示当前账号的服务器任务。" : _controller.IsVerifyingOperations ? "正在核实操作记录，任务动作暂时不可用。" :
-                !_controller.HasVerifiedOperations ? "操作记录尚未完整核实，任务动作已暂停。刷新任务可重新核实。" :
-                _historyMode ? "核实只读取原操作证据，不会重新提交。仅观察任务状态时，原操作结果可能仍未知。" :
-                    "取消表示请求已接受，最终状态以服务器为准。归档只整理任务记录，不删除文件。";
+            // Stale rows can remain visible during refresh. Explain the temporary
+            // action lock without presenting a normal in-flight read as a failure.
+            bool reading = _controller.IsLoading || _controller.IsLoadingOperations || _controller.IsVerifyingOperations;
+            bool explainLock = count > 0 || (!reading && failure == NasTaskPageFailure.None && _controller.OperationsError is not null);
+            AuthorityHint.Visibility = Active && !_controller.HasVerifiedOperations && explainLock
+                ? Visibility.Visible : Visibility.Collapsed;
+            AuthorityHint.Text = reading
+                ? "正在更新记录，任务动作暂时不可用。"
+                : Notice.IsOpen && _controller.OperationsError is not null
+                    ? "任务动作已暂停。刷新服务器任务可重新核实。"
+                    : "操作记录尚未完整核实，任务动作已暂停。刷新服务器任务可重新核实。";
             NoticePanel.Visibility = Notice.IsOpen || AuthorityHint.Visibility == Visibility.Visible
                 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -311,6 +325,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             DetailProgress.Value = (fraction ?? 0) * 100;
             DetailProgress.IsIndeterminate = fraction is null && active;
             DetailProgressText.Text = NasTaskPresentationPolicy.ProgressText(task);
+            DetailProgressExact.Text = NasTaskPresentationPolicy.ExactProgressText(task);
             DetailTimes.Text = "创建：" + NasTaskRow.FormatTime(task.CreatedAt) +
                 (task.StartedAt is { } started ? "\n开始：" + NasTaskRow.FormatTime(started) : string.Empty) +
                 (task.FinishedAt is { } finished ? "\n结束：" + NasTaskRow.FormatTime(finished) : string.Empty);
@@ -413,7 +428,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         _uiSeverity = result.Outcome == OperationOutcome.Confirmed ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
         if (result.Outcome == OperationOutcome.OutcomeUnknown)
         {
-            _relatedTaskId = task.Reference.Id;
+            BeginUnknownHistoryNavigation(account, result.Receipt);
             await ShowHistoryAsync();
         }
         Render(synchronizeRows: false);
@@ -510,13 +525,59 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         if (!_narrow) OperationRecords.ScrollIntoView(next);
     }
 
+    private void BeginUnknownHistoryNavigation(AccountKey account, OperationReceipt? receipt)
+    {
+        ClearHistoryNavigation();
+        _pendingHistoryReceipt = receipt is { OperationId: var id } && id != Guid.Empty ? new(account, id) : null;
+        _historyReceiptUnavailable = _pendingHistoryReceipt is null;
+        // No identifiable submission is a reason to avoid automatically selecting
+        // an older confirmed row, not a reason to infer that the request was not sent.
+        _rendering = true;
+        try { OperationRecords.SelectedItem = null; }
+        finally { _rendering = false; }
+    }
+
+    private void UpdateHistoryReceiptHint(bool hasMore)
+    {
+        const string ordinary = "核实原操作的确认记录，不会重新提交任务。";
+        string text = _historyMode ? (_pendingHistoryReceipt, _historyReceiptUnavailable) switch
+        {
+            (_, true) => "本次操作没有可定位的记录编号。请核对操作记录，不要重复提交。",
+            (not null, _) when _controller.IsLoadingOperations => "正在查找本次操作记录，不会重新提交任务。",
+            (not null, _) when _controller.OperationPageFailure != NasTaskPageFailure.None =>
+                "尚未找到本次操作记录。可刷新记录重试，不能据此判断原操作结果。",
+            (not null, _) when hasMore => "已加载的记录不含本次操作。请选择“加载更多”，不要重复提交。",
+            (not null, _) => "尚未找到本次操作记录。不能据此判断原操作结果，请刷新后核实。",
+            _ => ordinary,
+        } : ordinary;
+        if (HistoryScope.Text != text) HistoryScope.Text = text;
+    }
+
+    private void ClearHistoryNavigation()
+    {
+        _relatedTaskId = null;
+        _pendingHistoryReceipt = null;
+        _historyReceiptUnavailable = false;
+    }
+
     private void SelectRelatedOperation()
     {
+        if (!_historyMode || _historyReceiptUnavailable) return;
+        if (_pendingHistoryReceipt is { } reference)
+        {
+            var exact = _operations.FirstOrDefault(item => item.Record.Intent.Reference == reference);
+            if (exact is null) return;
+            OperationRecords.SelectedItem = exact;
+            if (!_narrow) OperationRecords.ScrollIntoView(exact);
+            _pendingHistoryReceipt = null;
+            return;
+        }
         if (_relatedTaskId is null) return;
         var row = _operations.FirstOrDefault(item => item.Record.Acknowledgement?.Task?.Id == _relatedTaskId ||
             item.Record.Intent.Options?.RecordId == _relatedTaskId);
         if (row is null) return;
-        OperationRecords.SelectedItem = row; _relatedTaskId = null;
+        OperationRecords.SelectedItem = row;
+        _relatedTaskId = null;
     }
 
     private void RetireUi()
@@ -540,11 +601,19 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         bool hasDetail = _historyMode ? OperationRecords.SelectedItem is not null : DetailTask is not null;
         bool fullDetail = _narrow && hasDetail;
         bool enteringDetail = fullDetail && BackToTasksButton.Visibility != Visibility.Visible;
+        var source = _historyMode ? OperationRecords : TaskRecords;
+        bool keyboardEntry = enteringDetail && source.SelectedItem is { } selected &&
+            source.ContainerFromItem(selected) is ListViewItem { FocusState: FocusState.Keyboard };
         TaskPageHeader.Title = fullDetail ? DetailTitle.Text : "文件任务";
-        TaskPageHeader.Subtitle = fullDetail
-            ? _historyMode ? "操作记录详情" : "服务器任务详情"
-            : _historyMode ? "核实原操作的确认记录，不会重新提交任务。" : "当前账号在服务器上执行的复制和移动任务。";
-        TaskTabs.Visibility = ListFooter.Visibility = RefreshButton.Visibility = ClosePageButton.Visibility =
+        TaskPageHeader.Subtitle = fullDetail ? _historyMode ? "操作记录详情" : "服务器任务详情" : "";
+        HistoryScope.Visibility = !fullDetail && _historyMode ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(TaskPageHeader, fullDetail ? TaskPageHeader.Subtitle :
+            _historyMode ? HistoryScope.Text : "当前账号在服务器上执行的复制和移动任务。");
+        bool hasSummary = _historyMode
+            ? _operations.Count > 0 || _controller.OperationNextCursor is not null
+            : _tasks.Count > 0 || _controller.Total > 0 || _controller.NextCursor is not null;
+        ListFooter.Visibility = !fullDetail && hasSummary ? Visibility.Visible : Visibility.Collapsed;
+        TaskTabs.Visibility = RefreshButton.Visibility = ClosePageButton.Visibility =
             fullDetail ? Visibility.Collapsed : Visibility.Visible;
         Filters.Visibility = fullDetail || _historyMode ? Visibility.Collapsed : Visibility.Visible;
         TaskRecords.SingleSelectionFollowsFocus = OperationRecords.SingleSelectionFollowsFocus = !_narrow;
@@ -562,11 +631,14 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (Active && BackToTasksButton.Visibility == Visibility.Visible)
-                    BackToTasksButton.Focus(FocusState.Programmatic);
+                    BackToTasksButton.Focus(keyboardEntry ? FocusState.Keyboard : FocusState.Programmatic);
             });
     }
 
-    private void BackToTasks_Click(object sender, RoutedEventArgs e)
+    private void BackToTasks_Click(object sender, RoutedEventArgs e) =>
+        ReturnToList(BackToTasksButton.FocusState == FocusState.Keyboard);
+
+    private void ReturnToList(bool keyboard)
     {
         var list = _historyMode ? OperationRecords : TaskRecords;
         var selected = list.SelectedItem;
@@ -579,7 +651,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         {
             if (!Active || !_narrow || ListArea.Visibility != Visibility.Visible || list.Visibility != Visibility.Visible) return;
             var destination = selected is not null && list.ContainerFromItem(selected) is ListViewItem row ? (Control)row : list;
-            destination.Focus(FocusState.Programmatic);
+            destination.Focus(keyboard ? FocusState.Keyboard : FocusState.Programmatic);
         });
     }
 
@@ -592,8 +664,21 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
     private async void UnarchiveTask_Click(object sender, RoutedEventArgs e) => await ExecuteAsync(ServerTaskActionKind.Unarchived);
     private async void Reconcile_Click(object sender, RoutedEventArgs e) => await ReconcileAsync();
     private async void HistoryTab_Click(object sender, RoutedEventArgs e) => await ShowHistoryAsync();
-    private void TasksTab_Click(object sender, RoutedEventArgs e) { if (Busy) return; _historyMode = false; Render(synchronizeRows: false); }
-    private async void RelatedHistory_Click(object sender, RoutedEventArgs e) { _relatedTaskId = DetailTask?.Reference.Id; await ShowHistoryAsync(); }
+    private void TasksTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy) return;
+        ClearHistoryNavigation();
+        _historyMode = false;
+        Render(synchronizeRows: false);
+    }
+
+    private async void RelatedHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Active || Busy || _historyService is null) return;
+        ClearHistoryNavigation();
+        _relatedTaskId = DetailTask?.Reference.Id;
+        await ShowHistoryAsync();
+    }
     private async void NewRetry_Click(object sender, RoutedEventArgs e)
     {
         if (!Active || Busy || RetryTask is not { } retry) return;
@@ -613,7 +698,12 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         _detailReference = (TaskRecords.SelectedItem as NasTaskRow)?.Task.Reference; _standaloneDetail = null;
         Render(synchronizeRows: false);
     }
-    private void Operation_Changed(object sender, SelectionChangedEventArgs e) { if (!_rendering && _ready) Render(synchronizeRows: false); }
+    private void Operation_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_rendering || !_ready) return;
+        if (OperationRecords.SelectedItem is not null) ClearHistoryNavigation();
+        Render(synchronizeRows: false);
+    }
     private async void TaskRecords_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Handled || e.Key != VirtualKey.Enter) return;
@@ -658,7 +748,7 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         else if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            if (fullDetail) BackToTasks_Click(this, new RoutedEventArgs());
+            if (fullDetail) ReturnToList(keyboard: true);
             else Close_Click(this, new RoutedEventArgs());
         }
     }

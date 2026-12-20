@@ -30,8 +30,9 @@ public sealed partial class FilewayClientServices : IStorageAnalysisService
                     throw Safe(ErrorCode.SourceChanged, "分析范围已变化，请重新选择。", 412);
             }).ConfigureAwait(false);
             RequireExactStatus(response, 202);
-            using var body = ParseBody(response);
-            string id = RequiredText(body.RootElement.GetProperty("id"));
+            // A 202 confirms the server may have started. Without a valid id we cannot
+            // safely locate that scan, and offering ordinary submission again is misleading.
+            string id = ReadAcceptedCapacityTaskId(response);
             lock (_gate)
             {
                 linked.Token.ThrowIfCancellationRequested();
@@ -42,6 +43,19 @@ public sealed partial class FilewayClientServices : IStorageAnalysisService
         catch (OperationCanceledException) { throw SessionCanceled(state, cancellationToken); }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
         { throw InvalidResponse(); }
+    }
+
+    private static string ReadAcceptedCapacityTaskId(JsonElement response)
+    {
+        try
+        {
+            using var body = ParseBody(response);
+            return ServiceRecordId(RequiredText(body.RootElement.GetProperty("id")));
+        }
+        catch (Exception error) when (error is FilewayException or JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw Safe(ErrorCode.OutcomeUnknown, Message(ErrorCode.OutcomeUnknown), 202);
+        }
     }
 
     async Task<ServerTask> IStorageAnalysisService.GetTaskAsync(ServerTaskRef task, CancellationToken cancellationToken) =>

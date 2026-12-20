@@ -71,6 +71,49 @@ public sealed partial class MainPage
         return ShowBrowserDialogAsync(new ContentDialog { Title = "错误详情", CloseButtonText = "关闭", Content = text });
     }
 
+    // Transfer details are copy-only diagnostics. Never store provider text in a button tag.
+    private static void SetTransferDiagnostic(Button button, ErrorInfo? error)
+    {
+        var payload = error is null ? null : TransferErrorPresentation.DiagnosticText(error);
+        if (!Equals(button.Tag, payload)) button.Content = "复制错误代码";
+        button.Tag = payload;
+        button.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private Task<ContentDialogResult> ShowTransferDiagnosticAsync(ErrorInfo error, TransferErrorSurface surface)
+    {
+        var copy = new Button { Content = "复制错误代码", Style = Controls.SurfaceGeometry.Style("FwSecondaryButtonStyle") };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(copy, "TransferCopyDiagnostic");
+        SetTransferDiagnostic(copy, error);
+        copy.Click += CopyTransferDiagnostic_Click;
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(new TextBlock
+        {
+            Text = TransferErrorPresentation.Describe(error, surface),
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 420,
+        });
+        content.Children.Add(copy);
+        return ShowBrowserDialogAsync(new ContentDialog { Title = "传输错误详情", CloseButtonText = "关闭", Content = content });
+    }
+
+    private void CopyTransferDiagnostic_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { Tag: string payload } button) return;
+        try
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(payload);
+            if (!Windows.ApplicationModel.DataTransfer.Clipboard.SetContentWithOptions(package,
+                new Windows.ApplicationModel.DataTransfer.ClipboardContentOptions { IsAllowedInHistory = false, IsRoamable = false }))
+                throw new InvalidOperationException("Clipboard unavailable.");
+            button.Content = "已复制";
+        }
+        catch (Exception)
+        {
+            button.Content = "复制未完成，重试";
+        }
+    }
+
     internal static string ErrorMessage(Exception exception) => DescribeError(exception).Message;
 
     private static ErrorInfo DescribeError(Exception exception) => exception switch

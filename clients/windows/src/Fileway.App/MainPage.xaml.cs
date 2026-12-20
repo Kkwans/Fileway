@@ -49,10 +49,10 @@ public sealed partial class MainPage : Page, IDisposable
     private RemoteResourceRef? _root;
     private RemoteResourceRef? _directory;
     private readonly List<RemoteResourceRef> _trail = [];
-    private readonly Stack<RemoteResourceRef[]> _history = [];
     private readonly List<RemoteFile> _items = [];
     private readonly BrowserRows _rows = new();
     private readonly UISettings _browserTextSettings = new();
+    private readonly long _searchTextToken;
     private readonly TextBlock _unboundedNameMeasure = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
     private (double Width, double Scale, int Revision) _unboundedMeasureKey;
     private int _unboundedRowsRevision;
@@ -64,12 +64,11 @@ public sealed partial class MainPage : Page, IDisposable
     private readonly HashSet<ArchiveWindow> _archiveWindows = [];
     private readonly HashSet<PdfWindow> _pdfWindows = [];
     private const long ArchiveBrowseBudget = 64L * 1024 * 1024;
-    private static bool IsPdf(FileRow row) => !row.File.IsDirectory && row.File.Size <= PdfWindow.MaximumPdfBytes &&
+    private static bool IsPdf(FileRow row) => !row.File.IsDirectory &&
         (row.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ||
          row.File.MediaType?.Equals("application/pdf", StringComparison.OrdinalIgnoreCase) == true);
 
     private static bool IsZipArchive(FileRow row) => !row.File.IsDirectory &&
-        row.File.Size <= ArchiveBrowseBudget &&
         (row.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
          row.File.MediaType?.Equals("application/zip", StringComparison.OrdinalIgnoreCase) == true);
     private CancellationTokenSource? _loadCancellation;
@@ -91,8 +90,18 @@ public sealed partial class MainPage : Page, IDisposable
         ConfigurePopupMaterial(TypeFilterBox.Flyout);
         ConfigurePopupMaterial(ViewOptionsButton.Flyout);
         ConfigurePopupMaterial(MoreBrowserActionsButton.Flyout);
-        ApplyLocalization();
         InitializePresentation();
+        // RadioMenuFlyoutItem group names are shared across menu instances.
+        // A second window must not uncheck this window's language.
+        LanguageFollowItem.GroupName = LanguageChineseItem.GroupName = LanguageEnglishItem.GroupName = Guid.NewGuid().ToString("N");
+        ApplyLocalization();
+        // AutoSuggestBox debounces TextChanged. Mirror its value immediately
+        // so the collapsed search icon and its UIA name never lag behind edits.
+        _searchTextToken = SearchBox.RegisterPropertyChangedCallback(AutoSuggestBox.TextProperty, (_, _) =>
+        {
+            _pendingVisit = null;
+            UpdateSearchLabel();
+        });
         InitializeConnectionForm();
         _thumbnailController = new BrowserThumbnailController(_lifetime.Token, FileList, FileGrid);
         CollectionsPanel.CloseRequested += (_, _) => HideCollections();
@@ -129,12 +138,14 @@ public sealed partial class MainPage : Page, IDisposable
         FileGrid.SizeChanged += (_, _) => UpdateGridMetrics();
         _browserTextSettings.TextScaleFactorChanged += BrowserTextScaleChanged;
         InitializeBrowserShell();
+        RefreshFolderButton.LosingFocus += (_, _) => _fileFocusRevision++;
         InitializeTransferCenter();
         InitializeRecentAccess();
         InitializeRemoteTools();
         InitializeApplicationMenus();
         InitializeSettings();
         ApplyBrowserPresentation();
+        Localization.CultureChanged += ApplyLocalization;
         Loaded += (_, _) => { ApplyTheme(); UpdateThumbnailContext(); };
         Unloaded += (_, _) => _thumbnailController.SetContext(null, null);
     }
@@ -229,11 +240,40 @@ public sealed partial class MainPage : Page, IDisposable
             }
         }
     }
-    public void ShowStartupError(string message)
+    internal void ShowStartupError(StartupFailureKind reason)
     {
+        if (_disposed) return;
+        LoginNotice.IsOpen = false;
         StartupPanel.Visibility = Visibility.Collapsed;
-        SetConnectionView(true);
-        PresentNotice(LoginNotice, LoginErrorDetailsButton, "核心服务启动失败", message, InfoBarSeverity.Error);
+        var english = Localization.IsEnglish;
+        (StartupRecoveryTitle.Text, StartupRecoveryBody.Text, StartupRecoverySteps.Text) = (reason, english) switch
+        {
+            (StartupFailureKind.DataInUse, false) => ("本机数据正在使用",
+                "此窗口未启动，也尚未连接服务器。",
+                "若栖卷已打开，请切回已有窗口。否则请关闭此窗口后手动重开。"),
+            (StartupFailureKind.DataInUse, true) => ("Local data is in use",
+                "This window couldn’t start or connect to a server.",
+                "If Fileway is already open, switch to it. Otherwise close this window and reopen Fileway yourself."),
+            (StartupFailureKind.CoreTimeout, false) => ("核心服务启动超时",
+                "栖卷尚未完成本机服务的启动，不需要更改服务器设置。",
+                "请退出后重新打开栖卷。如果仍无法启动，请检查安装是否完整。"),
+            (StartupFailureKind.CoreTimeout, true) => ("Fileway’s core service timed out",
+                "The local service hasn’t started. You don’t need to change server settings.",
+                "Quit and reopen Fileway. If it still can’t start, check your installation."),
+            (_, false) => ("栖卷未能启动",
+                "本机组件没有完成启动，暂时不能连接服务器。",
+                "请退出后重新打开栖卷。如果仍无法启动，请检查安装是否完整。"),
+            (_, true) => ("Fileway couldn’t start",
+                "A local component didn’t finish starting, so Fileway can’t connect to your server.",
+                "Quit and reopen Fileway. If it still can’t start, check your installation."),
+        };
+        StartupRecoveryExit.Content = english ? "Close this window" : "关闭此窗口";
+        ShowPane(MainPane.StartupFailure);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_disposed && IsStartupFailure)
+                StartupRecoveryExit.Focus(FocusState.Keyboard);
+        });
     }
     public void ShowFileOpenError(string name, string message) => SetNotice("无法打开文件", $"{name}：{message}", InfoBarSeverity.Error);
     public void Shutdown() => Dispose();
@@ -242,6 +282,19 @@ public sealed partial class MainPage : Page, IDisposable
         var windows = _pdfWindows.ToArray();
         foreach (var window in windows) window.CloseIfOpen();
         await Task.WhenAll(windows.Select(window => window.DisposeAsync().AsTask()));
+    }
+
+    private bool _retiringTextViewers;
+
+    internal (string Name, string Reason)[] AdmitExplicitExit()
+    {
+        var drafts = ConnectionDrafts();
+        if (drafts.Length > 0) return drafts;
+        // The preflight and admission are synchronous on the UI dispatcher.
+        // No reader can begin editing in the async drain before destruction.
+        _retiringTextViewers = true;
+        foreach (var window in _textWindows) window.PrepareApplicationExit();
+        return drafts;
     }
 
     public void BeginShutdown()
@@ -259,8 +312,12 @@ public sealed partial class MainPage : Page, IDisposable
     {
         if (_disposed) return;
         FileGrid.LayoutUpdated -= FileGrid_LayoutUpdated;
+        _history.Clear(); _pendingVisit = null;
+        Localization.CultureChanged -= ApplyLocalization;
+        SearchBox.UnregisterPropertyChangedCallback(AutoSuggestBox.TextProperty, _searchTextToken);
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
         _remoteClipboard.Clear();
+        StopWorkspacePreview();
         DisposePresentation();
         DisposeApplicationMenus();
         DisposeUploadPresentation();
@@ -290,20 +347,42 @@ public sealed partial class MainPage : Page, IDisposable
     private void ConnectionPanel_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (ConnectionBrandHost is null || ConnectionBrandColumn is null || ConnectionCardColumn is null) return;
-        var wide = args.NewSize.Width >= 1000;
+        var width = args.NewSize.Width;
+        var wide = width >= 960;
+        var compact = args.NewSize.Height < 610;
+        var shortWindow = args.NewSize.Height < 690;
+        int inset = compact ? 16 : shortWindow ? 24 : 36;
+        var brandWidth = wide ? Math.Clamp(width * 0.32, 344, 456) : 0;
+        var gap = wide ? 28 : 0;
+        var side = width < 440 ? 12 : 20;
+        var cardWidth = Math.Clamp(width - brandWidth - gap - 2 * side, 0, 496);
         ConnectionBrandHost.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionBrandColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        ConnectionCardColumn.Width = new GridLength(wide ? 440 : Math.Clamp(args.NewSize.Width - 96, 300, 440));
-        ConnectionFormGrid.ColumnSpacing = wide ? 64 : 0;
+        ConnectionBrandColumn.Width = new GridLength(brandWidth);
+        ConnectionCardColumn.Width = new GridLength(cardWidth);
+        ConnectionFormGrid.ColumnSpacing = gap;
+        var artSize = compact ? 224 : shortWindow ? 272 : 320;
+        ConnectionWelcomeArt.Width = ConnectionWelcomeArt.Height = artSize;
+        // The source illustration has transparent upper/lower insets. Compensate
+        // within its own stack so the image and headline read as one group.
+        var opticalInset = compact ? 32 : shortWindow ? 40 : 48;
+        ConnectionWelcomeArt.Margin = new Thickness(0, -opticalInset, 0, -opticalInset);
+        var outer = compact ? 8 : shortWindow ? 12 : 16;
+        ConnectionFormGrid.Margin = new Thickness(side, outer, side, outer);
+        ConnectionFormFields.Spacing = compact ? 8 : shortWindow ? 12 : 16;
+        var cardSide = cardWidth < 400 ? 20 : compact ? 32 : 40;
+        ConnectionFormCard.Padding = new Thickness(cardSide, inset, cardSide, inset);
+        ConnectionModeTitle.Margin = new Thickness(0, 0, 0, compact ? 0 : 6);
+        foreach (var field in new Control[] { ServerBox, ConnectionNameBox, ConnectionNetworkBox, AuthenticationBox, UsernameBox, PasswordBox })
+            field.Height = shortWindow ? 36 : 40;
     }
 
     private async Task ConnectFromFormAsync()
     {
         if (_connection is null || _files is null || _connecting || _tailnetBusy) return;
+        ApplyPendingConnectionText(); // Local-server handoff can also enter here directly.
         if (!TryReadConnectionAddress(out var address))
         {
-            LoginError("请输入有效的 HTTP 或 HTTPS 服务器地址，且不要包含账号、查询参数或片段。");
-            FocusConnectionField(ServerBox);
+            ShowAddressError();
             return;
         }
         if (PasswordAuthentication && string.IsNullOrWhiteSpace(UsernameBox.Text))
@@ -342,12 +421,23 @@ public sealed partial class MainPage : Page, IDisposable
     private async Task RunConnectionCoreAsync(Func<CancellationToken, Task<ConnectionSession>> connect, Guid profileId,
         bool restoring, bool silent, bool openingOnly)
     {
-        if (_connection is null || _files is null || _connecting || _disposed) return;
+        if (_connection is null || _files is null || _connecting || _disposed || _connectionDraftDialog) return;
+        if (!openingOnly && _session is not null && ConnectionDrafts() is { Length: > 0 } drafts)
+        {
+            // Do not begin retirement, disable fields, clear credentials, or
+            // authenticate elsewhere before the user resolves these windows.
+            if (!silent) await ShowConnectionDraftsAsync(drafts);
+            return;
+        }
         _connectionCancellation?.Dispose();
         _connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _connectionCancellation.Token;
         _restoringConnection = restoring;
-        bool authenticated = false;
+        _openingWorkspace = openingOnly;
+        ConnectionSession? openingSession = null;
+        bool workspaceShown = false;
+        bool OpeningIsCurrent() => openingSession is null ||
+            _session?.Id == openingSession.Id && _session.Account == openingSession.Account;
         Control? failureFocus = null;
         SetConnecting(true);
         if (silent)
@@ -357,6 +447,7 @@ public sealed partial class MainPage : Page, IDisposable
             LoginNotice.Title = "";
             LoginErrorDetailsButton.Visibility = Visibility.Collapsed;
             LoginNotice.Severity = InfoBarSeverity.Informational;
+            LoginNotice.IsClosable = false;
             LoginNotice.Message = openingOnly ? "正在打开文件空间…" : restoring ? "正在恢复已保存连接…" : "正在连接服务器…";
             LoginNotice.IsOpen = true;
         }
@@ -364,6 +455,7 @@ public sealed partial class MainPage : Page, IDisposable
         {
             if (!openingOnly && _session is not null)
             {
+                CloseCinema();
                 foreach (var window in _imageWindows.ToArray()) window.Close();
                 foreach (var window in _textWindows.ToArray()) window.Close();
                 foreach (var window in _archiveWindows.ToArray()) window.Close();
@@ -372,51 +464,89 @@ public sealed partial class MainPage : Page, IDisposable
                 await _connection.DisconnectAsync(_session.Account, token);
                 ClearActiveWorkspace();
             }
-            _session = await connect(token);
-            authenticated = true;
+            _session = openingSession = await connect(token);
             _savedConnectionRecovery.Remove(profileId);
-            LoginNotice.IsOpen = false;
             PasswordBox.Password = "";
             _sessionPasswordMinimum = Math.Clamp(_session.Capabilities.MinimumPasswordLength, 1, 128);
-            _root = await _files.GetRootAsync(_session, token);
-            var initialDirectory = _root;
+            token.ThrowIfCancellationRequested();
+            _openingWorkspace = true;
+            UpdateConnectionPrimaryAction();
+            if (!silent)
+            {
+                LoginNotice.Message = "正在打开文件空间…";
+                LoginNotice.IsOpen = true;
+            }
+            var root = await _files.GetRootAsync(openingSession, token);
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !OpeningIsCurrent()) return;
+            _root = root;
+            var initialDirectory = root;
             if (_files is INavigationStateService navigation)
             {
-                try { initialDirectory = await navigation.GetLastDirectoryAsync(_session.Account, token) ?? _root; }
+                try { initialDirectory = await navigation.GetLastDirectoryAsync(openingSession.Account, token) ?? root; }
                 catch (FilewayException error) when (error.Error.Code == ErrorCode.LocalStorageUnavailable)
                 { SetNotice("已连接", "上次浏览位置暂不可用，已打开根目录。", InfoBarSeverity.Warning); }
             }
-            _trail.Clear(); _trail.Add(_root); _history.Clear();
-            if (initialDirectory.WirePath != _root.WirePath) _trail.Add(initialDirectory);
-            _workspaceRetrySession = null;
-            ConnectionLabel.Text = _session.DisplayName; SidebarConnectionActionLabel.Text = "切换连接";
-            LogoutButton.Visibility = Visibility.Visible;
-            DismissConnection.Visibility = Visibility.Visible; SetConnectionView(false);
-            NavigationCommands.IsEnabled = !_connecting;
-            if (!await LoadAsync(initialDirectory) && initialDirectory.WirePath != _root.WirePath && !_disposed && !token.IsCancellationRequested)
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !OpeningIsCurrent()) return;
+            _trail.Clear(); _trail.Add(root); ClearFolderHistory();
+            if (initialDirectory.WirePath != root.WirePath) _trail.Add(initialDirectory);
+            void ShowWorkspace()
             {
-                _trail.Clear(); _trail.Add(_root);
-                await LoadAsync(_root);
+                if (workspaceShown || _disposed || token.IsCancellationRequested || !OpeningIsCurrent()) return;
+                workspaceShown = true;
+                _workspaceRetrySession = null;
+                LoginNotice.IsOpen = false;
+                ConnectionLabel.Text = _session.DisplayName; SidebarConnectionActionLabel.Text = "切换连接";
+                LogoutButton.Visibility = Visibility.Visible;
+                SetConnectionView(false);
+                NavigationCommands.IsEnabled = !_connecting;
+            }
+            if (!await LoadAsync(initialDirectory, openingToken: token, firstPageReady: ShowWorkspace) &&
+                !workspaceShown && initialDirectory.WirePath != root.WirePath && !_disposed && !token.IsCancellationRequested &&
+                OpeningIsCurrent())
+            {
+                _trail.Clear(); _trail.Add(root);
+                await LoadAsync(root, openingToken: token, firstPageReady: ShowWorkspace);
+            }
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !OpeningIsCurrent()) return;
+            if (!workspaceShown)
+            {
+                _workspaceRetrySession = _session?.Id;
+                _directory = null;
+                SetConnectionView(true);
+                PresentNotice(LoginNotice, LoginErrorDetailsButton, "已登录，暂时无法打开文件空间",
+                    _loadStateDescription ?? "请重试打开文件空间。", InfoBarSeverity.Warning);
+                failureFocus = ConnectButton;
+                return;
             }
             try { await RefreshSavedConnectionsAsync(selectMostRecent: true); }
             catch (Exception exception) when (exception is not OperationCanceledException)
             { SetNotice("已连接，列表更新失败", exception, InfoBarSeverity.Warning); }
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException ||
+            token.IsCancellationRequested && exception is FilewayException { Error.Code: ErrorCode.Canceled })
         {
-            if (!_disposed)
+            if (!_disposed && !workspaceShown && OpeningIsCurrent())
             {
-                if (authenticated && _directory is null) _workspaceRetrySession = _session?.Id;
-                LoginError(authenticated ? "已登录，打开文件空间已取消。" : "连接已取消。");
+                if (openingSession is not null)
+                {
+                    _workspaceRetrySession = _session?.Id;
+                    _directory = null;
+                }
+                SetConnectionView(true);
+                PresentNotice(LoginNotice, LoginErrorDetailsButton, "",
+                    openingSession is not null ? "已登录，打开文件空间已取消。" : "连接已取消。", InfoBarSeverity.Informational);
                 failureFocus = ConnectButton;
             }
         }
         catch (Exception exception)
         {
-            if (_disposed) return;
+            if (_disposed || !OpeningIsCurrent()) return;
             if (silent || _session is null || _directory is null) SetConnectionView(true);
             var error = DescribeError(exception);
-            if (authenticated)
+            if (openingSession is not null)
             {
                 if (_directory is null) _workspaceRetrySession = _session?.Id;
                 PresentNotice(LoginNotice, LoginErrorDetailsButton, "已登录，暂时无法打开文件空间",
@@ -429,15 +559,17 @@ public sealed partial class MainPage : Page, IDisposable
                     PresentNotice(LoginNotice, LoginErrorDetailsButton, "内嵌网络需要处理", error.Message, InfoBarSeverity.Warning, error);
                 else LoginError(error, automatic: silent, restoring: restoring);
             }
-            failureFocus = !authenticated && (error.Code is ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable)
+            failureFocus = openingSession is null && (error.Code is ErrorCode.AuthenticationExpired or ErrorCode.CredentialsUnavailable)
                 ? PasswordAuthentication ? PasswordBox : AuthenticationBox : ConnectButton;
         }
         finally
         {
             _restoringConnection = false;
+            _openingWorkspace = false;
             if (!_disposed)
             {
                 PasswordBox.Password = "";
+                LoginNotice.IsClosable = true;
                 SetConnecting(false);
                 if (!silent && failureFocus is not null) FocusConnectionField(failureFocus);
             }
@@ -493,12 +625,13 @@ public sealed partial class MainPage : Page, IDisposable
 
     private void FillSavedSelection()
     {
+        ResetConnectionTextEdits();
         _workspaceRetrySession = null;
         LoginNotice.IsOpen = false;
         if (SavedConnectionBox.SelectedItem is not ConnectionChoice choice)
         {
             _selectedProfile = null;
-            ConnectionModeTitle.Text = "新建连接";
+            ConnectionModeTitle.Text = "连接服务器";
             ForgetSavedButton.Visibility = Visibility.Collapsed;
             UpdateConnectionPrimaryAction();
             return;
@@ -536,13 +669,14 @@ public sealed partial class MainPage : Page, IDisposable
     private void NewConnection_Click(object sender, RoutedEventArgs args)
     {
         if (_connecting) return;
+        ResetConnectionTextEdits();
         _workspaceRetrySession = null;
         _refreshingSavedConnections = _applyingConnectionForm = true;
         try
         {
             SavedConnectionBox.SelectedItem = null;
             _selectedProfile = null;
-            ConnectionModeTitle.Text = "新建连接";
+            ConnectionModeTitle.Text = "连接服务器";
             ConnectionNameBox.Text = string.Empty;
             ServerBox.Text = string.Empty;
             ConnectionNetworkBox.SelectedIndex = (int)NetworkMode.SystemNetwork;
@@ -565,6 +699,7 @@ public sealed partial class MainPage : Page, IDisposable
         if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
         try
         {
+            if (_session?.Account.ProfileId == choice.Saved.Profile.Id) CloseCinema();
             await _catalog.ForgetAsync(choice.Saved.Profile.Id, _lifetime.Token);
             _savedConnectionRecovery.Remove(choice.Saved.Profile.Id);
             if (_session?.Account.ProfileId == choice.Saved.Profile.Id)
@@ -586,6 +721,7 @@ public sealed partial class MainPage : Page, IDisposable
         SetConnecting(true); LogoutButton.IsEnabled = false;
         try
         {
+            CloseCinema();
             await _connection.LogoutAsync(session.Account, _lifetime.Token);
             if (_playback is not null) await _playback.CloseAccountAsync(session.Account, _lifetime.Token);
             foreach (var window in _imageWindows.ToArray()) window.Close();
@@ -600,6 +736,7 @@ public sealed partial class MainPage : Page, IDisposable
 
     private void ClearActiveWorkspace()
     {
+        CloseCinema();
         _workspaceRetrySession = null;
         _remoteClipboard.Clear();
         ClearFileMoveDrag();
@@ -614,7 +751,7 @@ public sealed partial class MainPage : Page, IDisposable
         CollectionsPanel.SetContext(null, null, null, null);
         SidebarCollections.SetSnapshot(null); SidebarCollections.IsEnabled = false;
         UpdateThumbnailContext();
-        _items.Clear(); _sortedItems = null; _rows.Clear(); _trail.Clear(); _history.Clear();
+        _items.Clear(); _sortedItems = null; _rows.Clear(); _trail.Clear(); ClearFolderHistory(); SearchBox.Text = "";
         NavigationCommands.IsEnabled = false; LogoutButton.Visibility = DismissConnection.Visibility = Visibility.Collapsed;
         ConnectionLabel.Text = "尚未连接"; SidebarConnectionActionLabel.Text = "连接服务器"; PathBox.Text = "尚未连接";
         UpdateBreadcrumbs(); ResetOperationContext();
@@ -625,7 +762,16 @@ public sealed partial class MainPage : Page, IDisposable
     private void Connection_SessionUpdated(object? sender, ConnectionSession session) => DispatcherQueue.TryEnqueue(() =>
     {
         if (!_disposed && _session?.Id == session.Id && _session.Account == session.Account)
-        { _session = session; ConnectionLabel.Text = session.DisplayName; UpdateSelection(); }
+        {
+            if (session.Permissions != _session.Permissions)
+            {
+                _pendingVisit = null;
+                CloseCinema();
+            }
+            _session = session;
+            ConnectionLabel.Text = session.DisplayName;
+            UpdateSelection();
+        }
     });
 
     private void Connection_Issue(object? sender, ConnectionIssue issue) => DispatcherQueue.TryEnqueue(async () =>
@@ -654,22 +800,30 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception) { /* Session leases are already retired by the connection service. */ }
     });
 
-    private async Task<bool> LoadAsync(RemoteResourceRef directory)
+    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null, long? returnFocus = null,
+        Action? firstPageReady = null, CancellationToken openingToken = default)
     {
-        if (_files is null || _session is not { } session || _disposed) return false;
+        if (_files is null || _session is not { } session || _disposed || directory.Account != session.Account) return false;
+        if (visit is not null && !visit.Matches(session, directory)) return false;
+        _pendingVisit = null;
+        var visitNavigation = _navigationRevision;
         ClearFileMoveDrag();
         _loadCancellation?.Cancel(); _loadCancellation?.Dispose();
-        _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, openingToken);
         var token = _loadCancellation.Token;
         var generation = ++_generation;
         _thumbnailController.Invalidate(dropPreviews: true);
         bool CurrentLoad() => !_disposed && generation == _generation && _session?.Id == session.Id && _session.Account == session.Account;
         _loadStateTitle = _loadStateDescription = null;
         _directory = directory; PathBox.Text = directory.DisplayPath; UpdateBreadcrumbs(); CloseSidebarOverlay();
-        _items.Clear(); _sortedItems = null; _rows.Clear(); SearchBox.Text = "";
+        _items.Clear(); _sortedItems = null; _rows.Clear(); SearchBox.Text = visit?.Filter ?? "";
         var preferenceRevision = ++_preferenceRevision;
-        RestoreDirectoryTypeFilters(directory); _browserPreferences = new BrowserPreferences(); ApplyBrowserPresentation();
-        _ = ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
+        RestoreDirectoryTypeFilters(directory);
+        _browserPreferences = visit?.Preferences ?? new BrowserPreferences();
+        ApplyBrowserPresentation();
+        UpdateFolderCommands();
+        _pendingVisit = visit;
+        var preferences = ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
         SetLoading(true); Notice.IsOpen = false; EmptyState.Visibility = Visibility.Collapsed;
         bool loaded = false;
         try
@@ -682,9 +836,15 @@ public sealed partial class MainPage : Page, IDisposable
                 var page = await _files.ListAsync(directory, query with { Cursor = cursor }, token);
                 if (!CurrentLoad()) return false;
                 token.ThrowIfCancellationRequested();
+                if (page.Directory.Account != session.Account || page.Items.Any(file => file.Resource.Account != session.Account))
+                    throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "文件列表与当前连接不一致。"));
+                if (visit is not null && !visit.Matches(session, page.Directory))
+                    throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "目录已变化，请重新打开。"));
                 _items.AddRange(page.Items); _sortedItems = null; cursor = page.NextCursor;
                 if (cursor is not null && !seenCursors.Add(cursor)) throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "服务器返回了重复的分页标记。"));
                 ApplyFilter();
+                firstPageReady?.Invoke();
+                firstPageReady = null;
             } while (cursor is not null);
             loaded = true;
             if (CurrentLoad() && _files is INavigationStateService navigation)
@@ -694,9 +854,15 @@ public sealed partial class MainPage : Page, IDisposable
                 { if (CurrentLoad()) SetNotice("目录已打开", "浏览位置未能保存，下次启动可能回到根目录。", InfoBarSeverity.Warning); }
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException ||
+            token.IsCancellationRequested && exception is FilewayException { Error.Code: ErrorCode.Canceled })
         {
-            if (CurrentLoad()) { _loadStateTitle = "加载已取消"; _loadStateDescription = "可重新加载当前目录。已取得的项目会保留。"; SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational); }
+            if (CurrentLoad())
+            {
+                _loadStateTitle = "加载已取消";
+                _loadStateDescription = "可重新加载当前目录。已取得的项目会保留。";
+                if (firstPageReady is null) SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational);
+            }
         }
         catch (Exception exception)
         {
@@ -705,16 +871,23 @@ public sealed partial class MainPage : Page, IDisposable
                 var error = DescribeError(exception);
                 _loadStateTitle = "无法加载目录";
                 _loadStateDescription = error.Message;
-                SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
+                if (firstPageReady is null) SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
             }
         }
-        finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); BackButton.IsEnabled = _history.Count > 0; UpButton.IsEnabled = _trail.Count > 1; } }
+        finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); } }
+        if (visit is not null && CurrentLoad() && ReferenceEquals(_pendingVisit, visit))
+        {
+            if (_navigationRevision != visitNavigation || !BrowserReady) _pendingVisit = null;
+            else if (loaded && !token.IsCancellationRequested)
+                await RestoreFolderAsync(visit, preferences, generation, visitNavigation, returnFocus);
+        }
         return loaded && CurrentLoad();
     }
     private DirectoryQuery Query() => new(_browserPreferences.SortBy, _browserPreferences.Descending);
     private void ApplyFilter(bool rebuild = false)
     {
-        var filter = SearchBox.Text.Trim();
+        // Match the same literal query submitted to the server, including spaces.
+        var filter = string.IsNullOrWhiteSpace(SearchBox.Text) ? "" : SearchBox.Text;
         var sorted = GetSortedFiles();
         var matching = filter.Length == 0 && _typeFilters.Count == 0
             ? sorted
@@ -748,31 +921,49 @@ public sealed partial class MainPage : Page, IDisposable
             }
         }
         UpdateSelection();
-        if (LoadingRing.IsActive) return;
-        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var filtering = filter.Length > 0 || _typeFilters.Count > 0;
-        EmptyState.Title = _session is null ? "你的文件，在这里相遇" : _loadStateTitle ?? (filtering ? "没有匹配的文件" : "这个目录还没有文件");
-        EmptyState.Description = _session is null ? "连接服务器后即可浏览文件、打开图片和播放视频。" : _loadStateDescription ?? (filter.Length > 0
-            ? "筛选只覆盖当前列表。按 Enter 搜索当前目录及子目录，或清除筛选。"
-            : filtering ? "可清除类型筛选。" : "可以刷新目录，查看服务器上的最新内容。");
-        RetryLoadButton.Visibility = _session is not null && _loadStateTitle is not null ? Visibility.Visible : Visibility.Collapsed;
-    }
-    private void SetLanguage(AppLanguage language)
-    {
-        Localization.Language = language;
-        UpdateLanguageMenuChecks();
-        // Reopen flows re-render on next navigation; visible surfaces refresh via the event.
-        ApplyLocalization();
+        UpdateBrowserSearch();
+        UpdateBrowserEmptyState();
     }
 
-    private void UpdateLanguageMenuChecks()
+    private void UpdateBrowserEmptyState()
+    {
+        if (LoadingRing.IsActive) return;
+        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool filtering = !string.IsNullOrWhiteSpace(SearchBox.Text) || _typeFilters.Count > 0;
+        bool failed = _session is not null && _loadStateTitle is not null;
+        bool canClear = _session is not null && !failed && filtering && _items.Count > 0;
+        EmptyState.Title = _session is null ? "你的文件，在这里相遇" :
+            _loadStateTitle ?? BrowserText(canClear ? "没有匹配的文件" : "这个目录还没有文件");
+        EmptyState.Description = _session is null ? "连接服务器后即可浏览文件、打开图片和播放视频。" :
+            _loadStateDescription ?? BrowserText(canClear
+                ? "清除筛选，查看当前目录的全部项目。"
+                : "可以刷新目录，查看服务器上的最新内容。");
+        RetryLoadButton.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        ClearBrowserFiltersButton.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
+        BrowserEmptyActions.Visibility = failed || canClear ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetLanguage(AppLanguage language)
+    {
+        if (_disposed) return;
+        if (Localization.TrySetLanguage(language)) return;
+        // RadioMenuFlyoutItem updates before Click. Restore the last confirmed
+        // choice and keep any unrelated notice or operation action untouched.
+        RefreshLanguageMenu();
+        _ = ShowBrowserDialogAsync(new ContentDialog
+        {
+            Title = BrowserText("语言未保存"),
+            Content = BrowserText("仍使用原来的语言。请检查设置权限后重试。"),
+            CloseButtonText = BrowserText("关闭"),
+        });
+    }
+
+    private void RefreshLanguageMenu()
     {
         var language = Localization.Language;
-        LanguageFollowItem.Text = Localization.T("语言：跟随系统");
-        LanguageChineseItem.Text = Localization.T("语言：简体中文");
-        LanguageEnglishItem.Text = Localization.IsEnglish ? "Language: English (partial)" : "语言：English（部分翻译）";
-        LanguageFollowItem.Visibility = Localization.IsEnglish ? Visibility.Visible : Visibility.Visible;
-        _ = language;
+        LanguageFollowItem.IsChecked = language == AppLanguage.FollowSystem;
+        LanguageChineseItem.IsChecked = language == AppLanguage.Chinese;
+        LanguageEnglishItem.IsChecked = language == AppLanguage.English;
     }
 
     private void LanguageFollow_Click(object sender, RoutedEventArgs args) => SetLanguage(AppLanguage.FollowSystem);
@@ -782,25 +973,42 @@ public sealed partial class MainPage : Page, IDisposable
     /// <summary>Applies the active language to the named menu surfaces; keys fall back to Chinese.</summary>
     private void ApplyLocalization()
     {
-        string T(string key) => Localization.T(key);
-        if (NewButton is not null) { ToolTipService.SetToolTip(NewButton, T("新建")); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NewButton, T("新建")); }
-        if (UploadFileButton is not null) { ToolTipService.SetToolTip(UploadFileButton, T("上传文件")); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(UploadFileButton, T("上传文件")); }
-        if (DownloadFileButton is not null) { ToolTipService.SetToolTip(DownloadFileButton, T("下载")); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DownloadFileButton, T("下载")); }
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(ApplyLocalization);
+            return;
+        }
+        if (_disposed) return;
+        Localization.ApplyCurrentCulture();
+        RefreshLanguageMenu();
+        var wasEnglish = _browserEnglish;
+        _browserEnglish = Localization.IsEnglish;
+        if (wasEnglish != _browserEnglish)
+        {
+            foreach (var row in _rows) row.RefreshDisplayLanguage();
+            if (ActiveFiles.SelectedItems.Count == 1 && ActiveFiles.SelectedItem is FileRow selected)
+                DetailsKindText.Text = selected.Kind;
+        }
+        string T(string key) => BrowserText(key);
+        ConnectionBrandTitle.Text = T("连接你的文件空间");
+        ConnectionBrandDescription.Text = T("浏览、整理和播放服务器里的文件。");
+        ConnectionDeployLabel.Text = T("部署本地服务端");
+        AutomationProperties.SetName(LocalServerFromConnectionButton, T("打开本地服务端页面"));
+        ToolTipService.SetToolTip(LocalServerFromConnectionButton, T("在这台电脑上配置和管理共享服务"));
+        LocalizeApplicationMenus();
+        LocalizeSidebar();
+        // Keep the existing breadcrumb controls and any path edit in progress.
+        _rootBreadcrumb?.UpdateRootLabel(T("我的文件"));
+        AutomationProperties.SetName(FileGrid, T("文件网格"));
+        CancelButton.Content = T("取消加载");
+        StatusText.Text = _session is null ? T("尚未连接") :
+            FileStatusText(_rows.Count, ActiveFiles.SelectedItems.Count, LoadingRing.IsActive);
+        LocalizeBrowserCommands();
+        UpdateWorkspacePreview();
         if (DownloadHistoryButton is not null) DownloadHistoryButton.Text = T("下载记录");
         if (UploadHistoryButton is not null) UploadHistoryButton.Text = T("上传记录");
-        if (LogoutButton is not null) LogoutButton.Text = T("退出登录");
-        if (MenuTrashPageItem is not null) MenuTrashPageItem.Text = T("回收站");
-        if (CollectionsButton is not null) CollectionsButton.Text = T("管理收藏与标签…");
-        if (StorageSettingsButton is not null) StorageSettingsButton.Text = T("缓存与存储…");
-        if (MenuRecentItem is not null) MenuRecentItem.Text = T("最近访问");
-        if (MenuTransfersItem is not null) MenuTransfersItem.Text = T("传输中心");
-        if (MenuServerSearchItem is not null) MenuServerSearchItem.Text = T("服务器搜索");
-        if (MenuNasTasksItem is not null) MenuNasTasksItem.Text = T("文件任务");
-        if (ChangePasswordButton is not null) ChangePasswordButton.Text = T("修改密码…");
-        if (FavoriteActionButton is not null) FavoriteActionButton.Text = T("收藏");
+        if (FavoriteActionButton is not null) FavoriteActionButton.Text = T(CollectionsPanel.IsCurrentResourceFavorite ? "取消收藏" : "收藏");
         if (TagActionButton is not null) TagActionButton.Text = T("标记");
-        Localization.CultureChanged -= ApplyLocalization;
-        Localization.CultureChanged += ApplyLocalization;
     }
 
     private async Task OpenSelectedAsync()
@@ -808,6 +1016,18 @@ public sealed partial class MainPage : Page, IDisposable
         if (_disposed || _connecting || _session is not { } session || ActiveFiles.SelectedItem is not FileRow row) return;
         await OpenFileAsync(row, _rows.Where(item => item.IsImage).Select(item => item.File.Resource).ToArray());
     }
+    // The compact notification shows only its title; keep the limit visible there.
+    // Download advice must not imply another account or a stale session can fetch this file.
+    private void PreviewUnavailable(string title)
+    {
+        var advice = _session?.Permissions.Download != true ? "当前账号没有下载权限。" :
+            ActiveDownloadContext is null ? "下载尚未就绪，请检查当前连接。" :
+            LoadingRing.IsActive ? "目录仍在加载，请稍候。" :
+            _downloadOperationBusy || _downloadPreparing ? "下载操作进行中，请稍候。" :
+            "可下载后使用本机应用打开。";
+        SetNotice(BrowserText(title), BrowserText(advice), InfoBarSeverity.Informational);
+    }
+
     private async Task OpenFileAsync(FileRow row, IReadOnlyList<RemoteResourceRef> images)
     {
         if (_disposed || _connecting || _session is not { } session || row.File.Resource.Account != session.Account) return;
@@ -815,10 +1035,13 @@ public sealed partial class MainPage : Page, IDisposable
         var navigation = _navigationRevision;
         bool CurrentOpen() => !_disposed && generation == _generation && navigation == _navigationRevision &&
             _session?.Id == session.Id && _session.Account == session.Account;
-        if (row.File.IsDirectory) { _history.Push(_trail.ToArray()); _trail.Add(row.File.Resource); await LoadAsync(row.File.Resource); return; }
+        if (row.File.IsDirectory) { await NavigateFolderAsync([.. _trail, row.File.Resource]); return; }
         try
         {
-            if (CategoryOf(row) is { } openCategory)
+            // Use the same classification for preferences and the viewer, even if
+            // the server's MIME hint conflicts with the file extension.
+            var category = CategoryOf(row);
+            if (category is { } openCategory)
             {
                 var preferences = OpenWith;
                 var preference = preferences.For(openCategory);
@@ -829,14 +1052,16 @@ public sealed partial class MainPage : Page, IDisposable
                     return;
                 }
             }
-            if (row.IsImage && _images is not null)
+            if (category == OpenWithCategory.Image)
             {
+                if (_images is null) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new ImageWindow(_images, row.File.Resource, images, _files as IRecentAccessService); _imageWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _imageWindows.Remove(window); window.Activate();
             }
-            else if (row.IsMedia && _playback is not null)
+            else if (category is OpenWithCategory.Video or OpenWithCategory.Audio)
             {
+                if (_playback is null) { PreviewUnavailable("预览服务不可用"); return; }
                 var openingTitle = row.IsAudio ? "正在打开音频" : "正在打开视频";
                 SetNotice(openingTitle, string.Empty, InfoBarSeverity.Informational);
                 try
@@ -849,8 +1074,10 @@ public sealed partial class MainPage : Page, IDisposable
                         Notice.IsOpen = false;
                 }
             }
-            else if (IsPdf(row) && _fileBytes is { } pdfBytes)
+            else if (category == OpenWithCategory.Pdf)
             {
+                if (row.File.Size > PdfWindow.MaximumPdfBytes) { PreviewUnavailable("PDF 超过 64 MiB"); return; }
+                if (_fileBytes is not { } pdfBytes) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new PdfWindow(pdfBytes, row.File.Resource); _pdfWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += async (_, _) =>
@@ -861,23 +1088,25 @@ public sealed partial class MainPage : Page, IDisposable
                 };
                 window.Activate();
             }
-            else if (IsZipArchive(row) && _archiveBrowse is { } archives)
+            else if (category == OpenWithCategory.Archive)
             {
-                if (row.File.Size > ArchiveBrowseBudget)
-                { SetNotice("压缩包过大", "超过 64 MB 的压缩包暂不支持在线浏览，请下载后解压。", InfoBarSeverity.Informational); return; }
-                var window = new ArchiveWindow(archives, _storageSettings!, row.File.Resource); _archiveWindows.Add(window);
+                if (row.File.Size > ArchiveBrowseBudget) { PreviewUnavailable("ZIP 超过 64 MiB"); return; }
+                if (_archiveBrowse is not { } archives || _storageSettings is not { } settings)
+                { PreviewUnavailable("预览服务不可用"); return; }
+                var window = new ArchiveWindow(archives, settings, row.File.Resource); _archiveWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _archiveWindows.Remove(window); window.Activate();
             }
-            else if (row.IsText && _texts is { } texts)
+            else if (category is OpenWithCategory.Text or OpenWithCategory.Markdown)
             {
-                if (row.File.Size > TextWindow.MaximumTextBytes)
-                { SetNotice("文本过大", "超过 4 MB 的文本暂不支持预览，请下载后查看。", InfoBarSeverity.Informational); return; }
+                if (row.File.Size > TextWindow.MaximumTextBytes) { PreviewUnavailable("文本超过 4 MiB"); return; }
+                if (_retiringTextViewers) return;
+                if (_texts is not { } texts) { PreviewUnavailable("预览服务不可用"); return; }
                 var window = new TextWindow(texts, row.File.Resource); _textWindows.Add(window);
                 window.SetTheme(Shell.RequestedTheme);
                 window.Closed += (_, _) => _textWindows.Remove(window); window.Activate();
             }
-            else SetNotice("暂不支持打开此文件", "本次原生预览支持图片、视频与音频。你仍可浏览其他文件的名称、大小和修改时间。", InfoBarSeverity.Informational);
+            else PreviewUnavailable("暂不支持打开此文件");
         }
         catch (OperationCanceledException) { if (CurrentOpen()) SetNotice("打开已取消", "可以重新选择文件。", InfoBarSeverity.Informational); }
         catch (Exception exception) { if (CurrentOpen()) SetNotice("无法打开文件", exception, InfoBarSeverity.Error); }
@@ -933,7 +1162,7 @@ public sealed partial class MainPage : Page, IDisposable
         SidebarCollections.IsEnabled = !_disposed && !_connecting && CollectionsPanel.CanNavigate;
         FavoriteActionButton.IsEnabled = TagActionButton.IsEnabled = DetailsFavoriteButton.IsEnabled = DetailsTagButton.IsEnabled = enabled;
         var favorite = CollectionsPanel.IsCurrentResourceFavorite;
-        FavoriteActionButton.Text = favorite ? "取消收藏" : "收藏";
+        FavoriteActionButton.Text = BrowserText(favorite ? "取消收藏" : "收藏");
         ToolTipService.SetToolTip(DetailsFavoriteButton, favorite ? "取消收藏" : "收藏");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DetailsFavoriteButton, favorite ? "取消收藏" : "收藏");
     }
@@ -962,8 +1191,10 @@ public sealed partial class MainPage : Page, IDisposable
     private void SetLoading(bool loading)
     {
         LoadingRing.IsActive = loading;
+        UpdateWorkspacePreview();
+        UpdateBrowserSearch();
         LoadingRing.Visibility = CancelButton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
-        if (loading) StatusText.Text = "正在加载目录…";
+        if (loading) StatusText.Text = BrowserText("正在加载目录…");
         UpdateDownloadAvailability();
         UpdateApplicationMenus();
     }
@@ -974,21 +1205,20 @@ public sealed partial class MainPage : Page, IDisposable
         if (RetentionDescription is not null)
         {
             string saved = AuthenticationBox.SelectedIndex == 1 ? "会话" : "密码和会话";
-            RetentionDescription.Text = $"加密保存{saved}，共用电脑请取消。";
+            RetentionDescription.Text = $"加密保存{saved}，共用电脑请取消勾选。";
         }
         if (AuthenticationBox.SelectedIndex == 1) PasswordBox.Password = "";
         ConnectionDraftChanged(sender, e);
     }
-    private void Connection_Click(object sender, RoutedEventArgs e) { CloseSidebarOverlay(); SetConnectionView(true); FocusConnectionForm(); }
+    private void Connection_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsStartupFailure) return;
+        CloseSidebarOverlay(); SetConnectionView(true); FocusConnectionForm();
+    }
     private void DismissConnection_Click(object sender, RoutedEventArgs e) => SetConnectionView(false);
     private void Search_Changed(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (FileList is null) return;
-        var filtering = !string.IsNullOrWhiteSpace(sender.Text);
-        BrowserFilterIndicator.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
-        var label = filtering ? "筛选与搜索文件（已筛选）" : "筛选与搜索文件";
-        AutomationProperties.SetName(BrowserSearchButton, label);
-        ToolTipService.SetToolTip(BrowserSearchButton, label + " (Ctrl+F)");
         ApplyFilter();
     }
     private void Sort_Click(object sender, RoutedEventArgs args)
@@ -1021,8 +1251,12 @@ public sealed partial class MainPage : Page, IDisposable
         };
         if (SortBox is not null)
         {
+            label = BrowserText(label);
             SortBox.Content = label + (_browserPreferences.Descending ? " ↓" : " ↑");
-            ToolTipService.SetToolTip(SortBox, $"排序：{label}{(_browserPreferences.Descending ? "降序" : "升序")}");
+            var direction = BrowserText(_browserPreferences.Descending ? "降序" : "升序");
+            var tip = _browserEnglish ? $"Sort by {label}, {direction}" : $"排序：{label}{direction}";
+            ToolTipService.SetToolTip(SortBox, tip);
+            AutomationProperties.SetHelpText(SortBox, tip);
         }
         if (_sortOptions is null) return;
         foreach (var choice in _sortOptions.Children.OfType<ToggleButton>())
@@ -1035,12 +1269,9 @@ public sealed partial class MainPage : Page, IDisposable
         if (SearchPane.Visibility == Visibility.Visible) { await SearchPane.RefreshAsync(); return; }
         if (NasTasksPane.Visibility == Visibility.Visible) { await NasTasksPane.RefreshAsync(); return; }
         if (TrashPane.Visibility == Visibility.Visible) { await TrashPane.RefreshAsync(); return; }
-        if (_directory is not null) await LoadAsync(_directory);
+        if (BrowserReady) await LoadAsync(_directory!, SnapshotFolder());
         if (!_disposed && !_connecting && _session is not null) { UpdateCollectionsContext(); await CollectionsPanel.RefreshAsync(); }
     }
-    private async void Root_Click(object sender, RoutedEventArgs e) { HideCollections(); if (_root is null) { SetConnectionView(true); return; } _history.Push(_trail.ToArray()); _trail.Clear(); _trail.Add(_root); await LoadAsync(_root); }
-    private async void Back_Click(object sender, RoutedEventArgs e) { if (!_history.TryPop(out var previous)) return; HideCollections(); _trail.Clear(); _trail.AddRange(previous); await LoadAsync(_trail[^1]); }
-    private async void Up_Click(object sender, RoutedEventArgs e) { if (_trail.Count < 2) return; HideCollections(); _history.Push(_trail.ToArray()); _trail.RemoveAt(_trail.Count - 1); await LoadAsync(_trail[^1]); }
     private void Cancel_Click(object sender, RoutedEventArgs e) => _loadCancellation?.Cancel();
     private async void FileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -1071,34 +1302,53 @@ public sealed partial class MainPage : Page, IDisposable
         e.Handled = true; CloseDetails_Click(sender, e);
     }
     private async void DetailsOpen_Click(object sender, RoutedEventArgs e) { SetDetailsVisible(false); await OpenSelectedAsync(); }
-    private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (StatusText is not null && !_changingView && ReferenceEquals(sender, ActiveFiles)) UpdateSelection(); }
+    private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StatusText is not null && !_changingView && ReferenceEquals(sender, ActiveFiles))
+        {
+            _pendingVisit = null;
+            UpdateSelection();
+        }
+    }
+    private string FileStatusText(int total, int selected, bool loading)
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var items = total == 1 ? BrowserText("1 个项目") : string.Format(culture, BrowserText("{0} 个项目"), total);
+        if (loading) return BrowserText("正在加载目录…") + " · " + items;
+        if (total == 0) return items;
+        var selection = selected > 0 ? " · " + string.Format(culture, BrowserText("已选择 {0} 个"), selected) : "";
+        return items + selection + (selected <= 1 ? " · " + BrowserText("双击或按 Enter 打开") : "");
+    }
+
     private void UpdateSelection()
     {
         if (DetailsName is null) return;
+        UpdateActiveNameFilter();
         var count = ActiveFiles.SelectedItems.Count;
         var row = count == 1 ? ActiveFiles.SelectedItem as FileRow : null;
-        StatusText.Text = LoadingRing.IsActive ? $"正在加载目录… · {_rows.Count} 个项目"
-            : _rows.Count == 0 ? "0 个项目"
-            : $"{_rows.Count} 个项目{(count > 0 ? $" · 已选择 {count} 个" : "")} · 双击或按 Enter 打开";
+        StatusText.Text = FileStatusText(_rows.Count, count, LoadingRing.IsActive);
         DetailsName.Text = row?.Name ?? (count > 1 ? $"已选择 {count} 个项目" : "选择一个项目");
         DetailsKindText.Text = row?.Kind ?? (count > 1 ? $"{count} 个项目" : "—");
         DetailsSizeText.Text = row?.Size ?? "—";
         bool folder = row?.File.IsDirectory == true;
-        DetailsFileSize.Visibility = folder ? Visibility.Collapsed : Visibility.Visible;
-        Grid.SetColumn(DetailsModified, folder ? 0 : 1);
+        DetailsSizeText.Visibility = row is not null && !folder ? Visibility.Visible : Visibility.Collapsed;
+        CreatedField.Visibility = row?.File.Created is null ? Visibility.Collapsed : Visibility.Visible;
         UpdateFolderStatsContext(folder ? row?.File.Resource : null);
         DetailsModifiedText.Text = row?.Modified ?? "—";
         DetailsCreatedText.Text = row?.File.Created is { } created ? created.LocalDateTime.ToString("yyyy/M/d HH:mm", System.Globalization.CultureInfo.CurrentCulture) : "—";
         DetailsLocationButton.IsEnabled = row is not null && !_connecting;
         DetailsChecksumButton.IsEnabled = CanChecksumSelection;
         DetailsRefreshButton.IsEnabled = row is not null && !_connecting;
-        DetailsPath.Text = row?.File.Resource.DisplayPath ?? "";
+        var path = row?.File.Resource.DisplayPath ?? "";
+        if (_detailsVisible && DetailsScroll.VerticalOffset > 0 && DetailsPath.Text != path)
+            DetailsScroll.ChangeView(null, 0, null, disableAnimation: true);
+        DetailsPath.Text = path;
         DetailsOpenButton.IsEnabled = row is not null && !_connecting;
         DetailsFileIcon.IconName = row?.IconName ?? "file";
         DetailsCopyButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Copy);
         DetailsCutButton.IsEnabled = CanCaptureClipboard(FileTransferAction.Move);
         DetailsRenameButton.IsEnabled = row is not null && CanWrite(p => p.Rename);
-        DetailsMoveButton.IsEnabled = row is not null && CanWrite(p => p.Rename && p.Create);
+        DetailsMoveButton.IsEnabled = row is not null && FileManagement is not null && CanWrite(CanMoveToFolder);
         DetailsTrashButton.IsEnabled = row is not null && CanWrite(p => p.Delete);
         CollectionsButton.IsEnabled = !_connecting && _session is not null && _collections is not null;
         SidebarCollections.IsEnabled = CollectionsButton.IsEnabled;
@@ -1106,6 +1356,7 @@ public sealed partial class MainPage : Page, IDisposable
         UpdateCollectionsContext(); UpdateCollectionActions(); UpdateBrowserCommands(); UpdateUploadContext(); UpdateDownloadContext(); UpdateRecentAccessContext(); UpdateRemoteToolsContext(); UpdateChecksumContext(); UpdateShareContext(); UpdateMediaInfoContext(); UpdateCacheGalleryContext();
         UpdateServerSettingsContext();
         UpdateApplicationMenus();
+        UpdateWorkspacePreview();
     }
     private void ViewMode_Click(object sender, RoutedEventArgs e)
     {
@@ -1119,6 +1370,7 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void ChangeBrowserPreferences(BrowserPreferences preferences)
     {
+        _pendingVisit = null;
         ++_preferenceRevision; _browserPreferences = preferences; ApplyBrowserPresentation(); RebuildPresentation(); QueuePreferenceSave();
     }
     private void ApplyBrowserPresentation()
@@ -1136,18 +1388,23 @@ public sealed partial class MainPage : Page, IDisposable
             FileList.Visibility = ListHeader.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
             FileGrid.ItemTemplate = (DataTemplate)Resources[mode switch
             {
+                BrowserViewMode.Mosaic => "BrowserMosaicTemplate",
                 BrowserViewMode.CompactList => "BrowserCompactListTemplate",
                 BrowserViewMode.WindowsIcons => "BrowserUnboundedGridTemplate",
                 _ => "BrowserGridTemplate",
             }];
-            FileGrid.ItemContainerStyle = (Style)Resources[mode == BrowserViewMode.WindowsIcons
-                ? "BrowserUnboundedGridItemStyle" : "BrowserGridItemStyle"];
+            FileGrid.ItemContainerStyle = (Style)Resources[mode switch
+            {
+                BrowserViewMode.Mosaic => "BrowserMosaicItemStyle",
+                BrowserViewMode.WindowsIcons => "BrowserUnboundedGridItemStyle",
+                _ => "BrowserGridItemStyle",
+            }];
             MosaicViewItem.IsChecked = mode == BrowserViewMode.Mosaic; CompactGridViewItem.IsChecked = mode == BrowserViewMode.CompactGrid; WindowsIconsViewItem.IsChecked = mode == BrowserViewMode.WindowsIcons; DetailsViewItem.IsChecked = mode == BrowserViewMode.Details; CompactListViewItem.IsChecked = mode == BrowserViewMode.CompactList;
             IconSizesMenu.Visibility = mode is BrowserViewMode.CompactGrid or BrowserViewMode.WindowsIcons ? Visibility.Visible : Visibility.Collapsed;
             var size = mode == BrowserViewMode.WindowsIcons ? _browserPreferences.WindowsIconSize : _browserPreferences.CompactGridSize;
             SmallIconItem.IsChecked = size == BrowserIconSize.Small; MediumIconItem.IsChecked = size == BrowserIconSize.Medium; LargeIconItem.IsChecked = size == BrowserIconSize.Large; ExtraLargeIconItem.IsChecked = size == BrowserIconSize.ExtraLarge;
             UpdateTypeFilterMenu();
-            ViewOptionsButton.Content = mode switch { BrowserViewMode.Mosaic => "详细网格", BrowserViewMode.CompactGrid => "紧凑网格", BrowserViewMode.WindowsIcons => "无界网格", BrowserViewMode.CompactList => "紧凑列表", _ => "详细列表" };
+            UpdateViewLabel();
             UpdateSortMenu();
             ActiveFiles.SelectedItems.Clear();
             foreach (var row in _rows.Where(row => selected.Contains(row.File.Resource))) ActiveFiles.SelectedItems.Add(row);
@@ -1175,7 +1432,10 @@ public sealed partial class MainPage : Page, IDisposable
     }
     private void BrowserTextScaleChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
     {
-        if (!_disposed) QueueGridMetricsUpdate();
+        if (_disposed) return;
+        UpdateFileCommandLabels();
+        UpdateWorkspacePreview();
+        QueueGridMetricsUpdate();
     });
 
     private void UpdateGridMetrics()
@@ -1210,7 +1470,7 @@ public sealed partial class MainPage : Page, IDisposable
         var (height, textHeight) = mode switch
         {
             BrowserViewMode.CompactList => (64d, 36d),
-            BrowserViewMode.Mosaic => (216d, 56d),
+            BrowserViewMode.Mosaic => (178d, 48d),
             _ => (visual + 96, 40d),
         };
         panel.ItemHeight = mode == BrowserViewMode.WindowsIcons
@@ -1250,7 +1510,9 @@ public sealed partial class MainPage : Page, IDisposable
                 FileSortField.Size => left.Size.CompareTo(right.Size),
                 FileSortField.Modified => Nullable.Compare(left.Modified, right.Modified),
                 FileSortField.Type => StringComparer.OrdinalIgnoreCase.Compare(left.MediaType, right.MediaType),
-                _ => StringComparer.OrdinalIgnoreCase.Compare(left.Resource.DisplayName, right.Resource.DisplayName),
+                // Keep the old wire-path tie-break for equivalent names, including case-only variations.
+                _ => StringComparer.OrdinalIgnoreCase.Equals(left.Resource.DisplayName, right.Resource.DisplayName)
+                    ? 0 : NaturalNameComparer.Instance.Compare(left.Resource.DisplayName, right.Resource.DisplayName),
             };
             if (order == 0) order = StringComparer.Ordinal.Compare(left.Resource.WirePath, right.Resource.WirePath);
             return orderKey.Descending ? -Math.Sign(order) : order;
@@ -1284,7 +1546,7 @@ public sealed partial class MainPage : Page, IDisposable
             _browserPreferences = preferences; ApplyBrowserPresentation(); RebuildPresentation();
         }
         catch (OperationCanceledException) { }
-        catch (Exception) { if (CurrentRead()) SetNotice("视图偏好未能读取", "已使用默认视图；仍可继续浏览和调整布局。", InfoBarSeverity.Warning); }
+        catch (Exception) { if (CurrentRead()) SetNotice("视图偏好未能读取", "已保留当前视图；仍可继续浏览和调整布局。", InfoBarSeverity.Warning); }
     }
     private void QueuePreferenceSave()
     {
@@ -1322,17 +1584,12 @@ public sealed partial class MainPage : Page, IDisposable
                 theme: ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light, wrapContent: false, lightDismiss: false, movable: true);
             _detailsPopup.Title = "详细信息";
             _detailsPopup.ShowCentered();
+            DetailsScroll.ChangeView(null, 0, null, disableAnimation: true);
         }
         catch (Exception) { _detailsPopup?.Dispose(); _detailsPopup = null; _detailsVisible = false; SetNotice("详情未能打开", "请重新选择项目后重试。", InfoBarSeverity.Warning); }
     }
-    private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateDetailsLayout(); UpdateGridMetrics(); }
+    private void BrowserBody_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateWorkspacePreviewFromLayout(); UpdateGridMetrics(); }
     private void FilesArea_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateGridMetrics();
-    private void UpdateDetailsLayout()
-    {
-        if (DetailsColumn is null) return;
-        DetailsColumn.Width = new GridLength(0);
-        DetailsRow.Height = new GridLength(0);
-    }
     private void ApplyTheme()
     {
         if (Shell is null) return;
@@ -1344,7 +1601,32 @@ public sealed partial class MainPage : Page, IDisposable
         foreach (var window in _imageWindows) window.SetTheme(theme);
         UpdateApplicationMenus();
     }
-    private void Workspace_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateDetailsLayout(); }
+    private void Workspace_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateWorkspacePreviewFromLayout();
+        UpdateFileCommandLabels();
+    }
+
+    private void UpdateFileCommandLabels()
+    {
+        if (NewButtonLabel is null || UploadFileButtonLabel is null || DownloadFileButtonLabel is null) return;
+        var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
+        var width = Workspace.ActualWidth - Workspace.Padding.Left - Workspace.Padding.Right;
+        var stackFilterCount = width < 430 + (textScale - 1) * 270;
+        Grid.SetRow(BrowserActiveNameFilterCount, stackFilterCount ? 1 : 0);
+        Grid.SetColumn(BrowserActiveNameFilterCount, stackFilterCount ? 0 : 1);
+        BrowserSearchLabel.Visibility = width >= 700 + (textScale - 1) * 275 ? Visibility.Visible : Visibility.Collapsed;
+        // The widest English selectors are Modified, Config files and Windows
+        // icons. Reserve the scaled label runs as well as the fixed icon slots.
+        var scaleDelta = textScale - 1;
+        var wrap = width > 0 && width < (_browserEnglish ? 508 + scaleDelta * 232 : 490 + scaleDelta * 225);
+        Grid.SetRow(BrowserCommands, wrap ? 1 : 0);
+        Grid.SetColumn(BrowserCommands, wrap ? 0 : 1);
+        Grid.SetColumnSpan(BrowserCommands, wrap ? 2 : 1);
+        NewButtonLabel.Visibility = width >= 542 + scaleDelta * (_browserEnglish ? 268 : 250) ? Visibility.Visible : Visibility.Collapsed;
+        UploadFileButtonLabel.Visibility = DownloadFileButtonLabel.Visibility =
+            width >= 670 + scaleDelta * (_browserEnglish ? 372 : 320) ? Visibility.Visible : Visibility.Collapsed;
+    }
 }
 
 public sealed record ConnectionChoice(SavedConnection Saved)
@@ -1363,7 +1645,7 @@ public sealed record ConnectionChoice(SavedConnection Saved)
     public override string ToString() => "ConnectionChoice (profile redacted)";
 }
 
-public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = null)
+public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = null) : INotifyPropertyChanged
 {
     private readonly BrowserPreferences _presentation = preferences ?? new();
     internal static readonly HashSet<string> ImageExtensions = FileTypePresentation.ImageExtensions;
@@ -1381,11 +1663,32 @@ public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = n
     public bool IsAudio => !File.IsDirectory && (FileTypePresentation.HasAudioMediaType(File.MediaType) || AudioExtensions.Contains(Path.GetExtension(Name)));
     public bool IsMedia => IsVideo || IsAudio;
     public bool IsText => !File.IsDirectory && (File.MediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true ||
-        !IsMedia && File.Size <= 4 * 1024 * 1024 && TextExtensions.Contains(Path.GetExtension(Name)));
+        !IsMedia && TextExtensions.Contains(Path.GetExtension(Name)));
     public string Glyph => File.IsDirectory ? "\uE8B7" : IsImage ? "\uEB9F" : IsVideo ? "\uE714" : "\uE8A5";
+    public Microsoft.UI.Xaml.Media.Imaging.SvgImageSource Artwork => FileTypePresentation.Artwork(Name, File.IsDirectory, File.MediaType);
     public string IconName => FileTypePresentation.ResolveIconName(Name, File.IsDirectory, File.MediaType);
-    public string Kind => File.IsDirectory ? "文件夹" : IsImage ? "图片" : IsVideo ? "视频" : IsAudio ? "音频" : IsText ? "文本" : string.IsNullOrEmpty(Path.GetExtension(Name)) ? "文件" : Path.GetExtension(Name).TrimStart('.').ToUpperInvariant() + " 文件";
+    // Keep each row and its selection/scroll anchor intact. Only realized
+    // one-way bindings subscribe; no row subscribes to a static language event.
+    public event PropertyChangedEventHandler? PropertyChanged;
+    internal void RefreshDisplayLanguage() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+
+    public string Kind
+    {
+        get
+        {
+            var english = Localization.IsEnglish;
+            if (File.IsDirectory) return Localization.T("文件夹", english);
+            if (IsImage) return Localization.ImageKind(english);
+            if (IsVideo) return Localization.T("视频", english);
+            if (IsAudio) return Localization.T("音频", english);
+            if (IsText) return Localization.T("文本", english);
+            var extension = Path.GetExtension(Name);
+            return string.IsNullOrEmpty(extension) ? Localization.T("文件", english) :
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, Localization.T("{0} 文件", english), extension.TrimStart('.').ToUpperInvariant());
+        }
+    }
     public string Size => File.IsDirectory ? "—" : FormatSize(File.Size);
+    public string MosaicTail => File.IsDirectory ? Kind : Size;
     public string Summary => File.IsDirectory ? Kind : $"{Kind} · {Size}";
     public string Metadata => $"{Kind} · {Size} · {Modified}";
     public Visibility GridMetadataVisibility => _presentation.ViewMode == BrowserViewMode.Mosaic ? Visibility.Visible : Visibility.Collapsed;

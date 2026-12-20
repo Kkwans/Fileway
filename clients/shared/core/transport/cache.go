@@ -33,9 +33,10 @@ type CacheStats struct {
 	ProtectedBytes int64 `json:"protectedBytes"`
 }
 type mediaCache struct {
-	bytes  int64
-	mu     sync.Mutex
-	config CacheConfig
+	bytes   int64
+	mu      sync.Mutex
+	config  CacheConfig
+	gallery map[string]*galleryObservation
 }
 
 func cacheHash(value string) string {
