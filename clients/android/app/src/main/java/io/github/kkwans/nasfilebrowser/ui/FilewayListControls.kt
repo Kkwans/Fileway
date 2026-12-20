@@ -97,7 +97,7 @@ import kotlinx.coroutines.delay
     val scope = rememberCoroutineScope()
     if (labels.isEmpty()) return
     if (io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.isCompact) {
-        FilewayPhoneTabs(labels, pager.currentPage, Modifier.padding(horizontal = 8.dp), enabled) { index ->
+        FilewayPhoneTabs(labels, pager.settledPage, Modifier.padding(horizontal = 8.dp), enabled, pager = pager) { index ->
             scope.launch { pager.animateScrollToPage(index) }
         }
         HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
