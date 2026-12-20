@@ -1164,7 +1164,7 @@ public sealed partial class CinemaWindow
         foreach (var credit in visibleCredits)
         {
             var person = new StackPanel { Spacing = 3 };
-            var portrait = PersonPortrait(credit.Name, credit.Portrait, token);
+            var portrait = PersonPortrait(credit.Name, credit.Portrait, token, castSlot: true);
             if (hasPortraits)
             {
                 portrait.SizeChanged += (_, args) =>
@@ -1207,26 +1207,36 @@ public sealed partial class CinemaWindow
         Sections.Children.Add(cast);
     }
 
-    private Grid PersonPortrait(string name, CinemaArtwork? artwork, CancellationToken token)
+    private static readonly SolidColorBrush CastPlaceholderBrush = new(Windows.UI.Color.FromArgb(16, 255, 255, 255));
+
+    private Grid PersonPortrait(string name, CinemaArtwork? artwork, CancellationToken token, bool castSlot = false)
     {
         var portrait = new Grid { CornerRadius = new CornerRadius(9), UseLayoutRounding = true };
-        var initials = Label(string.IsNullOrWhiteSpace(name) ? "·" : StringInfo.GetNextTextElement(name.Trim()), 18, true);
+        double diameter = castSlot ? 54 : 42;
+        var initials = Label(string.IsNullOrWhiteSpace(name) ? "·" : StringInfo.GetNextTextElement(name.Trim()), castSlot ? 22 : 18, true);
+        if (castSlot) initials.TextAlignment = TextAlignment.Center;
         initials.HorizontalAlignment = HorizontalAlignment.Center;
         initials.VerticalAlignment = VerticalAlignment.Center;
-        var medallion = new Border { Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
+        var medallion = new Border { Width = diameter, Height = diameter, CornerRadius = new CornerRadius(diameter / 2),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = initials };
         if (!_access.HighContrast)
         {
-            medallion.Background = HeroSurfaceBrush;
+            if (castSlot) portrait.Background = CastPlaceholderBrush;
+            else if (artwork != null) portrait.Background = FilmPlaceholderBrush;
+            medallion.Background = castSlot ? FilmStrokeBrush : HeroSurfaceBrush;
             initials.Foreground = HeroSecondaryBrush;
         }
         AutomationProperties.SetAccessibilityView(medallion, AccessibilityView.Raw);
         portrait.Children.Add(medallion);
         if (artwork != null)
         {
-            if (!_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
             var image = new Image { Stretch = Stretch.Uniform };
-            image.ImageOpened += (_, _) => medallion.Visibility = Visibility.Collapsed;
+            // Keep the initial and translucent surface if fetching or decoding fails.
+            image.ImageOpened += (_, _) =>
+            {
+                medallion.Visibility = Visibility.Collapsed;
+                if (castSlot && !_access.HighContrast) portrait.Background = FilmPlaceholderBrush;
+            };
             portrait.Children.Add(image);
             LoadVisibleArtwork(image, artwork, token);
         }
