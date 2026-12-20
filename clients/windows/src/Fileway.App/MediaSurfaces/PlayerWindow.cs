@@ -175,7 +175,7 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IHostOwne
         _overlay.VideoPointerReleased += point => HandleVideoGesture(false, point, PlaybackVideoInputSurface.Hud);
         _overlay.VideoPointerCanceled += () => CancelVideoInput(PlaybackVideoInputSurface.Hud);
         _overlay.VideoKeyboardInput += () => CancelVideoGestures();
-        _overlay.ManualMoveApplied += SyncManualMove;
+        _overlay.ManualBoundsApplied += SyncManualBounds;
         NativeVideoWindow.ShowWindow(_child, 0);
         ShowState("正在打开媒体", "正在准备播放…", loading: true);
         _video.SizeChanged += (_, _) => UpdateBounds();
@@ -508,11 +508,11 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IHostOwne
     {
         if (!_disposed && !_boundsTimer.IsRunning) _boundsTimer.Start();
     }
-    private void SyncManualMove()
+    private void SyncManualBounds()
     {
-        // The HUD drag timer already limits the owner to one move per frame.
+        // The HUD drag timer already limits the owner to one move or resize per frame.
         // Apply the measured physical geometry after SetWindowPos returns, not
-        // from inside WM_MOVE and not one additional 16 ms timer later.
+        // from inside WM_MOVE/WM_SIZE and not one additional 16 ms timer later.
         if (_disposed || _detached || _closing || _fullscreenApplyingFrame) return;
         _boundsTimer.Stop();
         ApplyBoundsFrame(motion: true);

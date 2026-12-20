@@ -34,6 +34,7 @@ internal sealed partial class PlayerWindow
         },
     };
     private MediaPresentation _mediaPresentation;
+    private IReadOnlyList<MediaTrack>? _presentationTracks;
     private bool _audioCoverSelected;
     private bool _audioSizeConsidered;
     private bool _audioAutoSized;
@@ -56,11 +57,18 @@ internal sealed partial class PlayerWindow
 
     private MediaPresentation ApplyMediaPresentation(PlaybackSnapshot snapshot)
     {
+        if (ReferenceEquals(_presentationTracks, snapshot.Tracks))
+        {
+            // An unchanged track list still needs the first ready audio frame for sizing.
+            if (IsAudioPresentation && _audioSizeConsidered) return MediaPresentation.Audio;
+            if (_mediaPresentation == MediaPresentation.Video && !_audioAutoSized) return MediaPresentation.Video;
+        }
         // mpv exposes cover images as video tracks, with a separate album-art flag.
         var observed = snapshot.Tracks.Any(track => track.Kind == MediaTrackKind.Video && !track.IsAlbumArt)
             ? MediaPresentation.Video
             : snapshot.Tracks.Any(track => track.Kind == MediaTrackKind.Audio) ? MediaPresentation.Audio : MediaPresentation.Unknown;
         if (observed == MediaPresentation.Unknown) return observed;
+        _presentationTracks = snapshot.Tracks;
 
         if (_mediaPresentation != observed)
         {

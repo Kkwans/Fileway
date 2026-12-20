@@ -1397,11 +1397,16 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             {
                 _pendingSubtitleSafeArea = null;
                 // Layout maintenance must not show chrome or restart its timer.
-                await _session.SetSubtitleSafeAreaAsync(next, _lifetime.Token);
+                try { await _session.SetSubtitleSafeAreaAsync(next, _lifetime.Token); }
+                catch (Exception) when (_pendingSubtitleSafeArea is not null) { } // A newer layout supersedes this one.
             }
         }
-        catch (OperationCanceledException) { }
-        catch (Exception error) { if (!_disposed) ShowError(MainPage.ErrorMessage(error)); }
+        catch (OperationCanceledException) { _lastQueuedSubtitleSafeArea = null; }
+        catch (Exception error)
+        {
+            _lastQueuedSubtitleSafeArea = null;
+            if (!_disposed) ShowError(MainPage.ErrorMessage(error));
+        }
         finally { _subtitleSafeAreaRunning = false; }
     }
     private async void UpdateSubtitleViewport()
@@ -1417,11 +1422,21 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             while (!_disposed && !_audioOnly && _pendingSubtitleViewport is { } next)
             {
                 _pendingSubtitleViewport = null;
-                await control.SetSubtitleFullscreenAsync(next.Fullscreen, _lifetime.Token);
-                await control.SetSubtitleViewportAsync(next.Width, next.Height, _lifetime.Token);
+                try
+                {
+                    await control.SetSubtitleFullscreenAsync(next.Fullscreen, _lifetime.Token);
+                    if (_pendingSubtitleViewport is null)
+                        await control.SetSubtitleViewportAsync(next.Width, next.Height, _lifetime.Token);
+                }
+                catch (Exception) when (_pendingSubtitleViewport is not null) { }
             }
         }
-        catch (Exception error) { if (!_disposed) ShowError(MainPage.ErrorMessage(error)); }
+        catch (OperationCanceledException) { _lastSubtitleViewport = null; }
+        catch (Exception error)
+        {
+            _lastSubtitleViewport = null;
+            if (!_disposed) ShowError(MainPage.ErrorMessage(error));
+        }
         finally { _viewportUpdating = false; }
     }
     private static void Announce(FrameworkElement source, string message)

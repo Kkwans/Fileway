@@ -51,9 +51,10 @@ internal sealed class SystemMediaController : IDisposable
         if (_disposed) return;
         bool metadataChanged = !string.Equals(_title, title, StringComparison.Ordinal);
         _title = title;
-        if (metadataChanged || _status != status)
+        if (!metadataChanged && _status == status) return;
+        _status = status;
+        if (metadataChanged)
         {
-            _status = status;
             var updater = _controls.DisplayUpdater;
             updater.Type = MediaPlaybackType.Video;
             updater.VideoProperties.Title = title ?? "";

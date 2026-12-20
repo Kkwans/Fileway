@@ -96,12 +96,16 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsCreateStage, 2); // Presenter ready.
             // Configure the hidden owner and native frame before attaching the
             // player tree. Frame/style changes must not lay out a live menu.
-            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            // Configure the player menu's native frame off-window. Mutating an
+            // attached presenter applies each style change to the HWND in turn.
+            var presenter = _reusable ? OverlappedPresenter.Create() : AppWindow.Presenter as OverlappedPresenter;
+            if (presenter is not null)
             {
                 presenter.SetBorderAndTitleBar(false, false);
                 presenter.IsResizable = false;
                 presenter.IsMinimizable = false;
                 presenter.IsMaximizable = false;
+                if (_reusable) AppWindow.SetPresenter(presenter);
             }
             SetWindowLong(-8, owner); // GWLP_HWNDPARENT: owned, never TopMost.
             var extended = GetWindowLong(-20).ToInt64();
@@ -264,17 +268,26 @@ internal sealed class PlayerSettingsWindow : Window, IDisposable
             var placement = GetAnchorPlacement(anchor);
             // Size before the first show, then finish XAML initialization without
             // activation. Re-measure once using the target window's actual DPI.
+            var reuseSpeedLayout = _presentation != 0 && _playerMenuContent is ScreenboxSpeedControl
+                && _root.XamlRoot?.RasterizationScale == placement.AnchorScale;
             PlaceAndMeasure(placement, placement.AnchorScale);
+            var measured = _root.DesiredSize;
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsShowBegin);
             AppWindow.Show(false);
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsShowEnd);
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsLayoutBegin, 1);
             _root.UpdateLayout();
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsLayoutEnd, 1);
-            PlaceAndMeasure(placement, _root.XamlRoot?.RasterizationScale ?? placement.AnchorScale);
-            _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsLayoutBegin, 2);
-            _root.UpdateLayout();
-            _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsLayoutEnd, 2);
+            var scale = _root.XamlRoot?.RasterizationScale ?? placement.AnchorScale;
+            // A reused speed menu has a fixed-width, fully templated presenter.
+            // Keep the second pass for first layout, changing DPI and dynamic lists.
+            if (!reuseSpeedLayout || scale != placement.AnchorScale || !_root.DesiredSize.Equals(measured))
+            {
+                PlaceAndMeasure(placement, scale);
+                _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsLayoutBegin, 2);
+                _root.UpdateLayout();
+                _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsLayoutEnd, 2);
+            }
             _shown = true;
             if (_playerMenuContent is not null) _returnFocusTarget = anchor as Control;
             _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsActivateBegin);

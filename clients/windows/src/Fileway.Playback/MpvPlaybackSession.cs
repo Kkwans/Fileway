@@ -54,11 +54,9 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     private bool _nativeFullscreen, _hostFullscreen;
     private SubtitlePreferences _subtitlePreferences = new();
     private double _subtitleBottomInset;
-    private bool _scriptSubtitleSelected;
-    private bool _bitmapSubtitleSelected;
+    private readonly SubtitleCommands _subtitles;
     private bool _subtitleFullscreen;
     private double _subtitleViewportAspect;
-    private double? _lastViewportSubtitlePosition;
 
     private sealed record PlaybackCommand(string[][] Arguments, TaskCompletionSource Completion, CancellationToken Cancellation);
 
@@ -67,6 +65,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         DownloadPlaybackSource? download = null, DownloadPlaybackObservation? downloadObservation = null)
     {
         _request = request;
+        _subtitles = new SubtitleCommands(QueueAsync);
         _native = native;
         _leases = leases;
         _surfaces = surfaces;
@@ -90,7 +89,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             _ => "媒体",
         };
         _snapshot = new PlaybackSnapshot(Id, generation, displayName, PlaybackStatus.Preparing, TimeSpan.Zero, null, null, false,
-            Array.Empty<MediaTrack>(), new SubtitleCapabilities(true, true, true, true, true), new PlaybackDiagnostics(),
+            Array.Empty<MediaTrack>(), new SubtitleCapabilities(true, true, true, true, false), new PlaybackDiagnostics(),
             Download: downloadObservation?.Snapshot, Origin: _originalResource, CinemaSource: cinema?.Version.Item.Scope.Source);
         // Keep the exact admitted reader; never reopen a partial path or acquire a
         // remote HTTP lease for a download playback input.
@@ -406,9 +405,8 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                 next.Start();
             }
             _usable = _ended = _seeking = _buffering = false;
-            _bitmapSubtitleSelected = _scriptSubtitleSelected = false;
+            _subtitles.Select(null);
             _cacheState = null;
-            _lastViewportSubtitlePosition = null;
             Publish(snapshot => snapshot with
             {
                 Status = PlaybackStatus.Preparing,
@@ -416,6 +414,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                 Origin = replacement.Resource,
                 Position = TimeSpan.Zero, ConfirmedPosition = null, Duration = null, Seekable = false,
                 Tracks = Array.Empty<MediaTrack>(), Chapters = null, DisplayAspectRatio = null,
+                SubtitleCapabilities = new SubtitleCapabilities(true, true, true, true, false),
                 BufferedUntil = null, BufferedRanges = null, BufferingPercent = null,
                 DownloadBytesPerSecond = null, ResumePrompt = null, Error = null, IsPaused = null,
                 Diagnostics = new PlaybackDiagnostics(ActualOutputMode: snapshot.Diagnostics.ActualOutputMode),
@@ -564,12 +563,16 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
                 IsAlbumArt = kind == MediaTrackKind.Video && Flag("albumart"),
             });
         }
-        bool bitmap = parsed.Any(track => track.Kind == MediaTrackKind.Subtitle && track.Selected && track.Codec is "hdmv_pgs_subtitle" or "dvd_subtitle");
-        bool script = parsed.Any(track => track.Kind == MediaTrackKind.Subtitle && track.Selected && track.Codec is "ass" or "ssa");
-        lock (_gate) { _scriptSubtitleSelected = script; _bitmapSubtitleSelected = bitmap; _lastViewportSubtitlePosition = null; }
-        Publish(snapshot => snapshot with { Tracks = parsed.AsReadOnly(), SubtitleCapabilities = new SubtitleCapabilities(!bitmap, !bitmap, true, true, script) });
-        try { _ = ObserveWindowCommandAsync(QueueAsync(CurrentSubtitleCommands(), CancellationToken.None)); }
-        catch (FilewayException) { }
+        lock (_gate)
+        {
+            if (_closing || _sourceUnknown || _snapshot.Tracks.SequenceEqual(parsed)) return;
+            var changed = _subtitles.Select(parsed.FirstOrDefault(track => track.Kind == MediaTrackKind.Subtitle && track.Selected));
+            var text = !_subtitles.Bitmap;
+            Publish(snapshot => snapshot with { Tracks = parsed.AsReadOnly(), SubtitleCapabilities = new SubtitleCapabilities(text, text, true, true, _subtitles.Script) });
+            if (!changed) return;
+            try { _ = ObserveWindowCommandAsync(_subtitles.ApplyAsync(_subtitlePreferences, SubtitlePosition(), CancellationToken.None)); }
+            catch (FilewayException) { }
+        }
     }
 
     private void UpdateChapters(JsonElement? value)
@@ -661,8 +664,16 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
             !double.IsFinite(preferences.FontSize) || preferences.FontSize is < 8 or > 120 || preferences.FontFamily?.Length > 256)
             throw MpvNative.Error(ErrorCode.InvalidRequest, "字幕显示参数无效。");
         SubtitlePreferences previous;
-        lock (_gate) { previous = _subtitlePreferences; _subtitlePreferences = preferences; }
-        try { await QueueAsync(CurrentSubtitleCommands(), cancellationToken).ConfigureAwait(false); }
+        Task applied;
+        lock (_gate)
+        {
+            CheckSubtitleSession(cancellationToken);
+            previous = _subtitlePreferences;
+            _subtitlePreferences = preferences;
+            try { applied = _subtitles.ApplyAsync(preferences, SubtitlePosition(), cancellationToken, style: true); }
+            catch { _subtitlePreferences = previous; throw; }
+        }
+        try { await applied.ConfigureAwait(false); }
         catch
         {
             lock (_gate) if (ReferenceEquals(_subtitlePreferences, preferences)) _subtitlePreferences = previous;
@@ -674,22 +685,65 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     {
         if (!double.IsFinite(bottomInsetFraction) || bottomInsetFraction is < 0 or > 0.4)
             throw MpvNative.Error(ErrorCode.InvalidRequest, "字幕安全区域无效。");
-        lock (_gate) _subtitleBottomInset = bottomInsetFraction;
-        return QueueAsync(CurrentSubtitleCommands(), cancellationToken);
-    }
-
-    private string[][] CurrentSubtitleCommands()
-    {
         lock (_gate)
         {
-            var preferences = _subtitlePreferences;
-            var preserve = _scriptSubtitleSelected && !preferences.OverrideScriptStyle;
-            // Retain the saved position while constraining the effective position
-            // to the visible window and the controls' temporary safe area.
-            var position = SubtitlePosition();
+            CheckSubtitleSession(cancellationToken);
+            _subtitleBottomInset = bottomInsetFraction;
+            return _subtitles.ApplyAsync(_subtitlePreferences, SubtitlePosition(), cancellationToken);
+        }
+    }
+
+    private void CheckSubtitleSession(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_closing) throw MpvNative.Error(ErrorCode.Canceled, "播放会话已关闭。");
+    }
+
+    // All calls run under the session gate so selection, layout and enqueuing
+    // have one order. A failed or cancelled write must never suppress a retry.
+    internal sealed class SubtitleCommands(Func<string[][], CancellationToken, Task> enqueue)
+    {
+        private long? _track;
+        private Task? _styleWrite, _positionWrite;
+        private double _position;
+        internal bool Bitmap { get; private set; }
+        internal bool Script { get; private set; }
+        internal bool NeedsRetry => _track is not null &&
+            (_styleWrite is null or { IsCanceled: true } or { IsFaulted: true } ||
+             _positionWrite is null or { IsCanceled: true } or { IsFaulted: true });
+
+        internal bool Select(MediaTrack? selected)
+        {
+            var bitmap = selected?.Codec is "hdmv_pgs_subtitle" or "dvd_subtitle";
+            var script = selected?.Codec is "ass" or "ssa";
+            if ((_track, Bitmap, Script) == (selected?.Id, bitmap, script)) return false;
+            (_track, Bitmap, Script) = (selected?.Id, bitmap, script);
+            _styleWrite = _positionWrite = null;
+            return true;
+        }
+
+        internal Task ApplyAsync(SubtitlePreferences preferences, double position, CancellationToken cancellationToken,
+            bool style = false, bool viewport = false)
+        {
+            if (_track is null) return Task.CompletedTask;
+            style |= _styleWrite is null or { IsCanceled: true } or { IsFaulted: true };
+            if (!style && _positionWrite is { IsCanceled: false, IsFaulted: false } &&
+                (position == _position || (viewport && Math.Abs(position - _position) < 0.25)))
+                return _positionWrite;
+            var move = new[] { "set", "sub-pos", position.ToString("R", CultureInfo.InvariantCulture) };
+            var write = enqueue(style ? StyleCommands(preferences, move) : [move], cancellationToken);
+            if (style) _styleWrite = write;
+            _position = position;
+            _positionWrite = write;
+            return write;
+        }
+
+        private string[][] StyleCommands(SubtitlePreferences preferences, string[] move)
+        {
+            var preserve = Script && !preferences.OverrideScriptStyle;
             var scale = preserve ? 1 : preferences.Scale;
             return [["set", "sub-scale", scale.ToString("R", CultureInfo.InvariantCulture)],
-                ["set", "sub-pos", position.ToString("R", CultureInfo.InvariantCulture)],
+                move,
                 ["set", "sub-delay", preferences.Delay.TotalSeconds.ToString("R", CultureInfo.InvariantCulture)],
                 ["set", "sub-ass-override", preserve ? "yes" : "force"],
                 ["set", "sub-use-margins", preferences.UseWindowArea ? "yes" : "no"],
@@ -704,7 +758,7 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
         var position = prefs.VerticalPositionPercent;
         // Bitmap subtitles ignore text margin options. Move their original
         // canvas down into the observed letterbox, without stretching the bitmap.
-        if (_bitmapSubtitleSelected && prefs.UseWindowArea && _subtitleFullscreen && _subtitleViewportAspect > 0 &&
+        if (_subtitles.Bitmap && prefs.UseWindowArea && _subtitleFullscreen && _subtitleViewportAspect > 0 &&
             _snapshot.DisplayAspectRatio is { } aspect && aspect > _subtitleViewportAspect)
             position += (1 - _subtitleViewportAspect / aspect) / 2 * 60 + 5;
         // An explicit position beyond the bottom is a fullscreen-only choice.
@@ -718,25 +772,22 @@ internal sealed class MpvPlaybackSession : IPlaybackSession, IPlaybackResourceSo
     {
         lock (_gate)
         {
-            if (_subtitleFullscreen == fullscreen) return Task.CompletedTask;
+            CheckSubtitleSession(cancellationToken);
+            if (_subtitleFullscreen == fullscreen && !_subtitles.NeedsRetry) return Task.CompletedTask;
             _subtitleFullscreen = fullscreen;
-            _lastViewportSubtitlePosition = null;
+            return _subtitles.ApplyAsync(_subtitlePreferences, SubtitlePosition(), cancellationToken);
         }
-        return QueueAsync(CurrentSubtitleCommands(), cancellationToken);
     }
     public Task SetSubtitleViewportAsync(double width, double height, CancellationToken cancellationToken)
     {
         if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0) return Task.CompletedTask;
-        double position;
         lock (_gate)
         {
+            CheckSubtitleSession(cancellationToken);
             _subtitleViewportAspect = width / height;
-            if (!_bitmapSubtitleSelected || !_subtitlePreferences.UseWindowArea) return Task.CompletedTask;
-            position = SubtitlePosition();
-            if (_lastViewportSubtitlePosition is { } previous && Math.Abs(position - previous) < 0.25) return Task.CompletedTask;
-            _lastViewportSubtitlePosition = position;
+            if (!_subtitles.Bitmap || !_subtitlePreferences.UseWindowArea) return Task.CompletedTask;
+            return _subtitles.ApplyAsync(_subtitlePreferences, SubtitlePosition(), cancellationToken, viewport: true);
         }
-        return QueueAsync([["set", "sub-pos", position.ToString("R", CultureInfo.InvariantCulture)]], cancellationToken);
     }
     public CinemaEpisodeSequence? EpisodeQueue { get; }
 

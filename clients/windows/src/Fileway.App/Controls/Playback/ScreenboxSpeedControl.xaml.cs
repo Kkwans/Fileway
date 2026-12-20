@@ -31,12 +31,20 @@ public sealed partial class ScreenboxSpeedControl : UserControl
             NumberRounder = new IncrementNumberRounder { Increment = 0.001 },
         };
         RateSlider.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => _sliderEditing = true), true);
-        RateSlider.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => { _sliderEditing = false; ApplyConfirmedRate(_confirmedRate, _commandPending); }), true);
-        RateSlider.AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { _sliderEditing = false; ApplyConfirmedRate(_confirmedRate); }), true);
+        RateSlider.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => FinishEdit()), true);
+        RateSlider.AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => FinishEdit()), true);
+        RateSlider.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => FinishEdit()), true);
         RateSlider.PreviewKeyDown += (_, args) => { if (IsRangeKey(args.Key)) _sliderEditing = true; };
-        RateSlider.KeyUp += (_, args) => { if (IsRangeKey(args.Key)) { _sliderEditing = false; ApplyConfirmedRate(_confirmedRate, _commandPending); } };
-        RateSlider.LostFocus += (_, _) => { _sliderEditing = false; ApplyConfirmedRate(_confirmedRate, _commandPending); };
-        SetRate(rate);
+        RateSlider.KeyUp += (_, args) => { if (IsRangeKey(args.Key)) FinishEdit(); };
+        RateSlider.LostFocus += (_, _) => FinishEdit();
+        ApplyConfirmedRate(rate);
+    }
+
+    private void FinishEdit()
+    {
+        if (!_sliderEditing) return;
+        _sliderEditing = false;
+        ApplyConfirmedRate(_confirmedRate, _commandPending);
     }
 
     internal bool TryFocusInitialControl(FocusState focusState) =>
@@ -54,7 +62,8 @@ public sealed partial class ScreenboxSpeedControl : UserControl
             PreciseRate.Value = rate;
             _updating = false;
         }
-        ConfirmedRate.Text = Format(rate);
+        // Show the current gesture immediately. Preset checks always reflect mpv.
+        ConfirmedRate.Text = Format(_sliderEditing || commandPending ? _requestedRate : rate);
         UpdatePresetChecks(rate);
     }
 
@@ -67,20 +76,14 @@ public sealed partial class ScreenboxSpeedControl : UserControl
         Rate200.IsChecked = Math.Abs(rate - 2) < 0.0001;
     }
 
-    private void SetRate(double rate)
-    {
-        _updating = true;
-        _requestedRate = Math.Clamp(rate, 0.125, 5);
-        RateSlider.Value = _requestedRate;
-        PreciseRate.Value = _requestedRate;
-        _updating = false;
-        ApplyConfirmedRate(rate);
-    }
-
     private void Request(double rate)
     {
         if (!double.IsFinite(rate)) return;
-        _requestedRate = Math.Clamp(rate, 0.125, 5);
+        rate = Math.Clamp(rate, 0.125, 5);
+        if (rate == _requestedRate) return;
+        _requestedRate = rate;
+        _commandPending = true;
+        ConfirmedRate.Text = Format(rate);
         _updating = true;
         RateSlider.Value = _requestedRate;
         PreciseRate.Value = _requestedRate;

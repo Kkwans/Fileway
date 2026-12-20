@@ -170,7 +170,7 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     internal event Action<NativeVideoWindow.NativePoint>? VideoPointerReleased;
     internal event Action? VideoPointerCanceled;
     internal event Action? VideoKeyboardInput;
-    internal event Action? ManualMoveApplied;
+    internal event Action? ManualBoundsApplied;
 
     internal bool OwnsInputWindow(nint window)
     {
@@ -286,19 +286,22 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
                 _resizeBounds = new(restoredLeft, restoredTop, restoredLeft + width, restoredTop + restored.Bottom - restored.Top);
                 _resizeOrigin = current;
                 _lastDragDelta = (0, 0);
-                ManualMoveApplied?.Invoke();
+                ManualBoundsApplied?.Invoke();
                 return;
             }
             if (!NativeVideoWindow.SetWindowPos(_owner, 0, _resizeBounds.Left + dx, _resizeBounds.Top + dy, 0, 0, 0x0015))
                 _lastDragDelta = null;
-            else ManualMoveApplied?.Invoke();
+            else ManualBoundsApplied?.Invoke();
             return;
         }
         var requested = _resizeBounds.Resize(_resizeHit, dx, dy, NativeVideoWindow.GetDpiForWindow(_owner));
         if (_lastDragRequest == requested) return;
         var (left, top, right, bottom) = requested;
         if (NativeVideoWindow.SetWindowPos(_owner, 0, left, top, right - left, bottom - top, 0x0014))
+        {
             _lastDragRequest = requested;
+            ManualBoundsApplied?.Invoke();
+        }
         else _lastDragDelta = null;
     }
 

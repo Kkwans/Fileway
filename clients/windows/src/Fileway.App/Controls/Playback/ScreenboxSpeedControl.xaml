@@ -15,9 +15,9 @@
             <!-- Upstream repeat-button + slider interaction, with native RangeValue UIA. -->
             <Grid Grid.Row="2" ColumnSpacing="8">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
-                <RepeatButton MinWidth="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" Click="Decrease_Click" AutomationProperties.Name="降低播放速度"><ui:LucideIcon Foreground="{ThemeResource FwTextPrimaryBrush}" IconName="minus" Width="20" Height="20"/></RepeatButton>
+                <RepeatButton MinWidth="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" Click="Decrease_Click" ToolTipService.ToolTip="降低 0.125×（长按连续调整）" AutomationProperties.Name="降低播放速度"><ui:LucideIcon Foreground="{ThemeResource FwTextPrimaryBrush}" IconName="minus" Width="20" Height="20"/></RepeatButton>
                 <Slider x:Name="RateSlider" Grid.Column="1" Minimum="0.125" Maximum="5" SmallChange="0.125" StepFrequency="0.125" IsThumbToolTipEnabled="False" VerticalAlignment="Center" ValueChanged="RateSlider_ValueChanged" AutomationProperties.Name="播放速度"/>
-                <RepeatButton Grid.Column="2" MinWidth="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" Click="Increase_Click" AutomationProperties.Name="提高播放速度"><ui:LucideIcon Foreground="{ThemeResource FwTextPrimaryBrush}" IconName="plus" Width="20" Height="20"/></RepeatButton>
+                <RepeatButton Grid.Column="2" MinWidth="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" Click="Increase_Click" ToolTipService.ToolTip="提高 0.125×（长按连续调整）" AutomationProperties.Name="提高播放速度"><ui:LucideIcon Foreground="{ThemeResource FwTextPrimaryBrush}" IconName="plus" Width="20" Height="20"/></RepeatButton>
             </Grid>
             <Grid Grid.Row="3" ColumnSpacing="6">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
