@@ -14,7 +14,8 @@ import (
 	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 )
 
-func TestCatalogPersonSearchAndWorksUseAuthorizedOnlineCredits(t *testing.T) {
+func newCatalogPersonFixture(t *testing.T) (*mediaScanHTTPFixture, string, map[string]string) {
+	t.Helper()
 	f := newMediaScanHTTPFixture(t, func(h *trashHTTPHarness) {
 		vault, err := mediaprovider.NewCredentialVault(bytes.Repeat([]byte{43}, 32))
 		if err != nil {
@@ -49,12 +50,15 @@ func TestCatalogPersonSearchAndWorksUseAuthorizedOnlineCredits(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("fixture items: %+v", items)
 	}
-	expectedPersonItemID := ""
+	ids := make(map[string]string)
+	for _, item := range items {
+		ids[item.Title] = item.ID
+	}
 	for index, name := range []string{"张三", "李四"} {
 		workTitle := []string{"电影甲", "电影乙"}[index]
-		itemID := items[index].ID
-		if index == 0 {
-			expectedPersonItemID = itemID
+		itemID := ids[workTitle]
+		if itemID == "" {
+			t.Fatalf("missing %q in fixture: %+v", workTitle, items)
 		}
 		identityResponse := f.call(t, owner, http.MethodGet, "/api/media-library/v1/libraries/"+library.ID+"/items/"+itemID+"/identification", nil)
 		var identity mediaIdentificationResponse
@@ -72,6 +76,30 @@ func TestCatalogPersonSearchAndWorksUseAuthorizedOnlineCredits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return f, library.ID, ids
+}
+
+func TestCatalogPersonWorksRespectCurrentMetadataPolicy(t *testing.T) {
+	f, libraryID, ids := newCatalogPersonFixture(t)
+	target := "/api/media-library/v1/catalog/people/tmdb_person_8/works?libraryId=" + libraryID
+	if r := f.call(t, f.owner.ID, http.MethodGet, target, nil); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), ids["电影甲"]) {
+		t.Fatalf("missing initial association: %d %s", r.Code, r.Body)
+	}
+	if _, err := f.store.SetLibraryMetadataPolicy(t.Context(), f.owner.ID, libraryID, "person-local-only", 1,
+		medialibrary.LibraryMetadataPolicy{Mode: medialibrary.MetadataLocalOnly}); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.call(t, f.owner.ID, http.MethodGet, target, nil); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"items":[]`) {
+		t.Fatalf("stale provider association still visible: %d %s", r.Code, r.Body)
+	}
+	if detail := fixtureDetail(t, f, f.owner.ID, libraryID, ids["本地电影"]); len(detail.Credits) != 1 || detail.Credits[0].Name != "隐藏人物" {
+		t.Fatalf("local credits lost: %+v", detail.Credits)
+	}
+}
+
+func TestCatalogPersonSearchAndWorksUseAuthorizedOnlineCredits(t *testing.T) {
+	f, libraryID, ids := newCatalogPersonFixture(t)
+	owner, expectedPersonItemID := f.owner.ID, ids["电影甲"]
 	if _, err := f.store.ListPersonCandidates(t.Context(), owner, medialibrary.PersonCandidateOptions{Query: "张", Limit: 20}); err != nil {
 		t.Fatalf("person candidate query: %v", err)
 	}
@@ -90,7 +118,7 @@ func TestCatalogPersonSearchAndWorksUseAuthorizedOnlineCredits(t *testing.T) {
 	if person.Portrait == nil || person.Portrait.Role != "profile" || !strings.Contains(person.Portrait.Endpoint, "/artwork/tmdb_profile_") {
 		t.Fatalf("person portrait: %+v", person.Portrait)
 	}
-	works := f.call(t, owner, http.MethodGet, "/api/media-library/v1/catalog/people/"+person.Ref.PersonID+"/works?libraryId="+library.ID, nil)
+	works := f.call(t, owner, http.MethodGet, "/api/media-library/v1/catalog/people/"+person.Ref.PersonID+"/works?libraryId="+libraryID, nil)
 	var worksPage catalogCardPage
 	if works.Code != http.StatusOK || json.Unmarshal(works.Body.Bytes(), &worksPage) != nil || len(worksPage.Items) != 1 ||
 		worksPage.Items[0].Ref.ItemID != expectedPersonItemID {
