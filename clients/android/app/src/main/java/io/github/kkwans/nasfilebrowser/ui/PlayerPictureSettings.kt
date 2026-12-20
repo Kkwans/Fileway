@@ -38,12 +38,14 @@ private fun isClosePreset(a: VideoPictureAdjustments, b: VideoPictureAdjustments
 @Composable
 internal fun PlayerPictureSettings(
     state: VideoPictureState,
+    mode: PlayerPictureMode,
     onEnabledChange: (Boolean) -> Unit,
     onAdjust: (VideoPictureAdjustments) -> Unit,
     onReset: () -> Unit,
 ) {
     val applying = state.phase in setOf(VideoPicturePhase.REOPENING, VideoPicturePhase.AWAITING_FIRST_FRAME, VideoPicturePhase.RESTORING)
     val active = state.phase == VideoPicturePhase.ACTIVE
+    val canEnable = state.supported && (!mode.requested || mode.sdrSelected)
     var draft by remember(state.mediaGeneration) { mutableStateOf(state.adjustments) }
     var issued by remember(state.mediaGeneration) { mutableLongStateOf(state.requestSequence) }
     LaunchedEffect(state.mediaGeneration, state.phase, state.requestSequence, state.error) {
@@ -71,13 +73,14 @@ internal fun PlayerPictureSettings(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("SDR 高级画面调节", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.textPrimary)
+                        Text("SDR 画面增强", modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.textPrimary)
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = if (active) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
                         ) {
                             Text(
-                                if (active) "已启用" else "原画",
+                                if (active) "已启用" else "未增强",
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                 color = if (active) PlayerGlassInk.accent else PlayerGlassInk.textSecondary,
@@ -86,10 +89,11 @@ internal fun PlayerPictureSettings(
                     }
                     Text(
                         when {
-                            applying && state.phase == VideoPicturePhase.RESTORING -> "正在恢复原画…"
-                            applying -> "正在启用画面处理管线，等待首帧…"
+                            mode.status.pending -> "画面切换期间暂不可调节"
+                            applying -> "正在启用增强，等待首帧"
                             !state.supported -> state.reason ?: "当前视频暂不支持画面调节"
-                            else -> "像素级实时增强，超亮曝光可突破手机最大亮度限制"
+                            !canEnable -> "SDR 输出尚未确认，暂不可增强"
+                            else -> "可调节曝光、亮度、对比度和色彩"
                         },
                         style = FilewayTheme.text.metadata,
                         color = PlayerGlassInk.textSecondary,
@@ -98,13 +102,10 @@ internal fun PlayerPictureSettings(
                 Switch(
                     checked = active || state.phase == VideoPicturePhase.REOPENING || state.phase == VideoPicturePhase.AWAITING_FIRST_FRAME,
                     onCheckedChange = onEnabledChange,
-                    enabled = !applying && (active || state.supported),
+                    enabled = !applying && !mode.status.pending && (active || canEnable),
                 )
             }
-            state.error?.let {
-                Text(it, style = FilewayTheme.text.metadata, color = PlayerGlassInk.error)
-            }
-            if (active || applying) {
+            if (active || state.phase == VideoPicturePhase.REOPENING || state.phase == VideoPicturePhase.AWAITING_FIRST_FRAME) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -134,8 +135,8 @@ internal fun PlayerPictureSettings(
                 }
                 HorizontalDivider(color = PlayerGlassInk.divider)
                 PictureAdjustmentSliderRow(
-                    title = "超亮曝光增益",
-                    subtitle = "突破手机 100% 屏幕亮度限制，专治暗场影片",
+                    title = "曝光增益",
+                    subtitle = "提亮画面，增益过高可能丢失亮部细节",
                     badge = if (draft.exposure <= 0.005f) "1.00×" else String.format(Locale.US, "%.2f×", 1f + draft.exposure * 0.95f),
                     highlighted = draft.exposure > 0.005f,
                     value = draft.exposure * 100f,
@@ -205,13 +206,10 @@ internal fun PlayerPictureSettings(
 internal fun PlayerHdrAdvancedSettings(
     settings: HdrDisplaySettings,
     display: HdrDisplayInfo,
-    screenBrightness: Float,
     busy: Boolean,
-    onScreenBrightnessChange: (Float) -> Unit,
     onPolicyChange: (HdrDisplayPolicy) -> Unit,
     onHeadroomChange: (Float) -> Unit,
     onBrightnessLockChange: (Boolean) -> Unit,
-    onEnableSdrDarkBoost: (() -> Unit)? = null,
 ) {
     val supportsHeadroom = Build.VERSION.SDK_INT >= 35
     val customHeadroom = settings.policy == HdrDisplayPolicy.STABLE_HDR
@@ -242,31 +240,19 @@ internal fun PlayerHdrAdvancedSettings(
                 }
             }
 
-            if (onEnableSdrDarkBoost != null) {
-                Surface(
-                    onClick = onEnableSdrDarkBoost,
-                    enabled = !busy,
-                    shape = RoundedCornerShape(10.dp),
-                    color = PlayerGlassInk.accentBg,
-                    border = BorderStroke(1.dp, PlayerGlassInk.accentBorder),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("暗场提亮（开启 SDR 映射并增强曝光）", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = PlayerGlassInk.accent)
-                            Text("画面偏暗时可绕过系统 HDR 压暗限制，实时调节曝光/亮度/对比度", style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
-                        }
-                    }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("暗场提亮", style = MaterialTheme.typography.bodyMedium, color = PlayerGlassInk.textSecondary)
+                    Text("增强预设仅支持 SDR 片源。转换动态范围不会开启增强。",
+                        style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
                 }
+                Switch(checked = false, enabled = false, onCheckedChange = null)
             }
 
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("固定播放亮度", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = PlayerGlassInk.textPrimary)
-                    Text("防止环境光传感器把暗场 HDR 画面压暗。",
+                    Text("播放 HDR 时固定当前窗口亮度",
                         style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
                 }
                 Switch(settings.brightnessLock, enabled = !busy, onCheckedChange = onBrightnessLockChange)
@@ -275,10 +261,10 @@ internal fun PlayerHdrAdvancedSettings(
             if (supportsHeadroom) {
                 HorizontalDivider(color = PlayerGlassInk.divider)
                 PictureAdjustmentSliderRow(
-                    title = "HDR 高光峰值上限",
+                    title = "HDR 高光倍率请求",
                     subtitle = display.ratio?.let {
-                        "控制 Android 15+ 硬件 HDR 高光倍率 · 当前屏幕 ${String.format(Locale.US, "%.2f×", it)}"
-                    } ?: "控制 Android 15+ 硬件 HDR 高光上限（视片源与屏幕而定）",
+                        "系统报告 HDR / SDR 比值 ${String.format(Locale.US, "%.2f×", it)}，实际效果由系统决定"
+                    } ?: "实际效果取决于片源、屏幕和系统策略",
                     badge = if (!customHeadroom) "自动" else String.format(Locale.US, "%.1f×", headroomDraft),
                     highlighted = customHeadroom,
                     value = headroomDraft,

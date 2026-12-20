@@ -49,7 +49,8 @@ import androidx.core.view.WindowCompat
         window = window,
         blurRadius = if (tablet) 52.dp else 24.dp,
         bottomAttached = !landscape && !floating,
-        dimAmount = if (floating) .36f else .16f,
+        // Only the panel's bounded glass should affect contrast over the video.
+        dimAmount = 0f,
         cornerRadius = cornerRadius,
     )
 }

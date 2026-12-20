@@ -270,6 +270,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     val hdrDisplay = rememberPlayerHdrDisplay(view)
     val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
     val activeOutput = nativeOutput
+    val outputLabel = pictureOutputLabel(activeOutput, state.videoOutput?.glToneMapped == true)
     val accessibility = remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager }
     var exploration by remember { mutableStateOf(accessibility.isTouchExplorationEnabled) }
     var visible by remember(file) { mutableStateOf(true) }
@@ -566,7 +567,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
         harmoniousHostScheme = useHostChrome,
     ) {
         CompositionLocalProvider(LocalContentColor provides activeContentColor, LocalPlayerHdrFeedback provides
-            (state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界")) {
+            (isHdrSource(state.sourceDynamicRange) || hdrFrame)) {
             // Retain one movable PlayerViewport node across tablet-theater / phone-portrait / fullscreen transitions
             // so switching display modes never detaches Media3's Surface or causes black-frame flicker.
             val latestFullscreen by rememberUpdatedState(fullscreen)
@@ -1555,7 +1556,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                         subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
                                                         harmoniousSurface = useHostChrome,
                                                         picture = { touch(); sheet = PlayerSheet.PICTURE },
-                                                        pictureLabel = activeOutput.label,
+                                                        pictureLabel = outputLabel,
                                                     )
                                                 }
                                             } else {
@@ -1567,7 +1568,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                         subtitles = { touch(); sheet = PlayerSheet.SUBTITLE },
                                                         harmoniousSurface = useHostChrome,
                                                         picture = { touch(); sheet = PlayerSheet.PICTURE },
-                                                        pictureLabel = activeOutput.label,
+                                                        pictureLabel = outputLabel,
                                                     )
                                                 }
                                                 item(key = "video-information") {
@@ -1896,6 +1897,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     ambientTint = artwork.atmosphere.firstOrNull() ?: Color.Unspecified,
                     headerDetail = if (sheet == PlayerSheet.QUEUE) queue?.let { "${it.index + 1} / ${it.items.size}" } else null,
                     feedbackBottomInset = if (sheet == PlayerSheet.SUBTITLE_ADJUST) with(LocalDensity.current) { subtitleFooterHeight.toDp() } else 0.dp) {
+                    val pictureMode = playerPictureMode(
+                        state, activeOutput, picture, sdrToneMapping, toneMapping,
+                        sdk = android.os.Build.VERSION.SDK_INT,
+                        busy = client.busy || changingDecoder,
+                        temporaryPreview = !deviceVideo && !catalog && model.isTemporaryContent(file),
+                    )
                     when (sheet) {
                         PlayerSheet.QUEUE -> queue?.let { snapshot ->
                             PlayerQueuePanel(model, snapshot, state.playing, state.durationMs, choose = { index ->
@@ -2095,23 +2102,30 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         }
                         PlayerSheet.PICTURE -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PlayerPictureModePanel(activeOutput, state.sourceDynamicRange, sdrToneMapping, toneMapping,
-                                enabled = !client.busy && picture.phase == VideoPicturePhase.ORIGINAL && state.canSavePosition,
-                                choose = { model.setSdrToneMapping(it, state.mediaGeneration) })
-                            val showSdrAdjustments = state.sourceDynamicRange == "SDR" || sdrToneMapping || activeOutput == io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR
-                            if (showSdrAdjustments) PlayerPictureSettings(picture,
+                            PlayerPictureModePanel(activeOutput, outputLabel, state.sourceDynamicRange, pictureMode) { enable ->
+                                val generation = state.mediaGeneration
+                                model.setSdrToneMapping(enable, generation)
+                                // An accepted reopen enters RESTORING synchronously, before checking the source.
+                                val after = model.player.pictureState.value
+                                if (model.player.state.value.mediaGeneration == generation && after.mediaGeneration == generation &&
+                                    after.phase == VideoPicturePhase.ORIGINAL && after.error == null &&
+                                    model.player.sdrToneMappingRequested.value != enable) {
+                                    notices.show("画面切换尚未开始，请稍后重试")
+                                }
+                            }
+                            val hdrSource = isHdrSource(state.sourceDynamicRange)
+                            val showSdrAdjustments = state.sourceDynamicRange == "SDR" || sdrToneMapping ||
+                                (!hdrSource && activeOutput == io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR)
+                            if (showSdrAdjustments && picture.mediaGeneration == state.mediaGeneration) PlayerPictureSettings(picture,
+                                mode = pictureMode,
                                 onEnabledChange = { model.setVideoPictureAdjustments(it, picture.adjustments, picture.mediaGeneration) },
                                 onAdjust = { model.setVideoPictureAdjustments(true, it, picture.mediaGeneration) },
                                 onReset = { model.setVideoPictureAdjustments(true, VideoPictureAdjustments(), picture.mediaGeneration) })
-                            if ((state.sourceDynamicRange.startsWith("HDR") || state.sourceDynamicRange == "杜比视界") && !sdrToneMapping) {
+                            if (hdrSource && !sdrToneMapping) {
                                 PlayerHdrAdvancedSettings(
                                     settings = hdrSettings,
                                     display = hdrDisplay,
-                                    screenBrightness = if (brightness >= 0f) brightness else actualBrightness(),
                                     busy = savingHdrBrightnessLock,
-                                    onScreenBrightnessChange = { next ->
-                                        changeBrightness(next)
-                                    },
                                     onPolicyChange = { policy ->
                                         savingHdrBrightnessLock = true
                                         uiScope.launch {
@@ -2136,14 +2150,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             catch (_: Exception) { notices.show("亮度设置未能保存，请重试") }
                                             finally { savingHdrBrightnessLock = false }
                                         }
-                                    },
-                                    onEnableSdrDarkBoost = {
-                                        model.setSdrToneMapping(true, state.mediaGeneration)
-                                        model.setVideoPictureAdjustments(
-                                            true,
-                                            VideoPictureAdjustments(brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.48f, warmth = 0f),
-                                            picture.mediaGeneration,
-                                        )
                                     },
                                 )
                             }
@@ -2247,7 +2253,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 item { SourceField("视频缓存总上限", readableSize(playbackBudgetMB * 1024L * 1024L)) }
                                 streamCache.error?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
                             }
-                            item { SourceField("画面模式", if (sdrToneMapping) "SDR 兼容模式" else "自动（原画）") }
                             item { SourceField("读取来源", playbackSourceLabel) }
                             if (!catalog && !deviceVideo) item { SourceField("路径", file.path) }
                             if (file.downloadId.isEmpty() && !deviceVideo && !model.isTemporaryContent(file)) item {
@@ -2261,7 +2266,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 }
                             }
                             item { SourceField("播放方式", "原生播放 · Media3") }
-                            item { SourceField("画质", "原画 · 直接读取原文件") }
                             if (state.width > 0) item { SourceField("源分辨率", "${state.width} × ${state.height}") }
                             item { SourceField("视频编码", state.sourceVideoCodec) }
                             item { SourceField("实际视频解码方式", state.videoDecoderKind) }
@@ -2270,6 +2274,17 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             state.decoderRecovery?.let { recovery -> item { SourceField("解码恢复", recovery) } }
                             item { SourceField("片源动态范围", state.sourceDynamicRange) }
                             item { SourceField("片源色彩空间", state.sourceColorSpace) }
+                            item { SourceField("画面模式", pictureMode.status.label) }
+                            if (picture.phase == VideoPicturePhase.ACTIVE && picture.mediaGeneration == state.mediaGeneration) {
+                                item { SourceField("SDR 画面增强", "已启用") }
+                            }
+                            pictureMode.message?.let { message -> item { SourceField("画面处理提示", message) } }
+                            item { SourceField("播放器输出格式", outputLabel) }
+                            state.videoOutput?.let { output ->
+                                item { SourceField("实际解码配置", output.configuredMime) }
+                                item { SourceField(if (output.glToneMapped) "图形管线推定色彩" else "解码输出色彩",
+                                    io.github.kkwans.nasfilebrowser.player.videoOutputColors(output)) }
+                            }
                             item {
                                 val supported = view.display?.hdrCapabilities?.supportedHdrTypes
                                 val names = supported?.map { type -> when (type) {
@@ -2281,11 +2296,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 } }
                                 SourceField("当前屏幕 HDR 能力", names?.joinToString(" / ")?.ifEmpty { "系统未报告 HDR 支持" } ?: "未知")
                             }
-                            item { SourceField("播放器输出格式", activeOutput.label) }
-                            state.videoOutput?.let { output ->
-                                item { SourceField("实际解码配置", output.configuredMime) }
-                                item { SourceField("解码输出色彩", io.github.kkwans.nasfilebrowser.player.videoOutputColors(output)) }
-                            }
+                            item { SourceField("屏幕实际呈现", "未确认") }
                             hdrDisplay.ratio?.let { ratio ->
                                 item { SourceField("系统 HDR 亮度比", String.format(java.util.Locale.ROOT, "%.2f×", ratio)) }
                             }

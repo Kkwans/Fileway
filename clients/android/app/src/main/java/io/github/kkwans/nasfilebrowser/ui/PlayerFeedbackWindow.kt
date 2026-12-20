@@ -81,7 +81,7 @@ internal val LocalPlayerHdrFeedback = staticCompositionLocalOf { false }
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             setContent {
-                val blurred = rememberFilewayWindowBlur(dialog.window)
+                val blurred = rememberFilewayWindowBlur(dialog.window, dimAmount = 0f)
                 FilewayPlayerPanelTheme(blurred) {
                     val shape = RoundedCornerShape(12.dp)
                     Box(Modifier.widthIn(max = 288.dp).clip(shape).background(FilewayTheme.status.mediaSurface)
