@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,7 +112,12 @@ internal fun tvPlayerSettingsRows(
         }
         val spec = if (audio) tvCodecLabel(player.audio.firstOrNull { it.id == player.selectedAudio }?.codec)
             else tvSourceQuality(player.width, player.height, null, player.sourceDynamicRange)
-        add(destination(TvPlayerPage.INFO, spec))
+        // Keep the INFO action and its accessible name stable. A codec is supplementary
+        // only when it describes the same stream as the displayed dimensions.
+        val codec = if (audio || state.compatible) null else tvCodecLabel(player.sourceVideoCodec)
+        add(destination(TvPlayerPage.INFO, spec ?: codec).copy(
+            supporting = codec?.takeIf { spec != null && it.length <= 12 && !spec.contains(it, ignoreCase = true) },
+        ))
     }
 }
 
@@ -747,11 +753,12 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val columns = tvSettingsColumns(rows.size, maxWidth, scale)
-        val stacked = columns == rows.size || maxWidth < 288.dp * scale
+        val expanded = columns == rows.size
+        val cellWidth = (maxWidth - 24.dp * (columns - 1)) / columns
         val lines = rows.chunked(columns)
         val gap = 16.dp
-        val height = if (stacked) 120.dp * scale else
-            ((maxHeight - gap * (lines.size - 1)) / lines.size).coerceIn(64.dp * scale, 80.dp * scale)
+        val height = if (expanded) (maxHeight - 40.dp).coerceIn(120.dp * scale, 164.dp * scale) else
+            ((maxHeight - gap * (lines.size - 1)) / lines.size).coerceIn(72.dp * scale, 92.dp * scale)
         Column(Modifier.fillMaxSize().wrapContentHeight(Alignment.CenterVertically)
             .verticalScroll(rememberScrollState())) {
             lines.forEachIndexed { line, group ->
@@ -767,7 +774,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                         if (column > 0) Spacer(Modifier.width(24.dp).wrapContentWidth().width(1.dp)
                             .fillMaxHeight(.66f).background(TvPlayerDesign.divider))
                         key(item.key) {
-                            TvSettingDestination(item, stacked, focus.target(item.key, item.key == preferred,
+                            TvSettingDestination(item, expanded, cellWidth, focus.target(item.key, item.key == preferred,
                                 Modifier.weight(1f).fillMaxHeight().focusProperties {
                                     if (line == 0) up = focus.header
                                     if (line == lines.lastIndex) down = FocusRequester.Cancel
@@ -782,12 +789,22 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     }
 }
 
-@Composable private fun TvSettingDestination(item: TvPlayerRow.Choice, stacked: Boolean, modifier: Modifier) {
+@Composable private fun TvSettingDestination(item: TvPlayerRow.Choice, expanded: Boolean, cellWidth: Dp, modifier: Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val value = tvInfoValue(item.value)
     val marquee = (focused || hovered) && !LocalTvMotion.current.reduced
+    val title = if (item.key == TvPlayerPage.INFO.name) "当前规格" else item.title
+    val style = if (expanded) tvTextStyle(25, 34, FontWeight.Medium) else tvTextStyle(19, 26, FontWeight.Medium)
+    val display = if (item.supporting != null) {
+        val measure = rememberTextMeasurer()
+        val width = with(LocalDensity.current) { (cellWidth - 34.dp).toPx() }
+        remember(measure, value, item.supporting, width, style) {
+            val full = "$value · ${item.supporting}"
+            if (measure.measure(full, style, softWrap = false, maxLines = 1).size.width <= width) full else value
+        }
+    } else value
     Button(
         onClick = item.action, interactionSource = interaction,
         modifier = modifier.then(if (focused) Modifier.border(2.dp, PanelFocus, TvShape) else Modifier)
@@ -802,30 +819,19 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             pressedContentColor = TvPlayerDesign.text,
         ),
     ) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val icon = requireNotNull(item.icon)
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (expanded) 16.dp else 4.dp, Alignment.CenterVertically)) {
             val tint = if (focused) PanelFocus else TvPlayerDesign.secondary
-            if (stacked) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
-                        Text(item.title, style = tvTextStyle(16, 24), color = tint, maxLines = 1)
-                    }
-                    Text(value, if (marquee) Modifier.basicMarquee() else Modifier,
-                        style = tvTextStyle(22, 30, FontWeight.Medium), maxLines = if (marquee) 1 else 2,
-                        overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
-                Text(item.title, style = tvTextStyle(18, 26, FontWeight.Medium), maxLines = 1)
-                Text(value, Modifier.weight(1f).wrapContentWidth(Alignment.End)
-                    .then(if (marquee) Modifier.basicMarquee() else Modifier),
-                    style = tvTextStyle(16, 23), color = tint, textAlign = TextAlign.End,
-                    maxLines = if (marquee) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(requireNotNull(item.icon)), null, Modifier.size(24.dp), tint = tint)
+                Text(title, Modifier.weight(1f), style = tvTextStyle(16, 24), color = tint,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(painterResource(Art.drawable.fileway_ic_expand_more), null,
+                    Modifier.size(20.dp).rotate(-90f), tint = if (focused) PanelFocus else TvPlayerDesign.muted)
             }
-            Icon(painterResource(Art.drawable.fileway_ic_expand_more), null,
-                Modifier.size(20.dp).rotate(-90f), tint = if (focused) PanelFocus else TvPlayerDesign.muted)
+            Text(display, if (marquee) Modifier.basicMarquee() else Modifier,
+                style = style, maxLines = if (expanded && !marquee) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

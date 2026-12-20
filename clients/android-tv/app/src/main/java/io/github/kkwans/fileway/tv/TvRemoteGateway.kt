@@ -195,6 +195,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
                 .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
                 .put("hudTextSize", ui.hudTextSize)
+                .put("readoutCorners", ui.readoutCorners.json())
                 .put("pauseInfoMode", ui.pauseInfoMode.name)
                 .put("seekStepSeconds", ui.seekStepSeconds).put("controlsTimeoutSeconds", ui.controlsTimeoutSeconds)
                 .put("detailsHoldMillis", ui.detailsHoldMillis))
@@ -315,6 +316,17 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     require(size == size.toInt().toDouble() && size.toInt() in tvHudSizes) { "读数字号超出范围" }
                     model.setHudTextSize(size.toInt())
                 }
+                "readoutCorners" -> {
+                    val next = requireNotNull(TvReadoutCorners.from(p.opt("value"))) { "常驻位置无效" }
+                    // A phone may hold an older snapshot while another controller edits the opposite side.
+                    val current = model.state.value.readoutCorners
+                    model.setReadoutCorners(when (p.opt("side")) {
+                        null -> next
+                        "left" -> current.withSide(true, next)
+                        "right" -> current.withSide(false, next)
+                        else -> error("常驻角落无效")
+                    })
+                }
                 "pauseInfoMode" -> model.setPauseInfoMode(TvPauseInfoMode.valueOf(p.getString("value")))
                 "fontPercent" -> {
                     // JSONObject.getInt truncates fractions and can wrap a Long into a valid step.
@@ -375,6 +387,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                         model.setClockDisplay(defaults.clockDisplay)
                         model.setSpeedDisplay(defaults.speedDisplay)
                         model.setHudTextSize(defaults.hudTextSize)
+                        model.setReadoutCorners(defaults.readoutCorners)
                         if (model.media.playbackPreferences.videoDecodePolicy.value != io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy.AUTO) {
                             model.media.setVideoDecodePolicy(io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy.AUTO)
                         }

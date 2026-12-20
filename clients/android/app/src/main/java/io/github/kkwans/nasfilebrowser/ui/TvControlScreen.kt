@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +73,8 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySpace
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.drawMediaProgressTrack
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.LocalMediaArtworkBinding
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaImage
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -123,7 +128,7 @@ import kotlinx.coroutines.launch
     }
     FilewayToast(connectionNotice?.takeIf { connection.device == null || scanning })
     FilewayToast(notice?.takeUnless{it==connection.error||it==connectionNotice})
-    val tvNotice=connection.snapshot?.content?.optString("notice")?.takeIf{it!="null"&&it.isNotBlank()}
+    val tvNotice=snapshot?.content?.optString("notice")?.takeIf{it!="null"&&it.isNotBlank()}
     FilewayToast(tvNotice)
     val lan=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){permitted=it}
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){if(it){scanning=true;cameraError=null}else cameraError="扫码需要相机权限"}
@@ -144,15 +149,14 @@ import kotlinx.coroutines.launch
             BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
             val landscape = maxWidth >= 560.dp && maxWidth > maxHeight * 1.35f
-            val portraitPad = (maxWidth - 64.dp).coerceIn(168.dp, 296.dp)
             val keepRemoteLayout = connection.device != null && (hadRemoteState || snapshot != null)
             val hasRail = landscape && !scanning && keepRemoteLayout
             Column(Modifier.fillMaxSize()) {
-                if (hasRail) TvPhoneLandscapeHeader(tvConnectionSubtitle(connection, recovering), ::closeControl, { devicesOpen = true })
-                else FilewayTopAppBar(if(scanning)"扫描 TV 二维码" else "TV 遥控",if(scanning)null else tvConnectionSubtitle(connection, recovering),R.drawable.ic_arrow_back,"返回",{if(scanning)scanning=false else closeControl()}){
-                    if(scanning)FilewayTextButton(onClick={image.launch("image/*")}){Text("从图片识别")}
-                    else FilewayTextButton(onClick={devicesOpen=true}){Text("设备");FilewayIcon(R.drawable.ic_expand_more,null,Modifier.size(20.dp))}
-                }
+                if (scanning) {
+                    FilewayTopAppBar("扫描 TV 二维码", null, R.drawable.ic_arrow_back, "返回", { scanning = false }) {
+                        FilewayTextButton(onClick = { image.launch("image/*") }) { Text("从图片识别") }
+                    }
+                } else TvPhoneHeader(connection, recovering, hasRail, ::closeControl) { devicesOpen = true }
                 if(scanning){
                     BackHandler{scanning=false}
                     TvQrScanner(Modifier.fillMaxWidth().weight(1f),onCode={scanning=false;model.pair(it)},onError={cameraError=it;scanning=false})
@@ -160,10 +164,11 @@ import kotlinx.coroutines.launch
                     if (keepRemoteLayout || (!landscape && connection.device != null)) {
                         val pager=rememberFilewayPager(sections.indexOf(section).coerceAtLeast(0),sections.size){index->section=sections[index];selectedTab=true}
                         TvPhonePages(pager, sections, landscape, Modifier.weight(1f),
-                            connected = snapshot != null, swipeTabs = snapshot?.scene != "IMAGE" || section != "播放") { page, compactHeight ->
+                            connected = snapshot != null, swipeTabs = snapshot?.scene != "IMAGE" || section != "播放") { page, pageHeight ->
+                            val compactHeight = pageHeight < 360.dp
                             val currentSection=sections[page]
-                            if (!landscape && currentSection == "遥控") {
-                                TvPhonePortraitRemote(phone, model, connection, snapshot, busy, portraitPad, recovering,
+                            if (currentSection == "遥控") {
+                                TvPhoneRemote(phone, model, connection, snapshot, busy, recovering, landscape,
                                     onSearch = { target = "search"; inputOpen = true },
                                     onKeyboard = { inputOpen = true },
                                     onBrowse = {
@@ -178,8 +183,10 @@ import kotlinx.coroutines.launch
                                 return@TvPhonePages
                             }
                             if (snapshot == null) {
-                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(TvRemoteStyle.gap)) {
                                     item { TvPhoneTargetState(connection, model, recovering) }
+                                    if (currentSection == "设置") item { TvRemoteLocalSettings(model) }
                                 }
                                 return@TvPhonePages
                             }
@@ -194,66 +201,10 @@ import kotlinx.coroutines.launch
                                 TvRemoteSettings(model, phone, snapshot, busy, connection.device?.name ?: "TV")
                                 return@TvPhonePages
                             }
-                            val compactRemote=currentSection=="遥控"&&compactHeight
-                            val centerRemote = currentSection == "遥控" && landscape
-                            val gap = if (compactRemote) 8.dp else 12.dp
                             LazyColumn(Modifier.fillMaxSize(),state=sectionScroll[page],contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),
                                 horizontalAlignment=Alignment.CenterHorizontally,
-                                verticalArrangement=if(centerRemote)Arrangement.spacedBy(gap,Alignment.CenterVertically)else Arrangement.spacedBy(gap)){
+                                verticalArrangement=Arrangement.spacedBy(12.dp)){
                             when(currentSection){
-                                "遥控"->{
-                                    val showLogin=snapshot.scene=="LOGIN"
-                                    val mediaName=snapshot.content.optJSONObject("media")?.optString("name")?.takeIf{it.isNotBlank()&&it!="null"}
-                                    val playing=snapshot.content.optJSONObject("playback")?.opt("playing") as? Boolean
-                                    val hasQuickPlayback=snapshot.scene in setOf("VIDEO","AUDIO")&&mediaName!=null&&playing!=null
-                                    item { BoxWithConstraints(
-                                        Modifier.widthIn(max = 576.dp).fillMaxWidth(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        val labelSize = MaterialTheme.typography.labelLarge.fontSize
-                                        val actionWidth = with(LocalDensity.current) { labelSize.toDp() * 2 + 16.dp }.coerceAtLeast(48.dp)
-                                        val padSize = if (compactHeight) 168.dp else 192.dp
-                                        val showVolume = snapshot.scene == "VIDEO" || snapshot.scene == "AUDIO"
-                                        val actionsWidth = (actionWidth * 3 + 8.dp).coerceAtLeast(if (showVolume) 256.dp else 0.dp)
-                                        val splitWidth = padSize + 32.dp + actionsWidth
-                                        if (maxWidth >= splitWidth) {
-                                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(32.dp,Alignment.CenterHorizontally),
-                                                verticalAlignment=Alignment.CenterVertically){
-                                                TvPhoneDpad(model, Modifier.width(padSize), compact=compactHeight, landscape=true,
-                                                    detailsKey=snapshot.scene=="BROWSE"&&snapshot.capabilities.optInt("fileDetailsKey",0)>0)
-                                                Column(Modifier.widthIn(max=288.dp).weight(1f,fill=false),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement=Arrangement.spacedBy(if (showVolume) 8.dp else 16.dp)){
-                                                    if(showLogin)TvPhoneLoginAction(phone,model,busy)
-                                                    if(hasQuickPlayback)TvPhoneQuickPlayback(model,snapshot,requireNotNull(mediaName),requireNotNull(playing),{section="播放";selectedTab=true},
-                                                        compact=true, showProgress=true)
-                                                    else if (!showLogin) TvPhoneNavigationShortcuts(model) {
-                                                        target = "search"
-                                                        inputOpen = true
-                                                    }
-                                                    if (showVolume) TvPhoneVolumeRocker(model, snapshot, connected = true)
-                                                    TvPhoneActionRow(model){inputOpen=true}
-                                                }
-                                            }
-                                        }else{
-                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally){
-                                                TvPhoneDpad(model, compact=compactRemote, diameter=padSize, landscape=true,
-                                                    detailsKey=snapshot.scene=="BROWSE"&&snapshot.capabilities.optInt("fileDetailsKey",0)>0)
-                                                if (showVolume) TvPhoneVolumeRocker(model, snapshot, connected = true)
-                                                TvPhoneActionRow(model){inputOpen=true}
-                                                if(showLogin){
-                                                    TvPhoneLoginAction(phone,model,busy)
-                                                }
-                                                if(hasQuickPlayback){
-                                                    TvPhoneQuickPlayback(model,snapshot,requireNotNull(mediaName),requireNotNull(playing),{section="播放";selectedTab=true})
-                                                } else if (!showLogin) {
-                                                    TvPhoneNavigationShortcuts(model) { target = "search"; inputOpen = true }
-                                                }
-                                            }
-                                        }
-                                    }}
-                                }
                                 "文件"->{
                                     item { Text("此 TV 版本的目录浏览会同步切换 TV 页面",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -294,6 +245,7 @@ import kotlinx.coroutines.launch
                                         onSearch={if(permitted)model.search()else lan.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)},
                                         onScan=::scan,onImage={image.launch("image/*")})
                                 }
+                                item { TvRemoteLocalSettings(model) }
                                 cameraError?.let{message->item{Text(message,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)}}
                             }
                         }
@@ -322,80 +274,135 @@ import kotlinx.coroutines.launch
     }
 }
 
+private val tvAddressInName = Regex("""(?:\d{1,3}\.){3}\d{1,3}|:|@|[/\\]|[a-fA-F0-9]{32}""")
+
 @Composable
-private fun TvPhoneLandscapeHeader(status: String, onBack: () -> Unit, onDevices: () -> Unit) {
+private fun TvPhoneHeader(
+    connection: RemoteConnectionState, recovering: Boolean, rail: Boolean, onBack: () -> Unit, onDevices: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val status = if (recovering) "正在重连" else tvConnectionStatusLabel(connection.phase, connection.snapshot != null)
+    val device = connection.device?.name?.takeIf { it.isNotBlank() && !tvAddressInName.containsMatchIn(it) }
     Row(Modifier.fillMaxWidth().heightIn(min = FilewaySpace.appBar), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(TvPhoneRailWidth), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(if (rail) TvPhoneRailWidth else 56.dp), contentAlignment = Alignment.Center) {
             FilewayIconButton(onBack, Modifier.size(FilewaySpace.target)) {
-                FilewayIcon(R.drawable.ic_arrow_back, "返回")
+                FilewayIcon(Art.drawable.fileway_ic_arrow_back, "返回", Modifier.size(24.dp), tint = colors.onBackground)
             }
         }
-        Spacer(Modifier.width(TvPhoneRailDivider))
-        Row(Modifier.weight(1f).padding(horizontal = FilewaySpace.page), verticalAlignment = Alignment.CenterVertically) {
-            Text("TV 遥控", Modifier.weight(1f).semantics { heading() }, style = FilewayTheme.text.appBar,
+        Column(Modifier.weight(1f).padding(start = if (rail) FilewaySpace.page else 0.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
+            Text("TV 遥控", Modifier.semantics { heading() }, style = FilewayTheme.text.appBar,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(status, Modifier.widthIn(max = 238.dp).padding(end = 8.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(device ?: status, style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            FilewayTextButton(onClick = onDevices) {
-                Text("设备")
-                FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(20.dp))
+        }
+        Box(Modifier.padding(end = FilewaySpace.page).heightIn(min = FilewaySpace.target)
+            .clip(TvRemoteStyle.shape).clickable(role = Role.Button, onClick = onDevices)
+            .semantics {
+                contentDescription = "设备"
+                stateDescription = status
+            }, contentAlignment = Alignment.Center) {
+            Row(Modifier.background(colors.surfaceContainer, CircleShape).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilewayIcon(Art.drawable.fileway_ic_cast, null, Modifier.size(18.dp),
+                    tint = if (connection.phase == RemotePhase.CONNECTED && !recovering) colors.primary else colors.onSurfaceVariant)
+                Text(if (device == null) "设备" else status, Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1, color = colors.onSurface)
+                FilewayIcon(R.drawable.ic_expand_more, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
-private fun TvPhonePortraitRemote(
+private fun TvPhoneRemote(
     phone: ClientModel,
     model: TvControlModel,
     connection: RemoteConnectionState,
     snapshot: RemoteSnapshot?,
     busy: Boolean,
-    diameter: Dp,
     recovering: Boolean,
+    landscape: Boolean,
     onSearch: () -> Unit,
     onKeyboard: () -> Unit,
     onBrowse: () -> Unit,
     onPlayback: () -> Unit,
 ) {
     val detailsKey = snapshot?.scene == "BROWSE" && snapshot.capabilities.optInt("fileDetailsKey") > 0
-    var recentSnapshot by remember(connection.device?.id) { mutableStateOf<RemoteSnapshot?>(null) }
-    SideEffect {
-        if (snapshot != null) recentSnapshot = snapshot
-    }
-    val displayed = snapshot ?: recentSnapshot
     val connected = snapshot != null
-    val showMedia = displayed != null && displayed.scene != "LOGIN"
-    val showVolume = displayed?.scene == "VIDEO" || displayed?.scene == "AUDIO"
+    val hasVolume = snapshot?.scene == "VIDEO" || snapshot?.scene == "AUDIO"
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val fontExtra = (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+        val viewport = constraints.maxHeight
         val gap = if (maxHeight < 520.dp) 8.dp else TvRemoteStyle.gap
-        val reserved = (136 + 48 * fontExtra).dp + gap * 3 +
-            (if (showMedia) (72 + 32 * fontExtra).dp + gap else 0.dp) +
-            (if (showVolume) 48.dp + gap else 0.dp)
-        val pad = minOf(diameter, (maxHeight - reserved).coerceAtLeast(168.dp))
-        Column(
-            Modifier.widthIn(max = 416.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .heightIn(min = maxHeight).padding(horizontal = TvRemoteStyle.pageInset, vertical = gap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
-        ) {
-            when {
-                snapshot == null -> TvPhoneInlineConnection(connection, model, recovering)
-                snapshot.scene == "LOGIN" -> TvPhoneLoginAction(phone, model, busy)
-                else -> TvPhoneNavigationShortcuts(model, onSearch)
+        val type = MaterialTheme.typography
+        val density = LocalDensity.current
+        val gutter = 16.dp
+        val minActions = with(density) { (type.labelMedium.fontSize.toDp() * 2 + 12.dp) * 3 + 20.dp }
+            .coerceAtLeast(220.dp)
+        val width = minOf(maxWidth, if (landscape) 608.dp else 416.dp) - TvRemoteStyle.pageInset * 2
+        val split = landscape && width >= minActions + gutter + 168.dp
+        // Slot sizes depend on the window and typography, never the current TV scene.
+        val quickHeight = with(density) { type.labelMedium.lineHeight.toDp() + 38.dp }.coerceAtLeast(56.dp)
+        val mediaHeight = with(density) { type.titleSmall.lineHeight.toDp() + type.bodySmall.lineHeight.toDp() + 26.dp }
+            .coerceAtLeast(70.dp)
+        val topHeight = if (split) maxOf(quickHeight, mediaHeight, 80.dp) else quickHeight + gap + mediaHeight
+        val volumeHeight = with(density) { type.titleSmall.lineHeight.toDp().coerceAtLeast(48.dp) }
+        Layout(
+            modifier = Modifier.widthIn(max = if (landscape) 608.dp else 416.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(horizontal = TvRemoteStyle.pageInset, vertical = gap),
+            content = {
+                Box(Modifier.fillMaxWidth().height(topHeight).verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.Center) {
+                    when {
+                        snapshot == null -> TvPhoneInlineConnection(connection, model, recovering)
+                        snapshot.scene == "LOGIN" -> TvPhoneLoginAction(phone, model, busy)
+                        split && hasVolume -> {
+                            val name = snapshot.content.optJSONObject("media")?.optString("name")
+                                ?.takeIf { it.isNotBlank() && it != "null" } ?: "TV 媒体"
+                            val playing = snapshot.content.optJSONObject("playback")?.opt("playing") as? Boolean
+                            TvPhoneQuickPlayback(phone, model, snapshot, name, playing == true, onPlayback,
+                                compact = true, showProgress = true, enabled = playing != null)
+                        }
+                        split -> TvPhoneNavigationShortcuts(model, onSearch)
+                        else -> Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                            TvPhoneNavigationShortcuts(model, onSearch)
+                            TvPhonePortraitMedia(phone, model, snapshot, true, onBrowse, onPlayback)
+                        }
+                    }
+                }
+                BoxWithConstraints {
+                    TvPhoneDpad(model, diameter = maxWidth, compact = maxWidth < 192.dp, landscape = split,
+                        detailsKey = detailsKey, enabled = connected)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
+                    Box(Modifier.fillMaxWidth().height(volumeHeight), contentAlignment = Alignment.Center) {
+                        if (hasVolume) TvPhoneVolumeRocker(model, snapshot, connected)
+                    }
+                    TvPhoneActionRow(model, enabled = connected, onKeyboard = onKeyboard)
+                }
+            },
+        ) { children, bounds ->
+            val space = gap.roundToPx()
+            val panelWidth = if (split) maxOf(minActions.roundToPx(), bounds.maxWidth - gutter.roundToPx() - 248.dp.roundToPx())
+                else bounds.maxWidth
+            val panel = Constraints.fixedWidth(panelWidth)
+            val top = children[0].measure(panel)
+            val bottom = children[2].measure(panel)
+            val dialWidth = if (split) bounds.maxWidth - panelWidth - gutter.roundToPx() else bounds.maxWidth
+            val geometry = tvRemoteGeometry(viewport, dialWidth, top.height, bottom.height, space, 168.dp.roundToPx(), split)
+            val dial = children[1].measure(Constraints.fixed(geometry.diameter, geometry.diameter))
+            layout(bounds.maxWidth, geometry.height) {
+                top.placeRelative(bounds.maxWidth - panelWidth, 0)
+                dial.placeRelative((dialWidth - geometry.diameter) / 2, geometry.dialTop)
+                bottom.placeRelative(bounds.maxWidth - panelWidth, geometry.buttonsTop)
             }
-            if (showMedia) TvPhonePortraitMedia(model, displayed, connected, onBrowse, onPlayback)
-            TvPhoneDpad(model, diameter = pad, detailsKey = detailsKey, enabled = connected)
-            if (showVolume) TvPhoneVolumeRocker(model, displayed, connected)
-            TvPhoneActionRow(model, enabled = connected, onKeyboard = onKeyboard)
         }
     }
 }
 
 @Composable
 private fun TvPhonePortraitMedia(
+    phone: ClientModel,
     model: TvControlModel,
     snapshot: RemoteSnapshot?,
     connected: Boolean,
@@ -453,19 +460,14 @@ private fun TvPhonePortraitMedia(
                 Row(Modifier.weight(1f).heightIn(min = 54.dp).clip(RoundedCornerShape(8.dp))
                     .clickable(enabled = connected && !opening, role = Role.Button, onClick = activate),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val artwork = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
-                    if (artworkId.isNotBlank() && snapshot.capabilities.optInt("mediaPreview") > 0) {
-                        TvRemoteArtwork(model, snapshot, artworkId, title, artwork, scale = ContentScale.Crop,
+                    if (connected && (active || recent != null)) {
+                        TvPhoneArtwork(phone, model, snapshot, artworkId, title,
                             browseId = recentPage?.id.takeUnless { active },
-                            contentRevision = if (active) media?.optString("modified").orEmpty() else recent?.modified.orEmpty())
-                    } else {
-                        Box(artwork.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
-                            FilewayIcon(if (active) Art.drawable.fileway_ic_video else Art.drawable.fileway_ic_folder,
-                                null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                            revision = if (active) media?.optString("modified").orEmpty() else recent?.modified.orEmpty())
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (active) TvRemoteNowPlayingTitle(title, MaterialTheme.typography.titleSmall)
+                        else Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val subtitle = when {
                             !connected -> "等待重新连接"
                             opening || active && player?.optBoolean("preparing") == true -> "正在准备"
@@ -495,7 +497,7 @@ private fun TvPhonePortraitMedia(
                 FilledIconButton(
                     onClick = {
                         if (active) {
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            view.tvRemoteHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
                             model.commandFor(snapshot, if (playing) "playback.pause" else "playback.play")
                         } else activate()
                     },
@@ -640,7 +642,7 @@ private val TvPhoneRailDivider = 1.dp
 @Composable
 private fun TvPhonePages(
     pager: PagerState, sections: List<String>, landscape: Boolean, modifier: Modifier, connected: Boolean, swipeTabs: Boolean,
-    page: @Composable (Int, Boolean) -> Unit,
+    page: @Composable (Int, Dp) -> Unit,
 ) {
     Column(modifier.fillMaxWidth()) {
         if (!landscape) FilewayPagerTabs(pager, sections, enabled = connected, singleLine = true)
@@ -671,8 +673,8 @@ private fun TvPhonePages(
                     color = MaterialTheme.colorScheme.outlineVariant)
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                val compactHeight = maxHeight < 360.dp
-                HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = connected && swipeTabs) { index -> page(index, compactHeight) }
+                val pageHeight = maxHeight
+                HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = connected && swipeTabs) { index -> page(index, pageHeight) }
             }
         }
     }
@@ -685,11 +687,6 @@ internal fun tvConnectionStatusLabel(phase: RemotePhase, snapshotAvailable: Bool
     RemotePhase.CONNECTED -> if (snapshotAvailable) "已连接" else "正在同步"
     RemotePhase.BUSY -> "连接暂不可用"
     RemotePhase.FAILED -> "连接失败"
-}
-
-private fun tvConnectionSubtitle(connection: RemoteConnectionState, recovering: Boolean): String {
-    val status = if (recovering) "正在重连" else tvConnectionStatusLabel(connection.phase, connection.snapshot != null)
-    return connection.device?.name?.takeIf { it.isNotBlank() }?.let { "$status · $it" } ?: status
 }
 
 private fun tvFileKind(file:JSONObject):String = if(file.optBoolean("directory"))"文件夹"else when(file.optString("kind")){
@@ -789,16 +786,24 @@ private fun LazyListScope.tvDeviceChoices(paired:List<PairedTv>,discovery:TvDisc
     return remember(owner){ViewModelProvider(owner)[TvControlModel::class.java]}
 }
 
-@Composable private fun TvPhoneLoginAction(phone:ClientModel,model:TvControlModel,busy:Boolean){
-    val source=phone.tvAuthorizationContext()
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("TV 尚未登录", style = MaterialTheme.typography.titleMedium)
-        if (source == null) {
-            Text("先在手机登录栖卷，再为 TV 授权。", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else FilewayButton(onClick={model.authorize(phone,source)},enabled=!busy,
-            modifier=Modifier.heightIn(min=48.dp)){
-            Text(if(busy)"正在授权…" else "用手机当前账号登录 TV")
+@Composable
+private fun TvPhoneLoginAction(phone: ClientModel, model: TvControlModel, busy: Boolean) {
+    val state by phone.state.collectAsStateWithLifecycle()
+    val source = if (state.connected) phone.tvAuthorizationContext() else null
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilewayIcon(Art.drawable.fileway_ic_person, null, Modifier.size(18.dp), tint = tint)
+            Text("TV 尚未登录", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                color = tint, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.width(18.dp))
+        }
+        if (source != null) {
+            FilewayTextButton(onClick = { model.authorize(phone, source) }, enabled = !busy,
+                modifier = Modifier.heightIn(min = FilewaySpace.target)) {
+                Text(if (busy) "正在授权…" else "用手机账号登录")
+            }
         }
     }
 }
@@ -815,8 +820,36 @@ private fun LazyListScope.tvDeviceChoices(paired:List<PairedTv>,discovery:TvDisc
         }
     }
 }
+/** Catalog art requires a matching phone session. File previews stay TV-authorized. */
+@Composable
+private fun TvPhoneArtwork(
+    phone: ClientModel, model: TvControlModel, snapshot: RemoteSnapshot, id: String, title: String,
+    browseId: String? = null, revision: String = "",
+) {
+    val catalog = browseId == null && snapshot.content.optJSONObject("catalog") != null
+    val preview = id.isNotBlank() && id != "null" && snapshot.capabilities.optInt("mediaPreview") > 0
+    if (!catalog && !preview) return
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+        .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.surfaceContainerHigh, colors.secondaryContainer)))
+        .clearAndSetSemantics {}) {
+        val matched = if (catalog) rememberTvMatchedMedia(phone, snapshot, title) else null
+        val loader = phone.previewImageLoader
+        val artwork = matched?.backdrop
+        if (matched != null && artwork != null && loader != null) {
+            CompositionLocalProvider(LocalMediaArtworkBinding provides matched.binding) {
+                MediaImage(artwork, loader, Modifier.fillMaxSize(), framed = false, maxDecodePx = 256,
+                    showPlaceholder = false)
+            }
+        } else if (!catalog && preview) {
+            TvRemoteArtwork(model, snapshot, id, title, Modifier.fillMaxSize(), scale = ContentScale.Crop,
+                browseId = browseId, contentRevision = revision, imageOnly = true)
+        }
+    }
+}
+
 /** The visible media and its action come from the same source-fenced snapshot. */
-@Composable private fun TvPhoneQuickPlayback(model:TvControlModel,snapshot:RemoteSnapshot,name:String,playing:Boolean,onOpen:()->Unit,
+@Composable private fun TvPhoneQuickPlayback(phone:ClientModel,model:TvControlModel,snapshot:RemoteSnapshot,name:String,playing:Boolean,onOpen:()->Unit,
     modifier:Modifier=Modifier,compact:Boolean=false,showProgress:Boolean=false,enabled:Boolean=true){
     val playback = snapshot.content.optJSONObject("playback")
     val duration = playback?.optLong("durationMs") ?: 0
@@ -825,10 +858,15 @@ private fun LazyListScope.tvDeviceChoices(paired:List<PairedTv>,discovery:TvDisc
     Surface(modifier, shape = RoundedCornerShape(12.dp),
         color = colors.surface) {
         Row(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.weight(1f).heightIn(min=48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onOpen),contentAlignment=Alignment.CenterStart){
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(name, style = if (showProgress) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                        maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.weight(1f).heightIn(min=48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onOpen),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val media = snapshot.content.optJSONObject("media")
+                TvPhoneArtwork(phone, model, snapshot, media?.optString("id").orEmpty(), name,
+                    revision = media?.optString("modified").orEmpty())
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TvRemoteNowPlayingTitle(name,
+                        style = if (showProgress) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                        maxLines = if (compact) 1 else 2)
                     if (showProgress && playback != null && duration > 0) {
                         val position = playback.optLong("positionMs").coerceIn(0L, duration)
                         val progress = (position.toDouble() / duration).toFloat()
@@ -839,7 +877,7 @@ private fun LazyListScope.tvDeviceChoices(paired:List<PairedTv>,discovery:TvDisc
                 }
             }
             FilewayIconButton(onClick={
-                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                view.tvRemoteHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
                 model.commandFor(snapshot,if(playing)"playback.pause"else"playback.play")
             },modifier=Modifier.size(48.dp),enabled=enabled && playback?.optBoolean("preparing") != true){
                 FilewayIcon(if(playing)Art.drawable.fileway_ic_pause else Art.drawable.fileway_ic_play_arrow,if(playing)"暂停 TV 播放"else"播放 TV 媒体")
@@ -854,15 +892,15 @@ private fun TvPhoneNavigationShortcuts(model: TvControlModel, onSearch: () -> Un
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, TvRemoteStyle.shape),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         TvRemoteAction("TV 文件", Art.drawable.fileway_ic_folder, Modifier.weight(1f)) {
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            view.tvRemoteHaptic(HapticFeedbackConstants.CONTEXT_CLICK)
             model.command("app.navigate", JSONObject().put("route", "FILES"))
         }
         TvRemoteAction("TV 搜索", Art.drawable.fileway_ic_search, Modifier.weight(1f)) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            view.tvRemoteHaptic(HapticFeedbackConstants.KEYBOARD_TAP)
             onSearch()
         }
         TvRemoteAction("TV 设置", Art.drawable.fileway_ic_settings, Modifier.weight(1f)) {
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            view.tvRemoteHaptic(HapticFeedbackConstants.CONTEXT_CLICK)
             model.command("app.navigate", JSONObject().put("route", "SETTINGS"))
         }
     }
@@ -871,33 +909,32 @@ private fun TvPhoneNavigationShortcuts(model: TvControlModel, onSearch: () -> Un
 @Composable
 private fun TvPhoneActionRow(model: TvControlModel, enabled: Boolean = true, onKeyboard: () -> Unit) {
     val view = LocalView.current
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, TvRemoteStyle.shape),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        TvRemoteAction("返回", Art.drawable.fileway_ic_arrow_back, Modifier.weight(1f), enabled, highlighted = true) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TvRemoteAction("返回", Art.drawable.fileway_ic_arrow_back, Modifier.weight(1f), enabled, standalone = true) {
             view.tvBackHaptic()
             model.command("app.back")
         }
-        TvRemoteAction("首页", Art.drawable.fileway_ic_home, Modifier.weight(1f), enabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        TvRemoteAction("首页", Art.drawable.fileway_ic_home, Modifier.weight(1f), enabled, standalone = true) {
+            view.tvRemoteHaptic(HapticFeedbackConstants.CONTEXT_CLICK)
             model.command("app.navigate", JSONObject().put("route", "HOME"))
         }
-        TvRemoteAction("键盘", Art.drawable.fileway_ic_edit, Modifier.weight(1f), enabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        TvRemoteAction("键盘", Art.drawable.fileway_ic_edit, Modifier.weight(1f), enabled, standalone = true) {
+            view.tvRemoteHaptic(HapticFeedbackConstants.KEYBOARD_TAP)
             onKeyboard()
         }
     }
 }
 
 private fun View.tvDirectionHaptic() {
-    performHapticFeedback(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
+    tvRemoteHaptic(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
 }
 
 private fun View.tvConfirmHaptic() {
-    performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
+    tvRemoteHaptic(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
 }
 
 private fun View.tvBackHaptic() {
-    performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
+    tvRemoteHaptic(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
 }
 
 /** The full-screen Dialog owns its system bars independently of the Activity. */
@@ -1020,7 +1057,11 @@ private fun TvPhoneDpad(
     }
     if(detailsKey && enabled) Box(Modifier.size(size).clip(CircleShape)
         .background(MaterialTheme.colorScheme.primary)
-        .combinedClickable(role=Role.Button,onLongClickLabel="查看详情",onClick=confirm,onLongClick=onDetails)
+        .combinedClickable(role = Role.Button, onLongClickLabel = "查看详情", onClick = confirm,
+            hapticFeedbackEnabled = false, onLongClick = {
+                view.tvRemoteHaptic(HapticFeedbackConstants.LONG_PRESS)
+                onDetails()
+            })
         .semantics{contentDescription="确认"},contentAlignment=Alignment.Center){
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimary, content = content)
     } else FilledIconButton(onClick=confirm,Modifier.size(size).semantics{contentDescription="确认"},enabled=enabled){

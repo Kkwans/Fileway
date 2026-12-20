@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import io.github.kkwans.fileway.remote.RemoteSnapshot
 import io.github.kkwans.nasfilebrowser.app.TvControlModel
 import org.json.JSONObject
+import io.github.kkwans.nasfilebrowser.app.tvOperationFeedback
 
 internal enum class TvReadoutMode(val label: String) {
     OFF("关闭"), CONTROLS("跟随控件"), TOP_LEFT("常驻左上"), TOP_RIGHT("常驻右上"),
@@ -73,18 +74,30 @@ internal class TvHudEdit<T : Any> {
 @Composable
 internal fun <T : Any> rememberTvSetting(
     model: TvControlModel, snapshot: RemoteSnapshot, key: String, actual: T,
-): Pair<T, (T) -> Unit> {
+): Triple<T, (T) -> Unit, String?> {
     val edit = remember(model, snapshot.connectionId, snapshot.sessionEpoch, key) { TvHudEdit<T>() }
+    var error by remember(edit) { mutableStateOf<String?>(null) }
     val change: (T) -> Unit = { next ->
         if (next != edit.shown(actual, snapshot.revision) && edit.offer(next)) model.work {
-            edit.flush { value ->
-                val payload = JSONObject().put("key", key).put("value", value)
-                model.remoteRequest(snapshot, "app.setPreference", payload)
-                model.connection.value.snapshot?.revision ?: snapshot.revision
+            error = null
+            try {
+                edit.flush { value ->
+                    val payload = JSONObject().put("key", key).put("value", value)
+                    model.remoteRequest(snapshot, "app.setPreference", payload)
+                    model.connection.value.snapshot?.revision ?: snapshot.revision
+                }
+            } catch (failure: Exception) {
+                error = tvOperationFeedback(failure, "电视未能应用此设置，请重试")
             }
         }
     }
-    return edit.shown(actual, snapshot.revision) to change
+    return Triple(edit.shown(actual, snapshot.revision), change, error)
+}
+
+@Composable
+internal fun TvSettingError(message: String?) {
+    if (message != null) Text(message, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -95,8 +108,18 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
     val options = remember { TvReadoutMode.entries.map { it.name to it.label } }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Text("播放信息", style = MaterialTheme.typography.titleSmall)
-    clock?.let { (value, change) -> TvRemoteChoices("北京时间", value, options, busy, change) }
-    speed?.let { (value, change) -> TvRemoteChoices("实时缓冲速度", value, options, busy, change) }
+    clock?.let { (value, change, error) ->
+        TvRemoteChoices("北京时间", value, options, busy, change = change)
+        TvSettingError(error)
+    }
+    speed?.let { (value, change, error) ->
+        TvRemoteChoices("实时缓冲速度", value, options, busy, change = change)
+        TvSettingError(error)
+    }
+
+    if (snapshot.content.optJSONObject("preferences")?.optJSONObject("readoutCorners") != null) {
+        TvRemoteCornerSettings(model, snapshot, busy)
+    }
 
     // With controls visible the TV places the clock on the left and speed on the right by default.
     val left = TvReadoutMode.TOP_LEFT.name
@@ -149,9 +172,10 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
             }
         }
     }
-    size?.let { (value, change) ->
+    size?.let { (value, change, error) ->
         TvSettingSlider("信息字号", value / 2, 7..12, enabled = !busy, format = { "${it * 2} sp" }) {
             change(it * 2)
         }
+        TvSettingError(error)
     }
 }

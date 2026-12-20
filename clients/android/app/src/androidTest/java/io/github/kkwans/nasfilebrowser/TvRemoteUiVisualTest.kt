@@ -525,7 +525,7 @@ class TvRemoteUiVisualTest {
             await(fixtureName)
             capture("portrait-playback.png")
             stage = "portrait-playback-device-target"
-            touchTarget("设备")
+            touchTarget("设备", description = true)
             stage = "portrait-playback-selected-tab"
             selectedTab("播放")
             stage = "portrait-playback-inactive-remote-tab"
@@ -586,7 +586,7 @@ class TvRemoteUiVisualTest {
 
             if (extended) settingsFromRemote("portrait")
             stage = "portrait-device-sheet"
-            tap("设备")
+            tap("设备", description = true)
             await("当前 TV")
             await(fixtureDeviceName)
             capture("portrait-device-sheet.png")

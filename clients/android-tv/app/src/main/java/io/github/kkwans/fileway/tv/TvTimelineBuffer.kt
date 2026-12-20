@@ -13,11 +13,35 @@ internal fun tvBufferLabel(aheadMs: Long): String? = when {
     else -> "连续缓冲 ${tvHudTime(aheadMs)}"
 }
 
-internal fun tvDiskCoverage(duration: Long, mapped: List<TvCachedRange>): List<Pair<Float, Float>> {
+/** Union in source milliseconds before normalising. Never bridge an unmapped gap. */
+internal fun tvDiskCoverage(duration: Long, mapped: List<TvCachedRange>): List<TvCachedRange> {
     if (duration <= 0) return emptyList()
-    return mapped.mapNotNull { range ->
+    val sorted = mapped.mapNotNull { range ->
         val start = range.startMs.coerceIn(0, duration)
         val end = range.endMs.coerceIn(0, duration)
-        if (end > start) start.toFloat() / duration to end.toFloat() / duration else null
+        if (end > start) TvCachedRange(start, end) else null
+    }.sortedBy { it.startMs }
+    return buildList<TvCachedRange> {
+        for (span in sorted) {
+            val previous = lastOrNull()
+            if (previous == null || previous.endMs < span.startMs) add(span)
+            else if (span.endMs > previous.endMs) set(lastIndex, TvCachedRange(previous.startMs, span.endMs))
+        }
+    }
+}
+
+/** Only the playhead and engine end change on each tick. Disk spans are already sorted and disjoint. */
+internal fun tvTimelineCoverage(
+    duration: Long, position: Long, buffered: Long, disk: List<TvCachedRange>,
+): List<Pair<Float, Float>> {
+    if (duration <= 0) return emptyList()
+    val played = position.coerceIn(0, duration)
+    var through = buffered.coerceIn(played, duration)
+    return buildList {
+        for (span in disk) {
+            if (span.startMs <= through) through = maxOf(through, span.endMs)
+            else add(span.startMs.toFloat() / duration to span.endMs.toFloat() / duration)
+        }
+        if (through > played) add(0, played.toFloat() / duration to through.toFloat() / duration)
     }
 }

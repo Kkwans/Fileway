@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +46,8 @@ import io.github.kkwans.nasfilebrowser.data.parseSubtitleDelayMillis
 import io.github.kkwans.nasfilebrowser.player.CachedPlaybackRange
 import io.github.kkwans.nasfilebrowser.player.PlaybackAhead
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.LocalMediaArtworkBinding
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaImage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import org.json.JSONArray
@@ -84,10 +87,14 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     val viewport = remember { RemoteSeekViewport() }
     Column(Modifier.fillMaxWidth().onPlaced { viewport.host = it },
         verticalArrangement = Arrangement.spacedBy(if (compactTransport) 4.dp else 12.dp)) {
-        val mediaId = snapshot.content.optJSONObject("media")?.optString("id").orEmpty()
+        val media = snapshot.content.optJSONObject("media")
+        val mediaId = media?.label("id").orEmpty()
         val mediaLabel=when(snapshot.scene){"VIDEO"->"视频";"AUDIO"->"音乐";else->"图片"}
-        val mediaIcon=when(snapshot.scene){"VIDEO"->Art.drawable.fileway_ic_video;"AUDIO"->Art.drawable.fileway_ic_audio;else->Art.drawable.fileway_ic_image}
-        val hasPreview = mediaId.isNotEmpty() && snapshot.capabilities.optInt("mediaPreview") > 0
+        // A catalog item also carries a media ID, but preview.open accepts only server files.
+        val hasPreview = !snapshot.content.has("catalog") && media != null && mediaId.isNotEmpty() &&
+            !media.optBoolean("directory") && media.optString("kind", snapshot.scene) == snapshot.scene &&
+            snapshot.capabilities.optInt("mediaPreview") > 0
+        val revision = media?.optString("modified").orEmpty()
         val details: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -114,7 +121,6 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
         if(snapshot.scene=="IMAGE") {
             TvRemotePanel {
                 if (hasPreview) TvRemoteImagePager(model, snapshot, queue, mediaId, mediaName, compact)
-                else TvPhoneMediaPlaceholder(mediaIcon)
                 details()
             }
             val image=snapshot.content.optJSONObject("image")?:JSONObject()
@@ -186,7 +192,18 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
             if (compactTransport) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilewayIcon(mediaIcon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                    val art = matchedMedia?.backdrop
+                    val loader = phone.previewImageLoader
+                    val thumbnail = Modifier.size(40.dp).clip(TvRemoteStyle.shape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    if (matchedMedia != null && art != null && loader != null) {
+                        CompositionLocalProvider(LocalMediaArtworkBinding provides matchedMedia.binding) {
+                            MediaImage(art, loader, thumbnail, framed = false, maxDecodePx = 256, showPlaceholder = false)
+                        }
+                    } else if (hasPreview) {
+                        TvRemoteArtwork(model, snapshot, mediaId, mediaName, thumbnail,
+                            scale = ContentScale.Crop, contentRevision = revision, imageOnly = true)
+                    }
                     Text(matchedMedia?.episodeTitle ?: matchedMedia?.title ?: mediaName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     matchedMedia?.let { TvWorkDetailsButton(it, phone) }
@@ -201,18 +218,12 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                     verticalArrangement = Arrangement.spacedBy(TvRemoteStyle.gap)) {
                     val matched = matchedMedia
                     if (snapshot.scene == "VIDEO" && matched != null) {
-                        TvMatchedMediaInfoSection(matched, phone) {
-                            if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
-                                Modifier.fillMaxSize(),
-                                contentRevision = snapshot.content.optJSONObject("media")?.optString("modified").orEmpty())
-                            else TvPhoneMediaPlaceholder(mediaIcon)
-                        }
+                        TvMatchedMediaInfoSection(matched, phone)
                     } else {
                         if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
                             Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (snapshot.scene == "AUDIO") 224.dp else 460.dp)
                                 .fillMaxWidth().aspectRatio(if (snapshot.scene == "AUDIO") 1f else 16f / 9f).clip(RoundedCornerShape(12.dp)),
-                            contentRevision = snapshot.content.optJSONObject("media")?.optString("modified").orEmpty())
-                        else TvPhoneMediaPlaceholder(mediaIcon)
+                            contentRevision = revision, imageOnly = true)
                         details()
                     }
                     Column(Modifier.fillMaxWidth()) {
@@ -298,12 +309,6 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
     }
 }
 
-@Composable private fun TvPhoneMediaPlaceholder(icon: Int) {
-    Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
-        FilewayIcon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 // Keep the full panel width when a short viewport caps the artwork height.
 internal fun Modifier.remoteArtworkAspect(aspect: Float): Modifier = layout { measurable, constraints ->
     val height = (constraints.maxWidth / aspect).roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
@@ -346,7 +351,8 @@ internal fun Modifier.remoteArtworkAspect(aspect: Float): Modifier = layout { me
             val row = rows[page]
             val id = row.getString("id")
             TvRemoteArtwork(model, snapshot, id, row.getString("name"), Modifier.fillMaxSize(),
-                contentRevision = row.optString("modified"), roundedFit = true, onAspect = if (id == visibleId) {{ aspect = it }} else null)
+                contentRevision = row.optString("modified"), roundedFit = true, imageOnly = true,
+                onAspect = if (id == visibleId) {{ aspect = it }} else null)
         }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 }

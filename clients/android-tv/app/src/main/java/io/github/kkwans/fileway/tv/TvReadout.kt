@@ -1,5 +1,7 @@
 package io.github.kkwans.fileway.tv
 
+typealias TvReadoutCorners = io.github.kkwans.fileway.remote.RemoteReadoutCorners
+
 /** CONTROLS follows each readout's natural side. A legacy false meant HUD only. */
 enum class TvReadoutMode {
     OFF, CONTROLS, TOP_LEFT, TOP_RIGHT;

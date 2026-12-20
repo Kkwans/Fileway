@@ -439,10 +439,11 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         delta < 0 -> state.queue?.hasPrevious == true
         else -> state.queue?.hasNext == true
     }
+    val timelineClearance = if (visibleSeek != null || draggingTimeline) 48.dp else 14.dp
     val bottomInset = with(LocalDensity.current) {
         when {
             side || audio -> 0
-            hudVisible -> (controlsHeight + (if (visibleSeek != null || draggingTimeline) 48.dp else 14.dp).toPx()).roundToInt()
+            hudVisible -> (controlsHeight + timelineClearance.toPx()).roundToInt()
             else -> 0
         }
     }
@@ -552,8 +553,11 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         val showHeader = hudVisible || panel != null || side
         val showSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail != null
         if (showHeader && !side) TvPlayerScrim(hudVisible, showSummary)
-        val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
-        if (showSummary) TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve)
+        if (showSummary) {
+            val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
+                ?: (layout.playerVertical + 102.dp)
+            TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve + timelineClearance)
+        }
         // Keep the playhead and buffer end on the same player tick, including SDR window offsets.
         val sourceTimeline = if ((hudVisible || side) && state.sourceDurationMs > 0 &&
             state.sourceOffsetMs in 0..state.sourceDurationMs) {
@@ -590,7 +594,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             interactive = hudVisible && panel == null && recovery == null, holdActions = hudVisible && quickPanel,
             side = side, canSeek = model.media.canSeek,
             clock = interfaceState.clockDisplay, speed = if (audio) TvReadoutMode.OFF else interfaceState.speedDisplay,
-            textSize = interfaceState.hudTextSize,
+            textSize = interfaceState.hudTextSize, corners = interfaceState.readoutCorners,
             bytesPerSecond = cache.bytesPerSecond, directSpeed = null,
             onExit = model.media::close,
             onDetails = { showSheet(TvCatalogSheet.STORY, hud.story) },

@@ -43,6 +43,7 @@ data class TvState(
     val clockDisplay: TvReadoutMode = TvReadoutMode.TOP_LEFT,
     val speedDisplay: TvReadoutMode = TvReadoutMode.TOP_RIGHT,
     val hudTextSize: Int = 16,
+    val readoutCorners: TvReadoutCorners = TvReadoutCorners(),
     val search: Boolean = false, val searchQuery: String = "", val searchDone: Boolean = false, val searchScope: SearchScope = SearchScope.CURRENT, val searchBasePath: String = "/",
     val rootEntries:List<ResourceRef> = emptyList(),val recentPlayback: List<PlaybackSnapshot> = emptyList(), val profile: ServerProfile? = null,
     val seekStepSeconds:Int=10, val controlsTimeoutSeconds:Int=5, val detailsHoldMillis:Int=1000,
@@ -70,6 +71,9 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         clockDisplay = TvReadoutMode.restore(preferences.all["clock_display"], preferences.all["clock_always"], true),
         speedDisplay = TvReadoutMode.restore(preferences.all["speed_display"], preferences.all["speed_always"], false),
         hudTextSize = tvHudSize(preferences.all["hud_text_size"]),
+        readoutCorners = (preferences.all["readout_corners"] as? String)?.let {
+            runCatching { TvReadoutCorners.from(JSONObject(it)) }.getOrNull()
+        } ?: TvReadoutCorners(),
         pauseInfoMode = TvPauseInfoMode.fromStored(preferences.all[TvPauseInfoMode.PREFERENCE_KEY] as? String),
         seekStepSeconds=preferences.getInt("seek_step_seconds",10).coerceIn(3,30),
         controlsTimeoutSeconds=preferences.getInt("controls_timeout_seconds",5).coerceIn(2,30),
@@ -819,6 +823,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         preferences.edit().putString("clock_display", mode.name).putBoolean("clock_always", mode.persistent).apply()
         mutable.update { it.copy(clockDisplay = mode) }
     }
+    fun setReadoutCorners(value: TvReadoutCorners) {
+        if (value == state.value.readoutCorners) return
+        preferences.edit().putString("readout_corners", value.json().toString()).apply()
+        mutable.update { it.copy(readoutCorners = value) }
+    }
     fun setSpeedDisplay(mode: TvReadoutMode) {
         preferences.edit().putString("speed_display", mode.name).putBoolean("speed_always", mode.persistent).apply()
         mutable.update { it.copy(speedDisplay = mode) }
@@ -864,6 +873,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 restoring = false, dark = it.dark, safePercent = it.safePercent, display = it.display,
                 grid = it.grid, gridColumns = it.gridColumns, hideHashFolders = it.hideHashFolders,
                 clockDisplay = it.clockDisplay, speedDisplay = it.speedDisplay, hudTextSize = it.hudTextSize,
+                readoutCorners = it.readoutCorners,
                 seekStepSeconds = it.seekStepSeconds,
                 pauseInfoMode = it.pauseInfoMode,
                 controlsTimeoutSeconds = it.controlsTimeoutSeconds, detailsHoldMillis = it.detailsHoldMillis,

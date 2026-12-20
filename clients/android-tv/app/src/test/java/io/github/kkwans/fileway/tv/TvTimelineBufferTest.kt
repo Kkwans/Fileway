@@ -21,8 +21,18 @@ class TvTimelineBufferTest {
 
     @Test fun diskSpansKeepHolesAndNeverExtrapolateMissingTime() {
         val spans = listOf(TvCachedRange(-500, 250), TvCachedRange(500, 400), TvCachedRange(750, 1500))
-        assertEquals(listOf(0f to .25f, .75f to 1f), tvDiskCoverage(1000, spans))
-        assertEquals(emptyList<Pair<Float, Float>>(), tvDiskCoverage(0, spans))
-        assertEquals(emptyList<Pair<Float, Float>>(), tvDiskCoverage(1000, emptyList()))
+        assertEquals(listOf(TvCachedRange(0, 250), TvCachedRange(750, 1000)), tvDiskCoverage(1000, spans))
+        assertEquals(emptyList<TvCachedRange>(), tvDiskCoverage(0, spans))
+        assertEquals(emptyList<TvCachedRange>(), tvDiskCoverage(1000, emptyList()))
+    }
+
+    @Test fun combinedTrackPaintsEachUnplayedIntervalOnceAndPreservesHoles() {
+        val disk = tvDiskCoverage(1000, listOf(TvCachedRange(750, 950), TvCachedRange(400, 500),
+            TvCachedRange(500, 600), TvCachedRange(350, 480), TvCachedRange(0, 150)))
+        assertEquals(listOf(.2f to .6f, .75f to .95f), tvTimelineCoverage(1000, 200, 420, disk))
+        assertEquals(listOf(.45f to .6f, .75f to .95f), tvTimelineCoverage(1000, 450, 0, disk))
+        assertEquals(listOf(.2f to 1f), tvTimelineCoverage(1000, 200, Long.MAX_VALUE, disk))
+        assertEquals(emptyList<Pair<Float, Float>>(), tvTimelineCoverage(0, 0, 10, disk))
+        assertEquals(emptyList<Pair<Float, Float>>(), tvTimelineCoverage(1000, 960, 0, disk))
     }
 }

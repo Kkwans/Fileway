@@ -146,7 +146,6 @@ private suspend fun resolveTvMatchedMedia(
 internal fun TvMatchedMediaInfoSection(
     info: TvMatchedMediaInfo,
     phone: ClientModel,
-    fallbackArtwork: @Composable () -> Unit,
 ) {
     val loader = phone.previewImageLoader
     Column(
@@ -156,8 +155,8 @@ internal fun TvMatchedMediaInfoSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 204.dp)
-                .remoteArtworkAspect(16f / 9f)
+                .then(if (info.backdrop != null && loader != null) Modifier.heightIn(max = 204.dp)
+                    .remoteArtworkAspect(16f / 9f) else Modifier)
                 .clip(TvRemoteStyle.shape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
@@ -170,11 +169,9 @@ internal fun TvMatchedMediaInfoSection(
                         description = info.title,
                         framed = false,
                         scale = if (info.backdrop.catalog?.role == "poster") ContentScale.Fit else ContentScale.Crop,
-                        fallback = fallbackArtwork,
+                        showPlaceholder = false,
                     )
                 }
-            } else {
-                fallbackArtwork()
             }
             Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(Modifier.weight(1f, fill = false), shape = TvRemoteStyle.shape, color = Color.Black.copy(alpha = .6f)) {

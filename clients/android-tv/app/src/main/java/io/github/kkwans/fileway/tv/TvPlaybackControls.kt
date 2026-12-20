@@ -33,11 +33,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
@@ -205,6 +202,8 @@ internal fun TvHudAction(
                 else if (header && label != null) Modifier.padding(end = 2.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             if (titleAction && label != null && icon != null) {
+                // Balance the trailing chevron so the title itself is centred.
+                Spacer(Modifier.width(size + 4.dp))
                 Text(label, Modifier.weight(1f, fill = false), style = tvTextStyle(fontSize, 29f, FontWeight.Medium),
                     color = if (enabled) foreground else TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(4.dp))
@@ -303,9 +302,7 @@ internal fun TvPlaybackControls(
             } else Modifier), interactive, short, size = size, fontSize = font,
             allowHint = page != TvPlayerPage.SUBTITLE || !readingSubtitle, quickTrigger = quick)
     }
-    // Include the legend in the measured HUD inset even before the first buffer sample.
-    // The bottom-anchored track, seek hit area and transport stay in their original slots.
-    Column(modifier.fillMaxWidth().padding(top = 14.dp, bottom = layout.playerVertical)
+    Column(modifier.fillMaxWidth().padding(bottom = layout.playerVertical)
         .then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
         TvPlayerMainFrame(geo, seeker = {
             key(focus) {
@@ -406,6 +403,9 @@ internal fun TvTimeline(
     }
     val side = with(density) { (width.roundToPx() + 14.dp.roundToPx()).toFloat() }
     val ranges = remember(duration, cachedRanges) { tvDiskCoverage(duration, cachedRanges) }
+    val coverage = remember(duration, position, buffered, ranges) {
+        tvTimelineCoverage(duration, position, buffered, ranges)
+    }
     val ahead = tvBufferAheadMs(position, buffered, duration)
     val bufferLabel = remember(ahead / 1000, ahead > 0, hint != null) {
         if (hint == null) tvBufferLabel(ahead) else null
@@ -451,14 +451,8 @@ internal fun TvTimeline(
             val y = size.height / 2
             drawLine(TvPlayerDesign.feedback, Offset(0f, y), Offset(size.width, y),
                 strokeWidth = (thickness + 2.dp).toPx(), cap = StrokeCap.Round)
-            // Disk spans can overlap both played and playable time, including after a backward seek.
-            val diskY = y - 5.5.dp.toPx()
-            ranges.forEach { (start, end) ->
-                drawLine(DiskColor, Offset(size.width * start, diskY), Offset(size.width * end, diskY), 2.dp.toPx())
-            }
-            drawMediaProgressTrack(progress, Color(0xFF556267), TvPlayerDesign.accent,
-                buffered = if (ahead > 0) buffered.toFloat() / duration else null,
-                bufferedFrom = progress, bufferedColor = BufferColor, thickness = thickness)
+            drawMediaProgressTrack(progress, Color(0xFF484B4C), TvPlayerDesign.accent,
+                cachedRanges = coverage, downloadedColor = Color(0xFFABADAE), thickness = thickness)
             if (duration > 0) {
                 val center = Offset(size.width * cursor, y)
                 if (active) drawCircle(Color(0x4FBAFFDF), 10.dp.toPx(), center)
@@ -469,29 +463,8 @@ internal fun TvTimeline(
         }) {
             if (hint != null && duration > 0) {
                 TvSeekHint(hint, duration, Modifier.matchParentSize())
-            } else if (bufferLabel != null || ranges.isNotEmpty()) {
-                TvBufferCaption(bufferLabel, ranges.isNotEmpty(),
-                    Modifier.align(Alignment.BottomStart).offset(y = (-37).dp))
             }
         }
         Text(total, Modifier.width(width), style = style, textAlign = TextAlign.End, maxLines = 1)
     }
-}
-
-private val BufferColor = Color(0xFF65C7FF)
-private val DiskColor = Color(0xFFFFD38C)
-
-@Composable
-private fun TvBufferCaption(label: String?, disk: Boolean, modifier: Modifier) {
-    val caption = remember(label, disk) {
-        buildAnnotatedString {
-            if (label != null) withStyle(SpanStyle(color = BufferColor)) { append(label) }
-            if (disk) {
-                if (label != null) append("　")
-                withStyle(SpanStyle(color = DiskColor)) { append("磁盘缓存") }
-            }
-        }
-    }
-    Text(caption, modifier.clearAndSetSemantics { }, style = tvTextStyle(14, 18), maxLines = 1,
-        overflow = TextOverflow.Ellipsis)
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
@@ -128,15 +129,32 @@ internal fun TvPlayerReadout(
     }
 }
 
+internal fun tvReadoutInset(axis: Dp, percent: Int): Dp =
+    maxOf(6.dp, axis * (percent.coerceIn(0, 12) / 100f))
+
 @Composable
 internal fun BoxScope.TvPlaybackHeader(
     title: String, details: Boolean, focus: TvHudFocus,
     visible: Boolean, interactive: Boolean, holdActions: Boolean, side: Boolean, canSeek: Boolean,
     clock: TvReadoutMode, speed: TvReadoutMode, textSize: Int, bytesPerSecond: Long, directSpeed: StateFlow<Long>?,
+    corners: TvReadoutCorners,
     onExit: () -> Unit, onDetails: () -> Unit, onInfo: () -> Unit,
 ) {
     if (!visible && !clock.persistent && !speed.persistent) return
     val layout = LocalTvLayout.current
+    if (!visible) {
+        // Neither the action slots nor the title participate in the persistent overlay.
+        for (left in listOf(true, false)) {
+            if (!clock.placed(left, false, true) && !speed.placed(left, false, false)) continue
+            val x = tvReadoutInset(layout.width, if (left) corners.leftX else corners.rightX)
+            val y = tvReadoutInset(layout.height, if (left) corners.leftY else corners.rightY)
+            Box(Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
+                .padding(horizontal = x, vertical = y)) {
+                TvPlayerReadout(left, clock, speed, textSize, false, bytesPerSecond, directSpeed, overVideo = true)
+            }
+        }
+        return
+    }
     val info = focus.pages.getValue(TvPlayerPage.INFO)
     val destination = if (canSeek) focus.timeline else focus.pages.getValue(TvPlayerPage.SETTINGS)
     fun nav(target: FocusRequester, before: FocusRequester?, after: FocusRequester?) =
@@ -146,7 +164,13 @@ internal fun BoxScope.TvPlaybackHeader(
             left = before ?: FocusRequester.Cancel
             right = after ?: FocusRequester.Cancel
         }
-    val area = if (side) layout.stageWidth() else layout.width - layout.playerHorizontal * 2
+    val showActions = interactive || holdActions
+    // In the 960-unit vectors the back arrow starts at 177 and the info ring ends at 880.
+    // Expand the row around the original axis, keeping both complete 48dp focus targets.
+    val backOutset = if (showActions) 24.dp - 23.dp * ((480 - 177) / 960f) else 0.dp
+    val infoOutset = if (showActions) 24.dp - 21.dp * ((880 - 480) / 960f) else 0.dp
+    val area = (if (side) layout.stageWidth() else layout.width - layout.playerHorizontal * 2) +
+        backOutset + infoOutset
     val density = LocalDensity.current
     val meter = rememberTextMeasurer()
     val readoutStyle = tvTextStyle(textSize, textSize + 6, FontWeight.Medium)
@@ -157,50 +181,47 @@ internal fun BoxScope.TvPlaybackHeader(
     val rateWidth = remember(meter, density, readoutStyle) {
         with(density) { meter.measure("1024.0 MB/s", readoutStyle).size.width.toDp() }
     }
-    val showActions = visible && (interactive || holdActions)
-    fun slot(left: Boolean): androidx.compose.ui.unit.Dp {
+    fun slot(left: Boolean): Dp {
         val time = clock.placed(left, visible, true)
         val rate = speed.placed(left, visible, false)
         return (if (time) timeWidth else 0.dp) + (if (rate) rateWidth else 0.dp) +
             (if (time && rate) 14.dp else 0.dp) + (if (!showActions) 0.dp else if (time || rate) 58.dp else 48.dp)
     }
-    val reserve = maxOf(slot(true), slot(false))
-    val symmetric = area >= reserve * 2 + 220.dp * density.fontScale
+    val reserve = maxOf(slot(true) - backOutset, slot(false) - infoOutset)
+    val symmetric = area - backOutset - infoOutset >= reserve * 2 + 150.dp * density.fontScale
     @Composable fun LeftSlot() {
-        val width = if (symmetric) reserve else slot(true)
+        val width = if (symmetric) reserve + backOutset else slot(true)
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
                 nav(focus.back, null, if (details) focus.story else info).width(48.dp),
                 enabled = interactive, circle = true, header = true, size = 23.dp)
-            TvPlayerReadout(true, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
+            TvPlayerReadout(true, clock, speed, textSize, true, bytesPerSecond, directSpeed)
         }
     }
     @Composable fun RightSlot() {
-        val width = if (symmetric) reserve else slot(false)
+        val width = if (symmetric) reserve + infoOutset else slot(false)
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-            TvPlayerReadout(false, clock, speed, textSize, visible, bytesPerSecond, directSpeed, overVideo = !visible)
+            TvPlayerReadout(false, clock, speed, textSize, true, bytesPerSecond, directSpeed)
             if (showActions) TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
                 nav(info, if (details) focus.story else focus.back, null).width(48.dp),
                 enabled = interactive, circle = true, size = 21.dp, header = true)
         }
     }
-    Row(Modifier.align(Alignment.TopStart).padding(start = layout.playerHorizontal, top = layout.playerVertical)
+    Row(Modifier.align(Alignment.TopStart).padding(start = layout.playerHorizontal - backOutset, top = layout.playerVertical)
         .width(area).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         LeftSlot()
         Box(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            if (visible) {
-                if (showActions && details) {
-                    TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
-                        nav(focus.story, focus.back, info).widthIn(max = 560.dp),
-                        enabled = interactive, label = title, valueDescription = title, fontSize = if (side) 19f else 21f,
-                        size = 20.dp, header = true, titleAction = true)
-                } else {
-                    Text(title, style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
-                        color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center)
-                }
+            if (showActions && details) {
+                TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
+                    nav(focus.story, focus.back, info).widthIn(max = 560.dp),
+                    enabled = interactive, label = title, valueDescription = title, fontSize = if (side) 19f else 21f,
+                    size = 20.dp, header = true, titleAction = true)
+            } else {
+                Text(title, style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
+                    color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center)
             }
         }
         RightSlot()

@@ -141,6 +141,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
     val compact = layout.width < 760.dp
     var opened by rememberSaveable { mutableStateOf(false) }
     var calibrating by rememberSaveable { mutableStateOf(false) }
+    var positioning by rememberSaveable { mutableStateOf(false) }
     var detail by rememberSaveable { mutableStateOf<TvSettingsSection?>(null) }
     var inBody by remember { mutableStateOf(false) }
     var restore by remember { mutableStateOf<FocusRequester?>(null) }
@@ -156,6 +157,14 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
         restore = target
     }
     LaunchedEffect(Unit) { model.media.cache.inspect() }
+    if (positioning) {
+        ribbon.Hide()
+        TvCornerCalibration(model, state, cache.bytesPerSecond) {
+            replacePane(calibration)
+            positioning = false
+        }
+        return
+    }
     if (calibrating) {
         ribbon.Hide()
         TvCalibration(state.safePercent, model::setSafePercent) {
@@ -297,7 +306,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                 preferenceState.SaveableStateProvider(current.name) {
                     TvPreferencesPanel(panel, model, state, current, body, calibration, {
                         model.shell.enterBody()
-                        calibrating = true
+                        if (current == TvSettingsSection.PLAYBACK) positioning = true else calibrating = true
                     },
                         ::returnToMenu, bytesPerSecond = cache.bytesPerSecond, compact = compact)
                 }

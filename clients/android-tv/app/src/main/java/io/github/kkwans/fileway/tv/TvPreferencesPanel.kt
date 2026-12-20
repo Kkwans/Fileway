@@ -99,6 +99,7 @@ internal fun TvPreferencesPanel(
                 model.setClockDisplay(defaults.clockDisplay)
                 model.setSpeedDisplay(defaults.speedDisplay)
                 model.setHudTextSize(defaults.hudTextSize)
+                model.setReadoutCorners(defaults.readoutCorners)
                 if (model.media.playbackPreferences.videoDecodePolicy.value != VideoDecodePolicy.AUTO) {
                     model.media.setVideoDecodePolicy(VideoDecodePolicy.AUTO)
                 }
@@ -195,6 +196,8 @@ internal fun TvPreferencesPanel(
                     PreferenceChoices(pauseLabels, state.pauseInfoMode, selectedMode, title = "暂停信息",
                         onPreview = { previewMode = it }, onSelect = model::setPauseInfoMode)
                     PlaybackIndicators(model, state, done)
+                    TvOptionRow("常驻位置", calibrate, Modifier.preferenceRule().focusRequester(calibration),
+                        value = "分别调整两角", destination = true, dense = true)
                     PreferenceSlider("跳转步长", state.seekStepSeconds, 3..30, " 秒", done, model::setSeekStep)
                     PreferenceSlider("控件显示时长", state.controlsTimeoutSeconds, 2..30, " 秒", done, model::setControlsTimeout)
                     PreferenceSlider("详情长按时长", state.detailsHoldMillis, 500..2000 step 250, " ms", done, model::setDetailsHold)

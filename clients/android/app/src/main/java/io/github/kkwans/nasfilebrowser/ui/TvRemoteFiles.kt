@@ -199,12 +199,12 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
 @Composable internal fun TvRemoteArtwork(model: TvControlModel, snapshot: RemoteSnapshot, id: String,
     name: String, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit,
     naturalAspect: Boolean = false, browseId: String? = null, contentRevision: String = "", roundedFit: Boolean = false,
-    onAspect: ((Float) -> Unit)? = null) {
+    onAspect: ((Float) -> Unit)? = null, imageOnly: Boolean = false) {
     val media = snapshot.mediaEpoch.takeIf { browseId == null }
-    val cacheKey = listOf(snapshot.connectionId, snapshot.sessionEpoch, id, contentRevision).joinToString("/")
+    val cacheKey = listOf(snapshot.connectionId, snapshot.sessionEpoch, media, id, contentRevision).joinToString("/")
     var bitmap by remember(cacheKey) { mutableStateOf(remoteArtworkCache.get(cacheKey)) }
-    var loading by remember(snapshot.connectionId, snapshot.sessionEpoch, media, browseId, id) { mutableStateOf(true) }
-    LaunchedEffect(snapshot.connectionId, snapshot.sessionEpoch, media, browseId, id) {
+    var loading by remember(cacheKey, browseId) { mutableStateOf(true) }
+    LaunchedEffect(cacheKey, browseId) {
         try {
             if (bitmap != null || snapshot.capabilities.optInt("mediaPreview") == 0) return@LaunchedEffect
             bitmap = previewRequests.withPermit {
@@ -241,6 +241,7 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
         finally { loading = false }
     }
     val image = bitmap
+    if (imageOnly && image == null) return
     LaunchedEffect(image, id) {
         if (image != null) onAspect?.invoke(image.width.toFloat() / image.height)
     }

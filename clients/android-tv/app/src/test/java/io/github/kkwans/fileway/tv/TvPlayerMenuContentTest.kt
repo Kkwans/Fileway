@@ -27,6 +27,23 @@ class TvPlayerMenuContentTest {
         assertEquals(listOf("SPEED", "INFO"), rows(music).map { it.key })
     }
 
+    @Test fun currentSpecKeepsInfoDestinationAndPrioritizesResolutionOverOptionalCodec() {
+        val film = TvMediaState(file = file, catalogSource = true)
+        val player = PlayerState(width = 3840, height = 2160, sourceVideoCodec = "video/hevc", sourceDynamicRange = "PQ")
+        var opened: TvPlayerPage? = null
+        fun info(media: TvMediaState, snapshot: PlayerState) =
+            tvPlayerSettingsRows(media, snapshot, 0) { opened = it }.last()
+        val row = info(film, player)
+        assertEquals("播放信息", row.title)
+        assertEquals("4K HDR", row.value)
+        assertEquals("HEVC", row.supporting)
+        row.action()
+        assertEquals(TvPlayerPage.INFO, opened)
+        assertNull(info(film.copy(compatible = true), player).supporting)
+        assertNull(info(film, player.copy(sourceVideoCodec = "video/very-long-format")).supporting)
+        assertNull(info(film, player.copy(sourceVideoCodec = "unknown")).supporting)
+    }
+
     @Test fun panelHeightOnlyDependsOnViewportAndScale() {
         assertEquals(287.dp, tvPanelHeight(484.dp, 1f))
         assertEquals(305.dp, tvPanelHeight(484.dp, 1.15f))

@@ -1,5 +1,7 @@
 package io.github.kkwans.fileway.tv
 
+import androidx.compose.ui.unit.dp
+
 import io.github.kkwans.nasfilebrowser.data.MediaCredit
 import io.github.kkwans.nasfilebrowser.player.SubtitleReadProgress
 import org.junit.Assert.assertEquals
@@ -7,6 +9,30 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TvPlayerAppearanceTest {
+    @Test fun hiddenReadoutsUseWindowPercentagesWithoutHudMargins() {
+        assertEquals(6.dp, tvReadoutInset(540.dp, 0))
+        assertEquals(20.dp, tvReadoutInset(1000.dp, 2))
+        assertEquals(60.dp, tvReadoutInset(500.dp, 14))
+    }
+
+    @Test fun creditColumnsFitLongLabelsAndKeepSmallGroupsTogether() {
+        val compact = tvCreditWidths(490.dp, 1f, listOf(48.dp, 44.dp))
+        assertEquals(listOf(112.dp, 112.dp), compact)
+        val widths = tvCreditWidths(460.dp, 1.15f, listOf(48.dp, 160.dp, 64.dp, 54.dp, 66.dp, 96.dp))
+        assertEquals(3, widths.size)
+        org.junit.Assert.assertTrue(widths[1] > widths[2] && widths[2] > widths[0])
+        org.junit.Assert.assertTrue(widths.fold(32.dp) { total, item -> total + item } <= 460.dp)
+        assertEquals(2, tvCreditWidths(320.dp, 1.15f, List(6) { 96.dp }).size)
+    }
+
+    @Test fun creditRowsProtectThePlotAndNeverStartAPartialRow() {
+        val heights = listOf(44.dp, 66.dp, 44.dp)
+        assertEquals(2, tvCreditRows(182.dp, 52.dp, heights))
+        assertEquals(1, tvCreditRows(181.dp, 52.dp, heights))
+        assertEquals(0, tvCreditRows(107.dp, 52.dp, heights))
+        assertEquals(2, tvCreditRows(400.dp, 0.dp, heights))
+    }
+
     @Test fun subtitleReadProgressOnlyDescribesAFileOfKnownLength() {
         assertEquals(0, SubtitleReadProgress(0, 100).readPercent())
         assertEquals(65, SubtitleReadProgress(131, 200).readPercent())
